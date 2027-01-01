@@ -250,6 +250,9 @@ pub struct Report {
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
     pub submeshes: Vec<SubmeshReport>,
+    /// The data maps the glTF's own materials name, which no bake reads by
+    /// itself: what to make sprites of and give `[models.x] maps` (#365).
+    pub gltf_maps: Vec<(String, Vec<(&'static str, String)>)>,
     /// Baked-mesh topology analysis (issue #392).
     pub topology: TopologyReport,
     /// Print the full topology finding list in text output (`--topology`).
@@ -544,7 +547,7 @@ impl Report {
             )
         };
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -576,6 +579,14 @@ impl Report {
                     r.opaque,
                     r.radius
                 ))
+                .collect::<Vec<_>>()
+                .join(","),
+            self.gltf_maps
+                .iter()
+                .map(|(material, maps)| {
+                    let maps = maps.iter().map(|(field, of)| format!(",\"{field}\":{}", quote(of)));
+                    format!("{{\"material\":{}{}}}", quote(material), maps.collect::<String>())
+                })
                 .collect::<Vec<_>>()
                 .join(","),
             n64_draw_us(self.verts, self.tris),
@@ -630,6 +641,15 @@ impl Report {
                     "warning"
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
+        if !self.gltf_maps.is_empty() {
+            s += "  data maps its materials name (not baked by themselves: make them sprites \
+                  with a `kind`, then `maps` on the model):\n";
+            for (material, maps) in &self.gltf_maps {
+                let maps = maps.iter().map(|(field, of)| format!("{field} `{of}`"));
+                let maps: Vec<String> = maps.collect();
+                s += &format!("    `{material}`: {}\n", maps.join(", "));
             }
         }
         if !self.submeshes.is_empty() {
@@ -941,6 +961,7 @@ pub fn inspect_with_topology(
         compression: None,
         anmc: mesh.compressed_clips(),
         submeshes,
+        gltf_maps: trino_asset_pipeline::gltf_map_names(path),
         topology,
         show_topology,
         strict,

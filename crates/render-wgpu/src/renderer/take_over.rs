@@ -73,6 +73,8 @@ impl PcRenderer {
             linear_gpu: _,
             blend_gpu: _,
             toon_gpu: _,
+            surface_gpu: _,
+            last_surface: _,
             view_formats: _,
             msaa_sampled: _,
             paced,
@@ -213,6 +215,8 @@ impl PcRenderer {
             liquid_warned,
             toons,
             toon_slots,
+            surfaces,
+            surface_slots,
             mipmaps_on,
             meshes,
             dyn_slots,
@@ -273,6 +277,8 @@ impl PcRenderer {
         self.liquid_warned = *liquid_warned;
         self.toons = take(toons);
         self.toon_slots = take(toon_slots);
+        self.surfaces = take(surfaces);
+        self.surface_slots = take(surface_slots);
         self.camera = *camera;
         self.light = *light;
         self.tnl_ctx = None;

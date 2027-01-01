@@ -533,6 +533,8 @@ pub fn upload_sprite(
         let format = match c.format {
             trino_asset_pipeline::BcFormat::Bc1 => trino_platform_pc::CompressedFormat::Bc1,
             trino_asset_pipeline::BcFormat::Bc3 => trino_platform_pc::CompressedFormat::Bc3,
+            trino_asset_pipeline::BcFormat::Bc4 => trino_platform_pc::CompressedFormat::Bc4,
+            trino_asset_pipeline::BcFormat::Bc5 => trino_platform_pc::CompressedFormat::Bc5,
             trino_asset_pipeline::BcFormat::Bc7 => trino_platform_pc::CompressedFormat::Bc7,
         };
         // The master said what the alpha is (the blocks of a BC7 can't):

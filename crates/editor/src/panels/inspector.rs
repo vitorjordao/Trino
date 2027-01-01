@@ -72,6 +72,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         })
         .collect();
     let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
+    // The ones that are maps, by what they are (the others are colors).
+    let sprites = app.project.sprites.values();
+    let maps = sprites.filter(|s| s.kind.is_data());
+    let map_kinds: std::collections::BTreeMap<String, _> =
+        maps.map(|s| (s.logical.clone(), s.kind)).collect();
     let sound_names: Vec<String> = app.project.sounds.clone();
     let material_names: Vec<String> = app.lib.materials.keys().cloned().collect();
     let prefab_names: Vec<String> = app.lib.prefabs.keys().cloned().collect();
@@ -474,6 +479,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             if let Some(name) = m.material.clone()
                 && let Some(mut def) = lib.materials.get(&name).cloned()
             {
+                let kind_of = |path: &str| {
+                    let known = sprite_names.iter().any(|n| n == path);
+                    known.then(|| map_kinds.get(path).copied().unwrap_or_default())
+                };
                 ui.indent("mat-inline", |ui| {
                     egui::CollapsingHeader::new(
                         RichText::new(format!("{}  Edit {name}", icon::PALETTE)).color(c::MATERIAL),
@@ -491,6 +500,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
+                        super::surface::kind_fixes(ui, &def, &kind_of, cmds);
                         if def.water.is_some()
                             && ui
                                 .button(format!("{}  Drop a ripple", icon::DROP))
@@ -2004,6 +2014,8 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
                 .changed();
         });
     }
+    changed |= super::surface::maps_editor(ui, def, textures);
+    changed |= super::surface::layers_editor(ui, &mut def.layers, textures);
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);
@@ -2761,11 +2773,13 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
         changed = material_editor(ui, &mut def, &sprite_names);
+        let kind_of = |path: &str| Some(app.project.sprites.get(path)?.kind);
+        super::surface::kind_fixes(ui, &def, &kind_of, &mut app.cmds);
     });
     card().show(ui, |ui| {
         ui.label(RichText::new(format!("Used by {users} entit{} in this scene", if users == 1 { "y" } else { "ies" })).color(c::TEXT_WEAK));
         ui.label(RichText::new(format!("assets/materials/{}.material.ron", logical.trim_start_matches("materials/"))).monospace().size(11.5).color(c::TEXT_FAINT));
-        ui.label(RichText::new("Everything here is evaluated by the engine's software T&L: identical on PC, N64 and 3DS.").size(11.5).color(c::TEXT_FAINT));
+        ui.label(RichText::new("Tint, shading, emissive, sides and texture are the same on every target. Maps, layers, gloss and metal are the PC's and the Web's.").size(11.5).color(c::TEXT_FAINT));
     });
     if changed {
         app.lib.materials.insert(logical.to_string(), def);

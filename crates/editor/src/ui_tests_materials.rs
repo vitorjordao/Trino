@@ -425,7 +425,7 @@ fn the_asset_browser_follows_the_folders() {
     }
     h.state_mut().cmds.push(Cmd::NewMaterial(
         "props/metal/gold".into(),
-        MaterialDef::default(),
+        Box::default(),
         None,
     ));
     h.run_steps(12);

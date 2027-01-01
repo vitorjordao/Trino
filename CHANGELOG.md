@@ -81,6 +81,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   damaged table of effects or cameras. Only code that matches on every error of a scene sees it.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
+- **Export scenes whose models have a material per submesh again** (`cargo xtask scene export`):
+  `SubmeshSurface` has one more field, `layers` ([ADR 0121](docs/adr/0121-surface-maps.md)). The
+  compiler names the file. Written by hand, start from `SubmeshSurface::of(&params)`. Baked
+  scenes are the same bytes.
+- **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
+  `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
+  change.
 
 ### Changed
 
@@ -270,6 +277,22 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   and one dropped on a row of the Hierarchy is no longer lost.
 
 ### New
+
+- **Surface maps** (PC and Web, [ADR 0121](docs/adr/0121-surface-maps.md), GitHub #365): a normal map, an
+  occlusion / roughness / metalness map and a height over a draw's texture, in both lighting tiers.
+  - In a material file: `maps: (normal: "sprites/wall_n", orm: "sprites/wall_orm")`, and `layers: (..)`, which
+    were code only. In code: `r.surface(&Surface::of(SurfaceMaps::new(normal, orm)))` into
+    `ModelParams::layers`, or a submesh's own.
+  - In the manifest, `kind = "normal" | "orm" | "height" | "mask"` on a sprite that holds numbers: its
+    mipmaps, its compression (BC4, BC5, BC7 on the PC, linear KTX2 on the Web) and what `auto` measures
+    follow it. A sprite without a `kind` bakes the bytes it did.
+  - `bake_light` on a color sprite bakes the maps' shade into the N64's and the 3DS's picture, which draw no
+    map.
+  - `cargo xtask texture normal-from-height` and `pack-orm` make maps; `texture inspect` says when a normal
+    map has its green flipped. `unity import` brings a URP material's normal, metallic and occlusion maps.
+  - A game that draws a baked or exported scene itself calls `scene::draw_nodes_surfaced` with the scene's
+    `surface_sets()`; `draw_nodes` draws the textures alone.
+  - The quality setting `surface`: off in Low.
 
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the

@@ -253,6 +253,13 @@ pub struct Caps {
     /// height, with relief on the per-pixel tier. `false` on the consoles
     /// and the PC's console profiles, which draw the base alone.
     pub surface_layers: bool,
+    /// Do the maps of a [`crate::Surface`] shade a draw (issue #365, ADR
+    /// 0121): a normal map, packed occlusion / roughness / metalness, a
+    /// height? The PC's native profile and the Web, under the quality
+    /// preset's `surface` level. `false` on the consoles and the PC's console
+    /// profiles, which load no map and draw the base texture alone (with its
+    /// light baked in, `bake_light` in the manifest).
+    pub surface_maps: bool,
     /// Does [`crate::Renderer::set_atmosphere`] draw (Bongo-Kart #84, #91,
     /// [`crate::atmosphere`])? The PC's native profile and the Web: a
     /// full-screen pass of height fog lit by the sun, and sun shafts, over
@@ -477,6 +484,7 @@ impl Caps {
         max_runtime_textures: 0,
         max_runtime_texels: 0,
         surface_layers: false,
+        surface_maps: false,
         atmosphere: false,
         linear_light: false,
         linear_blend: false,
@@ -559,6 +567,7 @@ impl Caps {
         max_runtime_textures: 0,
         max_runtime_texels: 0,
         surface_layers: false,
+        surface_maps: false,
         atmosphere: false,
         linear_light: false,
         linear_blend: false,
@@ -641,6 +650,7 @@ impl Caps {
         max_runtime_textures: 256,
         max_runtime_texels: 16 << 20,
         surface_layers: true,
+        surface_maps: true,
         atmosphere: true,
         linear_light: true,
         linear_blend: true,
@@ -712,6 +722,7 @@ impl Caps {
         max_runtime_textures: 128,
         max_runtime_texels: 8 << 20,
         surface_layers: true,
+        surface_maps: true,
         atmosphere: true,
         linear_light: true,
         linear_blend: true,

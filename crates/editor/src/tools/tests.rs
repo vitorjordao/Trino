@@ -889,6 +889,7 @@ fn what_is_seen_through_hides_no_vertex() {
                 compressed: None,
                 mipmaps: false,
                 mip_alpha: Default::default(),
+                kind: Default::default(),
                 thumb: None,
             },
         );

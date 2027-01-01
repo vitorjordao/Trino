@@ -453,6 +453,9 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        if let Some(m) = &manifest {
+            material_problems(lib, m).into_iter().for_each(&mut project);
+        }
         let mut check = Checker {
             root,
             lib,
@@ -800,6 +803,54 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// The maps and layers of the project's materials against the manifest (issue
+/// #365): a picture it does not declare, and one whose `kind` is another's. A
+/// normal map read as a color was averaged and compressed as one, and a color
+/// read as a normal map tilts the light at random.
+pub fn material_problems(lib: &Library, manifest: &Manifest) -> Vec<String> {
+    use crate::texture::TexKind;
+    let mut out = Vec::new();
+    for (logical, def) in &lib.materials {
+        for (field, path) in def.sprites() {
+            let name = path.strip_prefix("sprites/").unwrap_or(path);
+            let decl = manifest.sprites.get(name);
+            let map = field.strip_prefix("maps.");
+            let want = match map {
+                Some("normal") => TexKind::Normal,
+                Some("orm") => TexKind::Orm,
+                Some("height") => TexKind::Height,
+                _ if field == "layers.mask" => TexKind::Mask,
+                _ => TexKind::Color,
+            };
+            let is = match decl.map(|d| d.tex_kind()) {
+                Some(kind) => kind,
+                // (A plain texture nobody declares was never said here.)
+                None if map.is_none() && !field.starts_with("layers.") => continue,
+                None => {
+                    out.push(format!(
+                        "{logical}: {field} `{path}` is not in the manifest"
+                    ));
+                    continue;
+                }
+            };
+            // A control picture may be a color texture, as it always was.
+            if is == want || (want == TexKind::Mask && is == TexKind::Color) {
+                continue;
+            }
+            let be = |k: TexKind| match k {
+                TexKind::Color => "a color texture".to_string(),
+                k => format!("a `{}` map", k.name()),
+            };
+            let fix = match want {
+                TexKind::Color => format!("take `kind` out of [sprites.{name}]"),
+                k => format!("set kind = \"{}\" on [sprites.{name}]", k.name()),
+            };
+            out.push(format!("{logical}: {field} `{path}` is {}: {fix}", be(is)));
+        }
+    }
+    out
 }
 
 /// Models a platform draws that its manifest does not bake for it (the

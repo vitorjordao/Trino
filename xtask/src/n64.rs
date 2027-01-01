@@ -237,25 +237,18 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
     let mut groups = crate::console_groups::GroupIndex::new(Platform::N64);
 
     for (name, decl) in &manifest.sprites {
+        // A data map shades a surface on the PC and the Web: none here.
+        if !decl.bakes_on(Platform::N64) {
+            continue;
+        }
         let logical = format!("sprites/{name}");
         let id = trino_core::asset_id(&logical);
-        let source = resolve_source(&root.join("assets"), Platform::N64, &decl.file)?;
-        // A declared format, or `auto`'s pick among the formats whose
-        // result is known (and `min_psnr`, when set).
-        let (w, h, mut rgba) = trino_asset_pipeline::decode_png(&source)?;
-        // A `grading` LUT is baked into the pixels (issue #64).
-        let graded = match manifest.console_grading(
-            &root.join("assets"),
-            Platform::N64,
-            decl.grading.as_deref(),
-        )? {
-            Some(blob) => {
-                let lut = trino_core::Lut::parse(&blob).map_err(|e| format!("{logical}: {e:?}"))?;
-                trino_asset_pipeline::lut::grade_rgba(&mut rgba, &lut);
-                true
-            }
-            None => false,
-        };
+        // The master with what this console's bake paints into it: the
+        // light of its maps (`bake_light`), a `grading` LUT (issue #64).
+        let color = manifest
+            .console_color(&root.join("assets"), Platform::N64, decl)
+            .map_err(|e| format!("{logical}: {e}"))?;
+        let (w, h, rgba) = (color.width, color.height, color.rgba);
         let format = trino_asset_pipeline::texture::choose(
             Platform::N64,
             &logical,
@@ -286,12 +279,12 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
                 let png = trino_asset_pipeline::font::encode_png(w, h, &staged)?;
                 std::fs::write(&staged_png, png).map_err(|e| e.to_string())?;
             }
-            _ if graded => {
+            _ if color.painted => {
                 let png = trino_asset_pipeline::font::encode_png(w, h, &rgba)?;
                 std::fs::write(&staged_png, png).map_err(|e| e.to_string())?;
             }
             _ => {
-                std::fs::copy(&source, &staged_png).map_err(|e| e.to_string())?;
+                std::fs::copy(&color.source, &staged_png).map_err(|e| e.to_string())?;
             }
         }
         let compress = crate::console_groups::mksprite_compress(

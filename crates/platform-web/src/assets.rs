@@ -223,8 +223,8 @@ pub(crate) fn put_back(
     Ok(())
 }
 
-/// Upload a `TSPR`/`TSPM`/`TSPD` sprite: the last two with their mipmap
-/// chain (Bongo-Kart #178).
+/// Upload a baked sprite (`trino_core::mip::sprite_tag`), with its mipmap
+/// chain when it asks for one (Bongo-Kart #178).
 pub(crate) fn upload_tspr(
     renderer: &mut PcRenderer,
     id: SpriteId,
@@ -253,6 +253,20 @@ pub(crate) fn upload_ktx2(
     }
     let uastc = ktx2.get(44) == Some(&0); // supercompression none = UASTC
     let alpha_hint = ktx2_has_alpha(ktx2);
+    // ETC2's color blocks would bend a data map's directions (issue #365): a
+    // phone with ASTC, whose blocks UASTC's are, takes those, and one without
+    // the texels as they are.
+    let data = !trino_core::mip::ktx2_mip_alpha(ktx2).is_color();
+    let target = match target {
+        TextureTarget::Etc2 if data => {
+            if renderer.supports_compressed(CompressedFormat::Astc4x4) {
+                TextureTarget::Astc
+            } else {
+                TextureTarget::Rgba8
+            }
+        }
+        t => t,
+    };
     let (tf, format) = match (target, uastc, alpha_hint) {
         (TextureTarget::Bc, true, _) => (TF_BC7_RGBA, Some(CompressedFormat::Bc7)),
         (TextureTarget::Bc, false, false) => (TF_BC1_RGB, Some(CompressedFormat::Bc1)),

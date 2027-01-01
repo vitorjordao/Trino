@@ -881,8 +881,9 @@ fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
     let baked = || {
         let at = root.join("assets");
         let file = "scenes/s.scene.ron";
-        let (bounds, submeshes) = Default::default();
-        bake_scene_with_bounds(&at, file, bounds, submeshes, trino_scene::Target::Pc).unwrap()
+        let (bounds, submeshes, maps) = Default::default();
+        let pc = trino_scene::Target::Pc;
+        bake_scene_with_bounds(&at, file, bounds, submeshes, maps, pc).unwrap()
     };
     write(root, "scenes/s.scene.ron", &scene("post", ""));
     let plain = baked();
@@ -920,6 +921,7 @@ fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
     let e = bake_scene_with_bounds(
         &at,
         "scenes/s.scene.ron",
+        Default::default(),
         Default::default(),
         Default::default(),
         trino_scene::Target::Pc,

@@ -340,7 +340,10 @@ pub fn plan_of_the_rest(
         )?;
         Ok(crate::texture::report(platform, choice, m.width, m.height).memory_bytes)
     };
-    for name in manifest.sprites.keys() {
+    for (name, decl) in &manifest.sprites {
+        if !decl.bakes_on(platform) {
+            continue;
+        }
         let logical = format!("sprites/{name}");
         add(
             &logical,
@@ -425,6 +428,7 @@ pub fn plan_of_the_rest(
     if let Some(e) = library.iter().flat_map(|lib| &lib.errors).next() {
         return Err(format!("library error: {e}"));
     }
+    let maps = crate::model::model_maps(assets_root, &manifest);
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
         match crate::model::bake_scene_with_bounds(
@@ -432,6 +436,7 @@ pub fn plan_of_the_rest(
             &decl.file,
             bounds.clone(),
             submeshes.clone(),
+            maps.clone(),
             target,
         ) {
             Ok(blob) => add(&logical, "blob", MemoryCategory::Data, blob.len() as u64),

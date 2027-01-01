@@ -10,11 +10,12 @@
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 use trino_asset_pipeline::Platform;
-use trino_asset_pipeline::texture::{self, Quality, TextureReport};
+use trino_asset_pipeline::texture::{self, Quality, TexKind, TextureReport};
 use trino_core::mip::MipAlpha;
 
 use crate::app::{App, Cmd};
-use crate::textures::{Column, bytes};
+
+use crate::textures::{Column, MapView, bytes};
 use crate::theme::{self, c, icon};
 
 /// Shown in a format combo for "no `formats` entry".
@@ -66,6 +67,7 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         current,
         preview: platform,
         zoom,
+        view,
         min_psnr_edit,
         ..
     } = &mut app.textures;
@@ -97,6 +99,7 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
                     ui.label(RichText::new("Measuring…").size(11.5).color(c::TEXT_FAINT));
                 });
             }
+            kind(ui, logical, insp, &mut cmds);
             settings(ui, logical, insp, min_psnr_edit, &mut cmds);
             mipmaps(ui, logical, insp, &mut cmds);
             ui.add_space(4.0);
@@ -130,7 +133,7 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         icon::MAGNIFYING_GLASS,
         c::SPRITE,
         "Master vs platform",
-        |ui| preview(ui, insp, shown, platform, zoom),
+        |ui| preview(ui, insp, shown, platform, zoom, view),
     );
     app.cmds.extend(cmds);
 }
@@ -162,7 +165,7 @@ fn settings(
                     pick = Some(None);
                 }
                 for q in Quality::ALL {
-                    let text = format!("{} ({} dB)", q.name(), q.min_psnr());
+                    let text = format!("{} ({} dB)", q.name(), q.min_psnr_of(insp.settings.kind));
                     if ui
                         .selectable_label(insp.quality.as_deref() == Some(q.name()), text)
                         .clicked()
@@ -172,7 +175,7 @@ fn settings(
                 }
             });
         r.response
-            .on_hover_text("The PSNR `auto` keeps: low 30, normal 35, high 40 dB")
+            .on_hover_text("The PSNR `auto` keeps, in the worst channel for a data map; a normal map goes by its angles")
             .widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Texture quality")
             });
@@ -194,7 +197,8 @@ fn settings(
         );
         if r.changed() {
             *edit = None;
-            let v = on.then(|| format!("{}", insp.settings.quality.min_psnr()));
+            let v =
+                on.then(|| format!("{}", insp.settings.quality.min_psnr_of(insp.settings.kind)));
             cmds.push(Cmd::SetTextureKey(logical.into(), "min_psnr", v));
         }
         if let Some(mut v) = edit.or(declared) {
@@ -223,7 +227,7 @@ fn settings(
             ui.label(
                 RichText::new(format!(
                     "from quality ({} dB)",
-                    insp.settings.quality.min_psnr()
+                    insp.settings.quality.min_psnr_of(insp.settings.kind)
                 ))
                 .size(11.5)
                 .color(c::TEXT_FAINT),
@@ -232,12 +236,62 @@ fn settings(
     });
 }
 
+/// What the texels are (`kind`, issue #365): a color, or a map a surface is
+/// shaded by. With a normal map, what its own texels say is wrong with it and
+/// the switch that turns its green.
+fn kind(ui: &mut egui::Ui, logical: &str, insp: &crate::textures::Inspection, cmds: &mut Vec<Cmd>) {
+    if !logical.starts_with("sprites/") {
+        return;
+    }
+    let now = insp.settings.kind;
+    theme::prop(ui, "Kind", |ui| {
+        let r = egui::ComboBox::from_id_salt("texture-kind")
+            .selected_text(now.describe())
+            .width(ui.available_width().min(220.0))
+            .truncate()
+            .show_ui(ui, |ui| {
+                for k in TexKind::ALL {
+                    if ui.selectable_label(k == now, k.describe()).clicked() && k != now {
+                        cmds.push(Cmd::SetSpriteKind(logical.into(), k));
+                    }
+                }
+            });
+        r.response
+            .on_hover_text(
+                "A map (not a color) is linear, always has mipmaps, and bakes for the PC and the \
+                 Web only",
+            )
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Texture kind")
+            });
+    });
+    if now.has_normal() {
+        theme::prop(ui, "Flip green", |ui| {
+            let mut on = insp.flip_green;
+            let r = ui.checkbox(&mut on, "").on_hover_text(
+                "The map was made for DirectX: its green points down, and bumps light as dents",
+            );
+            if r.changed() {
+                let v = on.then(|| "true".to_string());
+                cmds.push(Cmd::SetTextureKey(logical.into(), "flip_green", v));
+            }
+        });
+    }
+    let first = insp.columns.iter().find_map(|c| c.report.as_ref().ok());
+    for w in first.map(TextureReport::warnings).unwrap_or_default() {
+        let text = format!("{} {w}", icon::WARNING);
+        ui.add(egui::Label::new(RichText::new(text).size(11.5).color(c::WARN)).wrap());
+    }
+}
+
 /// What the Mipmaps combo calls a chain.
 pub(crate) fn mipmaps_text(chain: Option<MipAlpha>) -> &'static str {
     match chain {
         None => "no mipmaps",
         Some(MipAlpha::Opacity) => "mipmaps, alpha is opacity",
         Some(MipAlpha::Data) => "mipmaps, alpha is data",
+        Some(MipAlpha::Linear) => "mipmaps, plain numbers",
+        Some(MipAlpha::Normal) => "mipmaps, directions",
     }
 }
 
@@ -249,6 +303,14 @@ fn mipmaps(
     cmds: &mut Vec<Cmd>,
 ) {
     let Some(chain) = insp.mipmaps else { return };
+    // A data map always has its chain, and its kind says how it is made.
+    if insp.settings.kind.is_data() {
+        theme::prop(ui, "Mipmaps", |ui| {
+            small(ui, mipmaps_text(chain), c::TEXT_WEAK)
+                .on_hover_text("A data map always has them: without, a far surface sparkles");
+        });
+        return;
+    }
     // The bake refuses a chain on any other size, on the PC and the Web.
     let fits = insp
         .columns
@@ -338,7 +400,8 @@ fn grid(ui: &mut egui::Ui, logical: &str, insp: &crate::textures::Inspection, cm
     let col_w = ((ui.available_width() - label_w - n as f32 * 4.0) / n as f32).floor();
     let widths = (label_w, col_w, n);
     let cols = &insp.columns;
-    let preset = insp.settings.quality.min_psnr();
+    let kind = insp.settings.kind;
+    let preset = insp.settings.quality.min_psnr_of(insp.settings.kind);
     // A narrow panel can't show a format in one column: one
     // full-width combo per platform above the grid instead.
     let narrow = col_w < 90.0;
@@ -346,7 +409,7 @@ fn grid(ui: &mut egui::Ui, logical: &str, insp: &crate::textures::Inspection, cm
         for col in cols {
             theme::prop(ui, label(col.platform), |ui| {
                 let w = ui.available_width().min(160.0);
-                format_combo(ui, logical, col, w, cmds);
+                format_combo(ui, (logical, kind), col, w, cmds);
             });
         }
     }
@@ -360,7 +423,7 @@ fn grid(ui: &mut egui::Ui, logical: &str, insp: &crate::textures::Inspection, cm
     });
     if !narrow {
         row(ui, "Format", widths, |ui, i| {
-            format_combo(ui, logical, &cols[i], col_w, cmds);
+            format_combo(ui, (logical, kind), &cols[i], col_w, cmds);
         });
     }
     row(ui, "Uses", widths, |ui, i| match &cols[i].report {
@@ -383,6 +446,24 @@ fn grid(ui: &mut egui::Ui, logical: &str, insp: &crate::textures::Inspection, cm
                 .on_hover_text(format!("{} bytes of texels (and palette)", r.bytes));
         }
     });
+    if kind.has_normal() {
+        row(ui, "Angle", widths, |ui, i| {
+            if let Ok(r) = &cols[i].report
+                && let Some(a) = r.angle
+            {
+                let limit = r
+                    .max_angle
+                    .unwrap_or(insp.settings.quality.max_angle(kind, cols[i].platform));
+                let keeps = a.mean <= limit.mean && a.p99 <= limit.p99;
+                let color = if keeps { c::OK } else { c::WARN };
+                small(ui, texture::angle_text(a), color).on_hover_text(format!(
+                    "How far the directions are from the master's: the mean, and what 99 texels \
+                     in 100 stay within. The limits are {:.1}° and {:.1}°",
+                    limit.mean, limit.p99
+                ));
+            }
+        });
+    }
     row(ui, "PSNR", widths, |ui, i| {
         if let Ok(r) = &cols[i].report {
             let thr = r.threshold.unwrap_or(preset);
@@ -436,7 +517,7 @@ fn memory(r: &TextureReport) -> (String, Color32, String) {
             ),
         ),
         None => {
-            let rgba8 = r.width as u64 * r.height as u64 * 4;
+            let rgba8 = r.rgba8_bytes();
             let saved = 100.0 - r.memory_bytes as f64 * 100.0 / rgba8.max(1) as f64;
             (
                 if saved > 0.5 {
@@ -457,7 +538,13 @@ fn memory(r: &TextureReport) -> (String, Color32, String) {
 
 /// A platform's `formats` entry: the default (no entry), `auto`, or one of
 /// its hardware formats. Its accessible label is "<platform> format".
-fn format_combo(ui: &mut egui::Ui, logical: &str, col: &Column, width: f32, cmds: &mut Vec<Cmd>) {
+fn format_combo(
+    ui: &mut egui::Ui,
+    (logical, kind): (&str, TexKind),
+    col: &Column,
+    width: f32,
+    cmds: &mut Vec<Cmd>,
+) {
     let p = col.platform;
     let shown = col.declared.clone().unwrap_or_else(|| DEFAULT.into());
     let mut pick: Option<Option<String>> = None;
@@ -474,7 +561,7 @@ fn format_combo(ui: &mut egui::Ui, logical: &str, col: &Column, width: f32, cmds
             {
                 pick = Some(None);
             }
-            for f in std::iter::once("auto").chain(texture::formats(p)) {
+            for f in std::iter::once("auto").chain(texture::formats(p, kind)) {
                 if ui
                     .selectable_label(col.declared.as_deref() == Some(f), f)
                     .clicked()
@@ -521,7 +608,20 @@ fn preview(
     shown: &crate::textures::Shown,
     platform: &mut usize,
     zoom: &mut f32,
+    view: &mut MapView,
 ) {
+    let views = MapView::of(insp.settings.kind);
+    if !views.is_empty() {
+        theme::prop(ui, "Show", |ui| {
+            let first = !views.iter().any(|(_, v)| v == view);
+            for (i, (name, v)) in views.iter().enumerate() {
+                let on = v == view || (first && i == 0);
+                if ui.selectable_label(on, *name).clicked() {
+                    *view = *v;
+                }
+            }
+        });
+    }
     ui.horizontal(|ui| {
         for (i, col) in insp.columns.iter().enumerate() {
             if ui

@@ -632,8 +632,9 @@ pub fn fog_linear(c: Vec3, fog: &Fog, z: f32) -> Vec3 {
 }
 
 /// The engine's Blinn-Phong lobe for `gloss` 0..1 (the per-pixel tier's:
-/// not a physical model).
-fn specular(n: Vec3, l: Vec3, v: Vec3, gloss: f32) -> f32 {
+/// not a physical model): how bright the light along `l` is toward the eye
+/// along `v` on a surface facing `n`, all unit.
+pub fn specular(n: Vec3, l: Vec3, v: Vec3, gloss: f32) -> f32 {
     let h = (l + v).normalized();
     let e = 8.0 + 248.0 * gloss * gloss;
     pow(n.dot(h).max(0.0), e) * gloss * (e + 8.0) / 64.0

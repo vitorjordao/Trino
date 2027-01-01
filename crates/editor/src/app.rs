@@ -227,7 +227,7 @@ pub enum Cmd {
     DropRipple(Vec<usize>),
     /// A new material file; `Some(path)` also gives it to that entity's
     /// model (the Inspector's "+" beside Material).
-    NewMaterial(String, MaterialDef, Option<Vec<usize>>),
+    NewMaterial(String, Box<MaterialDef>, Option<Vec<usize>>),
     CreateProxy(String, pipeline::Primitive, bool),
     SaveProxy(String, pipeline::Primitive),
     RetargetModel(String, String),
@@ -241,6 +241,8 @@ pub enum Cmd {
     SetTextureKey(String, &'static str, Option<String>),
     /// A sprite's mipmap chain (`mipmaps`, `mip_alpha`; `None`: none).
     SetSpriteMipmaps(String, Option<trino_core::mip::MipAlpha>),
+    /// What a sprite's texels are (`kind`, issue #365).
+    SetSpriteKind(String, pipeline::texture::TexKind),
     /// A sprite's color-vision icon (`cvd_icon`, issue #96).
     SetSpriteIcon(String, Option<String>),
     /// A sound's `quality`, `stream`, `loop` or `bus` (`None` removes it).
@@ -1145,6 +1147,7 @@ impl App {
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
         lib.model_submeshes = project.model_submeshes();
+        lib.model_maps = pipeline::manifest_model_maps(&project.assets_dir());
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -2000,6 +2003,7 @@ impl App {
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
         self.lib.model_submeshes = self.project.model_submeshes();
+        self.lib.model_maps = pipeline::manifest_model_maps(&self.project.assets_dir());
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -2352,6 +2356,7 @@ impl App {
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
                     self.lib.model_submeshes = self.project.model_submeshes();
+                    self.lib.model_maps = pipeline::manifest_model_maps(&self.project.assets_dir());
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -3283,7 +3288,7 @@ impl App {
                         file.display()
                     ));
                 }
-                self.lib.materials.insert(logical.clone(), def);
+                self.lib.materials.insert(logical.clone(), *def);
                 self.run(Cmd::SaveMaterial(logical.clone()), ctx)?;
                 // Made for an entity (the Inspector's "+"): it gets the
                 // material and stays selected. Made from the Assets panel:
@@ -3509,6 +3514,10 @@ impl App {
                     "{logical}: {}",
                     crate::panels::texture::mipmaps_text(chain)
                 ));
+            }
+            Cmd::SetSpriteKind(logical, kind) => {
+                self.project.set_sprite_kind(&logical, kind)?;
+                self.log.info(format!("{logical}: {}", kind.describe()));
             }
             Cmd::SetTextureKey(logical, key, value) => {
                 self.project

@@ -38,6 +38,8 @@ pub struct SpriteAsset {
     pub mipmaps: bool,
     /// How that chain is averaged (the manifest's `mip_alpha`).
     pub mip_alpha: trino_core::mip::MipAlpha,
+    /// What its texels are (the manifest's `kind`).
+    pub kind: pipeline::texture::TexKind,
     pub thumb: Option<egui::TextureHandle>,
 }
 
@@ -277,6 +279,8 @@ impl Project {
                 s.id,
                 n64_tmem(manifest.as_ref(), &s.logical, s.width, s.height),
             );
+            let decl = manifest.as_ref().zip(s.logical.strip_prefix("sprites/"));
+            let decl = decl.and_then(|(m, name)| m.sprites.get(name));
             self.sprites.insert(
                 s.logical.clone(),
                 SpriteAsset {
@@ -289,6 +293,7 @@ impl Project {
                     compressed: s.compressed,
                     mipmaps: s.mipmaps,
                     mip_alpha: s.mip_alpha,
+                    kind: decl.map(|d| d.tex_kind()).unwrap_or_default(),
                     thumb: None,
                 },
             );
@@ -735,6 +740,21 @@ impl Project {
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
         self.edit_manifest(&[("sprites", name)], |t| {
             edit::set_sprite_mipmaps(t, name, chain)
+        })
+    }
+
+    /// Say what a sprite's texels are (`kind`), without the keys another kind
+    /// had. Live: the watcher rebakes.
+    pub fn set_sprite_kind(
+        &self,
+        logical: &str,
+        kind: pipeline::texture::TexKind,
+    ) -> Result<(), String> {
+        let name = logical
+            .strip_prefix("sprites/")
+            .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_kind(t, name, kind)
         })
     }
 

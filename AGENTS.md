@@ -2297,6 +2297,23 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **A house with an interior (2027-01-01, ADR 0133, issues #360, #377):** cells and portals
+  that doors close, the outside and turned houses, on every target.
+  - **Names:** a portal finds its cells in its own prefab instance first, then outward, then in
+    the scene; an ambiguous name is a note (`Resolved::notes`, a warning of `scene check`).
+  - **Core:** `VisVolume::{Room, Opening}` with `VisFlags`, `Cells::set_open`, one cell as the
+    **exterior** (the street is seen and loaded from inside only through a doorway), turned
+    volumes, `CellGroups::stream_at` (rooms behind shut doors from near), `trino_core::Door`
+    (`update` follows this machine's loading: presentation; `step` + `cover` in a simulation),
+    `CellEnv` + `vis::blend_env`. A level with none of these answers as before.
+  - **Format:** scene v18 (`Cell(exterior, environment)`, `Portal(open, preload, limit,
+    stand_in)`), TSCN v22's **chunk directory** (`BakedScene::chunk(tag)`; `bake::Chunks`) with
+    `DOOR` and `CENV`.
+  - **Editor:** the cell's exterior and environment and the portal's door fields in the
+    Inspector, turned wireframes, why the scene's camera draws a cell, GameObject › Wrap
+    Selection in a Cell. `scene check` says thin doorways and what is on which side.
+  - **Worked example:** `scenes/door.scene.ron`; self-test step `door`; the recipe in the
+    `scene-authoring` skill.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2612,6 +2629,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A level with an exterior streams with `CellGroups::stream_at`**, not `stream` (ADR 0133):
+  `neighbors` of the exterior is every house with a window, at any distance.
+- **`Door::update` differs between machines** (it waits for this machine's loads): a door whose
+  angle drives a collider or enters `state_hash` uses `Door::step` with a fixed delay.
+- **A turned cell is about Y only**; any other tilt keeps the enclosing box and is a note.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

@@ -34,8 +34,9 @@
 //! `smoke_body.py` every build of the base body to that check, `smoke_ref.py`
 //! the model sheet tools to a sheet with known answers, `smoke_bend.py` holds
 //! `bend_quads` to known angles, `smoke_mesh.py` repairs a damaged file
-//! until `model intake` calls it ready, and `smoke_arch.py` holds the building
-//! helpers to planted defects. Skips cleanly (exit 0) when Blender is
+//! until `model intake` calls it ready, `smoke_trim.py` maps faces onto a trim
+//! layout and holds `model inspect` to them, and `smoke_arch.py` holds the
+//! building helpers to planted defects. Skips cleanly (exit 0) when Blender is
 //! absent, so it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -118,6 +119,7 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_ref.py",
     "smoke_bend.py",
     "smoke_mesh.py",
+    "smoke_trim.py",
     "smoke_arch.py",
     "smoke_ground.py",
 ];

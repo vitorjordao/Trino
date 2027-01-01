@@ -12,12 +12,13 @@ use trino_asset_pipeline::topology::{
     Profile as TopoProfile, Severity as TopoSeverity, TopologyConfig, TopologyOptions,
     TopologyReport, analyze as analyze_topology,
 };
+use trino_asset_pipeline::trim::ModelTrim;
 use trino_asset_pipeline::{ModelOptions, bake_model, clip_names};
 use trino_core::Mesh;
 use trino_core::perf::FRAME_30FPS_US;
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]
+  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--trim layout] [--json]
     (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes, topology)
   cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>
   cargo xtask model intake <file.glb|.gltf> [--as prop|character] [--height <metres>] [--json]
@@ -52,6 +53,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     let mut flag_joint_bounds = false;
     let mut flag_fps: Option<f32> = None;
     let mut flag_once: Option<Vec<String>> = None;
+    let mut flag_trim: Option<String> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match *a {
@@ -80,6 +82,13 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
                 }
             },
             "--smooth" => flag_smooth = true,
+            "--trim" => match it.next() {
+                Some(v) => flag_trim = Some(v.to_string()),
+                None => {
+                    eprintln!("xtask: --trim needs a layout of assets/trims/");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--mirror-x" => flag_mirror_x = true,
             "--submeshes" => flag_submeshes = true,
             "--joint-bounds" => flag_joint_bounds = true,
@@ -157,6 +166,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             if compressed {
                 r.add_compression(&path, &opts);
             }
+            r.add_trim(root, &path, &opts, flag_trim.as_deref());
             r.add_levels(root, file);
             r
         })
@@ -339,6 +349,9 @@ pub struct Report {
     pub show_topology: bool,
     /// Topology errors fail the gate (`--strict`).
     pub strict: bool,
+    /// Submeshes textured with a trim sheet (issue #369): the strips their
+    /// faces sit on. Their problems are in `errors` and `warnings`.
+    pub trim: Vec<ModelTrim>,
     /// The levels of detail the bake makes of it (the manifest's `lods`,
     /// issue #376). Empty for a file, and for a model without any.
     pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
@@ -462,6 +475,70 @@ impl Report {
             Ok(r) => self.compression = Some(r),
             Err(e) => self.warnings.push(format!("compression: {e}")),
         }
+    }
+
+    /// The UVs of every submesh textured with a sheet of a layout of the
+    /// project at `root` (or, with `forced`, every face against that one).
+    pub fn add_trim(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        opts: &ModelOptions,
+        forced: Option<&str>,
+    ) {
+        let (layouts, errors) = trino_scene::trim::load_layouts(root);
+        // A layout that cannot be read is an error: its strips go unchecked.
+        self.errors.extend(errors);
+        if forced.is_some() && layouts.is_empty() {
+            self.errors
+                .push("--trim: the project has no layout under assets/trims/".into());
+        }
+        match trino_asset_pipeline::trim::check_model(path, opts, &layouts, forced) {
+            Ok(found) => {
+                for t in &found {
+                    let (errors, warnings) = t.messages();
+                    self.errors.extend(errors);
+                    self.warnings.extend(warnings);
+                }
+                self.trim = found;
+            }
+            Err(e) => self.errors.push(format!("trim: {e}")),
+        }
+    }
+
+    /// `,"trim":[..]` of the JSON; empty without a trim sheet.
+    fn trim_json(&self) -> String {
+        if self.trim.is_empty() {
+            return String::new();
+        }
+        let list: Vec<serde_json::Value> = self
+            .trim
+            .iter()
+            .map(|t| {
+                let faces: Vec<serde_json::Value> = t
+                    .issues
+                    .iter()
+                    .map(|i| {
+                        serde_json::json!({
+                            "face": i.face,
+                            "at": i.at,
+                            "error": i.problem.is_error(),
+                            "message": i.message(t.density),
+                        })
+                    })
+                    .collect();
+                let strips: serde_json::Map<String, serde_json::Value> = t
+                    .strips
+                    .iter()
+                    .map(|(n, c)| (n.clone(), (*c).into()))
+                    .collect();
+                serde_json::json!({
+                    "layout": t.layout, "sheet": t.sheet,
+                    "faces": t.faces(), "strips": strips, "issues": faces,
+                })
+            })
+            .collect();
+        format!(",\"trim\":{}", serde_json::Value::Array(list))
     }
 
     /// Measure every clip (`--anim`): their warnings join the report's.
@@ -686,11 +763,12 @@ impl Report {
                 findings.join(","),
             )
         };
+        let trim = self.trim_json();
         let texel = self.texel.as_ref().map_or(String::new(), |t| {
             format!("\"texel_density\":{},", texel_json(t))
         });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -960,6 +1038,21 @@ impl Report {
                 }
             );
         }
+        for t in &self.trim {
+            let strips: Vec<String> = t
+                .strips
+                .iter()
+                .filter(|s| s.1 > 0)
+                .map(|(n, c)| format!("{n} {c}"))
+                .collect();
+            s += &format!(
+                "  trim `{}` ({}): {} faces; {}\n",
+                t.layout,
+                t.sheet,
+                t.faces(),
+                strips.join(", ")
+            );
+        }
         // `--topology` listed those above, with their severity.
         let listed = |w: &str| self.show_topology && w.starts_with("topology (");
         for w in self.warnings.iter().filter(|w| !listed(w)) {
@@ -1137,6 +1230,7 @@ pub fn inspect_with_topology(
         topology,
         show_topology,
         strict,
+        trim: Vec::new(),
         levels: Vec::new(),
     })
 }

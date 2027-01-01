@@ -193,7 +193,7 @@ pub fn ron_scene(data: &[u8]) {
 
 /// Every other RON format an agent or the editor writes: materials, UI
 /// screens, string tables, achievements and its lock, palettes, physics
-/// layers, animation graphs (scenes and prefabs: [`ron_scene`]).
+/// layers, trim layouts, animation graphs (scenes and prefabs: [`ron_scene`]).
 pub fn ron(data: &[u8]) {
     use trino_scene as s;
     let Some(t) = text(data) else { return };
@@ -233,6 +233,12 @@ pub fn ron(data: &[u8]) {
     }
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
+    if let Ok(layout) = s::trim::TrimLayout::parse(t) {
+        keep(layout.to_ron().len());
+        for strip in &layout.strips {
+            keep((strip.used(), layout.bleed_level(strip, 0.125, 14)));
+        }
+    }
     if let Ok(d) = s::tuning::TuningDef::from_ron(t) {
         let blob = d.to_blob();
         let opened = trino_core::tuning::TuningReader::open(&blob, d.schema());

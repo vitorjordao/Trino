@@ -6939,6 +6939,7 @@ fn animation_helpers_and_springs_controls_and_layout() {
             ao: None,
             lods: None,
             grading: None,
+            slot_textures: Vec::new(),
             graded: None,
             root_motion: Vec::new(),
             events: Default::default(),

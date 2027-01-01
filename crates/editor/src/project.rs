@@ -98,6 +98,9 @@ pub struct ModelAsset {
     /// console profiles draw.
     pub grading: Option<String>,
     pub graded: Option<Vec<u8>>,
+    /// The sprite each submesh samples unless a material says otherwise (one
+    /// entry for a model without submeshes): what the bake stored.
+    pub slot_textures: Vec<Option<String>>,
     /// Clips whose root motion the bake extracts and each clip's timeline
     /// events (the manifest's `root_motion` and `events.<clip>`, issue #65).
     pub root_motion: Vec<String>,
@@ -159,6 +162,11 @@ pub struct Project {
     /// Baked collision meshes (`TCOL`, issue #66) by blob id
     /// (`collision/<name>`; `Shape::Mesh::mesh`).
     pub collision: BTreeMap<u32, Vec<u8>>,
+    /// The trim layouts (`assets/trims/*.trim.ron`, issue #369) by name, and
+    /// what is wrong with those that did not load.
+    /// Shared, so a panel can hold them while it changes the project.
+    pub trims: std::sync::Arc<Vec<(String, trino_scene::trim::TrimLayout)>>,
+    pub trim_errors: Vec<String>,
     /// Bumped whenever asset content changes (viewports re-upload, caches
     /// invalidate).
     pub generation: u64,
@@ -179,9 +187,17 @@ impl Project {
             luts: BTreeMap::new(),
             bake_grading: Vec::new(),
             collision: BTreeMap::new(),
+            trims: Default::default(),
+            trim_errors: Vec::new(),
             generation: 0,
             load_errors: Vec::new(),
         }
+    }
+
+    /// Read the trim layouts again (a layout is no baked asset).
+    pub fn reload_trims(&mut self) {
+        let (trims, errors) = trino_scene::trim::load_layouts(&self.root);
+        (self.trims, self.trim_errors) = (std::sync::Arc::new(trims), errors);
     }
 
     /// The models whose collision mesh is baked (`Mesh` colliders).
@@ -329,6 +345,9 @@ impl Project {
             }
         }
         let manifest = Manifest::load(&self.manifest_path()).ok();
+        if ids.is_none() {
+            self.reload_trims();
+        }
         if let Ok(formats) = pipeline::texture_formats(&self.baked_dir()) {
             self.n64_formats = formats.into_iter().collect();
         }
@@ -414,6 +433,23 @@ impl Project {
                         .collect()
                 }
             };
+            let sprite = |id: trino_core::SpriteId| {
+                let mut all = self.sprites.values();
+                all.find(|s| s.id == id.0).map(|s| s.logical.clone())
+            };
+            let default = mesh
+                .default_texture()
+                .and_then(sprite)
+                .or_else(|| decl.and_then(|d| d.texture.clone()));
+            let slot_textures = match mesh.submesh_count() {
+                0 => vec![default],
+                n => (0..n)
+                    .map(|i| {
+                        let own = mesh.submesh(i).and_then(|s| s.texture);
+                        own.and_then(sprite).or_else(|| default.clone())
+                    })
+                    .collect(),
+            };
             let asset = ModelAsset {
                 submeshes,
                 verts: mesh.vertex_count,
@@ -435,6 +471,7 @@ impl Project {
                 ao,
                 lods: asked,
                 grading,
+                slot_textures,
                 graded: m.graded,
                 root_motion: opts.root_motion,
                 events: opts.events,

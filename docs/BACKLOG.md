@@ -378,6 +378,12 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
+
+The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,
+sheet swapping and a doorway with two sheets (`xtask/tests/trim_*.rs`). Left: the shipped
+materials do not draw the normal map (the color has the relief); the doorway is not in the
+old street scene (#361).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier

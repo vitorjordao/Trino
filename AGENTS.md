@@ -2367,6 +2367,21 @@ since #122.
   console. The engine's own kit is `kits/old_town.kit.ron` (18 parts and a garden wall run,
   `cargo xtask blender old-town`, CC0), with `scenes/old_town_kit.scene.ron`; its models are
   in the asset group `old_town`.
+- **Trim sheets (2027-01-01, ADR 0125, GitHub #369, skills `add-asset`,
+  `blender-asset`):** `assets/trims/<layout>.trim.ron` (`trino_scene::trim`: size,
+  density, maps, strips with padding, sheets) is the one place strips are written.
+  `cargo xtask trim check [--platform] [--json]` (sizes, maps, side tiling, the mip a
+  strip bleeds from and at what distance seen head-on, console survival, and the
+  manifest's models on a sheet) and `trim template`;
+  `model inspect` checks the UVs of every submesh on a sheet (face and strip named);
+  `tools/blender/trim_tools.py` (`map_faces`, `report`, in `blender smoke`). A sheet
+  swap is a material swap (the prefab `material` override); the Inspector's **Trim
+  sheet** offers the layout's sheets only, one picker per submesh slot (none on a prefab
+  part of such a model). Content: `doorway.trim.ron`, stone and oak
+  sheets and a doorway (`tools/blender/trim_doorway.py`),
+  `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. A material
+  draws a sheet's maps through its `maps` (ADR 0121), and a sheet swap takes them along;
+  the shipped materials don't (the color has the relief).
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -4113,6 +4128,12 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
+- **A trim strip's mip level `L` mixes rows on a grid from the sheet's top**, not from
+  the strip: a strip off the `2^L` grid bleeds earlier than its padding suggests, and
+  the sheet wraps top to bottom (`TrimLayout::bleed_level` does both).
+- **A "do the sides tile" check must compare the seam with the sharpest column step
+  inside, not a percentile:** a joint drawn on the sheet's edge failed a p99 rule
+  though the same joint tiled inside.
 - **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
   any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
   measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).

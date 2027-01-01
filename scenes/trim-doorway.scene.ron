@@ -1,0 +1,22 @@
+// Two sheets of one trim layout on one prefab (issue #369, ADR 0125): the
+// doorway in dressed stone, and the same mesh in oak by a material override.
+// `cargo xtask scene shot scenes/trim-doorway.scene.ron` draws it;
+// `xtask/tests/trim_doorway.rs` holds its pictures.
+(
+    version: 17,
+    name: "trim-doorway",
+    requires: ["boot", "trim-doorway"],
+    environment: (
+        clear: (150, 175, 205),
+        camera: (eye: (0.0, 1.7, 5.6), target: (0.0, 1.45, 0.0), fov: 50.0),
+        light: (dir: (0.35, -0.65, -0.67), color: (255, 240, 215), ambient: 0.5, ambient_color: (170, 185, 225)),
+    ),
+    entities: [
+        (name: "ground", transform: (pos: (0.0, 0.0, 2.0), rot: (0.0, 0.0, 0.0), scale: (0.3125, 1.0, 0.25)), model: Some((path: "models/ground", tint: Some((170, 160, 150, 255))))),
+        (name: "wall", transform: (pos: (0.0, 0.0, -0.15), rot: (0.0, 0.0, 0.0), scale: (7.4, 3.5, 0.3)), model: Some((path: "models/wall", tint: Some((235, 222, 200, 255))))),
+        (name: "leaf-left", transform: (pos: (-1.75, 0.14, 0.01), rot: (0.0, 0.0, 0.0), scale: (1.2, 1.98, 0.04)), model: Some((path: "models/wall", tint: Some((80, 60, 48, 255))))),
+        (name: "leaf-right", transform: (pos: (1.75, 0.14, 0.01), rot: (0.0, 0.0, 0.0), scale: (1.2, 1.98, 0.04)), model: Some((path: "models/wall", tint: Some((80, 60, 48, 255))))),
+        (name: "stone", transform: (pos: (-1.75, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/trim-doorway"))),
+        (name: "oak", transform: (pos: (1.75, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/trim-doorway", overrides: [(target: "", material: Some("materials/trim-wood"))]))),
+    ],
+)

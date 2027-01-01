@@ -77,6 +77,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         ao: None,
         lods: None,
         grading: None,
+        slot_textures: Vec::new(),
         graded: None,
         root_motion: Vec::new(),
         events: Default::default(),

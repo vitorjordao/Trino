@@ -1452,6 +1452,7 @@ impl App {
             "assets/materials",
             "assets/impostors",
             "assets/shared/particles",
+            "assets/trims",
             "examples/platformer/src",
         ] {
             // (`scenes::folder_to_watch` reads `watched`: a folder inside
@@ -1459,7 +1460,7 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if dir.starts_with("examples/") && !Path::new(dir).is_dir() {
+            if (dir.starts_with("examples/") || dir == "assets/trims") && !Path::new(dir).is_dir() {
                 continue;
             }
             let _ = std::fs::create_dir_all(dir);
@@ -2584,7 +2585,30 @@ impl App {
             if p == self.project.manifest_path() {
                 self.follow_lods();
             }
-            if p == crate::audio::MixState::path(&self.project.assets_dir()) {
+            if s == "assets/trims" || s.starts_with("assets/trims/") && s.ends_with(".trim.ron") {
+                // A project's first layout brings the folder with it, after
+                // the watches were set up.
+                if s == "assets/trims" {
+                    if !p.is_dir() {
+                        self.watched.folders.retain(|f| f != &p);
+                        self.watched.trees.retain(|f| f != &p);
+                    } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
+                    {
+                        if !(self.watch_folder)(&p) {
+                            self.log.warn(format!("cannot watch {}", p.display()));
+                        }
+                        self.watched.folders.push(p.clone());
+                    }
+                }
+                self.project.reload_trims();
+                match self.project.trim_errors.first() {
+                    Some(e) => self.log.toast(Level::Error, e.clone()),
+                    None => self.log.toast(
+                        Level::Ok,
+                        format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                    ),
+                }
+            } else if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
                     continue;
@@ -7965,6 +7989,12 @@ pub fn ripple_point(
 /// a Re-bake button (issue #68). An asset already listed since the last
 /// reload is not listed again.
 pub(crate) fn log_load_errors(log: &mut Log, project: &Project) {
+    // A trim layout broken before the editor opened: no event will say so.
+    for e in &project.trim_errors {
+        if !log.entries.iter().rev().take(200).any(|x| &x.text == e) {
+            log.push_with(Level::Error, e.clone(), None);
+        }
+    }
     for e in &project.load_errors {
         let text = format!("asset {} did not load: {}", e.logical, e.message);
         if log.entries.iter().rev().take(200).any(|x| x.text == text) {

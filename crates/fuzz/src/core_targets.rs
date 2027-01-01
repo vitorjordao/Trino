@@ -611,6 +611,12 @@ pub fn tscn(data: &[u8]) {
                 for l in node.lod.iter() {
                     keep(l);
                 }
+                // v27: how far a level that `lod: Auto` worked out reaches.
+                keep(
+                    (0..node.lod.len().min(64))
+                        .map(|i| node.lod.reach(i))
+                        .sum::<f32>(),
+                );
                 keep(node.lod_from(Vec3::new(1.0, 2.0, 3.0)));
                 keep(node.lod_from_biased(Vec3::ZERO, 0.5));
                 // v8's accessibility block (issue #96).

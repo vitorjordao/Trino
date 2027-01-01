@@ -94,6 +94,15 @@ impl LodLevel {
             impostor: Some(impostor),
         }
     }
+
+    /// What it draws.
+    pub fn pick(&self) -> LodPick {
+        match (self.impostor, self.model) {
+            (Some(imp), _) => LodPick::Impostor(imp),
+            (None, Some(m)) => LodPick::Model(m),
+            (None, None) => LodPick::None,
+        }
+    }
 }
 
 /// What a LOD chain picked for one distance.
@@ -143,7 +152,48 @@ pub const LOD_RECORD_BYTES: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lods {
     List(&'static [LodLevel]),
+    /// (v27, ADR 0132: a **negative** distance is a level of `lod: Auto`,
+    /// its reach where an impostor has its size. Zero there before.)
     Packed(&'static [u8]),
+    /// A chain of `lod: Auto` in exported code: each level with its reach
+    /// ([`Lods::reach`]), 0 for a distance written by hand (the cull).
+    Auto(&'static [(LodLevel, f32)]),
+}
+
+/// The picture the distances of `lod: Auto` are worked out for: its lines
+/// (the vertical field of view is 60 degrees). [`lod_view`] is any other
+/// picture beside it.
+pub const LOD_LINES: f32 = 1080.0;
+
+/// How near a level that is drawn is left again, in times its start: a camera
+/// that breathes on the border changes level once, not every frame.
+pub const LOD_RETURN: f32 = 0.9;
+
+/// Seconds a change of level takes where levels fade ([`LodStates`]).
+pub const LOD_FADE_SECONDS: f32 = 0.25;
+
+/// What the distances of `lod: Auto` are multiplied by in a picture of `lines`
+/// lines seen under `fov_y` radians: 1 for [`LOD_LINES`] at 60 degrees, half
+/// for half the lines, more through a narrow lens. What a backend answers in
+/// [`Renderer::lod_view`].
+pub fn lod_view(lines: f32, fov_y: f32) -> f32 {
+    const TAN_30: f32 = 0.577_350_26;
+    let half = fov_y * 0.5;
+    lines / LOD_LINES * TAN_30 * crate::math3d::cos(half) / crate::math3d::sin(half).max(1e-3)
+}
+
+/// Where a level starts: its distance in this picture (`scales` are the
+/// renderer's `lod_bias` and `lod_view`; the second moves only a level of
+/// `lod: Auto`, one with a `reach`), a tenth nearer once it is `drawn`.
+pub fn lod_start(distance: f32, reach: f32, (bias, view): (f32, f32), drawn: bool) -> f32 {
+    let mut start = distance * bias;
+    if reach > 0.0 {
+        start = start * view + reach;
+    }
+    if drawn {
+        start *= LOD_RETURN;
+    }
+    start
 }
 
 impl Lods {
@@ -153,6 +203,7 @@ impl Lods {
         match self {
             Lods::List(l) => l.len(),
             Lods::Packed(b) => b.len() / LOD_RECORD_BYTES,
+            Lods::Auto(l) => l.len(),
         }
     }
 
@@ -163,6 +214,7 @@ impl Lods {
     pub fn get(&self, i: usize) -> Option<LodLevel> {
         match self {
             Lods::List(l) => l.get(i).copied(),
+            Lods::Auto(l) => l.get(i).map(|(level, _)| *level),
             Lods::Packed(b) => {
                 let r = b.get(i * LOD_RECORD_BYTES..(i + 1) * LOD_RECORD_BYTES)?;
                 let u = |at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
@@ -170,7 +222,8 @@ impl Lods {
                 let id = u(4);
                 let sprite = u(8);
                 Some(LodLevel {
-                    distance: f(0),
+                    // (The sign says whose distance it is: `reach`.)
+                    distance: f32::from_bits(u(0) & 0x7FFF_FFFF),
                     model: (id != 0).then_some(ModelId(id)),
                     impostor: (sprite != 0).then(|| Impostor {
                         sprite: crate::render::SpriteId(sprite),
@@ -182,6 +235,21 @@ impl Lods {
                     }),
                 })
             }
+        }
+    }
+
+    /// How far level `i` reaches from the node's origin when it is one that
+    /// `lod: Auto` worked out (ADR 0132), 0 for a distance written by hand.
+    /// Such a level starts at its distance times [`lod_view`], past the
+    /// nearest the object can come to the eye.
+    pub fn reach(&self, i: usize) -> f32 {
+        match self {
+            Lods::List(_) => 0.0,
+            Lods::Auto(l) => l.get(i).map_or(0.0, |(_, reach)| *reach),
+            Lods::Packed(b) => match b.get(i * LOD_RECORD_BYTES..(i + 1) * LOD_RECORD_BYTES) {
+                Some(r) if r[3] & 0x80 != 0 => f32::from_le_bytes([r[16], r[17], r[18], r[19]]),
+                _ => 0.0,
+            },
         }
     }
 
@@ -201,20 +269,62 @@ impl Lods {
     /// [`crate::Renderer::lod_bias`] reports): above 1 detail stays
     /// farther out. A bias of 1 picks exactly what `pick` does.
     pub fn pick_biased(&self, base: Option<ModelId>, dist_sq: f32, bias: f32) -> LodPick {
+        self.pick_from(base, dist_sq, bias, 1.0, None).0
+    }
+
+    /// What to draw and which level it is (0 = `base`, `k` = level `k - 1`),
+    /// in a picture `view` times the nominal one ([`crate::Renderer::lod_view`];
+    /// only levels of `lod: Auto` move with it). With the level drawn `last`,
+    /// one already reached is left only at [`LOD_RETURN`] of its start;
+    /// `None` keeps nothing in mind: [`pick_biased`](Self::pick_biased).
+    pub fn pick_from(
+        &self,
+        base: Option<ModelId>,
+        dist_sq: f32,
+        bias: f32,
+        view: f32,
+        last: Option<u8>,
+    ) -> (LodPick, u8) {
         let mut pick = base.map_or(LodPick::None, LodPick::Model);
-        for level in self.iter() {
-            let start = level.distance * bias;
+        let mut drawn = 0;
+        let last = last.unwrap_or(0) as usize;
+        for (i, level) in self.iter().enumerate() {
+            let reach = self.reach(i);
+            let start = lod_start(level.distance, reach, (bias, view), last > i);
             if dist_sq >= start * start {
-                pick = match (level.impostor, level.model) {
-                    (Some(imp), _) => LodPick::Impostor(imp),
-                    (None, Some(m)) => LodPick::Model(m),
-                    (None, None) => LodPick::None,
-                };
-            } else {
+                pick = level.pick();
+                drawn = (i + 1).min(u8::MAX as usize) as u8;
+            } else if reach == 0.0 {
+                // (A cull written by hand may come before a level worked out.)
                 break;
             }
         }
-        pick
+        (pick, drawn)
+    }
+
+    /// What an object `away` from the eye draws this frame, which level that
+    /// is, and what it still fades from ([`LodState::step`]; without a state
+    /// the distance alone decides). `scales` are the renderer's `lod_bias` and
+    /// `lod_view`.
+    pub(crate) fn step_at(
+        &self,
+        base: Option<ModelId>,
+        away: Vec3,
+        (bias, view): (f32, f32),
+        state: Option<(&mut LodState, f32)>,
+        fades: bool,
+    ) -> (LodPick, u8, Option<LodFrom>) {
+        if self.is_empty() {
+            return (base.map_or(LodPick::None, LodPick::Model), 0, None);
+        }
+        let d = away.dot(away);
+        match state {
+            Some((s, dt)) => s.step(self, base, d, (bias, view), dt, fades),
+            None => {
+                let (pick, level) = self.pick_from(base, d, bias, view, None);
+                (pick, level, None)
+            }
+        }
     }
 
     /// The mesh [`pick`](Self::pick) chose (`None` for an impostor or a
@@ -222,6 +332,133 @@ impl Lods {
     pub fn select(&self, base: Option<ModelId>, dist_sq: f32) -> Option<ModelId> {
         self.pick(base, dist_sq).model()
     }
+}
+
+/// What one node drew last, for [`LodStates`]: its level, and the one it
+/// still fades from. Two bytes, 0 before the first draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LodState(
+    /// Bits 0..4 the level + 1, 4..8 the one before + 1, 8..16 the fade left.
+    u16,
+);
+
+/// A change of level on its way: what was drawn before, and how much of the
+/// new level is there (0..=255).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LodFrom {
+    pub pick: LodPick,
+    /// Its place in the chain, as [`Lods::pick_from`] counts.
+    pub level: u8,
+    pub amount: u8,
+}
+
+impl LodFrom {
+    /// What the draw of the level that goes (`out`), or of the one that comes,
+    /// has of the picture.
+    pub fn fade(&self, out: bool) -> crate::LodFade {
+        crate::LodFade {
+            amount: self.amount,
+            out,
+        }
+    }
+}
+
+impl LodState {
+    /// Nothing drawn yet: the next pick is taken as it is, without a fade.
+    pub const NEW: LodState = LodState(0);
+
+    /// The level drawn last, `None` before the first draw.
+    pub fn level(self) -> Option<u8> {
+        (self.0 as u8 & 15).checked_sub(1)
+    }
+
+    fn of(level: u8, before: u8, left: u8) -> LodState {
+        // (A chain past 14 levels has no place to be remembered in.)
+        if level > 14 || before > 14 {
+            return LodState::NEW;
+        }
+        LodState((level + 1) as u16 | ((before + 1) as u16) << 4 | (left as u16) << 8)
+    }
+
+    /// One frame on: what `lods` draws at `dist_sq`, knowing what it drew, and
+    /// where `fades` what it still fades from.
+    pub fn step(
+        &mut self,
+        lods: &Lods,
+        base: Option<ModelId>,
+        dist_sq: f32,
+        (bias, view): (f32, f32),
+        dt: f32,
+        fades: bool,
+    ) -> (LodPick, u8, Option<LodFrom>) {
+        let (pick, level) = lods.pick_from(base, dist_sq, bias, view, self.level());
+        let from = self
+            .advance(level, dt, fades)
+            .map(|(before, amount)| LodFrom {
+                pick: match before {
+                    0 => base.map_or(LodPick::None, LodPick::Model),
+                    k => lods.get(k as usize - 1).map_or(LodPick::None, |l| l.pick()),
+                },
+                level: before,
+                amount,
+            });
+        (pick, level, from)
+    }
+
+    /// One frame on with `level` drawn: where `fades`, the level it still
+    /// fades from and how much of `level` is there (0..=255).
+    pub fn advance(&mut self, level: u8, dt: f32, fades: bool) -> Option<(u8, u8)> {
+        let Some(last) = self.level().filter(|_| fades) else {
+            *self = LodState::of(level, level, 0);
+            return None;
+        };
+        let before = ((self.0 >> 4) as u8 & 15).saturating_sub(1);
+        let left = (self.0 >> 8) as u8;
+        let (before, left) = if level == last {
+            // (A frame too short for a step takes one: the fade always ends.)
+            let gone = (dt.clamp(0.0, LOD_FADE_SECONDS) * (255.0 / LOD_FADE_SECONDS)) as u8;
+            (before, left.saturating_sub(gone.max((dt > 0.0) as u8)))
+        } else if left > 0 && level == before {
+            // (Turned back half way: it goes on from where it is.)
+            (last, 255 - left)
+        } else {
+            (last, 255)
+        };
+        *self = LodState::of(level, before, left);
+        (left > 0 && before != level).then_some((before, 255 - left))
+    }
+}
+
+/// What the nodes of a scene drew last, kept by the game beside them (one
+/// [`LodState`] per node or per slot of an [`crate::EntityStore`]): with it a
+/// level that is drawn is left a tenth nearer than it came
+/// ([`LOD_RETURN`]), and on the PC and the Web a change of level is a dissolve
+/// of [`LOD_FADE_SECONDS`]. It is the picture's, never the simulation's: keep
+/// it out of a hashed state.
+pub struct LodStates<'a> {
+    pub levels: &'a mut [LodState],
+    /// Seconds since the last draw.
+    pub dt: f32,
+}
+
+/// What [`draw_nodes_opts`] may be told beside the nodes.
+pub struct NodeOpts<'a> {
+    /// The player's accessibility settings ([`draw_nodes_with`]).
+    pub access: &'a NodeAccess<'a>,
+    /// What each node drew last; `None` picks each frame on its own.
+    pub lod: Option<LodStates<'a>>,
+    /// Painted masks: (node, its blob), ascending by node. Reserved for the
+    /// painted instances of issue #372; nothing reads it yet.
+    pub masks: &'a [(u32, u32)],
+}
+
+impl NodeOpts<'static> {
+    /// What [`draw_nodes_in`] draws.
+    pub const NONE: NodeOpts<'static> = NodeOpts {
+        access: &NodeAccess::NONE,
+        lod: None,
+        masks: &[],
+    };
 }
 
 /// One flattened entity (prefabs expanded, world matrix precomputed).
@@ -892,6 +1129,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a particle effect or a camera on some node (with or without the rest) | v19 ([`TSCN_TABLES_VERSION`]) |
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
+/// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -955,7 +1193,15 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// a cutoff, in its surfaces block ([`node_toon`]). v19's layout; only the PC's
 /// and the Web's bakes write it.
 ///
-/// Readers take v8 to v21; an older reader refuses what is above its version.
+/// v27 (issue #376, ADR 0132): some LOD level's distance is negative: one of
+/// `lod: Auto`, its start worked out from its error for the nominal picture
+/// ([`LOD_LINES`]), with its reach in the word an impostor has its size in
+/// ([`Lods::reach`]). v21's layout otherwise; an older reader would square the
+/// distance and never move it with the picture. (v22 to v26 are other parts of
+/// issue #381.)
+///
+/// Readers take v8 to v21 and v27; an older reader refuses what is above its
+/// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -993,6 +1239,9 @@ pub const TSCN_CUTOFF_VERSION: u16 = 20;
 /// (v21, ADR 0115: v19's layout with a [`TOON_BLOCK`] entry in the surfaces
 /// section, PC and Web bakes only).
 pub const TSCN_TOON_VERSION: u16 = 21;
+/// The version of a scene where some node has levels of `lod: Auto` (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_LODS_VERSION: u16 = 27;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1175,7 +1424,9 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // with the first nine types, and a v18 one a v19 without the effects
     // section's pointer and the cameras section's.
     let env = match version {
-        TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
+        // (v27 has the environment of the version before it: when one of v22 to
+        // v26 adds bytes to it, v27 has them too, at length 0.)
+        TSCN_TABLES_VERSION..=TSCN_TOON_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
@@ -2054,26 +2305,58 @@ pub fn draw_nodes_with(
     visible: u64,
     access: &NodeAccess,
 ) {
+    let mut opts = NodeOpts {
+        access,
+        ..NodeOpts::NONE
+    };
+    draw_nodes_opts(renderer, nodes, root, time, eye, visible, &mut opts);
+}
+
+/// [`draw_nodes_in`] with all it may be told: the accessibility settings, and
+/// what each node drew last, so that levels of detail neither flicker on their
+/// border nor jump where the target can fade them ([`LodStates`]).
+pub fn draw_nodes_opts(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    root: &Mat34,
+    time: f32,
+    eye: Vec3,
+    visible: u64,
+    opts: &mut NodeOpts,
+) {
+    let access = opts.access;
     // The quality's LOD bias (1 on the consoles), read once per call.
-    let bias = renderer.lod_bias();
-    for node in nodes {
+    let scales = (renderer.lod_bias(), renderer.lod_view());
+    let fades = opts.lod.is_some() && renderer.set_lod_fade(None);
+    for (i, node) in nodes.iter().enumerate() {
+        let state = match &mut opts.lod {
+            Some(s) => s.levels.get_mut(i).map(|l| (l, s.dt)),
+            None => None,
+        };
         if !crate::vis::in_view(node.cell, visible) {
+            if let Some((state, _)) = state {
+                *state = LodState::NEW;
+            }
             continue;
         }
-        let pick = node.lod_from_biased(eye, bias);
+        let (pick, level, from) =
+            node.lod
+                .step_at(node.model, node.position() - eye, scales, state, fades);
         // Culled by distance; a marker without a model may still glow.
-        if pick == LodPick::None && (node.model.is_some() || node.glow.is_none()) {
+        if pick == LodPick::None && from.is_none() && (node.model.is_some() || node.glow.is_none())
+        {
             continue;
         }
         let mut params = match node.access {
             Some(_) => semantic_params(&node.params, &node.semantic(), access.data, access.cvd),
             None => node.params,
         };
+        // (An impostor reads no liquid and no toon surface: the plain form.)
+        let plain = params.tint;
         // (No code for it on the consoles: their scenes hold none.)
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if !matches!(pick, LodPick::Impostor(_)) {
+        if from.is_some() || !matches!(pick, LodPick::Impostor(_)) {
             if let Some(liquid) = node.liquid() {
-                // (An impostor reads no liquid: it keeps the plain form.)
                 params = liquid.over(renderer, &params);
             } else if let Some(toon) = node.toon() {
                 params = toon.over(renderer, &params);
@@ -2097,36 +2380,62 @@ pub fn draw_nodes_with(
                 params.anim,
             );
         }
+        let placed = (&matrix, &params, plain, eye);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        let cutoff = (!matches!(pick, LodPick::Impostor(_)))
-            .then(|| node.alpha_cutoff())
-            .flatten();
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if let Some(c) = cutoff {
-            renderer.set_alpha_cutoff(Some(c));
+        if let Some(f) = from {
+            renderer.set_lod_fade(Some(f.fade(true)));
+            node.draw_level(renderer, f.pick, f.level, placed);
+            renderer.set_lod_fade(Some(f.fade(false)));
         }
-        match (pick, node.submesh_surfaces()) {
-            // The node's own model, drawn under one material per submesh
-            // (a LOD level is another model: it draws with `params`).
-            (LodPick::Model(m), Some(set)) if Some(m) == node.model => {
-                renderer.draw_model_submeshes(
-                    m,
-                    &matrix,
-                    Material::VertexLit,
-                    &params,
-                    set.as_slice(),
-                );
-            }
-            (LodPick::None, _) => {}
-            _ => pick.draw(renderer, &matrix, &params, eye),
-        }
+        node.draw_level(renderer, pick, level, placed);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if cutoff.is_some() {
-            renderer.set_alpha_cutoff(None);
+        if from.is_some() {
+            renderer.set_lod_fade(None);
         }
         if let Some(glow) = &node.glow {
             let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);
             crate::post::draw_glow(renderer, glow, at);
+        }
+    }
+}
+
+impl SceneNode {
+    /// Draws one level: a mesh under the node's own materials when it has its
+    /// submeshes (the model itself, or a level made from it), an impostor in
+    /// its plain tint, or nothing.
+    fn draw_level(
+        &self,
+        renderer: &mut dyn Renderer,
+        pick: LodPick,
+        level: u8,
+        (matrix, params, plain, eye): (&Mat34, &ModelParams, Color, Vec3),
+    ) {
+        let m = match pick {
+            LodPick::Model(m) => m,
+            LodPick::Impostor(imp) => return imp.draw(renderer, matrix, eye, plain),
+            LodPick::None => return,
+        };
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let cutoff = self.alpha_cutoff();
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(c) = cutoff {
+            renderer.set_alpha_cutoff(Some(c));
+        }
+        // (Another model written by hand as a level draws with `params`.)
+        let own = level == 0 || Some(m) == self.model || self.lod.reach(level as usize - 1) > 0.0;
+        match self.submesh_surfaces() {
+            Some(set) if own => renderer.draw_model_submeshes(
+                m,
+                matrix,
+                Material::VertexLit,
+                params,
+                set.as_slice(),
+            ),
+            _ => renderer.draw_model_matrix(m, matrix, Material::VertexLit, params),
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if cutoff.is_some() {
+            renderer.set_alpha_cutoff(None);
         }
     }
 }

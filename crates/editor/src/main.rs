@@ -61,6 +61,7 @@ mod game_process;
 mod gizmo;
 mod groups;
 mod index;
+mod interior;
 mod kept;
 mod kit;
 #[cfg(test)]

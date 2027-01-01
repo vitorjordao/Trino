@@ -1190,6 +1190,17 @@ impl Environment {
         }
     }
 
+    /// The environment as a cell's is said (`trino_core::CellEnv`).
+    pub fn cell_env(&self) -> trino_core::CellEnv {
+        let light = self.core_light();
+        trino_core::CellEnv {
+            ambient: light.ambient,
+            ambient_color: light.ambient_color,
+            fog: light.fog,
+            exposure: 0.0,
+        }
+    }
+
     pub fn core_light(&self) -> trino_core::Light {
         let l = &self.light;
         let rgb = |c: [u8; 3]| trino_core::Color::rgb(c[0], c[1], c[2]);
@@ -1989,6 +2000,13 @@ pub enum VisComponent {
         size: [f32; 3],
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         groups: Vec<String>,
+        /// The cell of every point no other cell holds, one per scene
+        /// (scene v18, issue #377). What is in no cell belongs to it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exterior: bool,
+        /// What the room changes of the scene's environment (v18).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<CellEnvDef>,
     },
     /// A doorway joining the cells named `a` and `b` (entity names or
     /// name paths, like `house/kitchen`). Make it cover the opening.
@@ -1996,7 +2014,138 @@ pub enum VisComponent {
         size: [f32; 3],
         a: String,
         b: String,
+        /// `false`: a door that starts shut (v18, issue #377). Nothing is
+        /// seen or reached through a shut portal.
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        open: bool,
+        /// How near the eye loads the room behind the shut door, metres.
+        #[serde(
+            default = "default_preload",
+            skip_serializing_if = "is_default_preload"
+        )]
+        preload: f32,
+        /// How long an opening door waits for the rooms, seconds.
+        #[serde(default = "default_limit", skip_serializing_if = "is_default_limit")]
+        limit: f32,
+        /// The entity's model covers the doorway while the door waited past
+        /// its limit: the game draws it, not the scene.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stand_in: bool,
     },
+}
+
+/// What a cell changes of the scene's environment while the camera is in it
+/// (`trino_core::CellEnv`). A value left out is the scene's; `fog` left out
+/// is no fog in the room.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CellEnvDef {
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub ambient: Option<f32>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub ambient_color: Option<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fog: Option<FogDef>,
+    /// Stops over the scene's exposure (PC and Web).
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub exposure: Option<f32>,
+}
+
+impl CellEnvDef {
+    /// The room's environment over the scene's.
+    pub fn over(&self, scene: &trino_core::CellEnv) -> trino_core::CellEnv {
+        let rgb = |c: [u8; 3]| trino_core::Color::rgb(c[0], c[1], c[2]);
+        trino_core::CellEnv {
+            ambient: self.ambient.unwrap_or(scene.ambient),
+            ambient_color: self.ambient_color.map_or(scene.ambient_color, rgb),
+            fog: self.fog.map_or(trino_core::Fog::NONE, |f| trino_core::Fog {
+                color: rgb(f.color),
+                near: f.near,
+                far: f.far,
+            }),
+            exposure: self.exposure.unwrap_or(0.0),
+        }
+    }
+}
+
+/// [`VisComponent::Portal`]'s `preload` when it is not written.
+pub const PORTAL_PRELOAD: f32 = 8.0;
+/// [`VisComponent::Portal`]'s `limit` when it is not written.
+pub const PORTAL_LIMIT: f32 = 2.0;
+
+fn default_preload() -> f32 {
+    PORTAL_PRELOAD
+}
+
+fn default_limit() -> f32 {
+    PORTAL_LIMIT
+}
+
+fn is_default_preload(v: &f32) -> bool {
+    *v == PORTAL_PRELOAD
+}
+
+fn is_default_limit(v: &f32) -> bool {
+    *v == PORTAL_LIMIT
+}
+
+fn is_yes(v: &bool) -> bool {
+    *v
+}
+
+impl VisComponent {
+    /// A room that says only its size.
+    pub fn cell(size: [f32; 3]) -> VisComponent {
+        VisComponent::Cell {
+            size,
+            groups: Vec::new(),
+            exterior: false,
+            environment: None,
+        }
+    }
+
+    /// An open doorway between the cells `a` and `b`.
+    pub fn portal(size: [f32; 3], a: impl Into<String>, b: impl Into<String>) -> VisComponent {
+        VisComponent::Portal {
+            size,
+            a: a.into(),
+            b: b.into(),
+            open: true,
+            preload: PORTAL_PRELOAD,
+            limit: PORTAL_LIMIT,
+            stand_in: false,
+        }
+    }
+
+    /// Does it use a field scene v18 added?
+    pub(crate) fn is_v18(&self) -> bool {
+        match self {
+            VisComponent::Cell {
+                exterior,
+                environment,
+                ..
+            } => *exterior || environment.is_some(),
+            VisComponent::Portal {
+                open,
+                preload,
+                limit,
+                stand_in,
+                ..
+            } => !*open || !is_default_preload(preload) || !is_default_limit(limit) || *stand_in,
+        }
+    }
 }
 
 /// A positional sound source (a looping sound effect; on the N64 declare

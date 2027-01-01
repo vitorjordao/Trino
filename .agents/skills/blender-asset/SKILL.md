@@ -359,6 +359,9 @@ ns["restore"]("Ground")                     # the heights as they were (paint an
 - **Read the dry run:** `max_cut`, `max_raise` and `walls_changed`. A retaining wall or a step
   of the ground mesh within `margin` plus `falloff` is eased like any slope. On the old street
   the road's defaults cut 2.57 m and changed 115 wall faces; `margin=0, falloff=0.5` cut 0.59 m.
+- **Custom normals stay** (they are the artist's), and then do not fit the moved surface: a ground
+  imported from a `.glb` has them. Clear the custom split normals and shade it again if the light
+  shows it.
 - **A ground imported from a `.glb`** names its second color set `Color.001`: pass that as `layer=`.
 - **Road:** `heights="ground"` follows the ground (averaged over the width); `"path"` takes the
   line's heights, for a ground with no faces under the road. `strip=(v0, v1)` is the band of a

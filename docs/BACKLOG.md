@@ -346,6 +346,17 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Running — environment art: the ground (2027-01-01, #375, ADR 0131)
+
+| What | Where it is checked |
+|---|---|
+| `conform` and `road` over a ground mesh in Blender (`tools/blender/ground_tools.py`), and `cargo xtask scene path` for the engine's paths | `tools/blender/smoke_ground.py`, `xtask/tests/scene_path.rs` |
+
+The owner's to decide: whether the terrain stays "not planned" (ADR 0131 proposes it does). Left: the
+height field, brushes, tiles with levels of detail and holes of #375 are not built; the helpers have no
+editor button; the consoles' ground is a second mesh they are not run on; scene and material files cannot
+name the layers the weights are for (#188).
+
 ## Running — environment art (epic GitHub #381), step 1: the old street (2027-01-01, #361, ADR 0118)
 
 | What | Where it is checked |

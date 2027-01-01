@@ -2310,6 +2310,9 @@ since #122.
     (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`.
   - **Baseline:** 270 draw calls and 5.8 MiB of textures in the street view, but 63 ms at 1080p High on a
     Renoir integrated GPU (30 to 40 ms in the other views) against 16.6; the N64 about 260 ms by estimate.
+- **The ground stays a mesh (2027-01-01, ADR 0131 proposed, GitHub #375, the `blender-asset` skill):** no
+  terrain system; `tools/blender/ground_tools.py` levels it under a building (`conform`) and lays a road on an
+  engine path (`road`, through `cargo xtask scene path`). Whether that is enough is the owner's decision.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2625,6 +2628,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A second color attribute on a mesh with none becomes its color** in the glTF export (`'ACTIVE'`): layer
+  weights added that way paint the model black in the game. Add a white `Color` first and leave it active
+  (`ground_tools._weigh`).
+- **Vertices at one place are several in an imported or exported mesh** (seams, sharp edges): a tool that
+  moves a vertex must move them together or the mesh cracks.
 - **A PC bake encodes the 3DS preview from the PC's master**, even where `assets/3ds/` overrides it: `ETC1` for
   eleven textures, six of them 1024², took a clean bake of the old street from 28 to 256 s of CPU. Where the
   preview does not matter, give the 3DS `RGB565`; and store a big art group on the PC

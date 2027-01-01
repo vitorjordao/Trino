@@ -96,6 +96,33 @@ street. The street's models inside a room are warned of only past the wall's thi
 (what that doorway spans), so the shell of a house says nothing. Seeding the search from rooms near the eye instead was not done: it would draw
 rooms through a wall from the street.
 
+### The budget
+
+`assets check` and `assets report` take a level with an exterior one house at a
+time (`groups::scene_loads`): the street's groups and that house's, where a house
+is the rooms joined without passing the street. Added to it: every house whose
+door onto the street starts open, and every house whose shut door can be
+preloaded from where this one's can. A door a game leaves open behind the player
+is not counted. A level without an exterior is budgeted with everything at once,
+as before.
+
+### What stays the game's
+
+- **A body in the way.** A `Door` has no leaf and no collider, and asked to shut it
+  shuts. A game whose leaf is solid asks its physics what is in the doorway (a
+  trigger there, or an overlap of the leaf's box) and does not ask it to shut, or
+  asks it to open again.
+- **Sounds** know nothing of cells: a sound in a shut room is heard in the street by
+  distance alone. A game turns it down (or does not play it) from
+  `Cells::cell_of` of the listener and of the source, and from `Cells::open`.
+- **Lamps** of a cell that is not drawn are dark. A lamp of a cell that is drawn
+  lights all within its reach, through walls too: keep a room's lamps' radius inside
+  the room.
+- **Physics per cell.** A game that gives `CellWorld` the cells it has loaded or
+  draws also ORs in `CellWorld::cells_under` of every body, street characters
+  included: indoors behind a shut door the street is neither, and who walks there
+  would fall.
+
 ## Consequences
 
 - A scene from before bakes the same bytes and draws the same pixels.

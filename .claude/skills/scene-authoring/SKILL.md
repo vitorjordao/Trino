@@ -264,8 +264,8 @@ See `scenes/interior.scene.ron` for a working portal example.
    entity is the black plane the game draws while the door is `covered`. `draw_nodes` never
    draws it and an `EntityStore` spawns it hidden: set its `visible` to `door.covered()`.
 6. **Per-room environment:** `Cell(.., environment: Some((ambient: 0.25,
-   ambient_color: (255, 236, 200), fog: None, exposure: -0.5)))`; what is left out is the
-   scene's. The game blends it across an open doorway with
+   ambient_color: (255, 236, 200), exposure: -0.5)))`; what is left out is the
+   scene's, but `fog`: a room has the fog it says, or none. The game blends it across an open doorway with
    `vis::blend_env(a, b, t)` from `Cells::crossing(eye, metres)`.
 7. **Game code, once a frame:** `door.update(..)` (or `step(..)` when the door is
    simulated), `cells.visible(..)`, `groups.stream_at(..)`, then draw with the mask. A
@@ -273,6 +273,13 @@ See `scenes/interior.scene.ron` for a working portal example.
    which never reads the asset groups, and `cover` for what to draw; `update` follows
    this machine's loading and is presentation only. A level with an exterior streams with
    `stream_at`, never `stream` (the street would load every room with an open door).
+8. **What the engine leaves to the game** (ADR 0133): a `Door` shuts through a body
+   standing in it (ask the physics first), sounds ignore cells, a drawn room's lamps
+   light through its walls, and `CellWorld` needs `cells_under` of every body, street
+   characters too.
+9. **The budget** (`cargo xtask assets check`) is the street's groups plus one house's
+   at a time; give each house's own assets a group of their own and name it in its
+   cells.
 
 ### Lights (scene v10, prefab v8; issue #176, ADR 0088)
 

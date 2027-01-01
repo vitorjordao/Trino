@@ -160,7 +160,7 @@ fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> V
     let mut out = Vec::new();
     let project = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
     let periods = std::cell::RefCell::new(Periods::default());
-    for platform in trino_asset_pipeline::Platform::ALL {
+    for platform in trino_asset_pipeline::ship::built_platforms(root) {
         if project.and_then(|t| t.get(platform)).is_none() {
             continue;
         }

@@ -84,6 +84,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
+  `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
+  the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no
+  `disabled` on the others. The editor's Problems tab follows. A folder without a `trino.toml`
+  (the engine's own) is checked for all.
 - **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
   measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
   `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.

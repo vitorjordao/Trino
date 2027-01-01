@@ -129,7 +129,8 @@ digit).
   the `[scenes.*]` bake of each platform (`bake_scene_for`).
 - `cargo xtask scene check` resolves every scene for each platform and fails when a
   platform draws a model the manifest doesn't bake for it (`platforms = ["pc"]`): give the
-  entity a variant for that console.
+  entity a variant for that console. Only the platforms of `trino.toml [project]
+  platforms` are checked (all of them in a folder without a `trino.toml`).
 - In the editor: Inspector › **Platforms** (PC / N64 / 3DS columns; "= PC" is "same as
   PC"; the N64 column shows the variant's estimated N64 time per draw).
 

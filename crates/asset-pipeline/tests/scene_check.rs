@@ -1846,3 +1846,48 @@ fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
         p.message
     );
 }
+
+/// Issue #381: a project is checked for the platforms it builds
+/// (`trino.toml [project] platforms`), the engine's own folder, which has no
+/// `trino.toml`, for all.
+#[test]
+fn only_the_platforms_a_project_builds_are_asked_for() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.big]\nfile = \"big.glb\"\nplatforms = [\"pc\", \"n64\"]\n",
+    );
+    write(
+        root,
+        "scenes/yard.scene.ron",
+        r#"(version: 11, name: "yard", entities: [
+            (name: "big", model: Some((path: "models/big"))),
+            (name: "web-only", platforms: (web: Some((material: Some("materials/gone")))),
+             model: Some((path: "models/big"))),
+        ])"#,
+    );
+    let said = |root: &Path| {
+        let r = check(root);
+        let all: Vec<String> = r.problems.iter().map(|p| p.message.clone()).collect();
+        all.join("\n")
+    };
+    let all = said(root);
+    assert!(all.contains("on 3DS") && all.contains("[web]"), "{all}");
+
+    let toml = |platforms: &str| format!("[project]\nname = \"p\"\ntitle = \"P\"\n{platforms}");
+    write(root, "trino.toml", &toml("platforms = [\"pc\", \"n64\"]\n"));
+    assert_eq!(said(root), "", "neither the 3DS nor the Web is built");
+
+    write(root, "trino.toml", &toml(""));
+    let three = said(root);
+    assert!(
+        three.contains("on 3DS") && !three.contains("[web]"),
+        "without the field: pc, n64 and 3ds: {three}"
+    );
+
+    write(root, "trino.toml", &toml("platforms = [\"web\"]\n"));
+    let web = said(root);
+    assert!(web.contains("[web]") && !web.contains("3DS"), "{web}");
+}

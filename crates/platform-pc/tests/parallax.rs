@@ -16,8 +16,10 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::path::PathBuf;
 
 use common::{headless, model, sprite, write_png};
-use surface_ref::{Panel, Picture, RefScene, compare_to};
+use surface_ref::{Panel, Picture, RefScene, blob_of, compare_to};
+use trino_asset_pipeline::BcFormat;
 use trino_core::lit::{Ambient, LinearLight};
+use trino_core::mip::MipAlpha;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
@@ -25,6 +27,7 @@ use trino_core::{
     PrecompileRequest, QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId, Surface,
     SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
 };
+use trino_platform_pc::CompressedFormat;
 use trino_platform_pc::renderer::SurfaceView;
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -802,6 +805,96 @@ fn a_depth_surface_seen_after_the_warm_up_is_warmed() {
     assert_eq!(flat, deep);
 }
 
+/// The march reads its heights at a level it works out itself (`surf_lod`):
+/// a height map seen small is read from the level its pixels cover, by the
+/// base's coordinate and by a layer's own repeats. Levels 1 to 4 hold one
+/// height and the others another, so a wrong level moves the picture.
+#[test]
+fn the_march_reads_the_level_the_pixels_cover() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    // One height (or a slot's alpha) for a level, as a block of its format.
+    let block = |format: CompressedFormat, v: u8| -> Vec<u8> {
+        match format {
+            CompressedFormat::Bc4 => vec![v, v, 0, 0, 0, 0, 0, 0],
+            // Alpha, then a middle grey (an overlay leaves the color).
+            _ => vec![v, v, 0, 0, 0, 0, 0, 0, 0x10, 0x84, 0x10, 0x84, 0, 0, 0, 0],
+        }
+    };
+    let upload = |r: &mut PcRenderer, name: &str, side: u32, format, mipped: bool| {
+        let levels = if mipped {
+            trino_core::mip::levels(side, side)
+        } else {
+            1
+        };
+        let chain: Vec<Vec<u8>> = (0..levels)
+            .map(|l| {
+                let v = if !mipped || (1..=4).contains(&l) {
+                    40
+                } else {
+                    255
+                };
+                let (w, h) = trino_core::mip::level_size(side, side, l);
+                block(format, v).repeat((w / 4 * (h / 4)) as usize)
+            })
+            .collect();
+        let levels: Vec<&[u8]> = chain.iter().map(Vec::as_slice).collect();
+        r.upload_sprite_compressed_levels(sprite(name), side, side, format, &levels, None)
+    };
+    let deep = parallax(100, 32);
+    let by_height = with(Surface::of(height_only("sprites/mips-height")), deep);
+    let by_layer = with(
+        Surface::NONE.with_layers(SurfaceLayers::new(sprite("sprites/mips-mask"), 1.0).with(
+            0,
+            SurfaceLayer::new(sprite("sprites/mips-slot"), 8.0, LayerBlend::Overlay),
+        )),
+        Parallax {
+            depth_mm: 100,
+            ..deep
+        },
+    );
+    for (what, surface, name, side, format) in [
+        (
+            "height",
+            by_height,
+            "sprites/mips-height",
+            1024,
+            CompressedFormat::Bc4,
+        ),
+        (
+            "layer",
+            by_layer,
+            "sprites/mips-slot",
+            128,
+            CompressedFormat::Bc3,
+        ),
+    ] {
+        let mut s = wall(surface);
+        s.pictures.insert(
+            sprite("sprites/mips-mask"),
+            Picture::of(SIDE, |_, _| [1.0, 0.0, 0.0, 0.0]),
+        );
+        s.upload(&mut r);
+        let mut frame = |mipped| {
+            if !upload(&mut r, name, side, format, mipped) {
+                return None;
+            }
+            Some(s.draw(&mut r))
+        };
+        let (Some(flat), Some(mipped)) = (frame(false), frame(true)) else {
+            eprintln!("no {format:?} on this adapter");
+            return;
+        };
+        let off = count(&apart(&flat, &mipped, 3));
+        save(&format!("mips-{what}"), &mipped);
+        eprintln!("{what}: {off} pixels read another level");
+        assert!(off <= 40, "{what}: {off} pixels");
+    }
+}
+
 // --- the cost ------------------------------------------------------------
 
 /// A flat quad: corners left-below, left-above, right-above, right-below, the
@@ -830,17 +923,21 @@ fn quad(name: &str, c: [Vec3; 4], tile: f32, surface: Surface) -> Panel {
 }
 
 /// A street: a paved floor and a stone wall with parallax, and a plain wall
-/// opposite.
-fn street(parallax_of: Option<Parallax>) -> RefScene {
-    let mut paved = Surface::of(SurfaceMaps {
-        height: sprite(SMOOTH),
-        ..SurfaceMaps::new(sprite(NORMAL), sprite(ORM))
-    });
-    paved.parallax = parallax_of;
-    let plain = Surface::of(SurfaceMaps {
-        height: sprite(SMOOTH),
-        ..SurfaceMaps::new(sprite(NORMAL), sprite(ORM))
-    });
+/// opposite. `bare`: the surfaces are a height map alone, whose slopes the
+/// march reads with three samples more.
+fn street(parallax_of: Option<Parallax>, bare: bool) -> RefScene {
+    let plain = if bare {
+        Surface::of(height_only(SMOOTH))
+    } else {
+        Surface::of(SurfaceMaps {
+            height: sprite(SMOOTH),
+            ..SurfaceMaps::new(sprite(NORMAL), sprite(ORM))
+        })
+    };
+    let paved = Surface {
+        parallax: parallax_of,
+        ..plain
+    };
     let v = Vec3::new;
     let (x, top, far) = (2.5, 4.0, 40.0);
     let mut s = scene(
@@ -892,6 +989,36 @@ fn street(parallax_of: Option<Parallax>) -> RefScene {
     s
 }
 
+/// The pictures as the PC bake uploads them: block compressed (a height is
+/// one channel, BC4), with their mipmap chains.
+fn upload_baked(r: &mut PcRenderer, s: &RefScene) {
+    for (id, p) in &s.pictures {
+        let (bake, format, mean) = if *id == sprite(SMOOTH) {
+            (BcFormat::Bc4, CompressedFormat::Bc4, MipAlpha::Linear)
+        } else if *id == sprite(NORMAL) {
+            (BcFormat::Bc5, CompressedFormat::Bc5, MipAlpha::Normal)
+        } else if *id == sprite(ORM) {
+            (BcFormat::Bc7, CompressedFormat::Bc7, MipAlpha::Linear)
+        } else {
+            (BcFormat::Bc7, CompressedFormat::Bc7, MipAlpha::Opacity)
+        };
+        let chain = bake.encode_chain(p.side, p.side, &p.rgba, mean);
+        let levels = bake.levels(p.side, p.side, &chain).expect("the chain");
+        assert!(r.upload_sprite_compressed_levels(*id, p.side, p.side, format, &levels, None));
+    }
+    for p in &s.panels {
+        r.upload_mesh(p.model, blob_of(std::slice::from_ref(p)));
+    }
+}
+
+/// The shader clock the card is at.
+fn clock() -> String {
+    let all = std::fs::read_to_string("/sys/class/drm/card1/device/pp_dpm_sclk");
+    let all = all.unwrap_or_default();
+    let now = all.lines().find(|l| l.ends_with('*'));
+    now.unwrap_or("unknown").to_string()
+}
+
 #[test]
 #[ignore = "a measurement: run alone in release with --ignored --nocapture"]
 fn cost_of_parallax_at_1080p() {
@@ -922,37 +1049,6 @@ fn cost_of_parallax_at_1080p() {
         });
         q
     };
-    let flat = street(None);
-    let deep = street(Some(p));
-    let writes = street(Some(Parallax {
-        flags: Parallax::SHADOW | Parallax::WRITE_DEPTH,
-        ..p
-    }));
-    flat.upload(&mut r);
-    deep.upload(&mut r);
-    writes.upload(&mut r);
-    r.apply_quality(&quality(SurfaceSetting::Medium));
-    // How much of the frame marches.
-    r.set_surface_view(SurfaceView::Steps);
-    let view = deep.draw(&mut r);
-    r.set_surface_view(SurfaceView::Game);
-    let (pixels, _) = view.as_chunks::<4>();
-    let marched: Vec<u32> = pixels
-        .iter()
-        .filter(|p| p[2] == 0 && p[0] > 0 && p[1] > 0)
-        .map(|p| (u32::from(p[0]) * 64 + 127) / 255)
-        .collect();
-    let share = marched.len() as f32 / pixels.len() as f32;
-    let mean = marched.iter().sum::<u32>() as f32 / marched.len().max(1) as f32;
-    eprintln!(
-        "marched: {:.0}% of the frame, {mean:.1} samples a pixel",
-        share * 100.0
-    );
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/parallax");
-    write_png(&dir.join("cost, steps.png"), size.0, size.1, &view);
-    let frame = deep.draw(&mut r);
-    write_png(&dir.join("cost, frame.png"), size.0, size.1, &frame);
-
     let block = |r: &mut PcRenderer, s: &RefScene, surface, n: usize| {
         r.apply_quality(&quality(surface));
         let mut times = Vec::new();
@@ -966,36 +1062,77 @@ fn cost_of_parallax_at_1080p() {
         }
         median(&mut times)
     };
-    // The clock warmed first.
-    for _ in 0..8 {
-        block(&mut r, &deep, SurfaceSetting::High, 60);
-    }
-    let cases: [(&str, &RefScene, SurfaceSetting); 4] = [
-        ("one shift (Low)", &deep, SurfaceSetting::Low),
-        ("march (Medium)", &deep, SurfaceSetting::Medium),
-        ("march and shadow (High)", &deep, SurfaceSetting::High),
-        ("High, writing depth", &writes, SurfaceSetting::High),
-    ];
-    for (name, s, level) in cases {
-        let (mut base, mut with, mut deltas) = (Vec::new(), Vec::new(), Vec::new());
-        for pair in 0..24 {
-            let (a, b) = if pair % 2 == 0 {
-                let a = block(&mut r, &flat, level, 10);
-                (a, block(&mut r, s, level, 10))
-            } else {
-                let b = block(&mut r, s, level, 10);
-                (block(&mut r, &flat, level, 10), b)
-            };
-            base.push(a);
-            with.push(b);
-            deltas.push(b - a);
-        }
-        eprintln!(
-            "{name}: maps {:.2} ms, with parallax {:.2} ms, difference {:.2} ms",
-            median(&mut base),
-            median(&mut with),
-            median(&mut deltas)
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/parallax");
+    let tag = std::env::var("PARALLAX_BENCH_TAG").unwrap_or_default();
+    for (kind, bare) in [("normal map", false), ("height only", true)] {
+        let flat = street(None, bare);
+        let deep = street(Some(p), bare);
+        let writes = street(
+            Some(Parallax {
+                flags: Parallax::SHADOW | Parallax::WRITE_DEPTH,
+                ..p
+            }),
+            bare,
         );
+        upload_baked(&mut r, &flat);
+        upload_baked(&mut r, &deep);
+        upload_baked(&mut r, &writes);
+        r.apply_quality(&quality(SurfaceSetting::Medium));
+        // How much of the frame marches.
+        r.set_surface_view(SurfaceView::Steps);
+        let view = deep.draw(&mut r);
+        r.set_surface_view(SurfaceView::Game);
+        let (pixels, _) = view.as_chunks::<4>();
+        let marched: Vec<u32> = pixels
+            .iter()
+            .filter(|p| p[2] == 0 && p[0] > 0 && p[1] > 0)
+            .map(|p| (u32::from(p[0]) * 64 + 127) / 255)
+            .collect();
+        let share = marched.len() as f32 / pixels.len() as f32;
+        let mean = marched.iter().sum::<u32>() as f32 / marched.len().max(1) as f32;
+        eprintln!(
+            "{kind}: marched {:.0}% of the frame, {mean:.1} samples a pixel",
+            share * 100.0
+        );
+        let frame = deep.draw(&mut r);
+        write_png(
+            &dir.join(format!("cost{tag}, {kind}.png")),
+            size.0,
+            size.1,
+            &frame,
+        );
+        // The clock warmed first.
+        for _ in 0..8 {
+            block(&mut r, &deep, SurfaceSetting::High, 60);
+        }
+        let cases: [(&str, &RefScene, SurfaceSetting); 4] = [
+            ("one shift (Low)", &deep, SurfaceSetting::Low),
+            ("march (Medium)", &deep, SurfaceSetting::Medium),
+            ("march and shadow (High)", &deep, SurfaceSetting::High),
+            ("High, writing depth", &writes, SurfaceSetting::High),
+        ];
+        for (name, s, level) in cases {
+            let (mut base, mut with, mut deltas) = (Vec::new(), Vec::new(), Vec::new());
+            for pair in 0..24 {
+                let (a, b) = if pair % 2 == 0 {
+                    let a = block(&mut r, &flat, level, 10);
+                    (a, block(&mut r, s, level, 10))
+                } else {
+                    let b = block(&mut r, s, level, 10);
+                    (block(&mut r, &flat, level, 10), b)
+                };
+                base.push(a);
+                with.push(b);
+                deltas.push(b - a);
+            }
+            eprintln!(
+                "{kind}, {name}: maps {:.2} ms, with parallax {:.2} ms, difference {:.2} ms at {}",
+                median(&mut base),
+                median(&mut with),
+                median(&mut deltas),
+                clock()
+            );
+        }
     }
 }
 

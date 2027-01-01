@@ -431,22 +431,8 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
     // The engine's tuning tables (issue #184) belong to an example that
     // isn't copied: their generated Rust has no place in the project.
     let manifest = dest.join("assets/manifest.toml");
-    write(
-        &manifest,
-        &without_street(&without_tuning(&read(&manifest)?)),
-    )?;
-    // Nor does the environment art's reference place (issue #361): 12 MB of
-    // models and textures that no demo draws.
-    for dir in STREET_DIRS {
-        let dir = dest.join(dir);
-        if dir.is_dir() {
-            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-    }
-    let scene = dest.join("scenes/old-street.scene.ron");
-    if scene.is_file() {
-        std::fs::remove_file(&scene).map_err(|e| format!("{}: {e}", scene.display()))?;
-    }
+    write(&manifest, &without_tuning(&read(&manifest)?))?;
+    leave_out_the_street(dest)?;
     let tables = dest.join("assets/shared/tuning");
     if tables.is_dir() {
         std::fs::remove_dir_all(&tables).map_err(|e| format!("{}: {e}", tables.display()))?;
@@ -500,6 +486,25 @@ fn without_tuning(manifest: &str) -> String {
             !inside
         })
         .collect()
+}
+
+/// Take the environment art's reference place (issue #361) out of a copy of
+/// the engine's content: 12 MB of models and textures that no demo draws, and
+/// most of the time the copy's bake takes. The editor's tests open such copies.
+pub fn leave_out_the_street(project: &Path) -> Result<(), String> {
+    let manifest = project.join("assets/manifest.toml");
+    write(&manifest, &without_street(&read(&manifest)?))?;
+    for dir in STREET_DIRS {
+        let dir = project.join(dir);
+        if dir.is_dir() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+    }
+    let scene = project.join("scenes/old-street.scene.ron");
+    if scene.is_file() {
+        std::fs::remove_file(&scene).map_err(|e| format!("{}: {e}", scene.display()))?;
+    }
+    Ok(())
 }
 
 /// What the old street keeps beside its manifest entries.

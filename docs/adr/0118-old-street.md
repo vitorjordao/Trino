@@ -34,15 +34,21 @@ two runs write the same bytes.
 
 Seven sets from Poly Haven (CC0) keep color, OpenGL normal, roughness, occlusion and height, so
 that #365 to #369 compare against the same masters. Only the colors are in the manifest: a map
-that no material reads is not baked. `tools/old_street_textures.py` fetches and resizes them.
-Color and normal 1024 (timber, grass: 512), height 512, roughness and occlusion 256, 64 colors
-in a palette without dither (36 dB for the brick, two thirds of the size of 256 colors).
+that no material reads is not baked. `tools/old_street_textures.py` fetches them, holds each to its
+SHA-256 and resizes them. Color 1024 (timber, grass: 512), normal and height 512, roughness and
+occlusion 256. The colors have 64 each, in a palette without dither (36 dB for the brick, two thirds
+of the size of 256 colors).
 
 ### 4. Everything is in one asset group
 
 `groups = ["old_street"]`, and the scene requires it: no game, console image or self-test loads
 it at boot. On the PC its bundle is stored without compression, because packing it took 15 s of
-CPU at every change of a model (§ Cost). Projects scaffolded from the engine's demos do not get it.
+CPU at every change of a model. The price is disk: a PC bake folder holds the street twice, 72.7 MB in
+loose files and 72.7 MB in the bundle (23.2 MB with LZ4). Projects scaffolded from the engine's demos
+do not get the group.
+
+The demo ROM and `.3dsx` that `release.yml` publishes hold every group, this one too (§ Cost): the
+console build has no way to leave a group out today (only `package --profile` has one).
 
 ### 5. Budgets
 
@@ -50,20 +56,27 @@ Those of #361 stay as they were written; the baseline says where the street stan
 
 | Street view | Budget | Baseline |
 |---|---|---|
-| PC, 1080p High, integrated GPU | 16.6 ms, 300 draw calls, 128 MiB of textures | **63.2 ms**, 270, 5.8 MiB |
+| PC, 1080p High, integrated GPU | 16.6 ms, 300 draw calls, 128 MiB of textures | **36.9 ms** (GPU 29.9), 270, 5.8 MiB |
 | WebGL2, Medium | 16.6 ms, 300 draw calls | not measured |
 | 3DS | 33 ms, 60 draws | not measured, 47 |
 | N64 with the Pak | 50 ms, 60 draws | **about 260 ms** (`scene budget`'s estimate), 47 |
 
-- The draw calls are held by the golden test. The times are not gated: they are 2 to 4 times over on
-  the PC, and a gate that starts red says nothing.
-- The base N64 has the memory (393 KB of 1.8 MB). The Expansion Pak is not needed to hold the scene, and
+- The draw calls are held by the golden test. The times are not gated: they are about twice over
+  on the PC, and a gate that starts red says nothing.
+- The base N64 has the memory (387 KB of 1.8 MB). The Expansion Pak is not needed to hold the scene, and
   does not make it faster.
-- The PC's other five cameras take 30 to 40 ms with as little as a quarter of the triangles. So the
-  order of the epic should not assume that fewer triangles alone meet the budget: the time by pass
-  (MSAA, ambient occlusion, shadow map, bloom) has to be measured first. It was not measured here.
+- Fewer triangles alone do not meet the PC's budget. Of the street view's 29.9 ms of GPU, 4x MSAA is 12.8
+  (5.8 of them in the ambient occlusion, which reads the multisampled depth: #310), and what is left at
+  96x54 pixels, mostly the triangles, is 3.7. The page has the time by pass.
 
-### 6. What the harness draws
+### 6. The coordinator blesses its pictures, once per wave
+
+The goldens are binary files, and every feature the street adopts moves them. Two branches that bless
+them can't be merged, only redone. So a lane of the epic leaves `tests/golden/pc/old_street_*` and
+`docs/media/old-street/` as they are and says in its report what it changed in the picture; whoever
+merges the wave blesses once, looks, and photographs the page again.
+
+### 7. What the harness draws
 
 `xtask/tests/old_street_shots.rs` draws a frame the way the scene player does: blocks and mip
 chains, 4x MSAA on the High preset, cells and portals, local lights, a material per range.
@@ -73,11 +86,16 @@ Azahar frames.
 
 ## Cost
 
-- **Repository:** 12.5 MB, and 3.3 MB of goldens and pictures.
-- **Bakes:** the group's share of a clean PC bake is 28 s of CPU, of a clean Web bake 127 s
+- **Repository:** 12.5 MB, and 3.1 MB of goldens (1.01) and pictures (2.08).
+- **Bakes:** the group's share of a clean PC bake is 26 s of CPU, of a clean Web bake 83 s
   (`KTX2-ETC1S` with mip chains), at the dev profile's optimization. It was 256 s on the PC with `ETC1`
   for the 3DS: the PC encodes that preview from its own 1024 master, so the 3DS gets `RGB565`.
-- **Consoles and games:** nothing at boot, no code in any image.
+- **Consoles:** nothing at boot, no code in any image. The demo images of `release.yml` grow: the
+  ROM by 60 KB, to 2.26 MB, and the `.3dsx` by 490 KB, to 2.50 MB (CI's 3DS job with and without the street).
+- **Tests:** the ones that bake the engine's assets do it once for each binary and without this
+  group (`xtask/tests/support/engine_assets.rs`). `engine_checks` went from 534 s of CPU to 31 with it.
+  The editor's tests open copies of one baked project without it (`ui_tests::engine_content`): a short one
+  cost 16 s of CPU before the street, 53 with it, and 12 now.
 - **CI:** one test that is not ignored, 46 s on a software adapter (this machine, busy), after
   the bakes it shares with `scene shot`.
 

@@ -365,10 +365,13 @@ commands:
                        small house, twice: same bytes, model inspect, custom
                        normals through the bake
   blender lamplighter [pc] [3ds] [n64] [--sheet | --shots [--out <dir>]]
-  blender old-street [--only a,b] [--layout] [--paint]
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or
                        every picture of its page
+  blender old-street [--only a,b] [--layout] [--paint]
+                       the reference street of docs/OLD_STREET.md: its models;
+                       --layout its prefabs and scene too, --paint its leaves
+                       and the consoles' walls
   blender castle64 | solid-eleven [--only a,b] [--no-render]
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;

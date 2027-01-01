@@ -198,7 +198,7 @@ impl Groups {
             && doc.entities() > crate::later::IN_FRAME
         {
             let made = self.problems_job.frame(ctx, key, have, || {
-                let (scene, lib, m) = (doc.whole().into_owned(), (**lib).clone(), m.clone());
+                let (scene, lib, m) = (doc.whole().into_owned(), lib.shared(), m.clone());
                 move || scene_problems(&scene, &lib, &m)
             });
             if made.is_some() {

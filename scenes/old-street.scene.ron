@@ -1,7 +1,7 @@
 // A crooked street in an old town (issue #361, docs/OLD_STREET.md): the reference place of
 // the environment art epic. Seven houses made of the parts in `tools/blender/old_street_kit.py`,
-// on a 15 degree slope. Six cameras: `cargo xtask scene shot scenes/old-street.scene.ron
-// --camera street`. The consoles draw a light copy of each house and of each stretch of
+// on a 15 degree slope. Six cameras; their pictures: `cargo test -p xtask --test old_street_shots
+// pictures -- --ignored`. The consoles draw a light copy of each house and of each stretch of
 // the street. Written by `cargo xtask blender old-street --layout`, then a source like any other.
 (
     version: 15,
@@ -15,7 +15,7 @@
         ao: Some((radius: 0.55, intensity: 1.0)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),
         shadows: Some((distance: 60.0, map_size: 2048)),
-        post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)))),
+        post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)), precision: Bits32, grain: 0.1)),
     ),
     entities: [
         (name: "ground", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_ground")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),

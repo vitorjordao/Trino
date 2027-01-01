@@ -14,12 +14,12 @@
 //! reference character (issue #387): its models, its sheet or every picture of
 //! its page (`lamplighter.rs`).
 //!
-//! `cargo xtask blender arch-smoke [--no-render] [--json]` — the building
-//! helpers (issue #371) on a small house, twice (`arch_smoke.rs`).
-//!
 //! `cargo xtask blender old-street [--only a,b] [--layout] [--paint]` — the reference
 //! street (issue #361): its kit, its ground and, when asked, its prefabs and
 //! scene (`old_street.rs`).
+//!
+//! `cargo xtask blender arch-smoke [--no-render] [--json]` — the building
+//! helpers (issue #371) on a small house, twice (`arch_smoke.rs`).
 //!
 //! `cargo xtask blender smoke [--no-render]` — run the toolkit's smoke scripts
 //! headless and print one report: `smoke_test.py` builds a static prop and a

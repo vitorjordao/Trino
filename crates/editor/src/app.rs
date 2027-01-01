@@ -2815,6 +2815,33 @@ impl App {
 
     // --------------------------------------------------------- commands --
 
+    /// The entities at `paths` become instances of the prefab `logical`.
+    pub(crate) fn replace_with(
+        &mut self,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<(), String> {
+        let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
+        let done = self.replace(&mut scene, paths, logical, keep);
+        *self.doc.scene = scene;
+        let done = done?;
+        for r in &done {
+            for lost in &r.lost {
+                self.log.warn(format!("{}: {lost}", r.entity));
+            }
+        }
+        let n = done.len();
+        let are = if n == 1 {
+            "entity is an instance"
+        } else {
+            "entities are instances"
+        };
+        let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
+        self.log.toast(Level::Ok, said);
+        Ok(())
+    }
+
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
         // (Save, Undo and another selection are of the name as it is typed.)
@@ -3150,25 +3177,7 @@ impl App {
                 paths,
                 logical,
                 keep,
-            } => {
-                let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
-                let done = self.replace(&mut scene, &paths, &logical, keep);
-                *self.doc.scene = scene;
-                let done = done?;
-                for r in &done {
-                    for lost in &r.lost {
-                        self.log.warn(format!("{}: {lost}", r.entity));
-                    }
-                }
-                let n = done.len();
-                let are = if n == 1 {
-                    "entity is an instance"
-                } else {
-                    "entities are instances"
-                };
-                let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
-                self.log.toast(Level::Ok, said);
-            }
+            } => self.replace_with(&paths, &logical, keep)?,
             Cmd::Unpack(path) => {
                 let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
                 match self.doc.refs() {

@@ -106,21 +106,6 @@ pub fn held(limits: &Limits, sockets: &[Vec3], hide: f32) -> Limits {
     }
 }
 
-/// What `scene check` says of limits that let a part of a kit come apart.
-pub fn problem(limits: &Limits, sockets: &[Vec3], hide: f32) -> Option<String> {
-    if !limits.is_valid() {
-        return Some("loosen: every limit must be 0 or more".into());
-    }
-    let most = drift(limits, sockets);
-    (!sockets.is_empty() && most > hide * 0.5 + 1e-4).then(|| {
-        format!(
-            "loosen lets a socket move {most:.3} m; two parts hide {hide} m between them, so \
-             each may move {:.3} m",
-            hide * 0.5
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,11 +182,5 @@ mod tests {
             asked = asked.max(trino_core::math3d::sqrt(gap.dot(gap)));
         }
         assert!(asked > hide, "{asked}");
-    }
-
-    #[test]
-    fn limits_past_what_is_hidden_are_said() {
-        assert!(problem(&ASKED, &sockets(), 0.05).unwrap().contains("0.025"));
-        assert!(problem(&held(&ASKED, &sockets(), 0.05), &sockets(), 0.05).is_none());
     }
 }

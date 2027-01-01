@@ -100,7 +100,12 @@ fn digest(items: &[DrawItem]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for item in items {
         let model = item.model.as_ref().map_or("", |m| &m.1);
-        let bits = item.matrix.m.iter().flatten().flat_map(|v| v.to_bits().to_le_bytes());
+        let bits = item
+            .matrix
+            .m
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_bits().to_le_bytes());
         for b in item.name.bytes().chain(model.bytes()).chain(bits) {
             h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
@@ -214,11 +219,7 @@ fn a_run_on_a_slope_collides_as_the_boxes_it_draws() {
         let axis = |c: usize| Vec3::new(of.matrix.m[0][c], of.matrix.m[1][c], of.matrix.m[2][c]);
         for k in 0..8 {
             let pick = |bit: usize, lo: f32, hi: f32| if k & bit != 0 { hi } else { lo };
-            let corner = Vec3::new(
-                pick(1, -1.5, 1.5),
-                pick(2, 0.0, 1.0),
-                pick(4, -0.25, 0.25),
-            );
+            let corner = Vec3::new(pick(1, -1.5, 1.5), pick(2, 0.0, 1.0), pick(4, -0.25, 0.25));
             let d = piece.matrix.transform_point(corner) - of.matrix.transform_point(Vec3::ZERO);
             assert!(d.dot(axis(0)).abs() <= half.x + 1e-3, "{name} {d:?}");
             assert!(d.dot(axis(1)).abs() <= half.y + 1e-3, "{name} {d:?}");
@@ -310,6 +311,17 @@ fn a_change_of_the_ground_resolves_the_run_again() {
     let higher = resolve(&scene, &lib, 0.0);
     let y = |r: &Resolved| segments(r)[6].matrix.m[1][3];
     assert!((y(&higher) - y(&r) - 1.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_run_resolved_alone_names_itself_by_the_whole_scenes_index() {
+    let lib = lib();
+    let scene = scene(&format!("{SLOPE}, {}", wall("None")));
+    let whole = resolve(&scene, &lib, 0.0);
+    let mut part = resolve(&scene, &lib, 0.0);
+    assert!(resolve_part(&mut part, &scene, &lib, 0.0, Target::Pc, &[1]).is_some());
+    // (The run is not the first item: the hill is.)
+    assert_eq!(part.items, whole.items);
 }
 
 /// A wall of the kit with a lamp on it, loosened.

@@ -293,15 +293,23 @@ fn joins(kit: &Kit, made: &[Made], tag: &str, report: &mut Report) {
         let (Some((pa, ta)), Some((pb, tb))) = (kit.join_side(a), kit.join_side(b)) else {
             continue;
         };
-        let variants = |parts: &[&Part], kind: &str, report: &mut Report| -> Vec<usize> {
+        let variants = |(parts, kind): (&[&Part], &str),
+                        (others, other): (&[&Part], &str),
+                        report: &mut Report|
+         -> Vec<usize> {
             let mut out = Vec::new();
             for (i, m) in made.iter().enumerate() {
                 if !parts.iter().any(|p| p.name == m.part.name) {
                     continue;
                 }
+                // An end piece of a lateral join of two socket types (a roof
+                // with a verge) takes part from its one end only.
+                let end_piece = other != kind
+                    && others.iter().any(|p| p.name == m.part.name)
+                    && m.geom.sockets.iter().any(|s| s.kind == other && is_side(s));
                 if m.geom.sockets.iter().any(|s| s.kind == kind) {
                     out.push(i);
-                } else {
+                } else if !end_piece {
                     report.say(
                         Level::Error,
                         &m.part.name,
@@ -315,7 +323,8 @@ fn joins(kit: &Kit, made: &[Made], tag: &str, report: &mut Report) {
             }
             out
         };
-        let (va, vb) = (variants(&pa, ta, report), variants(&pb, tb, report));
+        let va = variants((&pa, ta), (&pb, tb), report);
+        let vb = variants((&pb, tb), (&pa, ta), report);
         for &i in &va {
             for &j in &vb {
                 // (The same two variants over the same two socket types are
@@ -357,7 +366,7 @@ fn pair(
             let other = placed(&b.geom, &at);
             let sb_world = at.socket(sb);
             if is_side(sa) {
-                let half = kit.footprint[0].max(kit.footprint[2]) / 2.0;
+                let half = reach(kit, a.part).max(reach(kit, b.part));
                 let pa = profile(&a.geom, sa, sa, half);
                 let pb = profile(&other, &sb_world, sa, half);
                 match (pa.is_empty(), pb.is_empty()) {
@@ -417,6 +426,14 @@ fn pair(
             ),
         );
     }
+}
+
+/// How far along a socket's plane `part` may have a border: its own size, not
+/// one cell's (a roof two cells deep, an eave past its footprint).
+fn reach(kit: &Kit, part: &Part) -> f32 {
+    let x = kit.footprint[0] * part.cells[0] as f32;
+    let z = kit.footprint[2] * part.cells[2] as f32;
+    x.max(z) / 2.0 + part.overhang
 }
 
 /// A run's segments: as long as the run says, and any two of them meet end to
@@ -747,6 +764,127 @@ mod tests {
         // Within one mesh, each pair once: a triangle never fights itself.
         assert!(first_zfight(&[a, beside], &[a, beside], true).is_none());
         assert_eq!(first_zfight(&[a, a], &[a, a], true).map(|f| f.1), Some(1));
+    }
+
+    #[test]
+    fn an_end_piece_needs_the_socket_of_its_one_end_only() {
+        let kit = Kit::from_ron(
+            "(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0, parts: [\
+             (name: \"roof\", kind: \"roof\", prefabs: [\"p\"]), \
+             (name: \"verge\", kind: \"roof\", prefabs: [\"q\"])], \
+             joins: [(\"roof.right\", \"roof.left\"), (\"roof.top\", \"roof.bottom\")])",
+        )
+        .unwrap();
+        let socket = |kind: &str, pos: Vec3, facing: Vec3| Socket {
+            kind: kind.into(),
+            name: format!("snap.{kind}"),
+            pos,
+            facing,
+        };
+        let (x, y) = (Vec3::new(1.5, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0));
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let geom = |sockets| PartGeom {
+            tris: Vec::new(),
+            sockets,
+            min: Vec3::ZERO,
+            max: Vec3::ZERO,
+            draws: 1,
+            materials: BTreeSet::new(),
+            textures: BTreeSet::new(),
+        };
+        let both = [
+            socket("right", x, x.normalized()),
+            socket("left", x * -1.0, x.normalized() * -1.0),
+            socket("top", y, up),
+            socket("bottom", Vec3::ZERO, up * -1.0),
+        ];
+        // The verge has no right end, and neither a top.
+        let made = [
+            Made {
+                part: &kit.parts[0],
+                prefab: "p",
+                geom: geom(both.to_vec()),
+            },
+            Made {
+                part: &kit.parts[1],
+                prefab: "q",
+                geom: geom(vec![both[1].clone(), both[3].clone()]),
+            },
+        ];
+        let mut report = Report::default();
+        joins(&kit, &made, "", &mut report);
+        let missing: Vec<&str> = report
+            .problems
+            .iter()
+            .filter(|p| p.message.contains("needs a socket"))
+            .map(|p| p.message.as_str())
+            .collect();
+        // The side it lacks is an end; the top it lacks is a mistake.
+        assert_eq!(missing.len(), 1, "{missing:#?}");
+        assert!(missing[0].contains("`snap.top`") && missing[0].contains("verge"));
+    }
+
+    #[test]
+    fn a_border_past_one_cell_is_still_compared() {
+        // A part two cells deep: its side is 6 m long, and only the far end
+        // of the other's is higher.
+        let kit = Kit::from_ron(
+            "(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0, parts: [\
+             (name: \"slab\", kind: \"slab\", prefabs: [\"p\"], cells: (1, 1, 2))], \
+             joins: [(\"slab.side\", \"slab.side\")])",
+        )
+        .unwrap();
+        let side = |far: f32| {
+            let quad = |x: f32| {
+                let p = |y: f32, z: f32| Vec3::new(x, y, z);
+                [
+                    Tri([p(0.0, -3.0), p(0.0, 3.0), p(1.0, 3.0)]),
+                    Tri([p(0.0, -3.0), p(1.0, 3.0), p(far, -3.0)]),
+                ]
+            };
+            let socket = |x: f32, facing: f32| Socket {
+                kind: "side".into(),
+                name: "snap.side".into(),
+                pos: Vec3::new(x, 0.0, 0.0),
+                facing: Vec3::new(facing, 0.0, 0.0),
+            };
+            PartGeom {
+                tris: quad(1.5).to_vec(),
+                sockets: vec![socket(1.5, 1.0)],
+                min: Vec3::ZERO,
+                max: Vec3::ZERO,
+                draws: 1,
+                materials: BTreeSet::new(),
+                textures: BTreeSet::new(),
+            }
+        };
+        let (a, b) = (side(1.0), side(1.4));
+        let made = |geom| Made {
+            part: &kit.parts[0],
+            prefab: "p",
+            geom,
+        };
+        let mut report = Report::default();
+        // (Mated, `b` is turned: its far end meets the near end of `a`.)
+        pair(
+            &kit,
+            &made(a),
+            "side",
+            &made(b),
+            "side",
+            "",
+            "slab.side",
+            "slab.side",
+            &mut report,
+        );
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.message.contains("borders do not match")),
+            "{:?}",
+            report.problems
+        );
     }
 
     #[test]

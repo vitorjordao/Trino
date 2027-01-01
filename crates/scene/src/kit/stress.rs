@@ -87,16 +87,35 @@ fn sides(g: &PartGeom) -> Vec<usize> {
         .collect()
 }
 
-/// A part that goes straight on: two side sockets facing apart.
-fn is_straight(g: &PartGeom) -> bool {
+/// Do any two side sockets of a part face each other this way? (A wall may
+/// have a third, on its face, and the markers come in no order of use.)
+fn two_sides(g: &PartGeom, fits: impl Fn(f32) -> bool) -> bool {
     let s = sides(g);
-    s.len() >= 2 && g.sockets[s[0]].facing.dot(g.sockets[s[1]].facing) < -0.99
+    s.iter().enumerate().any(|(n, &i)| {
+        s[n + 1..]
+            .iter()
+            .any(|&j| fits(g.sockets[i].facing.dot(g.sockets[j].facing)))
+    })
 }
 
-/// A part that turns: two side sockets at a right angle.
+/// A part that goes straight on: two side sockets facing apart.
+fn is_straight(g: &PartGeom) -> bool {
+    two_sides(g, |dot| dot < -0.99)
+}
+
+/// A part that turns: two side sockets at a right angle and none facing apart.
 fn is_turn(g: &PartGeom) -> bool {
-    let s = sides(g);
-    s.len() >= 2 && g.sockets[s[0]].facing.dot(g.sockets[s[1]].facing).abs() < 0.01
+    !is_straight(g) && two_sides(g, |dot| dot.abs() < 0.01)
+}
+
+/// May a side of `a` meet a side of `b`?
+fn neighbors(kit: &Kit, a: &Variant, b: &Variant) -> bool {
+    sides(a.geom).into_iter().any(|i| {
+        sides(b.geom).into_iter().any(|j| {
+            let (sa, sb) = (&a.geom.sockets[i], &b.geom.sockets[j]);
+            kit.may_join(a.part, &sa.kind, b.part, &sb.kind)
+        })
+    })
 }
 
 /// The y of the cross product of two level directions: which way `b` turns
@@ -399,9 +418,15 @@ pub fn stress<'m>(
     let pick = |f: &dyn Fn(&Variant) -> bool| -> Vec<Variant> {
         all.iter().filter(|v| f(v)).copied().collect()
     };
-    let walls =
-        pick(&|v| v.part.kind != "corner" && v.part.kind != "foundation" && is_straight(v.geom));
     let corners = pick(&|v| is_turn(v.geom) && v.part.kind != "foundation");
+    // The walls of the ring and the stack: what goes straight on and, where
+    // the kit has corners, meets one (a floor tile goes on but is no wall).
+    let walls = pick(&|v| {
+        v.part.kind != "corner"
+            && v.part.kind != "foundation"
+            && is_straight(v.geom)
+            && (corners.is_empty() || corners.iter().any(|c| neighbors(kit, c, v)))
+    });
     let stairs = pick(&|v| v.part.kind == "stair");
     let foundations = pick(&|v| v.part.kind == "foundation");
     let mut notes = Vec::new();

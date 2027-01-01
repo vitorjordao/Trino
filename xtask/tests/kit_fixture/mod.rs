@@ -211,7 +211,10 @@ pub fn grey_kit(dir: &Path, mutation: Mutation) {
         }
         let name = m.name;
         // (Where a `file = "models/..."` of the manifest is looked for.)
-        write(&format!("assets/shared/models/{name}.gltf"), gltf(&m, moved));
+        write(
+            &format!("assets/shared/models/{name}.gltf"),
+            gltf(&m, moved),
+        );
         write(
             &format!("prefabs/grey/{name}.prefab.ron"),
             format!(

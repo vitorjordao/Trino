@@ -15,6 +15,7 @@ use trino_scene::kit::{Kit, Part};
 use trino_scene::{Entity, Library, PrefabInstance, Target};
 
 use crate::app::{App, Cmd};
+use crate::log::Level;
 use crate::project::Project;
 
 /// What the tab and its keys ask for.
@@ -114,7 +115,12 @@ pub fn apply(app: &mut App, cmd: KitCmd) {
             if let Some((part, logical)) = armed_prefab(app) {
                 let paths = replaceable(app, &part.name);
                 if !paths.is_empty() {
-                    // What each is now, in the same step.
+                    // Now, not as a command of the next frame: the prefab and
+                    // what each is a part of are one step of undo.
+                    if let Err(e) = app.replace_with(&paths, &logical, true) {
+                        app.log.toast(Level::Error, e);
+                        return;
+                    }
                     if let Some(kit) = chosen_key(app) {
                         for path in &paths {
                             if let Some(e) = app.doc.scene.get_mut(path) {
@@ -125,11 +131,6 @@ pub fn apply(app: &mut App, cmd: KitCmd) {
                             }
                         }
                     }
-                    app.cmds.push(Cmd::ReplaceWith {
-                        paths,
-                        logical,
-                        keep: true,
-                    });
                     app.kit.disarm();
                 }
             }
@@ -247,11 +248,11 @@ fn upright(m: &Mat34) -> Option<Placement> {
         && is(y[2], 0.0)
         && is(length(0), 1.0)
         && is(length(2), 1.0))
-        .then(|| Placement {
-            cos: m.m[0][0],
-            sin: m.m[0][2],
-            at: Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3]),
-        })
+    .then(|| Placement {
+        cos: m.m[0][0],
+        sin: m.m[0][2],
+        at: Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3]),
+    })
 }
 
 /// Every instance of a part of `kit` in the scene: its part and prefab, and
@@ -432,8 +433,7 @@ fn pointed(here: &[Here], from: Vec3, dir: Vec3) -> Option<Vec3> {
 /// Where the picked part goes with the pointer at `pointer`, among `here`.
 fn snapped(app: &mut App, kit: &Kit, here: &[Here], pointer: Vec3) -> Option<Snapped> {
     let (part, prefab) = armed_prefab(app)?;
-    let local = geom(app, &prefab)
-        .ok()?;
+    let local = geom(app, &prefab).ok()?;
     // (A part it can join touches it, and it reaches within a grid step of
     // the pointer.)
     let across = local.max - local.min;

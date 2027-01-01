@@ -208,8 +208,13 @@ pub fn ron(data: &[u8]) {
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
     // A kit, and each of its runs along a path with a turn and a climb.
     if let Ok(kit) = s::kit::Kit::from_ron(t) {
-        let points = [[0.0, 0.0, 0.0], [9.0, 1.0, 0.0], [9.0, 1.0, 0.0], [12.0, 2.0, 7.0]]
-            .map(|[x, y, z]| trino_core::Vec3::new(x, y, z));
+        let points = [
+            [0.0, 0.0, 0.0],
+            [9.0, 1.0, 0.0],
+            [9.0, 1.0, 0.0],
+            [12.0, 2.0, 7.0],
+        ]
+        .map(|[x, y, z]| trino_core::Vec3::new(x, y, z));
         for run in &kit.runs {
             let expanded = s::run::expand(&s::run::RunInput {
                 points: &points,

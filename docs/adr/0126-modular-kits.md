@@ -26,7 +26,10 @@ entity the resolve expands on the host), so the consoles' image, frame and forma
 The bake already keeps leaf empties as `MRKR` markers (ADR 0057), so no format changes. A
 socket's type is its name (`snap.side`, `snap.side.001`), its facing the marker's local +Z in
 glTF (Blender's -Y). Side sockets mate turning the part so they face each other; `top` meets
-`bottom` without turning. Which pairs may meet is the kit's `joins`, by part name or kind.
+`bottom` without turning. Which pairs may meet is the kit's `joins`, by part name or kind. A part
+whose two ends differ (a roof's verge to the left or to the right) names its sockets by two types
+(`snap.left`, `snap.right`): one type for both would let the ends be swapped. An end piece of
+such a lateral join has one of the two sockets only, and that is not said as missing.
 
 ### 3. The checks are pure functions over the baked TMDL, per platform
 
@@ -34,7 +37,9 @@ glTF (Blender's -Y). Side sockets mate turning the part so they face each other;
 checks what a console draws, not the glTF, and needs no file access. Per variant: the box against
 the footprint (origin = middle of the floor), sockets on the socket grid, a foundation's depth,
 its own coplanar faces, and a socket no join names (a warning). A side of a join names every
-part of that name or kind. Per join: the two parts are placed socket on socket and (a) the
+part of that name or kind. Per join: the two parts are placed socket on socket, compared
+as far out as the larger of their footprints and overhang reaches (a part of two cells has a border
+past one cell), and (a) the
 border each leaves in the shared plane (open edges, and the edges where a face lying in the plane
 meets one that does not, so a closed end has its outline too) must have the same profile
 (Hausdorff distance, 1 cm; a part that stops short of the plane has none, and that is said),

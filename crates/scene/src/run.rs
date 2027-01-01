@@ -212,13 +212,13 @@ pub fn expand(input: &RunInput) -> Expanded {
     let finite = |p: &Vec3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
     if !input.points.iter().all(finite) || !total.is_finite() {
         out.problems.push(format!(
-            "run `{}`: a point of its path is not a number",
+            "run `{}`: a point of its path is not a number, or is too far",
             run.name
         ));
         return out;
     }
     // (`!(x > 0.0)` refuses a NaN length too.)
-    if !(length > 0.0) || total / length > MAX_SEGMENTS as f32 {
+    if length.is_nan() || length <= 0.0 || total / length > MAX_SEGMENTS as f32 {
         out.problems.push(format!(
             "run `{}`: {total:.0} m of path in segments of {length} m is past the limit of \
              {MAX_SEGMENTS} segments",
@@ -282,52 +282,71 @@ pub fn expand(input: &RunInput) -> Expanded {
         return out;
     }
     let n = laid.len();
-    // How far each end of each segment reaches past its joint, so that two
-    // that turn meet at the outer corner.
-    let mut extend = vec![[0.0f32; 2]; n];
     let joints = if input.closed { n } else { n - 1 };
-    for i in 0..joints {
-        let j = (i + 1) % n;
-        let (a, b) = (laid[i].h, laid[j].h);
-        let tan_half = cross_y(a, b).abs() / (1.0 + a.dot(b)).max(0.1);
-        let e = (input.depth * 0.5 * tan_half).min(length * 0.5);
-        extend[i][1] = e;
-        extend[j][0] = e;
-    }
-    let mut matrices = Vec::with_capacity(n);
-    for (l, e) in laid.iter().zip(&extend) {
-        let (a, b) = (l.a, l.b);
-        let rise = match input.follow {
-            Follow::Step => 0.0,
-            _ => (b.y - a.y) / l.flat,
-        };
-        let len = l.flat + e[0] + e[1];
-        // The middle, along the level and up the slope from the first joint.
-        let along = (l.flat + e[1] - e[0]) * 0.5;
-        let floor = match input.follow {
-            Follow::Step => a.y.min(b.y),
-            _ => a.y + rise * along,
-        };
-        let x = Vec3::new(l.h.x, rise, l.h.z) * (len / length);
-        let z = Vec3::new(-l.h.z, 0.0, l.h.x);
-        let t = Vec3::new(a.x + l.h.x * along, floor, a.z + l.h.z * along);
-        matrices.push(matrix(x, z, t));
-    }
+    // How far each end reaches past its joint, so that two pieces that turn
+    // meet at the outer corner: by a piece's own depth, so segments and caps
+    // each have their own.
+    let miter = |depth: f32| {
+        let mut extend = vec![[0.0f32; 2]; n];
+        for i in 0..joints {
+            let j = (i + 1) % n;
+            let (a, b) = (laid[i].h, laid[j].h);
+            let tan_half = cross_y(a, b).abs() / (1.0 + a.dot(b)).max(0.1);
+            let e = (depth * 0.5 * tan_half).min(length * 0.5);
+            extend[i][1] = e;
+            extend[j][0] = e;
+        }
+        extend
+    };
+    let place = |extend: &[[f32; 2]]| {
+        let mut matrices = Vec::with_capacity(n);
+        for (l, e) in laid.iter().zip(extend) {
+            let (a, b) = (l.a, l.b);
+            let rise = match input.follow {
+                Follow::Step => 0.0,
+                _ => (b.y - a.y) / l.flat,
+            };
+            let len = l.flat + e[0] + e[1];
+            // The middle, along the level and up the slope from the first joint.
+            let along = (l.flat + e[1] - e[0]) * 0.5;
+            let floor = match input.follow {
+                Follow::Step => a.y.min(b.y),
+                _ => a.y + rise * along,
+            };
+            let x = Vec3::new(l.h.x, rise, l.h.z) * (len / length);
+            let z = Vec3::new(-l.h.z, 0.0, l.h.x);
+            let t = Vec3::new(a.x + l.h.x * along, floor, a.z + l.h.z * along);
+            matrices.push(matrix(x, z, t));
+        }
+        matrices
+    };
+    let extend = miter(input.depth);
+    let matrices = place(&extend);
+    let cap_extend = miter(input.cap_depth);
+    let caps = place(&cap_extend);
     // The joints, and how wide each opens: at the segment's faces and at the
-    // cap's, which may reach farther out.
-    let half = input.depth.max(input.cap_depth) * 0.5;
+    // cap's.
+    let faces = [
+        (&matrices, input.depth * 0.5),
+        (&caps, input.cap_depth * 0.5),
+    ];
     for i in 0..joints {
         let j = (i + 1) % n;
         let bisector = (laid[i].h + laid[j].h).normalized();
         let mut gap = 0.0f32;
-        for side in [half, -half] {
-            let end = matrices[i].transform_point(Vec3::new(length * 0.5, 0.0, side));
-            let start = matrices[j].transform_point(Vec3::new(-length * 0.5, 0.0, side));
-            let mut open = flat(start - end).dot(bisector);
-            if input.follow != Follow::Step {
-                open = open.max((start.y - end.y).abs());
+        for (of, half) in faces {
+            if half <= 0.0 {
+                continue;
             }
-            gap = gap.max(open);
+            for side in [half, -half] {
+                let end = of[i].transform_point(Vec3::new(length * 0.5, 0.0, side));
+                let start = of[j].transform_point(Vec3::new(-length * 0.5, 0.0, side));
+                let mut open = flat(start - end).dot(bisector);
+                if input.follow != Follow::Step {
+                    open = open.max((start.y - end.y).abs());
+                }
+                gap = gap.max(open);
+            }
         }
         let turn = turn_degrees(laid[i].h, laid[j].h);
         let at = laid[i].b;
@@ -340,7 +359,7 @@ pub fn expand(input: &RunInput) -> Expanded {
         }
         // A turn is closed by two ends that reach past the joint: their tops
         // lie in one plane there.
-        let overlap = extend[i][1] * 2.0;
+        let overlap = extend[i][1].max(cap_extend[i][1]) * 2.0;
         if turn <= run.max_turn + 0.5 && overlap > run.max_gap.max(0.05) {
             out.problems.push(format!(
                 "run `{}`: a bend of {turn:.0} degrees at ({:.1}, {:.1}, {:.1}) overlaps its \
@@ -382,7 +401,7 @@ pub fn expand(input: &RunInput) -> Expanded {
         }
         picks.push(free[(rng.next_u64() % free.len() as u64) as usize]);
     }
-    for (m, &pick) in matrices.iter().zip(&picks) {
+    for ((m, over), &pick) in matrices.iter().zip(&caps).zip(&picks) {
         out.pieces.push(Piece {
             prefab: run.segments[pick as usize].clone(),
             kind: PieceKind::Segment,
@@ -392,7 +411,7 @@ pub fn expand(input: &RunInput) -> Expanded {
             out.pieces.push(Piece {
                 prefab: cap.clone(),
                 kind: PieceKind::Cap,
-                matrix: *m,
+                matrix: *over,
             });
         }
     }
@@ -603,10 +622,11 @@ mod tests {
             let mut i = input(&points, &r, 1);
             i.shape = shape;
             let e = expand(&i);
-            // A segment ends on the corner: the wall does not cut across it.
+            // A segment ends on the corner (past it by the half depth that
+            // closes the turn): the wall does not cut across.
             let reached = segments(&e).iter().any(|p| {
                 let end = p.matrix.transform_point(Vec3::new(1.5, 0.0, 0.0));
-                size(end - corner) < 0.2
+                size(end - corner) < 0.25 + 1e-3
             });
             assert!(reached, "{shape:?}: {:?}", e.joints);
         }
@@ -615,19 +635,22 @@ mod tests {
     #[test]
     fn a_path_no_wall_can_be_made_of_is_refused() {
         let r = run(&["a"]);
-        let mut short = input(&[Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0)], &r, 1);
+        let ends = [Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0)];
+        let mut short = input(&ends, &r, 1);
         short.length = 0.0001;
         let points = [Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0)];
         let far = [Vec3::ZERO, Vec3::new(1.0e30, 0.0, 0.0)];
         for (i, said) in [
             (short, "limit of 1024 segments"),
             (input(&points, &r, 1), "not a number"),
-            (input(&far, &r, 1), "limit of 1024 segments"),
+            (input(&far, &r, 1), "or is too far"),
         ] {
             let e = expand(&i);
             assert!(e.pieces.is_empty());
             assert!(
-                e.problems.iter().any(|p| p.contains(said) && p.contains("`wall`")),
+                e.problems
+                    .iter()
+                    .any(|p| p.contains(said) && p.contains("`wall`")),
                 "{said}: {:?}",
                 e.problems
             );

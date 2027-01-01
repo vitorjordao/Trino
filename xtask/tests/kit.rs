@@ -68,7 +68,8 @@ fn the_grey_kit_passes_on_every_platform() {
     assert!(ok, "{:#?}", errors(&report));
     assert_eq!(report["errors"], 0);
     let variants = report["variants"].as_array().unwrap();
-    assert_eq!(variants.len(), 7);
+    // Six parts, one of two variants, and the four pieces of the run.
+    assert_eq!(variants.len(), 11);
     for v in variants {
         let platforms: Vec<&str> = v["costs"]
             .as_array()
@@ -245,4 +246,30 @@ fn a_foundation_inside_a_prefab_is_checked_where_each_instance_stands() {
         !said.contains("down/house/base: the foundation floats"),
         "{said}"
     );
+}
+
+/// The engine's own kit, the one of the acceptance criteria: 12 to 20 original
+/// parts that pass on every platform, and a level built from them.
+#[test]
+fn the_old_town_kit_passes_and_its_scene_checks() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(args)
+            .current_dir(root())
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .expect("spawn xtask")
+    };
+    let o = run(&["kit", "check", "old_town", "--json"]);
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(report["errors"], 0, "{:#?}", errors(&report));
+    assert_eq!(report["warnings"], 0, "{report:#}");
+    assert!(o.status.success());
+    let o = run(&["kit", "list", "--json"]);
+    let list: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let parts = list["kits"][0]["parts"].as_u64().unwrap();
+    assert!((12..=20).contains(&parts), "{parts}");
+    let o = run(&["scene", "check", "scenes/old_town_kit.scene.ron"]);
+    let said = text(&o.stdout) + &text(&o.stderr);
+    assert!(o.status.success() && !said.contains("warning"), "{said}");
 }

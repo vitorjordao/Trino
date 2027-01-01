@@ -179,9 +179,9 @@ pub fn upright_box(world: &Mat34, offset: Vec3, half: Vec3) -> Option<(Mat34, Ve
     let up = Vec3::new(0.0, 1.0, 0.0);
     let v = Vec3::new(-u.z, 0.0, u.x);
     let reach = |axis: Vec3| {
-        absf(column(0).dot(axis)) * half.x
-            + absf(column(1).dot(axis)) * half.y
-            + absf(column(2).dot(axis)) * half.z
+        column(0).dot(axis).abs() * half.x
+            + column(1).dot(axis).abs() * half.y
+            + column(2).dot(axis).abs() * half.z
     };
     let c = world.transform_point(offset);
     let upright = Mat34 {

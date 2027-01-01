@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{
     Channel, PLAIN, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path,
@@ -748,16 +749,16 @@ impl Brush {
                 });
                 match s.channel {
                     Channel::Entry => {
-                        ui.add(egui::Slider::new(&mut s.entry, 0..=15).text("entry"));
+                        ui.add(theme::view_slider(&mut s.entry, 0..=15).text("entry"));
                     }
                     _ => {
-                        ui.add(egui::Slider::new(&mut s.value, 0.0..=1.0).text("value"));
+                        ui.add(theme::view_slider(&mut s.value, 0.0..=1.0).text("value"));
                     }
                 }
-                let radius = egui::Slider::new(&mut s.radius, 0.05..=20.0);
+                let radius = theme::view_slider(&mut s.radius, 0.05..=20.0);
                 ui.add(radius.logarithmic(true).text("size"));
-                ui.add(egui::Slider::new(&mut s.strength, 0.0..=1.0).text("strength"));
-                ui.add(egui::Slider::new(&mut s.falloff, 0.0..=1.0).text("falloff"));
+                ui.add(theme::view_slider(&mut s.strength, 0.0..=1.0).text("strength"));
+                ui.add(theme::view_slider(&mut s.falloff, 0.0..=1.0).text("falloff"));
                 ui.checkbox(&mut s.through, "Through").on_hover_text(
                     "Also paint the sides turned away from you. Without it only a side's \
                          facing is tested: one hidden behind another surface is painted",

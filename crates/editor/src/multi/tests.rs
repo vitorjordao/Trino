@@ -498,6 +498,8 @@ fn what_is_marked_can_be_given() {
         differ(&a, &graph(g), &mut |at| _ = not_theirs.insert(at));
     }
     not_theirs.insert(At::of("anim_graph.has"));
+    // (Paint is over one mesh's vertices.)
+    not_theirs.insert(At::of("paint"));
     let mut seen = 0;
     for (i, a) in all.iter().enumerate() {
         for step in [1, 7, 31] {

@@ -102,3 +102,10 @@ longer than its camera and twice its fade, so the preview is not the black of it
 
 ## Measured
 
+**The recap over a real level** (PC, release, the old street of #361 at 8 ms of loading a
+frame; `cargo test --release -p trino-runner-pc --test story_priority -- --ignored
+--nocapture`). Alone, the street is ready 4 frames after it is asked for and its longest
+frame is 82.9 ms. Under the recap the first panel is up after 2 frames, the street is ready
+after 6, and the longest frame while loading is 87.9 ms. That frame is the street's own
+first load step, which the loader cannot split, so a recap over this level is not free of a
+long frame yet. The street has no interior group of its own.

@@ -107,5 +107,8 @@ shared between objects is copied before it is written.
 - `kit check` (#370, ADR 0126) joins two pieces `age` bent with their borders locked and
   refuses them aged with nothing locked (`xtask/tests/kit.rs`, and the smoke test on its own
   exports).
+- The engine reads the helpers' output as they meant it (`crates/platform-pc/tests/blender_bake.rs`,
+  over small exports of the smoke test): `soft_edges`' normals survive the bake, and a square with
+  `bake_maps`' normal map is lit like the relief it was baked from.
 - Vertex masks need vertices: `loops` first, or the dirt at the foot of a tall wall is a
   straight gradient.

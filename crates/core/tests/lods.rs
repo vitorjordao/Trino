@@ -345,8 +345,44 @@ fn entities_keep_their_level_by_slot() {
     // Another entity in the slot starts on its own.
     store.despawn(id);
     assert!(draw(&store, 11.5, 0.1).is_empty());
+    let id = store.spawn(Entity::from_node(&node(Lods::Auto(AUTO))));
+    assert_eq!(draw(&store, 11.5, 0.1), [FULL]);
+    // With no picture between the two, too.
+    draw(&store, 13.0, 1.0);
+    assert_eq!(draw(&store, 11.5, 1.0), [NEAR]);
+    store.despawn(id.unwrap());
     store.spawn(Entity::from_node(&node(Lods::Auto(AUTO))));
     assert_eq!(draw(&store, 11.5, 0.1), [FULL]);
+}
+
+/// A camera that passes two starts within one fade: the picture never jumps,
+/// and ends at the level it asked for.
+#[test]
+fn a_fast_crossing_of_two_starts_has_no_jump() {
+    let mut r = Log::new(true);
+    let nodes = [node(Lods::Auto(AUTO))];
+    for turns in [&[13.0, 45.0][..], &[45.0, 13.0, 5.0], &[13.0, 45.0, 5.0]] {
+        let mut states = [LodState::NEW];
+        let dt = 1.0 / 60.0;
+        let mut before = frame(&mut r, &nodes, 11.0, &mut states, dt);
+        let share = |f: &[(ModelId, u8)], m: ModelId| {
+            let of = f.iter().filter(|d| d.0 == m).map(|d| i32::from(d.1));
+            of.sum::<i32>()
+        };
+        for (i, z) in turns.iter().enumerate() {
+            let last = i + 1 == turns.len();
+            for _ in 0..if last { 60 } else { 5 } {
+                let now = frame(&mut r, &nodes, *z, &mut states, dt);
+                for m in [FULL, NEAR, FAR] {
+                    let jump = (share(&now, m) - share(&before, m)).abs();
+                    assert!(jump <= 18, "{turns:?} at {z}: {before:?} to {now:?}");
+                }
+                before = now;
+            }
+        }
+        let want = Lods::Auto(AUTO).pick(Some(FULL), turns.last().unwrap().powi(2));
+        assert_eq!(before, [(want.model().unwrap(), 255)]);
+    }
 }
 
 /// At every amount the two draws share the pixels out: none twice, none left.

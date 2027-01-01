@@ -137,19 +137,20 @@ impl DrawItem {
                 from: None,
             };
         };
-        let (pick, level) = self.pick_from(d, scales, state.level());
-        let from = state.advance(level, dt, fades && !self.lod.is_empty());
+        let (pick, wanted) = self.pick_from(d, scales, state.level());
+        let of = |level: u8| match level.checked_sub(1) {
+            None => self.own_pick(),
+            Some(k) => {
+                let level = self.lod.get(k as usize);
+                level.map_or(LodPick::None, |l| l.draw.pick())
+            }
+        };
+        let (level, from) = state.advance(wanted, dt, fades && !self.lod.is_empty());
         LodNow {
-            pick,
+            pick: if level == wanted { pick } else { of(level) },
             level,
             from: from.map(|(before, amount)| LodFrom {
-                pick: match before.checked_sub(1) {
-                    None => self.own_pick(),
-                    Some(k) => self
-                        .lod
-                        .get(k as usize)
-                        .map_or(LodPick::None, |l| l.draw.pick()),
-                },
+                pick: of(before),
                 level: before,
                 amount,
             }),
@@ -199,8 +200,13 @@ impl DrawItem {
     fn pick_from(&self, dist_sq: f32, scales: (f32, f32), last: Option<u8>) -> (LodPick, u8) {
         let mut now = (self.own_pick(), 0);
         let last = last.unwrap_or(0) as usize;
+        let mut before = 0.0f32;
         for (i, l) in self.lod.iter().enumerate() {
-            let start = lod_start(l.distance, l.reach, scales, last > i);
+            let mut start = lod_start(l.distance, l.reach, scales, last > i);
+            if l.reach > 0.0 {
+                start = start.max(before);
+                before = start;
+            }
             if dist_sq >= start * start {
                 now = (l.draw.pick(), (i + 1).min(u8::MAX as usize) as u8);
             } else if l.reach == 0.0 {
@@ -415,6 +421,43 @@ mod tests {
         assert!(auto_levels(&lib, Target::N64, "models/hut", &m, &PLAIN, say).is_empty());
     }
 
+    /// The impostor is the chain's last in every picture: in one of few lines,
+    /// for an object ten times its size, its own numbers would bring it
+    /// before the last mesh.
+    #[test]
+    fn an_impostor_never_comes_before_the_last_mesh() {
+        let a = AutoLod {
+            impostor: Some("impostors/hut".into()),
+            ..PLAIN
+        };
+        let mut ten = Mat34::IDENTITY;
+        (0..3).for_each(|k| ten.m[k][k] = 10.0);
+        for scales in [(1.0, 1.0), (1.0, 0.22), (0.7, 0.22), (2.0, 3.0)] {
+            let l = auto(a.clone(), &ten).0;
+            let last = l[1].start(scales);
+            let levels: Vec<_> = l.iter().map(as_level).collect();
+            let lods = Lods::Auto(Vec::leak(levels));
+            let mut drawn = Vec::new();
+            for k in 0..4000 {
+                let d = k as f32 * 0.0005 * last;
+                let (pick, level) = lods.pick_from(None, d * d, scales.0, scales.1, None);
+                let imp = matches!(pick, LodPick::Impostor(_));
+                assert!(!imp || d >= last, "{scales:?}: at {d} m, before {last}");
+                assert!(drawn.last().is_none_or(|b| *b <= level));
+                drawn.push(level);
+            }
+        }
+    }
+
+    fn as_level(l: &LodItem) -> (trino_core::LodLevel, f32) {
+        let level = match &l.draw {
+            LodDraw::Model(id, _) => trino_core::LodLevel::model(l.distance, Some(*id)),
+            LodDraw::Impostor(_, i) => trino_core::LodLevel::impostor(l.distance, *i),
+            LodDraw::Cull => trino_core::LodLevel::model(l.distance, None),
+        };
+        (level, l.reach)
+    }
+
     /// The editor and the scene player step a chain as the games' nodes do.
     #[test]
     fn an_item_steps_as_a_node_does() {
@@ -430,18 +473,7 @@ mod tests {
             .push(crate::Entity::new("hut").with_model(crate::ModelComponent::new("models/hut")));
         let mut item = crate::resolve(&scene, &lib, 0.0).items.remove(0);
         item.lod = auto(a, &item.matrix).0;
-        let levels: Vec<_> = item
-            .lod
-            .iter()
-            .map(|l| {
-                let level = match &l.draw {
-                    LodDraw::Model(id, _) => trino_core::LodLevel::model(l.distance, Some(*id)),
-                    LodDraw::Impostor(_, i) => trino_core::LodLevel::impostor(l.distance, *i),
-                    LodDraw::Cull => trino_core::LodLevel::model(l.distance, None),
-                };
-                (level, l.reach)
-            })
-            .collect();
+        let levels: Vec<_> = item.lod.iter().map(as_level).collect();
         let lods = Lods::Auto(Vec::leak(levels));
         let base = Some(ModelId(trino_core::asset_id("models/hut")));
         let (mut ours, mut theirs) = (LodState::NEW, LodState::NEW);

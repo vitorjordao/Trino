@@ -457,7 +457,8 @@ impl<const N: usize> EntityStore<N> {
     }
 
     /// [`Self::draw_in`] that knows what each slot drew last
-    /// ([`crate::scene::draw_nodes_opts`]): `lod.levels` has one state per slot.
+    /// ([`crate::scene::draw_nodes_opts`]): `lod.levels` has one state per slot,
+    /// and an entity spawned where another was starts its own.
     pub fn draw_in_opts(
         &self,
         renderer: &mut dyn Renderer,
@@ -483,6 +484,10 @@ impl<const N: usize> EntityStore<N> {
                 }
                 continue;
             };
+            let mut state = state;
+            if let Some((state, _)) = &mut state {
+                state.claim(self.generations[i]);
+            }
             let (pick, _, from) = e
                 .lod
                 .step_at(e.model, e.position() - eye, scales, state, fades);

@@ -241,7 +241,8 @@ impl Lods {
     /// How far level `i` reaches from the node's origin when it is one that
     /// `lod: Auto` worked out (ADR 0132), 0 for a distance written by hand.
     /// Such a level starts at its distance times [`lod_view`], past the
-    /// nearest the object can come to the eye.
+    /// nearest the object can come to the eye, and never before the level it
+    /// follows (an impostor's own numbers might, in a picture of few lines).
     pub fn reach(&self, i: usize) -> f32 {
         match self {
             Lods::List(_) => 0.0,
@@ -288,9 +289,14 @@ impl Lods {
         let mut pick = base.map_or(LodPick::None, LodPick::Model);
         let mut drawn = 0;
         let last = last.unwrap_or(0) as usize;
+        let mut before = 0.0f32;
         for (i, level) in self.iter().enumerate() {
             let reach = self.reach(i);
-            let start = lod_start(level.distance, reach, (bias, view), last > i);
+            let mut start = lod_start(level.distance, reach, (bias, view), last > i);
+            if reach > 0.0 {
+                start = start.max(before);
+                before = start;
+            }
             if dist_sq >= start * start {
                 pick = level.pick();
                 drawn = (i + 1).min(u8::MAX as usize) as u8;
@@ -335,11 +341,12 @@ impl Lods {
 }
 
 /// What one node drew last, for [`LodStates`]: its level, and the one it
-/// still fades from. Two bytes, 0 before the first draw.
+/// still fades from. Four bytes, 0 before the first draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LodState(
-    /// Bits 0..4 the level + 1, 4..8 the one before + 1, 8..16 the fade left.
-    u16,
+    /// Bits 0..4 the level + 1, 4..8 the one before + 1, 8..16 the fade left,
+    /// 16..32 whose it is ([`LodState::claim`]).
+    u32,
 );
 
 /// A change of level on its way: what was drawn before, and how much of the
@@ -372,12 +379,22 @@ impl LodState {
         (self.0 as u8 & 15).checked_sub(1)
     }
 
-    fn of(level: u8, before: u8, left: u8) -> LodState {
-        // (A chain past 14 levels has no place to be remembered in.)
-        if level > 14 || before > 14 {
-            return LodState::NEW;
+    /// An [`crate::EntityStore`]'s slot holds the entity of `generation` now:
+    /// what another one drew there before is nothing to it.
+    pub(crate) fn claim(&mut self, generation: u16) {
+        if (self.0 >> 16) as u16 != generation {
+            *self = LodState((generation as u32) << 16);
         }
-        LodState((level + 1) as u16 | ((before + 1) as u16) << 4 | (left as u16) << 8)
+    }
+
+    fn set(&mut self, level: u8, before: u8, left: u8) {
+        let whose = self.0 & 0xFFFF_0000;
+        // (A chain past 14 levels has no place to be remembered in.)
+        let drew = match level > 14 || before > 14 {
+            true => 0,
+            false => (level + 1) as u32 | ((before + 1) as u32) << 4 | (left as u32) << 8,
+        };
+        self.0 = whose | drew;
     }
 
     /// One frame on: what `lods` draws at `dist_sq`, knowing what it drew, and
@@ -391,29 +408,37 @@ impl LodState {
         dt: f32,
         fades: bool,
     ) -> (LodPick, u8, Option<LodFrom>) {
-        let (pick, level) = lods.pick_from(base, dist_sq, bias, view, self.level());
-        let from = self
-            .advance(level, dt, fades)
-            .map(|(before, amount)| LodFrom {
-                pick: match before {
-                    0 => base.map_or(LodPick::None, LodPick::Model),
-                    k => lods.get(k as usize - 1).map_or(LodPick::None, |l| l.pick()),
-                },
-                level: before,
-                amount,
-            });
+        let (pick, wanted) = lods.pick_from(base, dist_sq, bias, view, self.level());
+        let of = |level: u8| match level {
+            0 => base.map_or(LodPick::None, LodPick::Model),
+            k => lods.get(k as usize - 1).map_or(LodPick::None, |l| l.pick()),
+        };
+        let (level, from) = self.advance(wanted, dt, fades);
+        let from = from.map(|(before, amount)| LodFrom {
+            pick: of(before),
+            level: before,
+            amount,
+        });
+        let pick = if level == wanted { pick } else { of(level) };
         (pick, level, from)
     }
 
-    /// One frame on with `level` drawn: where `fades`, the level it still
-    /// fades from and how much of `level` is there (0..=255).
-    pub fn advance(&mut self, level: u8, dt: f32, fades: bool) -> Option<(u8, u8)> {
+    /// One frame on, the distance asking for `level`: the level to draw, and
+    /// where `fades` the one it still fades from with how much of the new one
+    /// is there (0..=255). A third level waits for the change on its way to
+    /// end: two are drawn at a time, and dropping one is the jump a fade is
+    /// there to hide.
+    pub fn advance(&mut self, level: u8, dt: f32, fades: bool) -> (u8, Option<(u8, u8)>) {
         let Some(last) = self.level().filter(|_| fades) else {
-            *self = LodState::of(level, level, 0);
-            return None;
+            self.set(level, level, 0);
+            return (level, None);
         };
         let before = ((self.0 >> 4) as u8 & 15).saturating_sub(1);
         let left = (self.0 >> 8) as u8;
+        let level = match left > 0 && level != before {
+            true => last,
+            false => level,
+        };
         let (before, left) = if level == last {
             // (A frame too short for a step takes one: the fade always ends.)
             let gone = (dt.clamp(0.0, LOD_FADE_SECONDS) * (255.0 / LOD_FADE_SECONDS)) as u8;
@@ -424,8 +449,9 @@ impl LodState {
         } else {
             (last, 255)
         };
-        *self = LodState::of(level, before, left);
-        (left > 0 && before != level).then_some((before, 255 - left))
+        self.set(level, before, left);
+        let from = left > 0 && before != level;
+        (level, from.then_some((before, 255 - left)))
     }
 }
 
@@ -435,6 +461,10 @@ impl LodState {
 /// ([`LOD_RETURN`]), and on the PC and the Web a change of level is a dissolve
 /// of [`LOD_FADE_SECONDS`]. It is the picture's, never the simulation's: keep
 /// it out of a hashed state.
+///
+/// One set per view: a mirror, a second player's half of the screen or an
+/// inset camera stands elsewhere and keeps its own. Two that share one set
+/// undo each other's level every frame, and each fade runs twice as fast.
 pub struct LodStates<'a> {
     pub levels: &'a mut [LodState],
     /// Seconds since the last draw.

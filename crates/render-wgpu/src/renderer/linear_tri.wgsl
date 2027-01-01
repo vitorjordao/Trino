@@ -17,11 +17,11 @@ fn vs_tri_linear(in: LitIn) -> LinOut {
     out.world = in.world;
     out.normal = in.normal;
     out.base = vec4<f32>(in.base.rgb, in.color.a);
-    // (A cutout draw's gloss has twice the first alpha it keeps added.)
-    let first = floor(in.gloss * 0.5);
+    // (A cutout draw's gloss has twice what it leaves out added, `cut_out`.)
+    let cut = floor(in.gloss * 0.5);
     out.tint = vec4<f32>(
         in.color.rgb,
-        lin_gloss_detail(in.gloss - first * 2.0, f32(in.tex.y & 255u), u32(first)),
+        lin_gloss_detail(in.gloss - cut * 2.0, f32(in.tex.y & 255u), u32(cut)),
     );
     out.glow = vec4<f32>(
         // Strength first, then the decode (`trino_core::lit::emission`).
@@ -29,7 +29,7 @@ fn vs_tri_linear(in: LitIn) -> LinOut {
             vec3<f32>(vec3<u32>(in.tex.x & 255u, in.tex.x >> 8u, in.tex.y >> 8u)) / 255.0
                 * in.base.w,
         ),
-        in.light_set,
+        in.light_set + lin_cut_high(u32(cut)),
     );
     out.weights = in.weights;
     return out;

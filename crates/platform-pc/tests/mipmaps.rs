@@ -192,6 +192,90 @@ fn a_chain_turns_far_moire_into_the_checkers_mean_light() {
     );
 }
 
+/// A normal map of steep bumps two texels wide, on a polished floor under a
+/// sun 10 degrees up: its slopes fold into the floor's own far away, and the
+/// far floor is as calm as the bare one (issue #365).
+#[test]
+fn a_far_normal_mapped_floor_does_not_sparkle_more() {
+    use trino_core::lit::LinearLight;
+    use trino_core::{Surface, SurfaceMaps, mip};
+    const BUMPS: SpriteId = SpriteId(44);
+    const GRAY: SpriteId = SpriteId(45);
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    upload(&mut r);
+    let bumps: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|i| {
+            // A unit normal (0.5, 0.5, 0.7), as a map holds it.
+            let lean = |v: u32| if v.is_multiple_of(2) { 192 } else { 64 };
+            let (r, g) = (lean(i % SIDE), lean(i / SIDE));
+            [r, g, 255, 255]
+        })
+        .collect();
+    r.upload_sprite(
+        GRAY,
+        SIDE,
+        SIDE,
+        &[150, 150, 150, 255].repeat((SIDE * SIDE) as usize),
+    );
+    let mut frame = |surface: Surface, linear: bool, chain: bool| {
+        if chain {
+            r.upload_sprite_mipmapped_with(BUMPS, SIDE, SIDE, &bumps, mip::MipAlpha::Normal);
+        } else {
+            r.upload_sprite(BUMPS, SIDE, SIDE, &bumps);
+        }
+        let light = trino_core::Light {
+            // Low in front of the eye: its glint runs down the floor.
+            dir: Vec3::new(0.05, -(10f32.to_radians().tan()), -1.0),
+            ambient: 0.3,
+            ..DEFAULT_LIGHT
+        };
+        r.begin_frame(CLEAR);
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 1.2, -2.0),
+            target: Vec3::new(0.0, 0.7, 10.0),
+            fov_y: 60f32.to_radians(),
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&light);
+        r.set_linear_light(linear.then(|| LinearLight::from_light(&light)).as_ref());
+        let given = ModelParams {
+            texture: Some(GRAY),
+            filter: TexFilter::Bilinear,
+            gloss: 200,
+            ..ModelParams::DEFAULT
+        };
+        let params = surface.over(&mut r, &given);
+        r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, Material::VertexLit, &params);
+        r.end_frame();
+        let (w, h) = r.internal_size();
+        (r.read_offscreen(), w, h)
+    };
+    let mapped = Surface::of(SurfaceMaps {
+        normal: BUMPS,
+        ..SurfaceMaps::NONE
+    });
+    for linear in [false, true] {
+        let tier = if linear { "linear" } else { "base" };
+        let mut step = |name: &str, surface, chain| {
+            let (px, w, h) = frame(surface, linear, chain);
+            write_png(&evidence(&format!("normal_{tier}_{name}.png")), w, h, &px);
+            far_band(&px, w as usize, 40).1
+        };
+        let bare = step("bare", Surface::NONE, true);
+        let with = step("chain", mapped, true);
+        let without = step("level0", mapped, false);
+        eprintln!("{tier}: step bare {bare:.2}, with the map {with:.2}, no chain {without:.2}");
+        assert!(with <= bare + 1.0, "{tier}: {with:.2} over {bare:.2}");
+        assert!(
+            without > with + 2.0,
+            "{tier}: the map would sparkle: {without:.2}"
+        );
+    }
+}
+
 #[test]
 fn console_profiles_and_2d_draws_sample_level_0() {
     let _g = gpu();

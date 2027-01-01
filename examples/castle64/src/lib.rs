@@ -39,6 +39,8 @@ pub mod perf;
 pub mod progress;
 pub mod selftest;
 pub mod soak;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod surface_maps;
 
 use core::fmt::Write as _;
 use levels::{BlockKind, DoorColor, LEVELS, Level, TOTAL_STARS};

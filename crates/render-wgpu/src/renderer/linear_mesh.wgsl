@@ -17,7 +17,7 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
         lin_gloss_detail(
             f32((flags >> 8u) & 255u) / 255.0,
             m.out.params.y,
-            inst.palette.w >> 24u,
+            mesh_cut(inst),
         ),
     );
     // `LitDraw::flags`: the set's low bits at 16 and its high ones at 28,
@@ -31,7 +31,7 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
         // Strength first, then the decode (`trino_core::lit::emission`): the
         // light the base tier's emissive gives.
         lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
-        f32(bits | (metal << 14u)),
+        f32(bits | (metal << 14u)) + lin_cut_high(mesh_cut(inst)),
     );
     out.weights = m.weights;
     return out;

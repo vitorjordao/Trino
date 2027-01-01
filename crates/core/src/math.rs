@@ -210,7 +210,7 @@ impl Rect {
 }
 
 /// 8-bit RGBA color. Backends quantize as needed (e.g. RGBA5551 on N64).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Color {
     pub r: u8,
     pub g: u8,

@@ -374,6 +374,20 @@ impl N3dsRenderer {
         (self.screen == 0 && self.stereo.recording).then_some(&mut self.stereo.rec)
     }
 
+    /// The camera the game set last: a stereo recording holds it in its
+    /// commands.
+    fn camera_now(&self) -> Camera3 {
+        let recorded = (self.screen == 0 && self.stereo.recording)
+            .then(|| {
+                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
+                    StereoCmd::Camera(c) => Some(*c),
+                    _ => None,
+                })
+            })
+            .flatten();
+        recorded.unwrap_or(self.camera)
+    }
+
     /// The state the top screen's replays start from.
     fn top_state(&self) -> TopState {
         TopState {
@@ -1306,16 +1320,12 @@ impl Renderer for N3dsRenderer {
     }
 
     fn camera_eye(&self) -> Option<trino_core::Vec3> {
-        // (A stereo recording holds the frame's camera in its commands.)
-        let recorded = (self.screen == 0 && self.stereo.recording)
-            .then(|| {
-                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
-                    StereoCmd::Camera(c) => Some(c.eye),
-                    _ => None,
-                })
-            })
-            .flatten();
-        Some(recorded.unwrap_or(self.camera.eye))
+        Some(self.camera_now().eye)
+    }
+
+    fn lod_view(&self) -> f32 {
+        // (Both screens have as many lines.)
+        trino_core::scene::lod_view(SCREEN.y, self.camera_now().fov_y)
     }
 
     fn set_camera(&mut self, camera: &Camera3) {

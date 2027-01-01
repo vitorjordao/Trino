@@ -568,6 +568,11 @@ hull check: 30.9 ms over four code layouts, all 83 draws on the RSP). What got i
 - **Draw memo:** snap the camera's focus to 1/4096. Then `target - eye` stays bit-exact
   while the camera pans, and the stadium's draws only patch their translation.
 - **Far LOD per part:** past a depth of 30, players drop their arms.
+- **Levels made by the bake** (`lods` on the model, `lod: Auto` in the scene; #376, ADR 0132) start at
+  two ninths of the PC's distance here: 240 lines show an error 4.5 times smaller. They are the
+  cheapest triangles to lose, and they cost RAM: each level is a model at boot, or in its group
+  (`cargo xtask assets report` counts them). A level change is one memo miss, not two: consoles
+  switch at once, with a 10 % band so a breathing camera doesn't rebuild a draw every frame.
 - **Strict mode splits CPU and RSP now** (it used to price every draw as CPU T&L, and
   about 100 draws tripped its 50 ms). Still gate with `rsp_check` per draw on the host
   (`solid_eleven_budget.rs`: every match draw on the RSP) and with `n64_max_frame_us`

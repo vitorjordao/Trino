@@ -137,6 +137,34 @@ as the building's footprint, its mesh in the PC's map.
 Products are named after the proxy's entity, with its place in the scene when
 two have one name.
 
+## Measured
+
+The reference street (#361, `scenes/old-street.scene.ron` on its branch), on a
+copy with its seven houses `static`, and `static` with `proxy: Auto`. The street
+leaves its PC kit or its console copy out per platform, which `static` refuses,
+so each copy was flattened per platform first (the left-out entities removed).
+Frame of the street camera, `scene budget`:
+
+| | plain | `static` | `static`, `proxy: Auto` |
+|---|---|---|---|
+| PC, Web draws | 1552 | 870 | 869 |
+| merged or proxy meshes on PC, Web | | 13.5 MB | 13.4 MB + 1.3 MB |
+| N64 draws (estimate) | 47 (260 ms) | 47 (260 ms) | 44 (257 ms), 18 KB |
+| 3DS draws | 47 | 42, 39 KB | 43, 43 KB |
+
+- The N64's copy of a house is one mesh past a cluster's 1536 vertices: nothing
+  merges there, and the time is the street's own.
+- The PC's frame on a desktop GPU (windowed, uncapped, High, 900 frames, three
+  rounds): 9.7 to 10.3 ms plain, 11.2 to 12.2 ms `static`, 10.9 to 11.1 ms with
+  proxies; the time is the GPU's, and the heap grows from 64 to 100 MB.
+  **Halving the draws made this GPU-bound frame slower.** The PC and Web rule
+  merges whatever has two meshes and no more than eight copies of one, with no
+  cost measured; it wants revisiting before the street is marked (the Web, where
+  a draw costs more, was not timed).
+- Pictures at that camera: the consoles' looks are the same to the pixel, the PC
+  0.018/255 apart in the mean (58 pixels of 307 200 by more than 8/255).
+- Not measured: ares, Azahar and WebGL2 times.
+
 ## Consequences
 
 - A scene without `static` bakes the same bytes as before.

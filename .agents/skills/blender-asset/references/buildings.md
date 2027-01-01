@@ -75,8 +75,8 @@ bpy.data.objects["Tile"].hide_render = True
 
 `foundation(obj, depth=4.0)` extends the lower border straight down, so the house stands on
 any slope. A door's opening (up to `gap`, 2.5 m) is closed underground; in a wall with a
-thickness a sill on the ground line joins the two reveals, so the inner and the outer wall
-each go down whole. The UVs continue; the new faces below are `arch_under` (no density, no
+thickness a sill on the ground line joins two reveals that have a lintel above, so the inner
+and the outer wall each go down whole (free-standing columns get none). The UVs continue; the new faces below are `arch_under` (no density, no
 console variant):
 
 ```python
@@ -94,7 +94,9 @@ assert report["cuts"] == {"x": 7}, report
 `age(obj, amount, scale, seed, lock)` bends and leans a part a little, more at the foot,
 never more than `amount` metres. `lock` takes `"borders"`, `"sockets"`, `"x"`/`"y"`/`"z"`
 (the two ends) or vertex group names, so kit parts still join. A `snap.*` socket on an end
-of a part locks that whole end face, so a solid wall part meets its neighbour after aging:
+of a part locks that whole end face, so a solid wall part meets its neighbour after aging.
+A socket more than 5 cm inside the outermost face is on no end face: the report names it
+(`sockets_off_end`).
 
 ```python
 report = age("Beam", amount=0.03, scale=1.2, seed=7, lock=("x",))

@@ -684,6 +684,68 @@ def review_gates(out_dir, render, report):
 
     gate("chain_thick_house", whole_chain)
 
+    def thin_posts():
+        square = add_box("Post", (0.05, 0.05, 2.0), (0, 0, 0))
+        square.data.transform(Matrix.Translation((0, 0, 1.0)))
+        ring = lambda z: [(0.03 * math.cos(2 * math.pi * k / 16), 0.03 * math.sin(2 * math.pi * k / 16), z)
+                          for k in range(16)]
+        round_ = link("Rod", tube([ring(0.0), ring(1.0), ring(2.0)]), [PLASTER])
+        found, ok = {}, True
+        for o in (square, round_):
+            r = stitch(o, px_per_m=256, texture_px=512)
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bm.normal_update()
+            uv = bm.loops.layers.uv.active
+            ratios = []
+            for f in bm.faces:
+                if abs(f.normal.z) >= 0.3:
+                    continue
+                t = Vector((0, 0, 1)).cross(f.normal).normalized()
+                for l in f.loops:
+                    run = (l.link_loop_next.vert.co - l.vert.co).dot(t)
+                    if abs(run) > 0.005:
+                        ratios.append((l.link_loop_next[uv].uv.x - l[uv].uv.x) * 2.0 / run)
+            bm.free()
+            found[o.name] = {"u_over_length": [round(min(ratios), 3), round(max(ratios), 3)],
+                             "closed": r["closed"], "breaks": len(r["breaks"])}
+            # Far shorter than the texture: true to length, with its one break named.
+            ok &= min(ratios) > 0.95 and max(ratios) < 1.05 and r["closed"] == 1 and len(r["breaks"]) == 1
+        return ok, found
+
+    gate("stitch_thin_posts", thin_posts)
+
+    def two_columns():
+        bm = bmesh.new()
+        for x in (-1.15, 1.15):
+            bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((x, 0, 1.2))
+                                  @ Matrix.Diagonal((0.3, 0.3, 2.4, 1.0)))
+        o = link("Columns", bm, [PLASTER])
+        r = foundation(o, depth=4.0)
+        tree = BVHTree.FromObject(o, bpy.context.evaluated_depsgraph_get())
+        slab = tree.ray_cast(Vector((0.0, 0.0, 1.0)), Vector((0.0, 0.0, -1.0)))[0]
+        wall = tree.ray_cast(Vector((0.0, -5.0, -2.0)), Vector((0.0, 1.0, 0.0)))[0]
+        return slab is None and wall is None and r["faces_added"] == 8, {
+            "slab_between": slab is not None, "wall_between": wall is not None, "did": r["did"]}
+
+    gate("foundation_columns", two_columns)
+
+    def socket_inside():
+        o = add_box("KitWall", (4.0, 0.3, 3.0), (0, 0, 0))
+        o.data.transform(Matrix.Translation((0, 0, 1.5)))
+        for name, x in (("snap.end", -2.0), ("snap.short", 1.9)):
+            e = bpy.data.objects.new(name, None)
+            bpy.context.scene.collection.objects.link(e)
+            e.parent = o
+            e.location = (x, 0.0, 1.5)
+        bpy.context.view_layer.update()
+        r = age(o, amount=0.1, seed=1, dry_run=True)
+        named = r.get("sockets_off_end")
+        return named == ["snap.short"] and any("snap.short" in d for d in r["did"]), {
+            "sockets_off_end": named, "did": r["did"]}
+
+    gate("age_socket_off_the_end", socket_inside)
+
     if render:
         def sheet_of_instances():
             roof, tile = make_roof(), make_tile()

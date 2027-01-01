@@ -40,7 +40,9 @@ faces below `y = 0` as underground.
 A door no wider than 2.5 m is closed underground, or a slope shows a slot under the step.
 In a single sheet the border goes on across an opening that is straight with the walls on
 both sides. In a wall with a thickness the lower border runs through the reveals, so a sill
-face on the ground line joins them and the inner and outer rings go down on their own.
+face on the ground line joins them and the inner and outer rings go down on their own. Only
+reveals that a lintel joins above get one (a walk over the faces between their planes):
+two columns in one object also face each other, and a sill there shows as a slab.
 
 ### 4. Chamfer normals
 
@@ -88,6 +90,10 @@ over the flat panels so that each way round the walls is opened once. A cut is m
 number of texture repeats when that stretches the run by a quarter at most. A thick wall
 with a door has three ways round; the third is geometry (twice the wall's thickness minus
 the door's width), so one reveal edge keeps a fractional break, which the report names.
+
+A way round that disagrees by a quarter of its own length or less (25 cm at most) is only a
+bend and is not cut. A fixed 25 cm took a 5 cm post's whole way round for a bend and left
+its U at zero.
 
 ### 8. What a helper keeps
 

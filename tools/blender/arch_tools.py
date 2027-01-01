@@ -180,7 +180,7 @@ def _arch_canon(o):
         data = np.empty(len(a.data) * ch, dtype)
         a.data.foreach_get(field, data)
         if a.data_type in ('FLOAT2', 'FLOAT_COLOR'):
-            data = (np.round(data.astype(np.float64) * 65536.0) / 65536.0).astype(np.float32)
+            data = (np.round(data.astype(np.float64) * 65536.0) / 65536.0 + 0.0).astype(np.float32)
         saved.append((a.name, a.data_type, a.domain, field, data.reshape(len(a.data), ch)))
     weights = [[(g.group, g.weight) for g in v.groups] for v in me.vertices]
     uv_active = me.uv_layers.active.name if me.uv_layers.active else None
@@ -308,8 +308,9 @@ def _arch_spin(p, seed):
 
 
 def _arch_sockets(o):
-    return [c.matrix_local.translation.copy() for c in o.children
-            if c.type == 'EMPTY' and c.name.startswith("snap.")]
+    """(name, place in the object) of each `snap.*` empty."""
+    return sorted(((c.name, c.matrix_local.translation.copy()) for c in o.children
+                   if c.type == 'EMPTY' and c.name.startswith("snap.")), key=lambda s: s[0])
 
 
 # ---- foundation ----------------------------------------------------------------
@@ -381,10 +382,27 @@ def foundation(obj, depth=4.0, eps=0.01, gap=2.5, dry_run=False):
     return _arch_finish(o, bm, report, dry_run)
 
 
+def _arch_joined(face, other, n, d):
+    """Whether a lintel joins two reveals: a walk from one to the other over faces that stay
+    between their two planes (`n` out of the first, `d` apart). Two free-standing columns
+    share no such face."""
+    origin = face.verts[0].co
+    seen, queue = {face}, [face]
+    for f in queue:
+        for e in f.edges:
+            for g in e.link_faces:
+                if g not in seen and all(-1e-3 <= (v.co - origin).dot(n) <= d + 1e-3 for v in g.verts):
+                    if g is other:
+                        return True
+                    seen.add(g)
+                    queue.append(g)
+    return False
+
+
 def _arch_sills(bm, border, gap, uvs, colors):
     """Doorways through a wall with a thickness: the two reveals face each other and their
     lower edges lie in the border, with the wall going away from the opening at all four
-    ends. A face on the ground line between them makes the inner and the outer border two
+    ends, and a lintel joins them above. A face on the ground line between them makes the inner and the outer border two
     rings that go down on their own. Returns how many were laid."""
     at = {}
     for e in border:
@@ -416,6 +434,8 @@ def _arch_sills(bm, border, gap, uvs, colors):
             if None in across.values():
                 continue
             if not all(goes(v, e, -n) and goes(across[v], other, n) for v in (a, b)):
+                continue
+            if not _arch_joined(e.link_faces[0], other.link_faces[0], n, d):
                 continue
             face = e.link_faces[0]
             la = e.link_loops[0]
@@ -546,7 +566,7 @@ def age(obj, amount=0.04, scale=1.5, seed=0, lock=("borders", "sockets"), fallof
     the movement fades in over `falloff` metres from them. `lock`: any of "borders" (open
     edges), "sockets" (near `snap.*` empties, and the whole end face of the part that a
     socket sits on), "x"/"y"/"z" (the two ends of the part along an axis) and vertex group
-    names."""
+    names. Sockets on no end face (more than 5 cm inside) are named in `sockets_off_end`."""
     o = _arch_obj(obj)
     _arch_applied(o)
     _arch_no_shape_keys(o)
@@ -569,7 +589,7 @@ def age(obj, amount=0.04, scale=1.5, seed=0, lock=("borders", "sockets"), fallof
             bm.free()
         elif what == "sockets":
             lo, hi = co.min(0), co.max(0)
-            for p in _arch_sockets(o):
+            for name, p in _arch_sockets(o):
                 p = np.array(p)
                 locked |= np.linalg.norm(co - p, axis=1) <= socket_radius
                 # The end face it sits on must keep its shape, or the neighbour no longer
@@ -581,6 +601,9 @@ def age(obj, amount=0.04, scale=1.5, seed=0, lock=("borders", "sockets"), fallof
                     a = max(ends, key=lambda a: hi[a] - lo[a])
                     side = lo[a] if abs(p[a] - lo[a]) <= abs(hi[a] - p[a]) else hi[a]
                     locked |= np.abs(co[:, a] - side) <= 0.01
+                else:
+                    report.setdefault("sockets_off_end", []).append(name)
+                    report["did"].append(f"{name} is on no end face (more than 5 cm inside): no end is locked for it")
         elif what in ("x", "y", "z"):
             a = "xyz".index(what)
             locked |= (co[:, a] <= co[:, a].min() + 0.01) | (co[:, a] >= co[:, a].max() - 0.01)
@@ -1021,6 +1044,30 @@ def _arch_corner_cuts(comp, pairs, turns, chain, face_key):
     return cuts
 
 
+def _arch_path(came, f):
+    """The edges crossed from the start of a walk over the faces to `f`."""
+    out = []
+    while came[f] is not None:
+        f, e = came[f]
+        out.append(e)
+    return out
+
+
+def _arch_loop_run(loop, pairs, tangent):
+    """Metres walked along the walls once round a loop of crossed edges."""
+    mids = {}
+    for e in loop:
+        for f in pairs[e]:
+            mids.setdefault(f, []).append((e.verts[0].co + e.verts[1].co) / 2.0)
+    return math.fsum(abs((at[1] - at[0]).dot(tangent[f])) for f, at in mids.items() if len(at) == 2)
+
+
+def _arch_bend(run):
+    """The most a way round of `run` metres may disagree and still be only a bend: a quarter
+    of its own length (a thin post's whole way round is shorter than 25 cm), 25 cm at most."""
+    return min(0.25, max(0.01, 0.25 * run))
+
+
 def _arch_round_cuts(comp, pairs, tangent, cuts, edge_key):
     """A round wall has no corner to cut: where walking it two ways still disagrees by more
     than a bend would, cut an upright line of the way round. Adds to `cuts`."""
@@ -1046,20 +1093,17 @@ def _arch_round_cuts(comp, pairs, tangent, cuts, edge_key):
                     if g not in s0:
                         s0[g], came[g] = at, (f, e)
                         queue.append(g)
-                    elif abs(s0[g] - at) > 0.25 and (worst is None or abs(s0[g] - at) > worst[0] + 1e-4):
-                        worst = (abs(s0[g] - at), f, g, e)
+                        continue
+                    off = abs(s0[g] - at)
+                    if off <= 0.01 or (worst is not None and off <= worst[0] + 1e-4):
+                        continue
+                    loop = set(_arch_path(came, f)) ^ set(_arch_path(came, g)) | {e}
+                    if off > _arch_bend(_arch_loop_run(loop, pairs, tangent)):
+                        worst = (off, loop, e)
         if worst is None:
             return
 
-        def path(f):
-            out = []
-            while came[f] is not None:
-                f, e = came[f]
-                out.append(e)
-            return out
-
-        _, f, g, last = worst
-        loop = set(path(f)) ^ set(path(g)) | {last}
+        _, loop, last = worst
         across = sorted((e for e in loop if e in lines), key=edge_key)
         cuts.append([e for e in upright if lines[e] == lines[across[0]] and e not in cut] if across else [last])
 
@@ -1184,10 +1228,24 @@ def _arch_run_u(comp, pairs, tangent, cuts, span, fit):
         t[free] = x[n:]
         return x[:n], t
 
+    def run_round(k):
+        """The length of the way round that cut `k` closes, None if it parts the run."""
+        f, g = pairs[cuts[k][0]]
+        came, queue = {f: None}, [f]
+        for a in queue:
+            for e in a.edges:
+                if e in pairs and e not in cut_of:
+                    b = pairs[e][0] if pairs[e][1] is a else pairs[e][1]
+                    if b not in came:
+                        came[b] = (a, e)
+                        queue.append(b)
+        return _arch_loop_run(_arch_path(came, g) + [cuts[k][0]], pairs, tangent) if g in came else None
+
     u, t = solve({})
     fixed, natural = {}, {}
     for k in range(m):
-        if abs(t[k]) < 0.25:  # no way round here, only a bend
+        run = run_round(k)
+        if abs(t[k]) < (0.25 if run is None else _arch_bend(run)):  # no way round here, only a bend
             fixed[k] = 0.0
         elif fit:
             whole = math.copysign(max(1, round(abs(t[k]) / span)) * span, t[k])

@@ -108,6 +108,16 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     // table, ADR 0053): without turned boxes and props the blob is the v9
     // one it always was, byte for byte.
     let mut warnings = resolved.warnings.clone();
+    // (TSCN has no field for the cascades, ADR 0135: a baked scene draws
+    // one map unless the game asks for more.)
+    let shadows = scene.environment.shadows.as_ref();
+    if shadows.is_some_and(|s| s.enabled && s.cascades != 1) {
+        warnings.push(
+            "shadows.cascades: a baked scene keeps one map; set ShadowSettings::cascades in \
+             the game"
+                .into(),
+        );
+    }
     let props = match crate::props::write_section(&resolved.props) {
         Ok(bytes) if !resolved.props.is_empty() => Some(bytes),
         Ok(_) => None,

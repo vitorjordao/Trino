@@ -492,3 +492,19 @@ fn codegen_and_tscn_carry_post_and_glows() {
         "{code}"
     );
 }
+
+/// TSCN has no field for the sun's cascades (ADR 0135): the bake says so.
+#[test]
+fn a_baked_scene_says_it_drops_the_cascades() {
+    let lib = trino_scene::Library::default();
+    for (cascades, warns) in [(1, 0), (3, 1), (0, 1)] {
+        let mut scene = trino_scene::Scene::new("street");
+        scene.environment.shadows = Some(trino_scene::ShadowsDef {
+            cascades,
+            ..Default::default()
+        });
+        let (_, warnings) = trino_scene::bake::to_tscn(&scene, &lib);
+        let about = warnings.iter().filter(|w| w.contains("cascades")).count();
+        assert_eq!(about, warns, "{cascades}: {warnings:?}");
+    }
+}

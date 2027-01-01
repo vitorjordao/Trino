@@ -571,12 +571,14 @@ fn platform_tier_columns_fit_wide_and_narrow_inspectors() {
 }
 
 struct LodState {
-    lod: Vec<trino_scene::LodDef>,
+    lod: trino_scene::art::LodChain,
     preview: Option<f32>,
     changes: usize,
     fonts: bool,
     /// What the bake made of the tree.
     made: Vec<trino_asset_pipeline::lods::LevelReport>,
+    /// The chain as the view draws it.
+    drawn: Vec<trino_scene::LodItem>,
 }
 
 fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, LodState> {
@@ -609,28 +611,32 @@ fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, Lo
                     base: models.first(),
                     made: &s.made,
                     scale: 2.0,
+                    drawn: &s.drawn,
                 };
-                if crate::panels::lod::ui(ui, &mut s.lod, &choices, &mut s.preview) {
+                if crate::panels::lod::chain(ui, &mut s.lod, &choices, &mut s.preview) {
                     s.changes += 1;
                 }
             },
             LodState {
-                lod,
+                lod: lod.into(),
                 preview: None,
                 changes: 0,
                 fonts: false,
                 made: Vec::new(),
+                drawn: Vec::new(),
             },
         );
     h.run();
     h
 }
 
-/// The levels the bake made stand beside the ones written by hand, and an
-/// empty chain takes them as they are (issue #376).
+/// The levels the bake made stand beside the ones written by hand; an empty
+/// chain becomes `Auto`, and `Auto` a list of them (issue #376).
 #[test]
 fn the_levels_the_bake_made_are_shown_and_become_a_chain() {
     use trino_asset_pipeline::lods::{LevelReport, starts};
+    use trino_scene::art::LodChain;
+    use trino_scene::{LodDraw, LodItem};
     let made = |k: usize, error: f32, tris: usize| LevelReport {
         path: format!("models/tree.lod{k}"),
         allowed: error,
@@ -652,11 +658,39 @@ fn the_levels_the_bake_made_are_shown_and_become_a_chain() {
         crate::layout_audit::assert_clean(&mut h, size, false, "the made levels");
         h.get_by_label_contains("Use the made levels").click();
         h.run();
+        let plain = trino_scene::art::AutoLod::default();
+        assert_eq!(h.state().lod, LodChain::Auto(plain));
+        assert_eq!(h.state().changes, 1);
+        // What it draws at a distance is what the view was given.
+        let level = |at: f32, k: usize| LodItem {
+            distance: at,
+            reach: 2.0,
+            draw: LodDraw::Model(trino_core::ModelId(k as u32), format!("models/tree.lod{k}")),
+        };
+        let cull = LodItem::at(300.0, LodDraw::Cull);
+        h.state_mut().drawn = vec![level(18.7, 1), level(74.8, 2), cull];
+        for (at, says) in [(20.0, "the full mesh"), (21.0, "LOD 1"), (301.0, "LOD 3")] {
+            h.state_mut().preview = Some(at);
+            h.run();
+            let says = format!("at {at:.1} m: {says}");
+            assert!(h.query_by_label_contains(&says).is_some(), "{says}");
+        }
+        crate::layout_audit::assert_clean(&mut h, size, false, "`lod: Auto`");
+        assert_eq!(h.state().changes, 1, "looking at it changes nothing");
+        // Two pixels allowed: the list starts where `Auto` does.
+        let LodChain::Auto(a) = &mut h.state_mut().lod else {
+            panic!("still `Auto`");
+        };
+        a.pixels = 2.0;
+        h.state_mut().preview = None;
+        h.run();
+        h.get_by_label_contains("Levels by hand").click();
+        h.run();
         let s = h.state();
-        assert_eq!((s.lod.len(), s.changes), (2, 1));
+        assert_eq!((s.lod.len(), s.changes), (2, 2));
         assert_eq!(s.lod[1].path.as_deref(), Some("models/tree.lod2"));
         // Twice the size, twice as far (`beside` says the same).
-        assert!((s.lod[0].distance - 2.0 * (9.353 + 1.0)).abs() < 0.11);
+        assert!((s.lod[0].distance - 2.0 * (9.353 / 2.0 + 1.0)).abs() < 0.11);
         // A chain of its own stays as it is: they are only shown.
         assert!(h.query_by_label_contains("Use the made levels").is_none());
         assert!(h.query_by_label_contains("lod1: 300 tris").is_some());
@@ -730,7 +764,7 @@ fn lod_panel_builds_a_chain_with_per_platform_distances() {
     );
     // The edited chain is what the scene file stores.
     let text = ron::to_string(&h.state().lod).unwrap();
-    let back: Vec<trino_scene::LodDef> = ron::from_str(&text).unwrap();
+    let back: trino_scene::art::LodChain = ron::from_str(&text).unwrap();
     assert_eq!(back, h.state().lod);
     assert!(h.state().changes >= 5);
 }

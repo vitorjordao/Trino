@@ -23,11 +23,7 @@ const SIZE: (u32, u32) = (1920, 1080);
 
 /// Each item with the levels its model has.
 fn with_levels(lib: &Library, resolved: &Resolved) -> Vec<DrawItem> {
-    let auto = trino_scene::Auto {
-        pixels: 1.0,
-        cull: None,
-        impostor: None,
-    };
+    let auto = trino_scene::art::AutoLod::default();
     let mut items = resolved.items.clone();
     for item in &mut items {
         let Some((_, path)) = &item.model else {

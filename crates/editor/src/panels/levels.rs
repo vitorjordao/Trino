@@ -215,8 +215,8 @@ fn keeps(lock: LockMode) -> (&'static str, &'static str) {
 
 /// An entity's LOD section: the levels the bake made of its model, which has
 /// `full` triangles, under `scale` (the largest of the entity's axes in the
-/// world).
-pub fn beside(ui: &mut egui::Ui, levels: &[LevelReport], full: usize, scale: f32) {
+/// world) and `pixels` of error allowed.
+pub fn beside(ui: &mut egui::Ui, levels: &[LevelReport], full: usize, scale: f32, pixels: f32) {
     if levels.is_empty() {
         return;
     }
@@ -231,27 +231,33 @@ pub fn beside(ui: &mut egui::Ui, levels: &[LevelReport], full: usize, scale: f32
         let name = l.path.rsplit('.').next().unwrap_or(&l.path);
         let text = format!("{name}: {}", line(l, full));
         ui.add(egui::Label::new(small(text)).truncate());
-        let mut here = l.clone();
-        here.starts.iter_mut().for_each(|(_, d)| *d *= scale);
-        ui.add(egui::Label::new(small(from(&here))).truncate())
+        ui.add(egui::Label::new(small(from(&placed(l, scale, pixels)))).truncate())
             .on_hover_text(FROM_HINT);
     }
 }
 
+/// A level of an object of `scale`, drawn from where its error is `pixels`.
+fn placed(l: &LevelReport, scale: f32, pixels: f32) -> LevelReport {
+    // (What the error asks, without the object's own reach: that one stays.)
+    let asks = starts(l.error, &([0.0; 3], [0.0; 3]));
+    let mut out = l.clone();
+    for ((_, at), (_, asks)) in out.starts.iter_mut().zip(asks) {
+        *at = (*at - asks + asks / pixels.max(0.1)) * scale;
+    }
+    out
+}
+
 /// The levels drawn, as ones of the scene file: each from where its error is
-/// a pixel on the PC, and on a console from where it is one of its screen.
-pub fn by_hand(levels: &[LevelReport], scale: f32) -> Vec<LodDef> {
+/// `pixels` on the PC, and on a console from where it is that of its screen.
+pub fn by_hand(levels: &[LevelReport], scale: f32, pixels: f32) -> Vec<LodDef> {
     let drawn = levels.iter().filter(|l| l.drawn);
     drawn
         .map(|l| {
+            let here = placed(l, scale, pixels);
             let at = |t| {
-                let d = l
-                    .starts
-                    .iter()
-                    .find(|(of, _)| *of == t)
-                    .map_or(0.0, |s| s.1);
+                let start = here.starts.iter().find(|(of, _)| *of == t);
                 // (A tenth of a metre: what a person would write.)
-                (d * scale * 10.0).ceil() / 10.0
+                (start.map_or(0.0, |s| s.1) * 10.0).ceil() / 10.0
             };
             let mut def = LodDef {
                 distance: at(Target::Pc),
@@ -290,7 +296,7 @@ mod tests {
             level("models/x.lod2", 0.02, false),
             level("models/x.lod3", 0.04, true),
         ];
-        let lod = by_hand(&levels, 2.0);
+        let lod = by_hand(&levels, 2.0, 1.0);
         let paths: Vec<_> = lod.iter().map(|l| l.path.as_deref().unwrap()).collect();
         assert_eq!(
             paths,
@@ -308,6 +314,10 @@ mod tests {
         let want = (2.0f32 * (9.353 * 240.0 / 1080.0 + 1.0) * 10.0).ceil() / 10.0;
         assert_eq!(n64, Some(LodAt::At(want)));
         assert!(lod[0].platforms.own(Target::Web).is_none(), "as the PC");
+        // Two pixels allowed: half of what the error asks, the reach whole.
+        let two = by_hand(&levels, 2.0, 2.0);
+        let want = 2.0 * (9.353 / 2.0 + 1.0);
+        assert!((two[0].distance - want).abs() < 0.11, "{}", two[0].distance);
     }
 
     #[test]

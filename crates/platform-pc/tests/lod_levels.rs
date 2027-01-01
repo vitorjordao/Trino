@@ -9,7 +9,7 @@ use trino_asset_pipeline::model::{MeshData, bake_model_measured, tmdl_bounds, tm
 use trino_asset_pipeline::simplify::{LockMode, SimplifyOptions, simplify};
 use trino_asset_pipeline::{Manifest, Platform, resolve_source};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
-use trino_core::{Color, Mat34, ModelId, ModelParams, Renderer, Vec3};
+use trino_core::{Color, Mat34, Material, ModelId, ModelParams, Renderer, Vec3};
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 const FULL: ModelId = ModelId(1);
@@ -45,7 +45,7 @@ fn frame(r: &mut PcRenderer, eye: Vec3, target: Vec3, draws: &[(ModelId, Mat34)]
     });
     r.set_light(&DEFAULT_LIGHT);
     for (model, at) in draws {
-        r.draw_model_matrix(*model, at, &ModelParams::DEFAULT);
+        r.draw_model_matrix(*model, at, Material::VertexLit, &ModelParams::DEFAULT);
     }
     r.end_frame();
     r.read_offscreen()

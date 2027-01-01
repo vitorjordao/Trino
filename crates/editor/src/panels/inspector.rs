@@ -137,6 +137,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let shown = crate::tools::knobs::items_of(&app.resolved.items, path);
     let place = shown.iter().find(|i| i.name == draw_name);
     // (It has nothing of a hidden one.)
+    let drawn = place.map_or(Vec::new(), |i| i.lod.clone());
     let place = place.map(|i| i.matrix);
     let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
     // The levels the bake made of its model, and how large it is there.
@@ -561,11 +562,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 }
             }
             // Distance LOD: lighter meshes, an impostor, or nothing, far away.
-            let open = !m.lod.is_empty() || focus.as_deref() == Some("lod");
+            let open = !m.lod.is_default() || focus.as_deref() == Some("lod");
             let lod_top = ui.cursor().min;
+            let levels = match &m.lod {
+                trino_scene::art::LodChain::Auto(_) => "Auto".to_string(),
+                chain => chain.len().to_string(),
+            };
             egui::CollapsingHeader::new(
-                RichText::new(format!("{}  LOD ({})", icon::STACK, m.lod.len()))
-                    .color(c::TEXT_WEAK),
+                RichText::new(format!("{}  LOD ({levels})", icon::STACK)).color(c::TEXT_WEAK),
             )
             .id_salt("model-lod")
             .default_open(open)
@@ -576,18 +580,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .as_ref()
                     .filter(|(p, _)| p.as_slice() == path)
                     .map(|(_, d)| *d);
-                crate::panels::lod::ui(
-                    ui,
-                    &mut m.lod,
-                    &crate::panels::lod::Choices {
-                        models: &model_infos,
-                        impostors: &impostor_names,
-                        base,
-                        made: &made,
-                        scale,
-                    },
-                    &mut preview,
-                );
+                let choices = crate::panels::lod::Choices {
+                    models: &model_infos,
+                    impostors: &impostor_names,
+                    base,
+                    made: &made,
+                    scale,
+                    drawn: &drawn,
+                };
+                crate::panels::lod::chain(ui, &mut m.lod, &choices, &mut preview);
                 *lod_preview = preview.map(|d| (path.to_vec(), d));
             });
             if focus.as_deref() == Some("lod") {

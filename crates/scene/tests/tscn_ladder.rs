@@ -27,9 +27,9 @@ use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
-    TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MATERIAL_VERSION,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -218,6 +218,24 @@ fn bake_cutoff(s: &Scene) -> Vec<u8> {
     blob
 }
 
+/// `s` with its last node's levels worked out from what the bake made (v27).
+fn bake_auto(mut s: Scene) -> Vec<u8> {
+    let mut lib = Library::default();
+    let model = s.entities.last_mut().unwrap().model.as_mut().unwrap();
+    model.lod = trino_scene::art::LodChain::Auto(Default::default());
+    let path = model.path.clone();
+    let level = trino_scene::ModelLod {
+        path: format!("{path}.lod1"),
+        error: 0.01,
+        tris: 10,
+    };
+    lib.model_lods.insert(path.clone(), vec![level]);
+    lib.model_bounds.insert(path, ([-1.0; 3], [1.0; 3]));
+    let (blob, warnings) = bake::to_tscn(&s, &lib);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
 fn physics_bytes(blob: &[u8]) -> Vec<u8> {
     let view = TscnView::parse(blob).unwrap();
     let section = view.physics().expect("the scene has colliders");
@@ -361,14 +379,22 @@ fn each_version_loads_and_the_next_is_refused() {
         ),
         (bake_toon(&turned()), TSCN_TOON_VERSION),
         (bake_toon(&with_fire(turned())), TSCN_TOON_VERSION),
+        (bake_auto(turned()), TSCN_LODS_VERSION),
+        (
+            bake_auto(with_fire(with_types(with_light(turned())))),
+            TSCN_LODS_VERSION,
+        ),
     ] {
         assert_eq!(version(&blob), v);
-        let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_TOON_VERSION + 1).to_le_bytes());
-        assert_eq!(
-            BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_TOON_VERSION + 1)
-        );
+        // (The versions from toon's to the levels' are other issues' of #381.)
+        for next in [TSCN_TOON_VERSION + 1, TSCN_LODS_VERSION + 1] {
+            let mut other = blob.clone();
+            other[4..6].copy_from_slice(&next.to_le_bytes());
+            assert_eq!(
+                BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
+                SceneError::UnsupportedVersion(next)
+            );
+        }
         // Every section of it is whole, the ones it has not got too.
         let view = TscnView::parse(&blob).unwrap();
         view.validate_props().unwrap();

@@ -6,6 +6,7 @@
 use trino_core::scene::{LOD_LINES, LodFrom, NodeAccess, lod_start};
 use trino_core::{LodPick, LodState, Mat34, ModelId, ModelParams, Renderer, Vec3};
 
+use crate::art::AutoLod;
 use crate::{DrawItem, Library, Target};
 
 /// One resolved LOD level.
@@ -210,17 +211,6 @@ impl DrawItem {
     }
 }
 
-/// What `lod: Auto` is told beside the model.
-#[derive(Clone, Copy, Debug)]
-pub struct Auto<'a> {
-    /// The error allowed on the screen, in pixels.
-    pub pixels: f32,
-    /// Not drawn from this distance on.
-    pub cull: Option<f32>,
-    /// The impostor at the chain's end.
-    pub impostor: Option<&'a str>,
-}
-
 /// Metres at one metre's distance that a pixel of the nominal picture covers,
 /// inverted: `lines / (2 tan 30°)`.
 fn pixels_per_metre() -> f32 {
@@ -245,7 +235,7 @@ pub fn auto_levels(
     target: Target,
     path: &str,
     matrix: &Mat34,
-    auto: &Auto,
+    auto: &AutoLod,
     mut say: impl FnMut(String),
 ) -> Vec<LodItem> {
     let mut out = Vec::new();
@@ -269,7 +259,7 @@ pub fn auto_levels(
              (`lods = {{ levels = 3, error = [..] }}` in its entry)"
         )),
     }
-    if let Some(name) = auto.impostor {
+    if let Some(name) = &auto.impostor {
         let baked = lib.impostors.get(name);
         match baked.and_then(|per| per[target.base().index()]) {
             Some(imp) => {
@@ -338,7 +328,7 @@ mod tests {
         lib
     }
 
-    fn auto(a: Auto, matrix: &Mat34) -> (Vec<LodItem>, Vec<String>) {
+    fn auto(a: AutoLod, matrix: &Mat34) -> (Vec<LodItem>, Vec<String>) {
         let mut said = Vec::new();
         let l = auto_levels(&lib(), Target::Pc, "models/hut", matrix, &a, |s| {
             said.push(s)
@@ -346,7 +336,7 @@ mod tests {
         (l, said)
     }
 
-    const PLAIN: Auto = Auto {
+    const PLAIN: AutoLod = AutoLod {
         pixels: 1.0,
         cull: None,
         impostor: None,
@@ -375,7 +365,7 @@ mod tests {
         assert!((l[0].distance / levels[0].distance - 2.0).abs() < 5e-3);
         assert!((l[0].reach / levels[0].reach - 2.0).abs() < 5e-3);
         let (l, _) = auto(
-            Auto {
+            AutoLod {
                 pixels: 2.0,
                 ..PLAIN
             },
@@ -386,12 +376,12 @@ mod tests {
 
     #[test]
     fn the_impostor_is_last_and_the_cull_after_it() {
-        let a = Auto {
+        let a = AutoLod {
             cull: Some(300.0),
-            impostor: Some("impostors/hut"),
+            impostor: Some("impostors/hut".into()),
             ..PLAIN
         };
-        let (l, said) = auto(a, &Mat34::IDENTITY);
+        let (l, said) = auto(a.clone(), &Mat34::IDENTITY);
         assert!(said.is_empty(), "{said:?}");
         assert_eq!(l.len(), 4);
         assert_eq!(l[2].reach, IMP.size);
@@ -400,8 +390,8 @@ mod tests {
         assert!((near - 3.0 / 64.0 * 935.3).abs() < 0.1, "{near}");
         assert_eq!(l[3], LodItem::at(300.0, LodDraw::Cull));
         // Not baked for the platform: said, and the chain goes on without it.
-        let a = Auto {
-            impostor: Some("impostors/none"),
+        let a = AutoLod {
+            impostor: Some("impostors/none".into()),
             ..a
         };
         let (l, said) = auto(a, &Mat34::IDENTITY);
@@ -428,9 +418,9 @@ mod tests {
     /// The editor and the scene player step a chain as the games' nodes do.
     #[test]
     fn an_item_steps_as_a_node_does() {
-        let a = Auto {
+        let a = AutoLod {
             cull: Some(90.0),
-            impostor: Some("impostors/hut"),
+            impostor: Some("impostors/hut".into()),
             ..PLAIN
         };
         let mut lib = lib();

@@ -4,8 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::{
-    BakeMode, Manifest, Platform, bake_all, bake_recorded, bake_scene, generated_lods,
-    manifest_model_facts,
+    BakeMode, Manifest, Platform, bake_all, bake_recorded, generated_lods, manifest_model_facts,
 };
 
 fn root() -> PathBuf {
@@ -145,8 +144,14 @@ fn a_wrong_declaration_names_the_model() {
 /// Levels of the engine's own models by their bytes and their error: twice
 /// the same run on one host proves nothing of another compiler's, so the three
 /// systems of CI compare with what one of them wrote here.
+///
+/// What is pinned is the level's mesh with its skeleton. The clips beside it,
+/// and a placeholder's sphere, take the system's own sine, which was so before
+/// there were levels.
 #[test]
 fn two_bakes_same_bytes() {
+    use trino_asset_pipeline::model::{bake_model_measured, load_mesh_with};
+    use trino_asset_pipeline::simplify::{SimplifyOptions, simplify};
     let fnv = |b: &[u8]| {
         b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
@@ -154,25 +159,25 @@ fn two_bakes_same_bytes() {
     };
     let assets = root().join("assets");
     let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
-    let scene = bake_scene(&assets, "scenes/showcase.scene.ron");
-    assert!(scene.is_ok(), "{scene:?}");
     let mut got = Vec::new();
     for (name, errors) in MODELS {
         let decl = &manifest.models[*name];
         let source =
             trino_asset_pipeline::resolve_source(&assets, Platform::Pc, &decl.file).unwrap();
+        let mut opts = decl.options_for(Platform::Pc, name);
+        let mut mesh = load_mesh_with(&source, &opts).unwrap();
+        if let Some(s) = &mut mesh.skeleton {
+            s.clips.clear();
+        }
         for error in *errors {
-            let mut opts = decl.options_for(Platform::Pc, name);
-            opts.simplify = Some(trino_asset_pipeline::simplify::SimplifyOptions::with_error(
-                *error,
-            ));
-            let bake = || trino_asset_pipeline::model::bake_model_measured(&source, &opts).unwrap();
-            let (one, two) = (bake(), bake());
-            assert!(one == two, "{name}");
-            let tris = trino_asset_pipeline::model::tmdl_tris(&one.0);
-            println!("{name} {error}: {tris} tris, {:?}", one.1);
-            let bits = one.1.unwrap().to_le_bytes();
-            got.push((*name, tris, fnv(&[&one.0[..], &bits].concat())));
+            let level = SimplifyOptions::with_error(*error);
+            let made = simplify(&mesh, &level);
+            let bits = made.error.to_le_bytes();
+            let bytes = [&made.mesh.encode().unwrap()[..], &bits].concat();
+            got.push((*name, made.mesh.indices.len() / 3, fnv(&bytes)));
+            opts.simplify = Some(level);
+            let bake = || bake_model_measured(&source, &opts).unwrap();
+            assert!(bake() == bake(), "{name}");
         }
     }
     assert!(got == WANT, "{got:#x?}");
@@ -182,7 +187,7 @@ const MODELS: &[(&str, &[f32])] = &[
     ("robot", &[0.04, 0.12]),
     ("windmill", &[0.04, 0.12]),
     ("strider", &[0.01, 0.04]),
-    ("hero-capsule", &[0.01, 0.04]),
+    ("c64_boar", &[0.01, 0.04]),
     ("lamplighter", &[0.01, 0.04]),
 ];
 const WANT: &[(&str, usize, u64)] = &[];

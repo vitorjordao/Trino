@@ -1087,3 +1087,131 @@ groups = ["lamplighter"]
 file = "sprites/lamplighter/mouth_o.png"
 formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]
+
+# ---- the old street (issue #361, docs/OLD_STREET.md) ----
+# The reference place of the environment art epic: a kit of parts on a 3 m grid, the ground
+# of the street and light copies for the consoles, all built by tools/blender/old_street*.py
+# (`cargo xtask blender old-street`). A model lists a range for each material. Each texture
+# set keeps its normal, roughness, occlusion and height maps beside its color, for the
+# surface sets of issue #365 (`tools/old_street_textures.py` fetches and resizes them).
+[groups.old_street]
+
+[sprites.street_stone]
+file = "old_street/stone_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_stone.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_plaster]
+file = "old_street/plaster_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_plaster.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: painted_plaster_wall, https://polyhaven.com/a/painted_plaster_wall (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_brick]
+file = "old_street/brick_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_brick.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: church_bricks_03, https://polyhaven.com/a/church_bricks_03 (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_cobbles]
+file = "old_street/cobbles_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_cobbles.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_tiles]
+file = "old_street/tiles_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_tiles.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: clay_roof_tiles_03, https://polyhaven.com/a/clay_roof_tiles_03 (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_planks]
+file = "old_street/planks_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_planks.origin]
+kind = "downloaded"
+author = "Dimitrios Savva, Rico Cilliers"
+source = "Poly Haven: weathered_brown_planks, https://polyhaven.com/a/weathered_brown_planks (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_timber]
+file = "old_street/timber_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_timber.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: rough_wood, https://polyhaven.com/a/rough_wood (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_grass]
+file = "old_street/grass_color.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_grass.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: forrest_ground_01, https://polyhaven.com/a/forrest_ground_01 (color resized and toned)"
+license = "CC0-1.0"
+
+[sprites.street_leaf]
+file = "old_street/leaf_color.png"
+formats = { pc = "BC3", n64 = "CI4", 3ds = "RGBA5551" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_low_upper]
+file = "old_street/low_upper.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_low_lower]
+file = "old_street/low_lower.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_low_tiles]
+file = "old_street/low_tiles.png"
+formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["old_street"]

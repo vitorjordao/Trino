@@ -1,0 +1,777 @@
+//! Playing a story: the timeline, the buttons, the sound and the picture.
+
+use super::tsto::{Hold, Story, StoryLayer, StoryPanel};
+use crate::access::{AccessSettings, CaptionMode};
+use crate::audio::{Audio, Bus, MusicId, SoundId, SoundParams, VoiceId};
+use crate::group::{GroupId, LoadState};
+use crate::i18n::LangId;
+use crate::input::{Button, InputState, PointerButton};
+use crate::math::{Color, Rect, Vec2};
+use crate::platform::Platform;
+use crate::render::{Renderer, Screen, SpriteParams, TextAlign, TextParams};
+use crate::replay::StateHasher;
+use crate::stereo::{LayerDepth, StereoSettings};
+use crate::ui::{UiStrings, wrap};
+
+/// How long B is held to skip.
+pub const SKIP_SECONDS: f32 = 0.8;
+/// How long a panel shows before A can end it.
+pub const ADVANCE_GRACE: f32 = 0.3;
+/// The fade that replaces a camera move with reduced motion on.
+pub const REDUCED_FADE: f32 = 0.4;
+/// The tallest a caption's box may be, as a part of its screen. `story
+/// check` fails a text that wraps past it at 200 %.
+pub const CAPTION_MAX_HEIGHT: f32 = 0.4;
+
+/// The buttons a story reads, edges already taken.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StoryButtons {
+    /// A (or a click or tap) went down: the next panel.
+    pub advance: bool,
+    /// Start went down: pause or resume.
+    pub pause: bool,
+    /// B went down (with hold-to-toggle on: start or stop the skip).
+    pub skip_pressed: bool,
+    /// B is held.
+    pub skip_held: bool,
+}
+
+impl StoryButtons {
+    /// The pad's (and pointer's) buttons, against the previous frame's.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn from_pads(input: &InputState, prev: &InputState) -> StoryButtons {
+        StoryButtons {
+            advance: input.just_pressed(prev, Button::A)
+                || input.pointer_pressed(prev, PointerButton::Primary),
+            pause: input.just_pressed(prev, Button::Start),
+            skip_pressed: input.just_pressed(prev, Button::B),
+            skip_held: input.is_down(Button::B),
+        }
+    }
+}
+
+/// What a story is shown and heard with this frame.
+#[derive(Clone, Copy)]
+pub struct StoryEnv<'a> {
+    /// The captions' texts (and fonts) in the current language.
+    pub strings: &'a dyn UiStrings,
+    /// The language voices are picked for.
+    pub lang: LangId,
+    /// The player's settings: captions, text size, reduced motion, contrast.
+    pub access: AccessSettings,
+}
+
+impl<'a> StoryEnv<'a> {
+    pub fn new(strings: &'a dyn UiStrings, lang: LangId, access: AccessSettings) -> StoryEnv<'a> {
+        StoryEnv {
+            strings,
+            lang,
+            access,
+        }
+    }
+}
+
+/// Where a story is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StoryState {
+    /// Nothing was started.
+    #[default]
+    Idle,
+    /// Waiting for the panel's asset group.
+    Loading,
+    Playing,
+    /// Every panel is over; the group behind the story is still loading.
+    Waiting,
+    Done,
+}
+
+/// What an [`update`](StoryPlayer::update) saw happen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StoryEvent {
+    #[default]
+    None,
+    /// This panel started (or is about to, behind its load).
+    Panel(u8),
+    /// The story ended (once). [`StoryPlayer::was_skipped`] says how.
+    Finished,
+}
+
+/// The camera of a panel at one moment.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct StoryCamera {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+}
+
+impl StoryCamera {
+    pub const REST: StoryCamera = StoryCamera {
+        x: 0.0,
+        y: 0.0,
+        zoom: 1.0,
+    };
+}
+
+/// The camera of `panel` at `t` seconds: its keys, eased between; still (the
+/// first key) with `reduce_motion`.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn camera_at(
+    story: &Story<'_>,
+    panel: &StoryPanel<'_>,
+    t: f32,
+    reduce_motion: bool,
+) -> StoryCamera {
+    let n = panel.keys as usize;
+    if n == 0 {
+        return StoryCamera::REST;
+    }
+    let first = story.key(panel, 0);
+    let mut a = first;
+    if !reduce_motion && t > first.t {
+        let mut i = 1;
+        while i < n {
+            let b = story.key(panel, i);
+            if t < b.t {
+                let mut u = (t - a.t) / (b.t - a.t);
+                if !b.linear {
+                    u = u * u * (3.0 - 2.0 * u);
+                }
+                return StoryCamera {
+                    x: a.x + (b.x - a.x) * u,
+                    y: a.y + (b.y - a.y) * u,
+                    zoom: a.zoom + (b.zoom - a.zoom) * u,
+                };
+            }
+            a = b;
+            i += 1;
+        }
+    }
+    StoryCamera {
+        x: a.x,
+        y: a.y,
+        zoom: a.zoom,
+    }
+}
+
+/// Where `layer` lands on a `screen` of that size under `camera`: the layer
+/// covers the screen, and a farther one pans and zooms less.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn layer_rect(screen: Vec2, layer: &StoryLayer, camera: StoryCamera) -> Rect {
+    let (iw, ih) = (layer.width as f32, layer.height as f32);
+    let (sx, sy) = (screen.x / iw, screen.y / ih);
+    let cover = if sx > sy { sx } else { sy };
+    let parallax = 1.0 - 0.75 * layer.depth;
+    let scale = cover * (1.0 + (camera.zoom - 1.0) * parallax);
+    let (w, h) = (iw * scale, ih * scale);
+    let cx = screen.x * 0.5 - camera.x * screen.x * parallax;
+    let cy = screen.y * 0.5 - camera.y * screen.y * parallax;
+    Rect::new(cx - w * 0.5, cy - h * 0.5, w, h)
+}
+
+/// The caption's measures on a `screen` of that size for a player's text
+/// factor (1 ..= 2).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct CaptionBox {
+    /// Pixels per font pixel.
+    pub px: f32,
+    /// Padding inside the box, pixels.
+    pub pad: f32,
+    /// The width texts wrap at, pixels.
+    pub max_width: f32,
+}
+
+/// The [`CaptionBox`] every target draws and `story check` measures with.
+pub fn caption_box(screen: Vec2, text_factor: f32) -> CaptionBox {
+    let lines = (screen.y / 240.0) as i32;
+    let base = if lines < 1 { 1 } else { lines };
+    let px = (base as f32 * text_factor + 0.5) as i32 as f32;
+    let pad = 3.0 * base as f32;
+    CaptionBox {
+        px,
+        pad,
+        max_width: screen.x * 0.9 - 2.0 * pad,
+    }
+}
+
+/// The state of one playing story. It holds no reference to the story: pass
+/// the same one to every call.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StoryPlayer {
+    state: StoryState,
+    panel: u8,
+    t: f32,
+    skip: f32,
+    skipping: bool,
+    skipped: bool,
+    paused: bool,
+    /// Whether the sound is held where `paused` says.
+    audio_paused: bool,
+    /// The percent of the load the progress bar shows.
+    progress: u8,
+    wait: u32,
+    waited: bool,
+    /// The groups the story has loaded (0 = none): the panel's and the next.
+    held: [u32; 2],
+    voice: Option<VoiceId>,
+    voice_sound: u32,
+    music: u32,
+}
+
+impl StoryPlayer {
+    pub const fn new() -> StoryPlayer {
+        StoryPlayer {
+            state: StoryState::Idle,
+            panel: 0,
+            t: 0.0,
+            skip: 0.0,
+            skipping: false,
+            skipped: false,
+            paused: false,
+            audio_paused: false,
+            progress: 0,
+            wait: 0,
+            waited: false,
+            held: [0; 2],
+            voice: None,
+            voice_sound: 0,
+            music: 0,
+        }
+    }
+
+    /// Start from the first panel. With `wait`, the story also covers the
+    /// load of that group: it ends when both are done, with a progress bar
+    /// meanwhile. The group stays loaded.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn start(&mut self, wait: Option<GroupId>) {
+        let held = self.held;
+        let (voice, music) = (self.voice, self.music);
+        *self = StoryPlayer::new();
+        // What a story already playing holds is freed by the next update.
+        self.held = held;
+        self.voice = voice;
+        self.music = music;
+        self.state = StoryState::Loading;
+        self.wait = wait.map_or(0, |g| g.0);
+    }
+
+    pub fn state(&self) -> StoryState {
+        self.state
+    }
+
+    /// Whether the story has ended.
+    pub fn is_done(&self) -> bool {
+        self.state == StoryState::Done
+    }
+
+    /// The panel on screen.
+    pub fn panel(&self) -> u8 {
+        self.panel
+    }
+
+    /// Seconds into the panel.
+    pub fn time(&self) -> f32 {
+        self.t
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Hold or resume the story; the sound follows at the next update.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn was_skipped(&self) -> bool {
+        self.skipped
+    }
+
+    /// The percent of the group behind the story (or of the panel's) loaded.
+    pub fn load_progress(&self) -> u8 {
+        self.progress
+    }
+
+    /// How far the skip button is along, 0 ..= 1.
+    pub fn skip_held(&self) -> f32 {
+        (self.skip / SKIP_SECONDS).min(1.0)
+    }
+
+    /// Skip to the end now (a game's own menu), whatever the story's
+    /// `skippable` says.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn skip(&mut self, audio: &mut dyn Audio) {
+        if matches!(self.state, StoryState::Idle | StoryState::Done) {
+            return;
+        }
+        self.skipped = true;
+        self.stop_voice(audio);
+        self.state = StoryState::Waiting;
+        self.skip = 0.0;
+        self.skipping = false;
+    }
+
+    /// Drop the story: the sound stops and its groups are freed. The group it
+    /// was waiting for stays.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn stop(&mut self, platform: &mut dyn Platform, audio: &mut dyn Audio) {
+        self.paused = false;
+        self.resume_audio(audio);
+        self.finish(platform, audio);
+        self.state = StoryState::Idle;
+    }
+
+    /// One frame: buttons, loads, time and sound.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn update(
+        &mut self,
+        story: &Story<'_>,
+        platform: &mut dyn Platform,
+        audio: &mut dyn Audio,
+        buttons: StoryButtons,
+        env: &StoryEnv<'_>,
+        dt: f32,
+    ) -> StoryEvent {
+        if matches!(self.state, StoryState::Idle | StoryState::Done) {
+            return StoryEvent::None;
+        }
+        let dt = if dt > 0.0 && dt < 1.0 { dt } else { 0.0 };
+        // A reload can shorten the story under the player.
+        if self.panel >= story.panels {
+            self.panel = story.panels - 1;
+            self.t = 0.0;
+        }
+        if buttons.pause {
+            self.paused = !self.paused;
+        }
+        if self.paused && !self.audio_paused {
+            self.pause_audio(audio);
+        } else if !self.paused && self.audio_paused {
+            self.resume_audio(audio);
+        }
+        if story.skippable && self.hold_skip(buttons, env.access, dt) {
+            self.skip(audio);
+        }
+        let behind = self.poll_wait(platform);
+        let mut event = StoryEvent::None;
+        if self.state == StoryState::Playing && !self.paused {
+            let panel = story.panel(self.panel as usize);
+            self.follow_language(story, &panel, audio, env.lang);
+            self.t += dt;
+            let over = (buttons.advance && self.t >= ADVANCE_GRACE)
+                || (panel.hold != Hold::Input && self.t >= panel.seconds);
+            if over {
+                self.stop_voice(audio);
+                if self.panel + 1 < story.panels {
+                    self.panel += 1;
+                    self.t = 0.0;
+                    self.state = StoryState::Loading;
+                    event = StoryEvent::Panel(self.panel);
+                } else {
+                    self.state = StoryState::Waiting;
+                }
+            }
+        }
+        if self.state == StoryState::Loading && !self.paused {
+            let panel = story.panel(self.panel as usize);
+            if self.poll_panel(story, platform) {
+                self.state = StoryState::Playing;
+                self.start_sound(story, &panel, audio, env.lang);
+                if event == StoryEvent::None && self.t == 0.0 {
+                    event = StoryEvent::Panel(self.panel);
+                }
+            }
+        }
+        if self.state == StoryState::Waiting && !self.paused && behind {
+            self.finish(platform, audio);
+            self.state = StoryState::Done;
+            event = StoryEvent::Finished;
+        }
+        event
+    }
+
+    /// The state a recording can check: where the timeline is. Loading and
+    /// waiting frames are the machine's and are left out.
+    pub fn state_hash(&self, h: &mut StateHasher) {
+        let phase = match self.state {
+            StoryState::Idle => 0,
+            StoryState::Loading | StoryState::Playing => 1,
+            StoryState::Waiting | StoryState::Done => 2,
+        };
+        h.u8(phase)
+            .u8(self.panel)
+            .f32(self.t)
+            .f32(self.skip)
+            .bool(self.paused)
+            .bool(self.skipped);
+    }
+
+    /// Draw the story over the whole frame. Nothing while idle or done.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn draw(&self, renderer: &mut dyn Renderer, story: &Story<'_>, env: &StoryEnv<'_>) {
+        if matches!(self.state, StoryState::Idle | StoryState::Done) {
+            return;
+        }
+        // Layers float at their own depth on a stereo screen; this comes
+        // before the first draw.
+        if renderer.caps().stereo {
+            renderer.set_stereo(Some(&StereoSettings::new(0.06, 4.0)));
+        }
+        let Some(size) = renderer.screen_size(Screen::Top) else {
+            return;
+        };
+        let panel = story.panel(self.panel as usize);
+        let full = Rect::new(0.0, 0.0, size.x, size.y);
+        renderer.fill_rect(full, Color::BLACK);
+        // The panel's own layers, once they are in memory. While the next
+        // group loads, the screen stays black (the fade in follows).
+        if self.state != StoryState::Loading {
+            let camera = camera_at(story, &panel, self.t, env.access.reduce_motion);
+            for j in 0..panel.layers as usize {
+                let layer = story.layer(&panel, j);
+                let r = layer_rect(size, &layer, camera);
+                renderer.set_layer_depth(LayerDepth(layer.stereo));
+                let scale = r.size.x / layer.width as f32;
+                renderer.draw_sprite(
+                    layer.sprite,
+                    r.pos,
+                    &SpriteParams {
+                        scale: Vec2::new(scale, scale),
+                        filter: crate::render::TexFilter::Bilinear,
+                        ..SpriteParams::DEFAULT
+                    },
+                );
+            }
+            renderer.set_layer_depth(LayerDepth::SCREEN);
+            let fade = self.enter_fade(story, &panel, env.access.reduce_motion);
+            if self.t < fade {
+                let alpha = (255.0 * (1.0 - self.t / fade)) as u8;
+                renderer.fill_rect(full, Color::rgba(0, 0, 0, alpha));
+            }
+        }
+        let unit = caption_box(size, 1.0).px;
+        let safe = renderer.safe_area(Screen::Top);
+        if self.paused {
+            renderer.fill_rect(full, Color::rgba(0, 0, 0, 120));
+            let bar = Vec2::new(6.0 * unit, 24.0 * unit);
+            let y = (size.y - bar.y) * 0.5;
+            for x in [size.x * 0.5 - 2.0 * bar.x, size.x * 0.5 + bar.x] {
+                renderer.fill_rect(Rect::new(x, y, bar.x, bar.y), Color::WHITE);
+            }
+        }
+        if self.skip > 0.0 {
+            let w = 48.0 * unit;
+            let x = size.x - safe.right as f32 - w - 4.0 * unit;
+            let y = safe.top as f32 + 4.0 * unit;
+            renderer.fill_rect(Rect::new(x, y, w, 4.0 * unit), Color::rgba(0, 0, 0, 180));
+            renderer.fill_rect(
+                Rect::new(x, y, w * self.skip_held(), 4.0 * unit),
+                Color::WHITE,
+            );
+        }
+        let loading = self.state == StoryState::Loading;
+        let behind = self.wait != 0 && !self.waited;
+        if loading || behind {
+            let w = size.x * 0.5;
+            let x = (size.x - w) * 0.5;
+            let y = size.y - safe.bottom as f32 - 3.0 * unit;
+            renderer.fill_rect(Rect::new(x, y, w, 2.0 * unit), Color::rgba(255, 255, 255, 60));
+            renderer.fill_rect(
+                Rect::new(x, y, w * self.progress as f32 * 0.01, 2.0 * unit),
+                Color::WHITE,
+            );
+        }
+        if self.state == StoryState::Playing && panel.hold == Hold::Input && self.t >= ADVANCE_GRACE
+        {
+            // A small arrow: the panel waits for A.
+            let x = size.x - safe.right as f32 - 10.0 * unit;
+            let y = size.y - safe.bottom as f32 - 12.0 * unit;
+            for k in 0..3 {
+                let k = k as f32;
+                renderer.fill_rect(
+                    Rect::new(x + 2.0 * k * unit, y + k * unit, 2.0 * unit, (6.0 - 2.0 * k) * unit),
+                    Color::WHITE,
+                );
+            }
+        }
+        if self.state == StoryState::Playing {
+            self.draw_caption(renderer, story, &panel, env);
+        }
+    }
+
+    /// Whether the panel's caption shows: a voiced one is a subtitle and
+    /// follows the player's caption setting; a silent one is the story's
+    /// only words and always shows.
+    pub fn shows_caption(panel: &StoryPanel<'_>, access: &AccessSettings) -> bool {
+        !panel.text.is_empty() && (panel.voice.0 == 0 || access.captions != CaptionMode::Off)
+    }
+
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn draw_caption(
+        &self,
+        renderer: &mut dyn Renderer,
+        story: &Story<'_>,
+        panel: &StoryPanel<'_>,
+        env: &StoryEnv<'_>,
+    ) {
+        if !Self::shows_caption(panel, &env.access) {
+            return;
+        }
+        // The 3DS reads it on the lower screen, where there is one.
+        let bottom = renderer.on_screen(Screen::Bottom);
+        let screen = if bottom { Screen::Bottom } else { Screen::Top };
+        let Some(size) = renderer.screen_size(screen) else {
+            return;
+        };
+        if bottom {
+            renderer.fill_rect(Rect::new(0.0, 0.0, size.x, size.y), Color::BLACK);
+        }
+        let b = caption_box(size, env.access.text_factor());
+        let (font, scale) = env.strings.sized(story.font, b.px);
+        let text = env.strings.get(panel.text).unwrap_or(panel.text);
+        // `wrap` measures through a borrow of the renderer, so the lines are
+        // gathered first and drawn after.
+        let mut cuts = [(0usize, 0usize); MAX_CAPTION_LINES];
+        let mut n = 0;
+        let width = |s: &str| renderer.measure_text(font, s, scale).x;
+        wrap(text, b.max_width, &width, &mut |line| {
+            if n < MAX_CAPTION_LINES {
+                let start = line.as_ptr() as usize - text.as_ptr() as usize;
+                cuts[n] = (start, line.len());
+                n += 1;
+            }
+        });
+        let line_h = renderer.measure_text(font, "", scale).y.max(7.0 * scale);
+        let h = n as f32 * line_h + 2.0 * b.pad;
+        let safe = renderer.safe_area(screen);
+        let top = if bottom {
+            (size.y - h) * 0.5
+        } else {
+            size.y - safe.bottom as f32 - h - 5.0 * caption_box(size, 1.0).px
+        };
+        if !bottom {
+            let w = b.max_width + 2.0 * b.pad;
+            let background = if env.access.high_contrast {
+                Color::BLACK
+            } else {
+                Color::rgba(0, 0, 0, 190)
+            };
+            renderer.fill_rect(Rect::new((size.x - w) * 0.5, top, w, h), background);
+        }
+        let params = TextParams {
+            scale,
+            tint: Color::WHITE,
+            align: TextAlign::Center,
+        };
+        for (i, &(start, len)) in cuts[..n].iter().enumerate() {
+            let Some(line) = text.get(start..start + len) else {
+                continue;
+            };
+            let y = top + b.pad + i as f32 * line_h;
+            renderer.draw_text(font, Vec2::new(size.x * 0.5, y), line, &params);
+        }
+    }
+
+    fn enter_fade(&self, story: &Story<'_>, panel: &StoryPanel<'_>, reduce_motion: bool) -> f32 {
+        let fade = if panel.fade_in { panel.fade } else { 0.0 };
+        if reduce_motion && moves(story, panel) {
+            fade.max(REDUCED_FADE)
+        } else {
+            fade
+        }
+    }
+
+    /// The skip button's progress; `true` once it was held long enough.
+    fn hold_skip(&mut self, buttons: StoryButtons, access: AccessSettings, dt: f32) -> bool {
+        if access.hold_to_toggle {
+            if buttons.skip_pressed {
+                self.skipping = !self.skipping;
+            }
+        } else {
+            self.skipping = buttons.skip_held;
+        }
+        if !self.skipping {
+            self.skip = 0.0;
+            return false;
+        }
+        self.skip += dt;
+        self.skip >= SKIP_SECONDS
+    }
+
+    /// Load the group behind the story; `true` when there is nothing left to
+    /// wait for.
+    fn poll_wait(&mut self, platform: &mut dyn Platform) -> bool {
+        if self.wait == 0 || self.waited {
+            return true;
+        }
+        match platform.load_group(GroupId(self.wait)) {
+            LoadState::Loading { progress } => self.progress = progress,
+            // A failed group cannot be waited for: the game reads its state.
+            LoadState::Ready | LoadState::Failed => {
+                self.progress = 100;
+                self.waited = true;
+            }
+            LoadState::Unloaded => {}
+        }
+        self.waited
+    }
+
+    /// Load this panel's group and the next one's, free the others; `true`
+    /// when this panel's can be drawn.
+    fn poll_panel(&mut self, story: &Story<'_>, platform: &mut dyn Platform) -> bool {
+        let group = |i: usize| {
+            if i < story.panels as usize {
+                story.panel(i).group.map_or(0, |g| g.0)
+            } else {
+                0
+            }
+        };
+        let here = self.panel as usize;
+        let want = [group(here), group(here + 1)];
+        self.release(platform, want);
+        let mut ready = true;
+        if want[0] != 0 {
+            match platform.load_group(GroupId(want[0])) {
+                LoadState::Loading { progress } => {
+                    if self.wait == 0 || self.waited {
+                        self.progress = progress;
+                    }
+                    ready = false;
+                }
+                LoadState::Unloaded => ready = false,
+                LoadState::Ready | LoadState::Failed => {}
+            }
+        }
+        // The next panel loads while this one shows.
+        if want[1] != 0 {
+            platform.load_group(GroupId(want[1]));
+        }
+        self.held = want;
+        ready
+    }
+
+    /// Free what the story loaded and does not `keep`.
+    fn release(&mut self, platform: &mut dyn Platform, keep: [u32; 2]) {
+        for held in self.held {
+            if held != 0 && held != keep[0] && held != keep[1] && held != self.wait {
+                platform.unload_group(GroupId(held));
+            }
+        }
+        self.held = keep;
+    }
+
+    fn finish(&mut self, platform: &mut dyn Platform, audio: &mut dyn Audio) {
+        self.stop_voice(audio);
+        if self.music != 0 {
+            audio.stop_music();
+            self.music = 0;
+        }
+        self.release(platform, [0, 0]);
+    }
+
+    fn start_sound(
+        &mut self,
+        story: &Story<'_>,
+        panel: &StoryPanel<'_>,
+        audio: &mut dyn Audio,
+        lang: LangId,
+    ) {
+        if story.music.0 != 0 && self.music != story.music.0 {
+            audio.play_music(story.music, true);
+            self.music = story.music.0;
+        }
+        self.start_voice(story.voice(panel, lang), audio);
+    }
+
+    fn start_voice(&mut self, sound: SoundId, audio: &mut dyn Audio) {
+        self.stop_voice(audio);
+        self.voice_sound = sound.0;
+        if sound.0 != 0 {
+            let params = SoundParams::DEFAULT.on(Bus::Voice);
+            self.voice = audio.play_voice(sound, &params, false);
+        }
+    }
+
+    fn stop_voice(&mut self, audio: &mut dyn Audio) {
+        if let Some(v) = self.voice.take() {
+            audio.stop_voice(v);
+        }
+        self.voice_sound = 0;
+    }
+
+    /// A language switch in the middle of a panel restarts its voice in the
+    /// new one, from where the panel is where the backend can.
+    fn follow_language(
+        &mut self,
+        story: &Story<'_>,
+        panel: &StoryPanel<'_>,
+        audio: &mut dyn Audio,
+        lang: LangId,
+    ) {
+        let sound = story.voice(panel, lang);
+        if sound.0 == self.voice_sound || self.voice_sound == 0 {
+            return;
+        }
+        self.start_voice(sound, audio);
+        if let Some(v) = self.voice {
+            audio.set_voice_position(v, self.t as f64);
+        }
+    }
+
+    /// Hold the sound. A backend that cannot pause a bus or the music stops
+    /// them; they start over on resume.
+    fn pause_audio(&mut self, audio: &mut dyn Audio) {
+        self.audio_paused = true;
+        let features = audio.audio_features();
+        if features.bus_pause {
+            audio.pause_bus(Bus::Voice);
+        } else if let Some(v) = self.voice.take() {
+            audio.stop_voice(v);
+        }
+        if self.music != 0 {
+            if features.music_pause {
+                audio.pause_music();
+            } else {
+                audio.stop_music();
+            }
+        }
+    }
+
+    fn resume_audio(&mut self, audio: &mut dyn Audio) {
+        if !self.audio_paused {
+            return;
+        }
+        self.audio_paused = false;
+        let features = audio.audio_features();
+        if features.bus_pause {
+            audio.resume_bus(Bus::Voice);
+        } else if self.voice_sound != 0 {
+            let sound = SoundId(self.voice_sound);
+            self.start_voice(sound, audio);
+        }
+        if self.music != 0 {
+            if features.music_pause {
+                audio.resume_music();
+            } else {
+                audio.play_music(MusicId(self.music), true);
+            }
+        }
+    }
+}
+
+/// Caption lines a panel draws (more do not fit [`CAPTION_MAX_HEIGHT`] on
+/// any target).
+const MAX_CAPTION_LINES: usize = 12;
+
+/// Whether the camera moves at all over the panel.
+fn moves(story: &Story<'_>, panel: &StoryPanel<'_>) -> bool {
+    let n = panel.keys as usize;
+    let mut i = 1;
+    while i < n {
+        let (a, b) = (story.key(panel, 0), story.key(panel, i));
+        if a.x != b.x || a.y != b.y || a.zoom != b.zoom {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

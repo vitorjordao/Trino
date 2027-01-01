@@ -498,7 +498,7 @@ impl<const N: usize> EntityStore<N> {
         eye: Vec3,
         visible: u64,
     ) {
-        self.draw_in_opts(renderer, root, time, eye, visible, LodStates::none());
+        self.draw_slots::<false>(renderer, root, time, eye, visible, LodStates::none());
     }
 
     /// [`Self::draw_in`] that knows what each slot drew last
@@ -513,10 +513,30 @@ impl<const N: usize> EntityStore<N> {
         visible: u64,
         lod: LodStates,
     ) {
+        self.draw_slots::<true>(renderer, root, time, eye, visible, lod);
+    }
+
+    /// [`Self::draw_in_opts`]; without `REMEMBER` there is no code for the
+    /// states (the N64's image has none when its game passes none).
+    fn draw_slots<const REMEMBER: bool>(
+        &self,
+        renderer: &mut dyn Renderer,
+        root: &Mat34,
+        time: f32,
+        eye: Vec3,
+        visible: u64,
+        lod: LodStates,
+    ) {
         let scales = (renderer.lod_bias(), renderer.lod_view());
-        let fade = lod.fade(renderer);
+        let fade = match REMEMBER {
+            true => lod.fade(renderer),
+            false => (false, 0.0),
+        };
         for (i, slot) in self.slots.iter().enumerate() {
-            let mut state = lod.levels.get_mut(i);
+            let mut state = match REMEMBER {
+                true => lod.levels.get_mut(i),
+                false => None,
+            };
             let Some(e) = slot
                 .as_ref()
                 .filter(|e| e.visible && crate::vis::in_view(e.cell, visible))
@@ -529,9 +549,9 @@ impl<const N: usize> EntityStore<N> {
             if let Some(state) = &mut state {
                 state.claim(self.generations[i]);
             }
-            let (pick, _, from) = e
-                .lod
-                .step_at(e.model, e.position() - eye, scales, state, fade);
+            let (pick, _, from) =
+                e.lod
+                    .step_at::<REMEMBER>(e.model, e.position() - eye, scales, state, fade);
             // Culled by distance; a marker without a model may still glow.
             if pick == LodPick::None && from.is_none() && (e.model.is_some() || e.glow.is_none()) {
                 continue;

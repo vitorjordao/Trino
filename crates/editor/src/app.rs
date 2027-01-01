@@ -1441,6 +1441,22 @@ impl App {
             }
             watched.trees.push(PathBuf::from(dir));
         }
+        // The Story tab's check reads the manifest and the consoles' own
+        // masters, whose edits change no PC byte (so no rebake tells).
+        if Path::new("stories").is_dir() {
+            for (dir, mode) in [
+                ("assets", RecursiveMode::NonRecursive),
+                ("assets/n64", RecursiveMode::Recursive),
+                ("assets/3ds", RecursiveMode::Recursive),
+            ] {
+                let dir = Path::new(dir);
+                if dir.is_dir()
+                    && let Err(e) = file_watcher.watch(dir, mode)
+                {
+                    log.warn(format!("cannot watch {}: {e}", dir.display()));
+                }
+            }
+        }
         // trino.toml (the Project tab's Packaging page, issue #61).
         let toml = Path::new("trino.toml");
         if toml.is_file()
@@ -2551,6 +2567,12 @@ impl App {
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                 );
+            } else if s == "assets/manifest.toml"
+                || s.starts_with("assets/n64/")
+                || s.starts_with("assets/3ds/")
+            {
+                let root = self.project.root.clone();
+                self.story.files_changed(&root);
             } else if s.starts_with("assets/i18n/") && s.ends_with(".ron") {
                 // The string tables: the UI tab and the Localization tab.
                 let root = self.project.root.clone();

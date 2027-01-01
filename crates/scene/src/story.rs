@@ -46,8 +46,9 @@ use crate::ui::Platform;
 pub const STORY_VERSION: u32 = 1;
 /// Stories live in `<project>/stories/`.
 pub const STORY_DIR: &str = "stories";
-/// The caption font of a story that names none.
-pub const DEFAULT_FONT: &str = "fonts/i18n";
+/// The caption font of a story that names none: the one every project has,
+/// as UI screens use.
+pub const DEFAULT_FONT: &str = "fonts/trino5x7";
 /// What a voiced panel lasts past its voice.
 pub const VOICE_TAIL: f32 = 0.6;
 /// The layers a panel may draw on the N64.
@@ -339,11 +340,6 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
             if n > MAX_LAYERS {
                 bad(format!("{n} layers on {platform:?}: at most {MAX_LAYERS}"));
             }
-            if platform == Platform::N64 && n > N64_LAYERS && n <= MAX_LAYERS {
-                bad(format!(
-                    "{n} layers on N64: the console draws {N64_LAYERS} (`visible_on` a merged one)"
-                ));
-            }
             if n == 0 && !p.layers.is_empty() {
                 bad(format!("no layer on {platform:?}"));
             }
@@ -434,6 +430,27 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
     out
 }
 
+/// What `def` asks of `platform` that its console cannot do. Only that
+/// platform's bake and check refuse it: a game that never ships there keeps
+/// its layers.
+pub fn console_errors(def: &StoryDef, platform: Platform) -> Vec<String> {
+    let mut out = Vec::new();
+    if platform != Platform::N64 {
+        return out;
+    }
+    for (i, p) in def.panels.iter().enumerate() {
+        let n = p.layers_on(platform).count();
+        if n > N64_LAYERS {
+            out.push(format!(
+                "{}: {n} layers on N64: the console draws {N64_LAYERS} \
+                 (`visible_on` a merged one)",
+                panel_name(i)
+            ));
+        }
+    }
+    out
+}
+
 /// Bake `def` for `platform`: layers of other targets left out, sprite sizes
 /// and voice lengths taken from `size` and `seconds` (a sprite or sound the
 /// project lacks is an error naming the panel). Errors are every problem.
@@ -444,6 +461,7 @@ pub fn to_tsto(
     seconds: &dyn Fn(&str) -> Option<f32>,
 ) -> Result<Vec<u8>, Vec<String>> {
     let mut errors = validate(def);
+    errors.extend(console_errors(def, platform));
     if !errors.is_empty() {
         return Err(errors);
     }

@@ -146,7 +146,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.add_space(4.0);
             theme::section_title(ui, icon::CHECK_CIRCLE, "Check");
-            if view.checking() {
+            if view.checking(generation) {
                 ui.add(egui::Spinner::new().size(12.0));
             }
             if let Some(checked) = &view.checked {

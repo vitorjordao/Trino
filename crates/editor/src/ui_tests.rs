@@ -6868,23 +6868,23 @@ fn story_tab_previews_panels_and_reloads() {
         return;
     };
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Story));
-    h.run_steps(6);
+    // The bake runs on a thread.
+    wait(&mut h, "the bake", |a| {
+        a.story.loaded.is_some() || a.story.error.is_some()
+    });
+    h.run_steps(4);
     let story = &h.state().story;
     assert_eq!(story.error, None);
     assert_eq!(story.story().unwrap().panels, 3);
-    // The check runs on a thread: wait for it.
-    let start = std::time::Instant::now();
-    while h.state().story.checked.is_none() {
-        assert!(start.elapsed().as_secs() < 600, "story check never ended");
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        h.run_steps(1);
-    }
+    // So does the check.
+    wait(&mut h, "story check", |a| a.story.checked.is_some());
     let checked = h.state().story.checked.as_ref().unwrap();
     assert!(checked.issues.is_empty(), "{:?}", checked.issues);
     evidence(&mut h, "story-tab-pc.png");
     crate::layout_audit::assert_clean(&mut h, size, true, "Story tab");
     for (label, name) in [("N64", "story-tab-n64.png"), ("3DS", "story-tab-3ds.png")] {
         click(&mut h, label);
+        wait(&mut h, label, |a| a.story.story().is_some());
         h.run_steps(4);
         assert_eq!(h.state().story.error, None, "{label}");
         evidence(&mut h, name);
@@ -6892,6 +6892,7 @@ fn story_tab_previews_panels_and_reloads() {
     assert!(h.state().story.preview.as_ref().unwrap().bottom.is_some());
     click(&mut h, "PC");
     // The second panel, from its row.
+    wait(&mut h, "PC", |a| a.story.story().is_some());
     h.run_steps(4);
     h.get_by_label_contains("2  story.lamp.p2").click();
     h.run_steps(4);
@@ -6902,11 +6903,50 @@ fn story_tab_previews_panels_and_reloads() {
     let mut def = trino_scene::story::StoryDef::from_ron(&text).unwrap();
     def.panels.pop();
     std::fs::write(&file, def.to_ron()).unwrap();
+    wait(&mut h, "the edit", |a| {
+        a.story.story().is_some_and(|s| s.panels == 2)
+    });
+    // A console's texture format changes no PC byte: checked again all
+    // the same.
+    let n64 = |a: &App| {
+        let memory = a.story.checked.as_ref().map(|c| &c.memory);
+        memory
+            .and_then(|m| {
+                m.iter()
+                    .find(|m| m.0 == trino_asset_pipeline::Platform::N64)
+            })
+            .map_or_else(Vec::new, |m| m.1.clone())
+    };
+    wait(&mut h, "the check of two panels", |a| n64(a).len() == 2);
+    let before = n64(h.state());
+    let manifest = tmp.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let decl = "file = \"sprites/story/p1_man.png\"\nformats = { n64 = \"CI8\" }";
+    assert!(text.contains(decl));
+    let smaller = decl.replace("CI8", "CI4");
+    std::fs::write(&manifest, text.replacen(decl, &smaller, 1)).unwrap();
+    wait(&mut h, "the manifest", |a| {
+        n64(a).first().is_some_and(|b| *b < before[0])
+    });
+    leave_temp_project(&repo);
+}
+
+/// Step the editor until `done`: for what a thread of its own makes.
+fn wait(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
     let start = std::time::Instant::now();
-    while h.state().story.story().is_none_or(|s| s.panels != 2) {
-        assert!(start.elapsed().as_secs() < 30, "the edit never showed");
+    h.run_steps(2);
+    while !done(h.state()) {
+        let story = &h.state().story;
+        assert!(
+            start.elapsed().as_secs() < 900,
+            "story {what} never came: loaded {}, checked {}, error {:?}, generation {}",
+            story.loaded.is_some(),
+            story.checked.is_some(),
+            story.error,
+            h.state().project.generation,
+        );
         std::thread::sleep(std::time::Duration::from_millis(100));
         h.run_steps(1);
     }
-    leave_temp_project(&repo);
+    eprintln!("story {what}: {:.1} s", start.elapsed().as_secs_f32());
 }

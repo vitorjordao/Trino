@@ -459,9 +459,12 @@ fn play(project: &Project, name: &str, opts: &Opts, json: bool) -> Result<bool, 
     if !opts.headless {
         let path = story_path(&project.root, name);
         let def = StoryDef::load(&path)?;
+        // The engine's PC app plays the story of whatever folder it runs in,
+        // an external project's too.
         let mut cmd = std::process::Command::new(crate::cargo_bin());
-        cmd.current_dir(&project.root)
-            .args(["run", "-p", "trino-app-pc"])
+        cmd.current_dir(root_of(&project.root, &path))
+            .args(["run", "-p", "trino-app-pc", "--manifest-path"])
+            .arg(crate::project::engine_root().join("Cargo.toml"))
             .env("TRINO_STORY", &def.name);
         if let Some(l) = &opts.lang {
             cmd.env("TRINO_LANG", l);

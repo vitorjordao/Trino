@@ -266,7 +266,18 @@ fn messages_name_the_panel() {
         errors.contains("panel 1: hold Voice without a voice"),
         "{errors}"
     );
-    assert!(errors.contains("panel 2: 3 layers on N64"), "{errors}");
+    // Three layers are the PC's business; the N64's bake refuses them.
+    assert!(!errors.contains("panel 2"), "{errors}");
+    let three = StoryDef::from_ron(
+        r#"(panels: [(layers: [(image: "sprites/a", depth: 1.0),
+                (image: "sprites/b", depth: 0.5), (image: "sprites/c", depth: 0.2)])])"#,
+    )
+    .unwrap();
+    bake(&three, Family::Pc);
+    let refused = to_tsto(&three, Family::N64, &|_| Some((160, 120)), &|_| None)
+        .unwrap_err()
+        .join("\n");
+    assert!(refused.contains("panel 1: 3 layers on N64"), "{refused}");
     assert!(StoryDef::from_ron("(panels: [], volume: 3)").is_err());
 }
 

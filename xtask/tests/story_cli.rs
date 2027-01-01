@@ -169,6 +169,9 @@ fn the_timeline_is_the_same_on_every_target_and_language() {
         assert_eq!(r["panels"].as_array().unwrap().len(), 3);
     }
     assert!(runs.windows(2).all(|w| w[0] == w[1]), "{runs:?}");
+    // The recorded timeline: a change of it is a change every player sees.
+    assert_eq!(runs[0].0, 884);
+    assert_eq!(runs[0].1, "dd3051e5d36946a0");
 }
 
 #[test]

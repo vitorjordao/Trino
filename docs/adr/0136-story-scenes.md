@@ -56,9 +56,10 @@ stays at its first key and a panel whose camera would move fades in over at leas
 - **PC and Web:** layers of any size, up to four.
 - **3DS:** 400×240 layers at stereo depths (`set_layer_depth`, from each layer's `depth`);
   the caption on the touch screen.
-- **N64:** two layers a panel, `validate` refuses more. A story gives the console its own
-  merged background with `visible_on`. Layers are 8-bit palettes, which libdragon cuts
-  into texture-memory strips as it draws; they come from the panel's group between panels.
+- **N64:** two layers a panel: the N64 bake and `story check` refuse more (a PC-only game keeps
+  its four). A story gives the console its own merged background with `visible_on`. Layers are CI4 or CI8; the player draws each in
+  strips that fit texture memory (the rule PC strict mode holds a draw to), and they come
+  from the panel's group between panels.
 
 ### 5. `cargo xtask story`
 

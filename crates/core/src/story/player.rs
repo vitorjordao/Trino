@@ -460,15 +460,26 @@ impl StoryPlayer {
                 let r = layer_rect(size, &layer, camera);
                 renderer.set_layer_depth(LayerDepth(layer.stereo));
                 let scale = r.size.x / layer.width as f32;
-                renderer.draw_sprite(
-                    layer.sprite,
-                    r.pos,
-                    &SpriteParams {
-                        scale: Vec2::new(scale, scale),
-                        filter: crate::render::TexFilter::Bilinear,
-                        ..SpriteParams::DEFAULT
-                    },
-                );
+                // A console whose texture memory (16-bit texels) holds less
+                // than a layer draws it in strips that fit, one load each.
+                let (w, h) = (layer.width.max(1) as u32, layer.height as u32);
+                let rows = (renderer.caps().texture_memory_bytes / 2 / w).clamp(1, h.max(1));
+                let mut top = 0;
+                while top < h {
+                    let n = if h - top < rows { h - top } else { rows };
+                    renderer.draw_sprite(
+                        layer.sprite,
+                        Vec2::new(r.pos.x, r.pos.y + top as f32 * scale),
+                        &SpriteParams {
+                            scale: Vec2::new(scale, scale),
+                            filter: crate::render::TexFilter::Bilinear,
+                            region: (rows < h)
+                                .then(|| Rect::new(0.0, top as f32, w as f32, n as f32)),
+                            ..SpriteParams::DEFAULT
+                        },
+                    );
+                    top += n;
+                }
             }
             renderer.set_layer_depth(LayerDepth::SCREEN);
             let fade = self.enter_fade(story, &panel, env.access.reduce_motion);

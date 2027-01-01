@@ -14,7 +14,7 @@ use trino_core::story::{
 use trino_core::ui::UiStrings;
 use trino_core::{FontId, SpriteId, Vec2};
 use trino_scene::i18n::Langs;
-use trino_scene::story::{HoldDef, VOICE_TAIL, to_tsto, validate};
+use trino_scene::story::{HoldDef, VOICE_TAIL, console_errors, to_tsto, validate};
 pub use trino_scene::story::{STORY_DIR, StoryDef, story_files};
 
 use crate::{Manifest, Platform, resolve_source};
@@ -243,6 +243,9 @@ pub fn check(root: &Path, manifest: &Manifest, file: &Path, platforms: &[Platfor
         Err(e) => issues.error(e),
     }
     for &platform in platforms {
+        for m in console_errors(&def, family(platform)) {
+            issues.error(m);
+        }
         check_layers(root, manifest, &def, platform, &mut issues);
         // The consoles' texture memory is the budget; measuring the PC's
         // and the Web's formats would take minutes and say nothing.

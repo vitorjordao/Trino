@@ -2,9 +2,9 @@
 //! `stories/*.story.ron`, baked for one platform and drawn by the engine's
 //! own [`StoryPlayer`] at the panel and second the time bar holds. The tab
 //! reads the files; they are written by hand or by an agent and reload live.
+//! The bake and `story check` run on threads ([`Later`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -19,6 +19,9 @@ use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::i18n::Langs;
 use trino_scene::story::{StoryDef, story_files};
 
+use crate::kept::Content;
+use crate::later::Later;
+
 /// The targets the tab previews.
 pub const PLATFORMS: [(&str, Target, SimProfile); 4] = [
     ("PC", Target::Pc, SimProfile::Native),
@@ -32,7 +35,8 @@ const WINDOW: (u32, u32) = (640, 360);
 
 /// A story baked for the chosen platform.
 pub struct Loaded {
-    key: (u64, usize, usize, u64),
+    key: Content,
+    platform: usize,
     pub def: StoryDef,
     pub bytes: Vec<u8>,
     pub langs: Langs,
@@ -48,13 +52,13 @@ pub struct Preview {
     /// The 3DS touch screen.
     pub bottom: Option<egui::TextureHandle>,
     pub size: (u32, u32),
-    uploaded: Option<(u64, usize, usize, u64)>,
+    uploaded: Option<Content>,
     drawn: Option<Drawn>,
 }
 
 #[derive(PartialEq)]
 struct Drawn {
-    loaded: (u64, usize, usize, u64),
+    loaded: Content,
     lang: String,
     panel: usize,
     t: u32,
@@ -115,6 +119,31 @@ impl Audio for NoDevices {
     fn set_master_volume(&mut self, _: f32) {}
 }
 
+/// `file` baked for `PLATFORMS[platform]`, with what its preview uploads.
+fn bake(root: &Path, file: &Path, key: Content, platform: usize) -> Result<Loaded, String> {
+    let def = StoryDef::load(file)?;
+    let manifest = Manifest::load(&root.join("assets").join("manifest.toml"))?;
+    let target = PLATFORMS[platform].1;
+    let blob = trino_scene::story::blob_path(&def.name);
+    let bytes = pipeline::bake(root, &manifest, target)?
+        .into_iter()
+        .find(|(logical, _)| *logical == blob)
+        .map(|(_, bytes)| bytes)
+        .ok_or_else(|| format!("{} is not in the project's stories/", def.name))?;
+    Story::parse(&bytes).map_err(|e| format!("the baked story: {e:?}"))?;
+    let langs = trino_asset_pipeline::ui::langs(root)?;
+    let langs = trino_asset_pipeline::i18n::with_remaps(langs, &manifest, target);
+    let pictures = pipeline::pictures(root, &manifest, &def, target)?;
+    Ok(Loaded {
+        key,
+        platform,
+        def,
+        bytes,
+        langs,
+        pictures,
+    })
+}
+
 pub struct StoryView {
     pub files: Vec<PathBuf>,
     pub file: usize,
@@ -132,10 +161,12 @@ pub struct StoryView {
     pub loaded: Option<Loaded>,
     /// Why the story does not bake.
     pub error: Option<String>,
-    tried: Option<(u64, usize, usize, u64)>,
+    /// What the bake in `loaded` or `error` was of.
+    baked_for: Option<Content>,
+    baking: Later<Result<Loaded, String>>,
     pub preview: Option<Preview>,
-    checking: Option<Receiver<Checked>>,
-    checked_for: Option<(u64, usize)>,
+    checking: Later<Checked>,
+    checked_for: Option<Content>,
     /// What `story check` says about the open story.
     pub checked: Option<Checked>,
 }
@@ -155,9 +186,10 @@ impl StoryView {
             rev: 0,
             loaded: None,
             error: None,
-            tried: None,
+            baked_for: None,
+            baking: Later::default(),
             preview: None,
-            checking: None,
+            checking: Later::default(),
             checked_for: None,
             checked: None,
         }
@@ -180,7 +212,10 @@ impl StoryView {
     }
 
     pub fn story(&self) -> Option<Story<'_>> {
-        let l = self.loaded.as_ref()?;
+        let l = self
+            .loaded
+            .as_ref()
+            .filter(|l| l.platform == self.platform)?;
         let s = Story::parse(&l.bytes).ok()?;
         (self.panel < s.panels as usize).then_some(s)
     }
@@ -203,55 +238,22 @@ impl StoryView {
         }
     }
 
-    fn bake(&self, root: &Path, key: (u64, usize, usize, u64)) -> Result<Loaded, String> {
-        let file = self.files.get(self.file).ok_or("no stories")?;
-        let def = StoryDef::load(file)?;
-        let manifest = Manifest::load(&root.join("assets").join("manifest.toml"))?;
-        let platform = PLATFORMS[self.platform].1;
-        let blob = trino_scene::story::blob_path(&def.name);
-        let bytes = pipeline::bake(root, &manifest, platform)?
-            .into_iter()
-            .find(|(logical, _)| *logical == blob)
-            .map(|(_, bytes)| bytes)
-            .ok_or_else(|| format!("{} is not in the project's stories/", def.name))?;
-        Story::parse(&bytes).map_err(|e| format!("the baked story: {e:?}"))?;
-        let langs = trino_asset_pipeline::ui::langs(root)?;
-        let langs = trino_asset_pipeline::i18n::with_remaps(langs, &manifest, platform);
-        let pictures = pipeline::pictures(root, &manifest, &def, platform)?;
-        Ok(Loaded {
-            key,
-            def,
-            bytes,
-            langs,
-            pictures,
-        })
+    /// The open story's file and the project's folder, absolute: the
+    /// threads must not depend on the working directory.
+    fn paths(&self, root: &Path) -> Option<(PathBuf, PathBuf)> {
+        let file = std::path::absolute(self.files.get(self.file)?).ok()?;
+        Some((std::path::absolute(root).ok()?, file))
     }
 
-    /// Run `story check` off the UI's thread: it measures every texture.
-    fn check(&mut self, ctx: &egui::Context, root: &Path) {
-        let key = (self.rev, self.file);
-        if let Some(rx) = &self.checking {
-            if let Ok(c) = rx.try_recv() {
-                self.checked = Some(c);
-                self.checking = None;
-            }
-        }
-        if self.checked_for == Some(key) || self.checking.is_some() {
-            return;
-        }
-        let Some(file) = self.files.get(self.file) else {
+    /// The newest `story check` of the open story, made off the UI's thread:
+    /// it measures textures.
+    fn check(&mut self, ctx: &egui::Context, root: &Path, generation: u64) {
+        let key = (self.rev, self.file as u64, generation);
+        let Some((root, file)) = self.paths(root) else {
             return;
         };
-        let (Ok(root), Ok(file)) = (std::path::absolute(root), std::path::absolute(file)) else {
-            return;
-        };
-        self.checked_for = Some(key);
-        self.checked = None;
-        let (tx, rx) = channel();
-        self.checking = Some(rx);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let checked = match Manifest::load(&root.join("assets").join("manifest.toml")) {
+        let made = self.checking.frame(ctx, key, self.checked_for, || {
+            move || match Manifest::load(&root.join("assets").join("manifest.toml")) {
                 Ok(m) => pipeline::check(
                     &root,
                     &m,
@@ -265,24 +267,37 @@ impl StoryView {
                     }],
                     ..Checked::default()
                 },
-            };
-            // The tab may be gone.
-            let _ = tx.send(checked);
-            ctx.request_repaint();
+            }
         });
+        if let Some((of, checked)) = made {
+            self.checked_for = Some(of);
+            self.checked = Some(checked);
+        }
     }
 
-    pub fn checking(&self) -> bool {
-        self.checking.is_some()
+    /// Whether `checked` is behind what is on disk.
+    pub fn checking(&self, generation: u64) -> bool {
+        !self.files.is_empty() && self.checked_for != Some((self.rev, self.file as u64, generation))
     }
 
     /// Bake and draw what the tab shows now.
     pub fn refresh(&mut self, ctx: &egui::Context, rs: &RenderState, root: &Path, generation: u64) {
-        self.check(ctx, root);
-        let key = (self.rev, self.file, self.platform, generation);
-        if self.tried != Some(key) {
-            self.tried = Some(key);
-            match self.bake(root, key) {
+        self.check(ctx, root, generation);
+        let platform = self.platform;
+        let key = (
+            self.rev,
+            (self.file as u64) << 8 | platform as u64,
+            generation,
+        );
+        let Some((abs_root, file)) = self.paths(root) else {
+            return;
+        };
+        let made = self.baking.frame(ctx, key, self.baked_for, || {
+            move || bake(&abs_root, &file, key, platform)
+        });
+        if let Some((of, made)) = made {
+            self.baked_for = Some(of);
+            match made {
                 Ok(l) => {
                     let panels = l.def.panels.len();
                     self.panel = self.panel.min(panels.saturating_sub(1));
@@ -298,7 +313,7 @@ impl StoryView {
                 }
             }
         }
-        let Some(l) = &self.loaded else {
+        let Some(l) = self.loaded.as_ref().filter(|l| l.platform == platform) else {
             return;
         };
         let profile = PLATFORMS[self.platform].2;

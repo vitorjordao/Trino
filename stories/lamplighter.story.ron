@@ -3,6 +3,7 @@
 // The N64 draws two layers: the sky and the street merged into `back`.
 (
     version: 1,
+    font: "fonts/i18n",
     panels: [
         (
             layers: [

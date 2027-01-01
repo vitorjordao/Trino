@@ -1591,13 +1591,17 @@ fn engine_gates(
 ) -> Result<(), String> {
     // Emulator golden images, in dump order: the showcase's first frame
     // (fogged: the CPU T&L path), castle64's hub (the RSP T&L path), the
-    // showcase's river (water, ADR 0015: the `showcase-river` perf scene)
-    // and blobs on a large floor (shadows, ADR 0025: no z-fighting out to
-    // 100 m).
-    for (n, name) in ["showcase", "castle64_hub", "showcase_river", "shadows_far"]
-        .iter()
-        .enumerate()
-    {
+    // showcase's river (water, ADR 0015: the `showcase-river` perf scene),
+    // blobs on a large floor (shadows, ADR 0025: no z-fighting out to
+    // 100 m) and the demo story's second panel (ADR 0136).
+    let names = [
+        "showcase",
+        "castle64_hub",
+        "showcase_river",
+        "shadows_far",
+        "story",
+    ];
+    for (n, name) in names.iter().enumerate() {
         let img = frames
             .get(n)
             .ok_or_else(|| format!("golden frame {name}: not dumped"))?

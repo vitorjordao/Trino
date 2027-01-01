@@ -142,6 +142,9 @@ cargo xtask story play <name> [--lang l]          # a window, with sound
 cargo xtask story play <name> --headless --json   # the timeline and its hash
 ```
 
+A caption is drawn in `fonts/trino5x7` unless the story names a `font`; the demo uses
+`fonts/i18n` (`chars = "auto"`), which has the glyphs of every string table.
+
 The editor's Story tab (Window menu, or `TRINO_EDITOR_TAB=story`) has the panel list, a
 time bar and the picture per platform. The demo is `stories/lamplighter.story.ron`.
 
@@ -161,8 +164,8 @@ time bar and the picture per platform. The demo is `stories/lamplighter.story.ro
   (`check` warns).
 - `hold`: `Voice` (default with a voice), `Time(s)` (default 5 s without), `Input`.
 - One asset group per panel, holding its images and voices.
-- The N64 draws two layers: give it a merged one with `visible_on: [N64]` and keep the
-  others off it. Layers are `CI8` there, about 160×120.
+- The N64 draws two layers (its bake and `check` refuse more): give it a merged one with
+  `visible_on: [N64]` and keep the others off it. Layers are `CI8` there, about 160×120.
 - Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
   load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
   draw of that frame.

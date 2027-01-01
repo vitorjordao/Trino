@@ -1,5 +1,6 @@
 // A caption too long for a panel at 200 % text.
 (
+    font: "fonts/i18n",
     panels: [
         (
             layers: [(image: "sprites/story_p1_sky", depth: 1.0)],

@@ -156,6 +156,19 @@ of a model without any keeps its bytes.
   compiled at the first change of level, which is a hitch.
 - **A material's own texture on an impostor**: the texture baked into the model is the one drawn.
 
+## Measured
+
+The street of #361 at 1920x1080, every model with `lods` at 4, 12 and 40 mm
+(`xtask/tests/lod_scene.rs`): from the street's camera 424,332 triangles become 281,394 and the
+picture moves by 1.11 of 255 on average; from above 424,370 become 249,338. Its six cameras keep
+between 59 % and 92 % of their triangles.
+
+The showcase's and castle64's models, each level from where it starts
+(`crates/platform-pc/tests/lod_levels.rs`): at most 2.04 of 255 on average and 1.71 % of the
+object's pixels with nothing like them one pixel around. Three small round things of a few hundred
+pixels are further off, up to 21.72 and 11.17 %: their outline holds, and the one broad gradient of
+light their few triangles carry does not.
+
 ## Consequences
 
 - A project without `lods` bakes the same bytes, and a scene without `Auto` keeps its version.

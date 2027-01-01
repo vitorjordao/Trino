@@ -1942,17 +1942,32 @@ mod tests {
     #[test]
     fn a_rigid_seam_never_mixes_its_joints() {
         for torso_first in [false, true] {
-            let mut m = plain([12, 12], if torso_first { 0.0 } else { 4.0 });
-            let arm = plain([12, 12], if torso_first { 4.0 } else { 0.0 });
+            // Two roofs in one line. The point where their ridges meet may
+            // only go along the ridge, to a point that is one part's own.
+            let roof = |x0| {
+                let ridge = |_: f32, v: f32| if v == 0.5 { 0.2 } else { 0.0 };
+                wall([2, 2], x0, [4.0, 3.0], ridge, |_, _| [200; 4])
+            };
+            let mut m = roof(if torso_first { 0.0 } else { 4.0 });
+            let arm = roof(if torso_first { 4.0 } else { 0.0 });
             let at = m.positions.len() as u32;
             m.positions.extend(&arm.positions);
             m.normals.extend(&arm.normals);
             m.colors.extend(&arm.colors);
-            m.uvs.extend(&arm.uvs);
             m.indices.extend(arm.indices.iter().map(|i| i + at));
+            // (One color and no texture: nothing but the joints parts them.)
+            m.uvs.clear();
+            let inside = |p: &[f32; 3]| p[0] == 2.0 || p[0] == 6.0;
+            let stays = m.positions.iter().map(|p| f32::from(u8::from(inside(p))));
+            m.lod_priority = stays.collect();
+            let whole = simplify(&m, &SimplifyOptions::with_error(0.04));
+            assert!(
+                whole.output_tris < whole.input_tris,
+                "without joints it goes"
+            );
             m.skeleton = two_joints((0..2 * at).map(|v| u8::from(v >= at)).collect());
             let r = simplify(&m, &SimplifyOptions::with_error(0.04));
-            assert!(r.output_tris * 4 < r.input_tris, "{}", r.output_tris);
+            assert_eq!(r.output_tris, r.input_tris);
             let of = &r.mesh.skeleton.as_ref().unwrap().joint_of_vertex;
             for t in r.mesh.indices.as_chunks::<3>().0 {
                 let j = t.map(|v| of[v as usize]);
@@ -2004,7 +2019,7 @@ mod tests {
             let mut m = plain([2, 2], 0.0);
             m.uvs.clear();
             for p in places {
-                let one = ball(0.02, 4, 6);
+                let one = ball(0.014, 4, 6);
                 let at = m.positions.len() as u32;
                 let moved = one.positions.iter();
                 m.positions
@@ -2020,19 +2035,19 @@ mod tests {
             assert!(r.error <= error);
             let near = |p: &[f32; 3]| {
                 let d = |q: &[f32; 3]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>();
-                r.mesh.positions.iter().any(|q| d(q).sqrt() < 0.021)
+                r.mesh.positions.iter().any(|q| d(q).sqrt() < 0.0145)
             };
             places.iter().filter(|p| near(p)).count()
         };
-        // A heap 40 cm wide, its stones touching.
+        // A heap 30 cm wide, a stone every 3 cm.
         let mut heap = Vec::new();
         for i in 0..400usize {
             let (x, y, z) = (i % 10, i / 10 % 10, i / 100);
-            let at = |k: usize| k as f32 * 0.04;
+            let at = |k: usize| k as f32 * 0.03;
             heap.push([1.0 + at(x), 1.0 + at(y), 0.03 + at(z)]);
         }
         let stays = left(&heap);
-        assert!(stays * 10 >= heap.len() * 9, "{stays} of {}", heap.len());
+        assert!(stays * 5 >= heap.len() * 4, "{stays} of {}", heap.len());
         // Nails a metre apart go.
         let nails = [[0.5, 0.5, 0.03], [1.5, 0.5, 0.03], [2.5, 0.5, 0.03]];
         assert_eq!(left(&nails), 0);
@@ -2097,7 +2112,7 @@ mod tests {
                 quads(
                     &|u, v| {
                         let u = if n < 0.0 { u } else { 1.0 - u };
-                        [x, v * 3.0, -0.15 + u * (front(x, v * 3.0) + 0.15)]
+                        [x, v * 3.0, if u > 0.5 { front(x, v * 3.0) } else { -0.15 }]
                     },
                     [n, 0.0, 0.0],
                     1,

@@ -199,6 +199,6 @@ const WANT: &[(&str, usize, u64)] = &[
     ("strider", 140, 0xa4cded707c45b6d0),
     ("c64_boar", 70, 0x450db869d2cf4f9a),
     ("c64_boar", 62, 0x92a90e29e3a75687),
-    ("lamplighter", 5190, 0x058b8f5b9a9527f3),
-    ("lamplighter", 1360, 0x72969d9b2acb8ed6),
+    ("lamplighter", 5274, 0xa177f63aaa0a8c99),
+    ("lamplighter", 1460, 0x91f43c635b84f78d),
 ];

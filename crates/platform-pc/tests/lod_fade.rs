@@ -25,6 +25,8 @@ const STRIPES: SpriteId = SpriteId(9);
 const MASK: SpriteId = SpriteId(10);
 /// Alpha in soft steps.
 const SOFT: SpriteId = SpriteId(11);
+/// The models' own, under the looks without a texture.
+const WHITE: SpriteId = SpriteId(12);
 
 const BACK: Color = Color::rgb(200, 150, 100);
 const W: u32 = 320;
@@ -44,7 +46,11 @@ fn prim(shape: Shape, color: [u8; 4], segments: u32) -> Vec<u8> {
         segments,
         ..Primitive::default()
     };
-    p.build().encode().unwrap()
+    let mut data = p.build();
+    // (Seen from the camera's side; without them no texture would be drawn.)
+    data.uvs = data.positions.iter().map(|p| [p[0], p[1]]).collect();
+    data.texture = Some(WHITE.0);
+    data.encode().unwrap()
 }
 
 fn renderer() -> Option<PcRenderer> {
@@ -64,6 +70,7 @@ fn renderer() -> Option<PcRenderer> {
     let floor = Shape::Plane { size: [14.0, 14.0] };
     r.upload_mesh(FLOOR, prim(floor, [214, 202, 172, 255], 1));
     let texels = |f: fn(u32) -> [u8; 4]| (0..64).flat_map(f).collect::<Vec<u8>>();
+    r.upload_sprite(WHITE, 8, 8, &[255; 256]);
     r.upload_sprite(
         STRIPES,
         8,
@@ -252,6 +259,10 @@ fn the_levels_share_the_pixels_out_on_every_path() {
                     continue;
                 }
                 let whole = [FINE, COARSE].map(|m| scene(&mut r, &[(m, None)], look, false));
+                if look != Look::Plain {
+                    let plain = scene(&mut r, &[(FINE, None)], Look::Plain, false);
+                    assert!(differ(&whole[0], &plain).0 > 500, "{look:?}: it is seen");
+                }
                 let (apart, _) = differ(&whole[0], &whole[1]);
                 assert!(apart > 2000, "{look:?}: the two levels are two pictures");
                 for amount in AMOUNTS {
@@ -415,6 +426,11 @@ fn what_blends_fades_by_its_opacity() {
             let back = [BACK.r, BACK.g, BACK.b, 255];
             let empty: Vec<u8> = (0..W * H).flat_map(|_| back).collect();
             assert!(differ(&whole, &empty).0 > 5000, "{what}: it is there");
+            let mut tones: Vec<_> = whole.as_chunks::<4>().0.to_vec();
+            tones.sort_unstable();
+            tones.dedup();
+            // (Unlit, so more tones than the ground's and its own are the texture's.)
+            assert!(p.texture.is_none() || tones.len() > 5, "{what}: it is seen");
             for (amount, out) in AMOUNTS.into_iter().flat_map(|a| [(a, true), (a, false)]) {
                 let img = shot(Some(LodFade { amount, out }));
                 // (Of sixteen, as the pixels of what does not blend.)
@@ -425,18 +441,13 @@ fn what_blends_fades_by_its_opacity() {
                     ((w * own + b * (16 - own)) as f32 / 16.0).round() as u8
                 });
                 let want: Vec<u8> = want.collect();
-                // (The faded draw may take the other T&L path, whose nearest
-                // texel is another along the texels' borders. So the bound is
-                // the one that holds the two paths to each other; a pattern
-                // would be far off in a good part of the pixels.)
+                // (A few pixels of the outline are another T&L path's, which
+                // the faded draw may take; a pattern would be hundreds.)
                 let pairs = img.as_chunks::<4>().0.iter().zip(want.as_chunks::<4>().0);
-                let off = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).map(|c| a[c].abs_diff(b[c])).max();
-                let offs: Vec<u8> = pairs.filter_map(off).collect();
-                let far = offs.iter().filter(|d| **d > 8).count();
-                let most = offs.iter().max().unwrap();
-                println!("{what}, hw {hw}, {amount}, out {out}: {far} pixels, {most} at most");
-                let few = (W * H) as usize / 200;
-                assert!(far <= few, "{what}, hw {hw}, {amount}, out {out}: {far}");
+                let far = pairs.filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 2));
+                let far = far.count();
+                println!("{what}, hw {hw}, {amount}, out {out}: {far} pixels");
+                assert!(far <= 40, "{what}, hw {hw}, {amount}, out {out}: {far}");
             }
         }
     }

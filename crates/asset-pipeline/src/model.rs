@@ -1846,6 +1846,11 @@ impl ModelSources {
         let first = ModelOptions {
             simplify: None,
             grading: None,
+            // (It differs in whose message a wrong mesh would be.)
+            budget: SkinBudget {
+                model: None,
+                ..opts.budget.clone()
+            },
             ..opts.clone()
         };
         let key = format!("{} {first:?}", path.display());

@@ -22,13 +22,17 @@ fn ball(segments: u32) -> String {
     format!("(shape: Sphere(radius: 1.0), color: (200, 180, 160, 255), segments: {segments})")
 }
 
-/// A ball whose N64 master is a coarser one, and a box no level is lighter
+/// A ball whose N64 master is a coarser and a smaller one, and a box no level is lighter
 /// than, both with levels; and a scene that draws `entities`.
 fn project(entities: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write(root, "assets/shared/models/ball.prim.ron", &ball(32));
-    write(root, "assets/n64/models/ball.prim.ron", &ball(12));
+    write(
+        root,
+        "assets/n64/models/ball.prim.ron",
+        &ball(12).replace("1.0", "0.9"),
+    );
     let cube = "(shape: Box(size: (1.0, 1.0, 1.0)), color: (200, 180, 160, 255))";
     write(root, "assets/shared/models/cube.prim.ron", cube);
     write(
@@ -40,7 +44,7 @@ fn project(entities: &str) -> tempfile::TempDir {
          [models.cube]\nfile = \"models/cube.prim.ron\"\nlods = { error = [0.01, 0.05] }\n\
          [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n",
     );
-    let scene = format!("(version: 1, name: \"yard\", entities: [{entities}])");
+    let scene = format!("(version: 18, name: \"yard\", entities: [{entities}])");
     write(root, "scenes/yard.scene.ron", &scene);
     dir
 }
@@ -82,7 +86,7 @@ fn a_scene_naming_an_absent_level_is_refused() {
     let level = |of: &str| {
         format!(
             "(name: \"far\", model: Some((path: \"models/{of}\", \
-             lod: [(distance: At(20.0), model: Some(\"models/{of}.lod1\"))])))"
+             lod: [(distance: 20.0, path: Some(\"models/{of}.lod1\"))])))"
         )
     };
     for (of, fine) in [("ball", true), ("cube", false)] {
@@ -113,7 +117,7 @@ fn a_console_measures_its_own_levels() {
     let n64 = platform_model_facts(&assets, Platform::N64);
     assert_eq!(n64.bounds["models/ball"], pc.bounds["models/ball"]);
     let own = tmdl_bounds(&models.blobs["models/ball"]).unwrap();
-    assert_ne!(own, pc.bounds["models/ball"], "another master, another box");
+    assert!(own.1[1] < 0.95 && pc.bounds["models/ball"].1[1] > 0.95);
     assert_eq!(models.facts.lods, n64.lods);
     assert_ne!(n64.lods["models/ball"], pc.lods["models/ball"]);
     for l in &n64.lods["models/ball"] {
@@ -129,6 +133,7 @@ fn a_console_measures_its_own_levels() {
     let built = starts(built.tscn.into_iter().next().unwrap().bytes);
     // A metre at one metre covers 1080 / (2 tan 30°) pixels.
     let want = n64.lods["models/ball"].iter().map(|l| l.error * 935.307);
+    assert_eq!(built.len(), n64.lods["models/ball"].len());
     for (got, want) in built.iter().zip(want) {
         assert!((got - want).abs() < 1e-3 * want, "{got} for {want}");
     }
@@ -153,7 +158,11 @@ fn a_model_and_its_levels_read_their_master_once() {
         assert!(made == bake_model_measured(&source, &opts).unwrap());
         sources.done(&manifest, name);
     };
-    std::thread::scope(|s| names.map(|n| s.spawn(move || bake(n))).map(|t| t.join()));
+    std::thread::scope(|s| {
+        names
+            .map(|n| s.spawn(move || bake(n)))
+            .map(|t| t.join().unwrap())
+    });
     assert_eq!(sources.read(), 1);
 }
 

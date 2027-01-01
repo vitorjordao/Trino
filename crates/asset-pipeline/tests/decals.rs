@@ -511,6 +511,127 @@ fn a_decal_of_a_small_world_is_cut() {
 }
 
 #[test]
+fn one_decal_goes_around_a_corner_and_over_a_sill() {
+    let dir = project();
+    // The sill reaches into the corner, under the mark.
+    let room = ROOM.replace("pos: (1.4, 1.0, 0.1)", "pos: (0.4, 1.0, 0.1)");
+    let mark = decal(
+        "mark",
+        [0.35, 1.15, 0.35],
+        [-30.0, 45.0],
+        [1.0, 0.8, 1.4],
+        ", angle: 75.0",
+    );
+    let m = made(dir.path(), &format!("{room}{mark}"));
+    assert_eq!(said(&m), [""; 0]);
+    let [model] = decals(&m.out)[..] else {
+        panic!("one mesh: {:?}", m.out.models.len());
+    };
+    let mesh = placed(&m, model);
+    // The x of the vertices facing `axis` where `at` says.
+    let across = |axis: usize, at: &dyn Fn([f32; 3]) -> bool| {
+        (0..mesh.positions.len())
+            .filter(|&i| mesh.normals[i][axis] > 0.9 && at(mesh.positions[i]))
+            .map(|i| (mesh.positions[i][0] * 1024.0).round() as i32)
+            .collect::<BTreeSet<_>>()
+    };
+    let wall = across(2, &|p| p[2].abs() < 1e-3);
+    let side = across(0, &|p| p[0].abs() < 1e-3);
+    let top = across(1, &|p| (p[1] - 1.05).abs() < 1e-3);
+    let front = across(2, &|p| (p[2] - 0.2).abs() < 1e-3);
+    assert!(!wall.is_empty() && !side.is_empty() && !top.is_empty() && !front.is_empty());
+    // No gap at the sill's edge: its top and its front end at the same
+    // points there.
+    let edge = |axis: usize| {
+        across(axis, &|p| {
+            (p[1] - 1.05).abs() < 1e-3 && (p[2] - 0.2).abs() < 1e-3
+        })
+    };
+    let ends = |s: &BTreeSet<i32>| (s.first().copied(), s.last().copied());
+    assert!(edge(1).len() >= 2, "{:?}", edge(1));
+    assert_eq!(ends(&edge(1)), ends(&edge(2)));
+    // And none in the corner: the wall and the side share its points.
+    let corner = |axis: usize| {
+        let of = (0..mesh.positions.len()).filter(|&i| {
+            let p = mesh.positions[i];
+            mesh.normals[i][axis] > 0.9 && p[0].abs() < 1e-3 && p[2].abs() < 1e-3
+        });
+        let y = of.map(|i| (mesh.positions[i][1] * 1024.0).round() as i32);
+        y.collect::<BTreeSet<_>>()
+    };
+    assert_eq!(ends(&corner(2)), ends(&corner(0)));
+    assert!(corner(2).len() >= 2);
+}
+
+/// A triangle's winding agrees with its normals: it faces out, as its
+/// receiver does.
+fn faces_out(mesh: &MeshData) {
+    let at = |i: u32| {
+        let p = mesh.positions[i as usize];
+        Vec3::new(p[0], p[1], p[2])
+    };
+    for t in mesh.indices.chunks(3) {
+        let n = mesh.normals[t[0] as usize];
+        let face = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
+        assert!(face.dot(Vec3::new(n[0], n[1], n[2])) > 0.0, "{t:?}");
+    }
+}
+
+#[test]
+fn a_decal_on_a_scaled_or_mirrored_wall_faces_out() {
+    let dir = project();
+    let mark = decal("mark", [2.5, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    for scale in ["(2.0, 1.0, 1.0)", "(-1.0, 1.0, 1.0)", "(1.5, 2.0, 1.0)"] {
+        let room = ROOM.replacen("scale: (1.0, 1.0, 1.0)", &format!("scale: {scale}"), 1);
+        let m = made(dir.path(), &format!("{room}{mark}"));
+        assert_eq!(said(&m), [""; 0], "{scale}");
+        let mesh = placed(&m, decals(&m.out)[0]);
+        faces_out(&mesh);
+        for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
+            assert!(p[2].abs() < 1e-3 && n[2] > 0.99, "{scale}: {p:?} {n:?}");
+        }
+        let x = mesh.positions.iter().map(|p| p[0]);
+        let (lo, hi) = (
+            x.clone().fold(f32::MAX, f32::min),
+            x.fold(f32::MIN, f32::max),
+        );
+        assert!(
+            (lo - 2.25).abs() < 1e-3 && (hi - 2.75).abs() < 1e-3,
+            "{lo} {hi}"
+        );
+    }
+}
+
+#[test]
+fn a_decal_of_a_prefab_is_cut_at_every_instance() {
+    let dir = project();
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    write(
+        dir.path(),
+        "prefabs/bay.prefab.ron",
+        &format!("(version: 15, root: (name: \"bay\", children: [{ROOM}{mark}]))"),
+    );
+    let bay = |name: &str, z: f32| {
+        format!(
+            "(name: \"{name}\", static: true, transform: (pos: (0.0, 0.0, {z:?})), \
+             prefab: Some((path: \"prefabs/bay\"))),\n"
+        )
+    };
+    let m = made(dir.path(), &format!("{}{}", bay("a", 0.0), bay("b", 20.0)));
+    assert_eq!(said(&m), [""; 0]);
+    // One material, one cell: one mesh of both.
+    let [model] = decals(&m.out)[..] else {
+        panic!("one mesh: {:?}", m.out.models.len());
+    };
+    assert_eq!(model.from, 2);
+    let mesh = placed(&m, model);
+    let mut z: Vec<i32> = mesh.positions.iter().map(|p| p[2].round() as i32).collect();
+    z.sort();
+    z.dedup();
+    assert_eq!(z, [0, 20]);
+}
+
+#[test]
 fn a_decal_lands_only_where_it_is_asked() {
     let dir = project();
     let at = [2.0, 2.0, 0.0];

@@ -2393,7 +2393,7 @@ since #122.
   strip bleeds from and at what distance seen head-on, console survival, and the
   manifest's models on a sheet) and `trim template`;
   `model inspect` checks the UVs of every submesh on a sheet (face and strip named);
-  `tools/blender/trim_tools.py` (`map_faces`, `report`, in `blender smoke`). A sheet
+  `tools/blender/trim_tools.py` (`map_faces`, `trim_report`, in `blender smoke`). A sheet
   swap is a material swap (the prefab `material` override); the Inspector's **Trim
   sheet** offers the layout's sheets only, one picker per submesh slot (none on a prefab
   part of such a model). Content: `doorway.trim.ron`, stone and oak

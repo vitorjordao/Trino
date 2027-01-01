@@ -64,7 +64,7 @@ def main():
          and abs(curved[0]["along_px_m"] - density) < 1
          and abs(curved[0]["across_px_m"] - density) < 1,
          curved)
-    seen = ns["report"](obj, layout)
+    seen = ns["trim_report"](obj, layout)
     gate("trim_report",
          len(seen["strips"]["cornice"]) == 8 and len(seen["strips"]["molding"]) == 1
          and not (seen["across"] or seen["padding"] or seen["outside"]),
@@ -96,7 +96,7 @@ def main():
             # Seen from outside, a mirrored object's loops turn the other way.
             if area * scale <= 0 or min(high) <= max(low):
                 wrong.append(poly.index)
-        seen = ns["report"](o, layout)
+        seen = ns["trim_report"](o, layout)
         clean = not (seen["across"] or seen["padding"] or seen["outside"])
         gate(f"trim_{name}", not wrong and clean and len(seen["strips"]["plank"]) == 4,
              {"upside_down_or_mirrored": wrong, "plank": len(seen["strips"]["plank"])})
@@ -178,7 +178,7 @@ def main():
     layer = obj.data.uv_layers.active.data
     for loop in obj.data.polygons[3].loop_indices:
         layer[loop].uv[1] -= 64.0 / layout["size"][1]
-    moved = ns["report"](obj, layout)
+    moved = ns["trim_report"](obj, layout)
     broken = inspect("trim_smoke_moved.glb")
     named = [e for e in broken["errors"] if "`cornice`" in e and "`beam`" in e and "face " in e]
     gate("trim_inspect_moved",

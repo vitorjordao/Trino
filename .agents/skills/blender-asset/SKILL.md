@@ -260,7 +260,7 @@ for f in ("trino_export.py", "trim_tools.py"):
 ns["REPO"] = repo
 layout = ns["load_layout"]("doorway")        # the file the engine checks against
 ns["map_faces"](obj, [0, 1, 2], "cornice", along="x", layout=layout)
-ns["report"](obj, layout)                    # faces by strip; across, padding, none
+ns["trim_report"](obj, layout)               # faces by strip; across, padding, none
 ```
 
 - `along` is the world axis that runs along the strip. A row of quads that runs
@@ -274,7 +274,7 @@ ns["report"](obj, layout)                    # faces by strip; across, padding, 
   its radius: a band 0.44 m wide around 0.6 m cut every 15° is past the 1.25
   limit. Cut it finer or make the band narrower.
 - `map_faces` returns both as `warnings` (and prints them), the ones `model
-  inspect` will give. Its `report` counts polygons, `model inspect` triangles.
+  inspect` will give. `trim_report` counts polygons, `model inspect` triangles.
 - Model a rounded edge as one 45° chamfer on the `bevel` strip: two triangles that
   catch the light as a rounding.
 - Export a plain material; the sheet is the manifest's `texture`, so the `.glb`

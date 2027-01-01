@@ -99,7 +99,7 @@ impl Clip {
             (Refs::Prefab, [root, ..]) => format!("{}/", root.name),
             _ => String::new(),
         };
-        each_portal(&mut self.entities, &mut |name| {
+        each_outward_portal(&mut self.entities, lib, &mut |name| {
             let mut all = rooms.iter().filter(|r| name_matches(&r.name, name));
             let Some(meant) = all.next() else { return };
             match copied(meant) {
@@ -203,6 +203,13 @@ impl Clip {
             let inside = rooms.iter().flat_map(|r| r.name.split('/').skip(1));
             let inside = inside.filter(|name| !own.contains(name));
             names.taken.extend(inside.map(String::from));
+            // (But for the cells of an instance that adds portals: such a
+            // portal would take its own for one of that name beside it.)
+            each_held(&self.entities, &mut |e| {
+                let own = own_cells(e, lib).into_iter();
+                let last = own.filter_map(|r| r.name.rsplit('/').next().map(String::from));
+                names.taken.extend(last);
+            });
         }
         // Where each cell was and will be; the names are still the old ones.
         let was = |r: &Room| {
@@ -223,7 +230,7 @@ impl Clip {
             plain(&to[i], &self.entities[i].name) + &r.name[old[i]..]
         };
         let is: Vec<String> = rooms.iter().map(is).collect();
-        each_portal(&mut self.entities, &mut |name| {
+        each_outward_portal(&mut self.entities, lib, &mut |name| {
             // (This one was not copied.)
             if let Some(other) = name.strip_prefix('/') {
                 *name = other.into();
@@ -369,6 +376,9 @@ pub(crate) struct Room {
     pub at: Vec<usize>,
     /// Its path of names, down into the prefabs.
     pub name: String,
+    /// The name paths of the roots of the prefab instances it is in, outermost
+    /// first: a portal in one of them looks there first (issue #360).
+    pub within: Vec<String>,
     /// The targets it is shown on ([`shown_on`]), and those it will be on.
     pub shown: [u8; 2],
     /// Is it, or something above it, written as not visible?
@@ -404,6 +414,8 @@ impl Room {
             /// The prefabs met, and whether there is a cell in them.
             cells: HashMap<String, bool>,
             rooms: Vec<Room>,
+            /// The roots of the instances around the visit ([`Room::within`]).
+            within: Vec<String>,
         }
         impl Walk<'_> {
             /// `at`: where `e`, or the instance it is in (`part`), is. `above`:
@@ -437,13 +449,16 @@ impl Room {
                     self.rooms.push(Room {
                         at,
                         name,
+                        within: self.within.clone(),
                         shown: over.shown,
                         hidden: over.hidden,
                     });
                 }
                 if let Some(inst) = inst {
                     self.lib.inside(inst, around, |root, around| {
+                        self.within.push(format!("{below}{}", root.name));
                         self.visit(root, at, &below, over, true, around);
+                        self.within.pop();
                     });
                 }
                 for (i, c) in e.children.iter().enumerate() {
@@ -484,6 +499,7 @@ impl Room {
             into,
             cells: HashMap::new(),
             rooms: Vec::new(),
+            within: Vec::new(),
         };
         for (i, e) in entities.iter().enumerate() {
             let around = &mut Around::default();
@@ -526,14 +542,56 @@ pub(crate) fn has_portals(entities: &[Entity]) -> bool {
     any
 }
 
-/// Tell `f` the names of cells the portals hold, two each.
-fn each_portal(entities: &mut [Entity], f: &mut dyn FnMut(&mut String)) {
-    each_mut(entities, &mut |e| {
+/// Tell `f` the names of cells the portals hold that are looked for in the
+/// whole document. One that an instance adds to its prefab and that names a
+/// cell of that instance means that cell (issue #360): it goes where the
+/// instance goes, and its name stays.
+pub(crate) fn each_outward_portal(
+    entities: &mut [Entity],
+    lib: &Library,
+    f: &mut dyn FnMut(&mut String),
+) {
+    for e in entities {
         if let Some(VisComponent::Portal { a, b, .. }) = &mut e.vis {
             f(a);
             f(b);
         }
-    });
+        if adds_portals(e) {
+            let own = own_cells(e, lib);
+            for o in e.prefab.iter_mut().flat_map(|i| &mut i.overrides) {
+                each_mut(&mut o.added, &mut |e| {
+                    if let Some(VisComponent::Portal { a, b, .. }) = &mut e.vis {
+                        for name in [a, b] {
+                            if !own.iter().any(|r| name_matches(&r.name, name)) {
+                                f(name);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        each_outward_portal(&mut e.children, lib, f);
+    }
+}
+
+/// Does the instance `e` add a portal to its prefab?
+fn adds_portals(e: &Entity) -> bool {
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    overrides.into_iter().any(|o| has_portals(&o.added))
+}
+
+/// The cells of `e`'s instance that a portal it adds looks among first, by
+/// their names from `e` down: none when it adds no portal. (Not those of the
+/// children beside the prefab's own, which are no part of it.)
+fn own_cells(e: &Entity, lib: &Library) -> Vec<Room> {
+    let prefab = e.prefab.as_ref().filter(|_| adds_portals(e));
+    let Some(prefab) = prefab.and_then(|i| lib.prefabs.get(&i.path)) else {
+        return Vec::new();
+    };
+    let root = format!("{}/{}", e.name, prefab.root.name);
+    let mut rooms = Room::all(std::slice::from_ref(e), lib);
+    rooms.retain(|r| r.within.first() == Some(&root) && r.shown[0] != 0);
+    rooms
 }
 
 /// The entities a file has in `list`: those under each and those an instance

@@ -134,7 +134,11 @@ pub fn frame(renderer: &mut dyn Renderer) {
     };
     for (row, (_, model, _)) in PALETTES.into_iter().enumerate() {
         let up = 0.35 - row as f32 * 0.7;
-        let at = Mat34::from_translation(Vec3::new(0.0, up, 0.0));
+        let at = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(0.0, up, 0.0),
+        );
         let model = ModelId::from_path(model);
         renderer.draw_model_matrix(model, &at, Material::VertexLit, &params);
     }

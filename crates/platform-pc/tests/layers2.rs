@@ -34,11 +34,6 @@ const EVEN: Light = Light {
     ..DEFAULT_LIGHT
 };
 
-fn gpu() -> std::sync::MutexGuard<'static, ()> {
-    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 fn picture() -> Vec<u8> {
     (0..SIDE * SIDE)
         .flat_map(|i| {
@@ -161,7 +156,6 @@ fn golden(frame: &[u8], name: &str) {
 #[test]
 fn the_fourth_slot_reads_the_reference() {
     let _gpu = gpu();
-    let _g = gpu();
     let Some(mut r) = renderer() else {
         return;
     };
@@ -198,7 +192,6 @@ fn the_fourth_slot_reads_the_reference() {
 #[test]
 fn a_projected_slot_is_a_slot_on_the_worlds_uvs() {
     let _gpu = gpu();
-    let _g = gpu();
     let Some(mut r) = renderer() else {
         return;
     };
@@ -228,7 +221,6 @@ fn a_projected_slot_is_a_slot_on_the_worlds_uvs() {
 #[test]
 fn below_the_waterline_a_wall_darkens() {
     let _gpu = gpu();
-    let _g = gpu();
     let Some(mut r) = renderer() else {
         return;
     };

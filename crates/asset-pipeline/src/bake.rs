@@ -1508,6 +1508,8 @@ fn blob_entry(logical: String, file: String, format: &str, changed: bool) -> Bak
         graded: None,
         changed,
         groups: Vec::new(),
+        follows: None,
+        of: None,
     }
 }
 
@@ -1563,6 +1565,9 @@ fn bake_palette(
             entries,
             bounds: None,
             submeshes: 0,
+            lod_error: None,
+            tris: 0,
+            extra: Vec::new(),
         })
     })?;
     Ok(unit.entries)

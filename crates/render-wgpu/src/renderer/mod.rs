@@ -9990,7 +9990,8 @@ impl PcRenderer {
                 self.ensure_toon(run, hdr, msaa, whole || *linear);
             }
         }
-        if !self.surfaces.is_empty() {
+        // (A palette's draws are that family too, with no layers' set.)
+        if !self.surfaces.is_empty() || !self.palettes.is_empty() {
             let hdr = dest == Dest::Main && self.scene_is_hdr(scene);
             let whole = dest == Dest::Main && self.linear_scene(scene);
             for (linear, run) in &runs {

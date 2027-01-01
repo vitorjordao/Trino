@@ -27,14 +27,15 @@ fn id() -> PaletteId {
     PaletteId::from_name(PALETTE)
 }
 
-/// A `TPAL` of the three surfaces: no dirt, no variation.
-fn table() -> Vec<u8> {
+/// A `TPAL` of the three surfaces, `side` texels a layer: no dirt, no
+/// variation.
+fn table(side: u32) -> Vec<u8> {
     let n = COLORS.len();
     let layers = array_layers(n);
     let mut out = b"TPAL".to_vec();
     out.extend_from_slice(&[1, n as u8, layers as u8, 0]);
-    out.extend_from_slice(&(SIDE as u16).to_le_bytes());
-    out.extend_from_slice(&(SIDE as u16).to_le_bytes());
+    out.extend_from_slice(&(side as u16).to_le_bytes());
+    out.extend_from_slice(&(side as u16).to_le_bytes());
     for v in [2.0f32, BLEND, 1.0, 6.0, 0.0, 0.0] {
         out.extend_from_slice(&v.to_le_bytes());
     }
@@ -59,7 +60,7 @@ fn table() -> Vec<u8> {
 const MAPS: [u8; 4] = [128, 128, 255, 128];
 
 fn upload(r: &mut PcRenderer) {
-    r.upload_palette(id(), &table()).expect("a whole table");
+    r.upload_palette(id(), &table(SIDE)).expect("a whole table");
     let layers = array_layers(COLORS.len());
     let solid = |c: [u8; 4]| c.repeat((SIDE * SIDE) as usize);
     let colors: Vec<_> = (0..layers)
@@ -176,7 +177,7 @@ fn inside() -> Vec<(u32, u32, [f32; 3])> {
 
 /// What the reference says of a pixel.
 fn expected(entries: [u8; 3], tints: [Color; 4], bary: [f32; 3]) -> [u8; 3] {
-    let bytes = table();
+    let bytes = table(SIDE);
     let palette = SurfacePalette::parse(&bytes).expect("a whole table");
     let at = PalettePoint {
         entries,
@@ -316,10 +317,14 @@ fn a_console_profile_draws_the_vertex_colors() {
 }
 
 /// Brick's height: high faces and low mortar, in `SIDE`-texel layers.
+/// Running bond over [`BRICKS`] texels: bricks of 7 × 3 in mortar one
+/// texel wide.
 fn brick(x: u32, y: u32) -> bool {
-    let row = y / 2;
-    y % 2 == 0 || (x + row % 2) % 2 == 0
+    y % 4 != 0 && (x + y / 4 * 4) % 8 != 0
 }
+
+/// Texels a side of the border test's layers.
+const BRICKS: u32 = 32;
 
 /// Plaster (surface 0) meets brick (surface 1): the damaged border follows
 /// the brick's heights, faces showing through before the mortar.
@@ -330,9 +335,11 @@ fn the_border_follows_the_next_entrys_height() {
         return;
     };
     let layers = array_layers(COLORS.len());
+    r.upload_palette(id(), &table(BRICKS))
+        .expect("a whole table");
     let texels = |f: &dyn Fn(u32, u32) -> [u8; 4]| -> Vec<u8> {
-        (0..SIDE * SIDE)
-            .flat_map(|i| f(i % SIDE, i / SIDE))
+        (0..BRICKS * BRICKS)
+            .flat_map(|i| f(i % BRICKS, i / BRICKS))
             .collect()
     };
     let colors: Vec<Vec<u8>> = (0..layers)

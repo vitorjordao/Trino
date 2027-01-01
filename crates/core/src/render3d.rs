@@ -1594,16 +1594,10 @@ impl<'a> Mesh<'a> {
     /// The palette the surface values index ([`crate::PaletteId`] of its
     /// logical path), which a material's palette must be; `None` without
     /// `SURF`.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     pub fn surf_palette(&self) -> Option<crate::palette::PaletteId> {
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        {
-            self.surf
-                .map(|_| crate::palette::PaletteId(self.surf_palette))
-        }
-        #[cfg(any(target_os = "none", target_os = "horizon"))]
-        {
-            None
-        }
+        self.surf
+            .map(|_| crate::palette::PaletteId(self.surf_palette))
     }
 
     /// Vertex `i`'s surface values `[entry, dirt, occlusion, free]`: which

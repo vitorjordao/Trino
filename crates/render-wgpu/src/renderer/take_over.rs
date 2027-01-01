@@ -184,6 +184,9 @@ impl PcRenderer {
             map_world: _,
             water_state: _,
             water_sets: _,
+            waterline: _,
+            // The host uploads the palettes again with its textures.
+            palettes: _,
             post: _,
             speed_blur: _,
             stereo: _,
@@ -214,6 +217,7 @@ impl PcRenderer {
             liquids,
             liquid_slots,
             liquid_warned,
+            palette_misnamed,
             toons,
             toon_slots,
             surfaces,
@@ -278,6 +282,7 @@ impl PcRenderer {
         self.liquids = take(liquids);
         self.liquid_slots = take(liquid_slots);
         self.liquid_warned = *liquid_warned;
+        self.palette_misnamed = *palette_misnamed;
         self.toons = take(toons);
         self.toon_slots = take(toon_slots);
         self.surfaces = take(surfaces);

@@ -142,8 +142,9 @@ fn a_paced_warm_up_waits_for_the_gpu() {
         blank(&mut r);
         let made = total(&r) - last;
         // A pipeline of a family, or a pass that is none (the biggest is
-        // the post stack's chain).
-        assert!(made <= 8, "one frame made {made} pipelines");
+        // the post stack's chain: 9 with the pipeline that copies the
+        // multisampled depth, ADR 0137).
+        assert!(made <= 9, "one frame made {made} pipelines");
         let s = r.precompile_status();
         assert!(s.done >= done && s.done <= s.total, "{s:?}");
         (last, done, steps) = (total(&r), s.done, steps + 1);

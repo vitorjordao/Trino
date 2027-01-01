@@ -354,7 +354,6 @@ fn walking_back_from_a_lawn_changes_it_without_a_step() {
             eye,
             target: Vec3::ZERO,
             fov_y: 2.0 * (4.0 / metres).atan(),
-            far: 500.0,
             ..Camera3::DEFAULT
         });
         r.set_light(&Light::DEFAULT);

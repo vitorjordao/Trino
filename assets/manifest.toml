@@ -660,7 +660,7 @@ license = "CC0-1.0"
 file = "models/foliage/fern.glb"
 platforms = ["pc"]
 groups = ["foliage"]
-topology = { allow = ["open-borders", "islands"], reason = "open leaflets on arched fronds" }
+topology = { allow = ["open-borders"], reason = "open leaflets on arched fronds" }
 
 [models.foliage_fern.origin]
 kind = "generated"

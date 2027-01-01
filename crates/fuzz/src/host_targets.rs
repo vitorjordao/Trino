@@ -206,6 +206,31 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    // A kit, and each of its runs along a path with a turn and a climb.
+    if let Ok(kit) = s::kit::Kit::from_ron(t) {
+        let points = [
+            [0.0, 0.0, 0.0],
+            [9.0, 1.0, 0.0],
+            [9.0, 1.0, 0.0],
+            [12.0, 2.0, 7.0],
+        ]
+        .map(|[x, y, z]| trino_core::Vec3::new(x, y, z));
+        for run in &kit.runs {
+            let expanded = s::run::expand(&s::run::RunInput {
+                points: &points,
+                shape: trino_core::path::PathShape::Smooth,
+                closed: data.len() % 2 == 1,
+                run,
+                length: run.length.unwrap_or(kit.footprint[0]),
+                depth: run.depth.unwrap_or(kit.footprint[2]),
+                cap_depth: kit.footprint[2],
+                seed: data.len() as u32,
+                follow: s::run::Follow::Path,
+                ground: None,
+            });
+            keep(expanded.pieces.len());
+        }
+    }
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
     if let Ok(d) = s::tuning::TuningDef::from_ron(t) {

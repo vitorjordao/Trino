@@ -83,6 +83,9 @@ pub enum Tab {
     /// The project's PC saves decoded read-only (issue #68): slots,
     /// sequence numbers, checks, the version tag.
     Saves,
+    /// The parts of a modular kit (`kits/*.kit.ron`, issue #370), picked and
+    /// snapped into the scene.
+    Kit,
 }
 
 impl Tab {
@@ -90,11 +93,12 @@ impl Tab {
     /// the engine's own 2D platformer level, a file no other project has
     /// (there it only showed "No such file").
     pub fn offered(self) -> bool {
-        self != Tab::Level || Path::new(LEVEL_PATH).is_file()
+        (self != Tab::Level || Path::new(LEVEL_PATH).is_file())
+            && (self != Tab::Kit || Path::new(trino_scene::kit::KITS_DIR).is_dir())
     }
 
     /// Every tab, in the Window menu's order.
-    pub const ALL: [Tab; 19] = [
+    pub const ALL: [Tab; 20] = [
         Tab::Scene,
         Tab::Game,
         Tab::Hierarchy,
@@ -113,6 +117,7 @@ impl Tab {
         Tab::Localization,
         Tab::Net,
         Tab::Saves,
+        Tab::Kit,
         Tab::Level,
     ];
 
@@ -137,6 +142,7 @@ impl Tab {
             Tab::Profiler => (icon::PULSE, "Profiler"),
             Tab::Net => (icon::WIFI_HIGH, "Net"),
             Tab::Saves => (icon::FLOPPY_DISK, "Saves"),
+            Tab::Kit => (icon::PUZZLE_PIECE, "Kit"),
         };
         format!("{glyph}  {name}")
     }
@@ -212,6 +218,8 @@ pub enum Cmd {
     PasteValues(crate::multi::clip::Part),
     /// Say this in a toast.
     Warn(String),
+    /// The Kit tab and its keys (issue #370).
+    Kit(crate::kit::KitCmd),
     /// Bake every asset again, whatever the bake's stamp says (Unity's
     /// Assets › Reimport All).
     ReimportAll,
@@ -465,6 +473,12 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("L", "Level lights, or a plain light at the camera"),
             ("I", "Show or hide the pins of empty entities"),
             ("Axis widget", "Drag: orbit. Click an axis: look along it"),
+            (
+                "[ / ]",
+                "Kit tab: turn the picked part, or the selected parts",
+            ),
+            ("B", "Kit tab: the next variant"),
+            ("N", "Kit tab: the selected parts become the picked one"),
         ],
     ),
     (
@@ -1106,6 +1120,7 @@ pub struct App {
     pub profiler: crate::profiler::ProfilerState,
     /// The Net tab (issue #67).
     pub net: crate::net::NetPanel,
+    pub kit: Box<crate::kit::KitState>,
     pub saves: crate::panels::saves::SavesPanel,
     /// Its overlay preview (the engine's list and popup).
     pub shipping_preview: Option<crate::preview::Preview>,
@@ -1611,6 +1626,7 @@ impl App {
                 Ok("profiler") => Some(Tab::Profiler),
                 Ok("net") => Some(Tab::Net),
                 Ok("saves") => Some(Tab::Saves),
+                Ok("kit") => Some(Tab::Kit),
                 _ if std::env::var_os("TRINO_EDITOR_UI").is_some() => Some(Tab::Ui),
                 _ if std::env::var_os("TRINO_EDITOR_TRACE").is_some() => Some(Tab::Profiler),
                 _ => None,
@@ -1706,6 +1722,7 @@ impl App {
             shipping: crate::shipping::ShippingState::load(&root),
             profiler: crate::profiler::ProfilerState::new(&root),
             net: crate::net::NetPanel::new(&root),
+            kit: Default::default(),
             saves: Default::default(),
             shipping_preview: None,
             // Dev hook: TRINO_EDITOR_UI=<screen>[,<platform>[,<lang>[,<node
@@ -1766,6 +1783,7 @@ impl App {
             particles: &self.particles,
             effects: self.effects,
             access: self.access.view(),
+            kit: None,
             captions: Some((
                 &self.access.caption,
                 &self.localization.langs,
@@ -2638,6 +2656,21 @@ impl App {
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
                 }
+            } else if s.ends_with(trino_scene::kit::KIT_EXT) {
+                // A kit (issue #370): the tab and every run follow it. Before
+                // the products' folders, which `kits/` is one of.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        self.project.generation += 1;
+                        crate::kit::changed(self);
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.log.toast(Level::Error, e),
+                }
             } else if PRODUCT_DIRS
                 .iter()
                 .any(|d| s.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
@@ -2840,6 +2873,33 @@ impl App {
     }
 
     // --------------------------------------------------------- commands --
+
+    /// The entities at `paths` become instances of the prefab `logical`.
+    pub(crate) fn replace_with(
+        &mut self,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<(), String> {
+        let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
+        let done = self.replace(&mut scene, paths, logical, keep);
+        *self.doc.scene = scene;
+        let done = done?;
+        for r in &done {
+            for lost in &r.lost {
+                self.log.warn(format!("{}: {lost}", r.entity));
+            }
+        }
+        let n = done.len();
+        let are = if n == 1 {
+            "entity is an instance"
+        } else {
+            "entities are instances"
+        };
+        let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
+        self.log.toast(Level::Ok, said);
+        Ok(())
+    }
 
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
@@ -3176,25 +3236,7 @@ impl App {
                 paths,
                 logical,
                 keep,
-            } => {
-                let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
-                let done = self.replace(&mut scene, &paths, &logical, keep);
-                *self.doc.scene = scene;
-                let done = done?;
-                for r in &done {
-                    for lost in &r.lost {
-                        self.log.warn(format!("{}: {lost}", r.entity));
-                    }
-                }
-                let n = done.len();
-                let are = if n == 1 {
-                    "entity is an instance"
-                } else {
-                    "entities are instances"
-                };
-                let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
-                self.log.toast(Level::Ok, said);
-            }
+            } => self.replace_with(&paths, &logical, keep)?,
             Cmd::Unpack(path) => {
                 let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
                 match self.doc.refs() {
@@ -3391,6 +3433,7 @@ impl App {
                 });
             }
             Cmd::DropRipple(path) => self.drop_ripple(&path),
+            Cmd::Kit(cmd) => crate::kit::apply(self, cmd),
             Cmd::SaveMaterial(logical) => {
                 // The in-memory library already has the edit (views update
                 // live); the file is written once the interaction settles.
@@ -5331,6 +5374,7 @@ impl App {
 
     /// The *Arrange* menu (also reachable from the command palette).
     fn arrange_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::kit::KitCmd;
         use crate::ops::AlignTo;
         let n = self.doc.selection().len();
         ui.label(
@@ -5361,6 +5405,24 @@ impl App {
             {
                 self.cmds.push(Cmd::Distribute(axis));
             }
+        }
+        ui.separator();
+        // (Issue #370: a seeded turn, offset and scale over the authored
+        // transforms; again for another seed.)
+        if ui
+            .add_enabled(
+                n >= 1,
+                egui::Button::new(format!("{}  Loosen", icon::DICE_FIVE)),
+            )
+            .clicked()
+        {
+            self.cmds.push(Cmd::Kit(KitCmd::Loosen));
+        }
+        if ui
+            .add_enabled(n >= 1, egui::Button::new("Take loosening off"))
+            .clicked()
+        {
+            crate::kit::tighten(self);
         }
         ui.separator();
         if ui
@@ -5540,6 +5602,8 @@ impl App {
         add(label.into(), "GameObject", Cmd::Open(replace));
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
         add("Array…".into(), "Arrange", Cmd::Open(Dialog::array()));
+        use crate::kit::KitCmd;
+        add("Loosen".into(), "Arrange", Cmd::Kit(KitCmd::Loosen));
         for (axis, name) in [(0, "X"), (1, "Y"), (2, "Z")] {
             for (to, t) in [
                 (AlignTo::Min, "min"),
@@ -6601,6 +6665,24 @@ impl App {
             {
                 self.cmds.push(Cmd::Focus(sel));
             }
+            // The Kit tab's (issue #370): of the picked part, else of the
+            // selected ones. Without a kit read they are nobody's.
+            if crate::kit::chosen_key(self).is_some() {
+                use crate::kit::KitCmd;
+                for (key, cmd) in [
+                    (Key::OpenBracket, KitCmd::Turn(-1)),
+                    (Key::CloseBracket, KitCmd::Turn(1)),
+                    (Key::B, KitCmd::Variant),
+                    (Key::N, KitCmd::Replace),
+                ] {
+                    if plain(key) {
+                        self.cmds.push(Cmd::Kit(cmd));
+                    }
+                }
+                if self.kit.armed.is_some() && sc(Modifiers::NONE, Key::Escape) {
+                    self.cmds.push(Cmd::Kit(KitCmd::Stop));
+                }
+            }
         }
         // A real keyboard's Ctrl+C / Ctrl+X never arrive as keys: the window
         // layer (egui-winit) turns them into Copy / Cut events, and Ctrl+V
@@ -7387,8 +7469,17 @@ impl eframe::App for App {
                     let _ = dock.set_active_tab(path);
                 }
                 // A tab the default layout leaves out (Net: the center's
-                // strip is full at 960 px) opens beside the focused one.
-                None => dock.push_to_focused_leaf(tab),
+                // strip is full at 960 px) opens beside the focused one;
+                // the Kit tab beside the Inspector, so the Scene view it
+                // places into stays in view.
+                None => {
+                    if tab == Tab::Kit
+                        && let Some(path) = dock.find_tab(&Tab::Inspector)
+                    {
+                        dock.set_focused_node_and_surface(path.node_path());
+                    }
+                    dock.push_to_focused_leaf(tab);
+                }
             }
         }
         let style = theme::dock_style(ui.style());
@@ -7620,7 +7711,8 @@ impl egui_dock::TabViewer for TabView<'_> {
             | Tab::Project
             | Tab::Profiler
             | Tab::Net
-            | Tab::Saves => [false, false],
+            | Tab::Saves
+            | Tab::Kit => [false, false],
             _ => [false, true],
         }
     }
@@ -7696,6 +7788,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Profiler => crate::panels::profiler::ui(app, ui),
             Tab::Net => crate::panels::net::ui(app, ui),
             Tab::Saves => crate::panels::saves::ui(app, ui),
+            Tab::Kit => crate::panels::kit::ui(app, ui),
         }
     }
 }
@@ -7716,6 +7809,8 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     app.keep_products(ui.ctx(), kind);
     let open = app.open_instances();
     let open_at = app.opened_at();
+    let kit_lines =
+        (kind == ViewKind::Scene && app.kit.armed.is_some()).then(|| crate::kit::ghost_lines(app));
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7764,6 +7859,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         particles: &app.particles,
         effects: app.effects,
         access: app.access.view(),
+        kit: kit_lines.as_deref(),
         captions: Some((
             &app.access.caption,
             &app.localization.langs,
@@ -7807,6 +7903,14 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
             ViewAction::SaveSnapSteps => app.save_snap_steps(),
             ViewAction::Drop(payload, at) => app.cmds.push(Cmd::AddAsset(payload, Some(at))),
+            ViewAction::KitPointer(from, dir) => {
+                app.kit.ghost = crate::kit::aim(app, from, dir).1;
+            }
+            ViewAction::KitPlace(from, dir) => {
+                if let Some(at) = crate::kit::aim(app, from, dir).0 {
+                    app.cmds.push(Cmd::Kit(crate::kit::KitCmd::Place(at)));
+                }
+            }
             ViewAction::PutMaterial(target, material) => {
                 app.cmds.push(Cmd::PutMaterial(target, material))
             }

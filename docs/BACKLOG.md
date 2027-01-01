@@ -360,6 +360,15 @@ shipping a 3D game first**, then by cost:
     - Real-hardware numbers for the rollback cost (Azahar doesn't time the 3DS's
       clocks).
 
+21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
+    - The old street (#361) built with `kits/old_town.kit.ron`.
+    - Parts inside a prefab instance offer no sockets in the editor's Kit tab.
+    - Runs that follow a mesh terrain (today: box and ramp colliders tagged or layered
+      `ground`), with the ground service of #375.
+    - A corner part placed by itself where a run bends past `max_turn` (today it is
+      reported).
+    - `texel_density`, `palette` and `trims` checked by `kit check` (#363, #367, #369).
+
 ## Engineering hygiene (ongoing)
 
 - Keep `docs/adr/` current: every format change gets a version bump, a migration and

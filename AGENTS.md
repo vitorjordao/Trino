@@ -2353,6 +2353,20 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
+  (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
+  `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
+  check|stress|list`: pure checks over the baked TMDL per platform (origin, footprint,
+  foundation, borders, coplanar faces), and a deterministic stress scene with its sheet.
+  A scene's `run` (scene 18) is expanded by the resolve (`run::expand`) into ordinary pieces,
+  following entities tagged or layered `ground` (not mesh colliders). `loosen` turns matrix,
+  collider and children together, cut so no socket drifts past what the parts hide.
+  `scene check` names floating `foundation` parts (the entity's `kit`) and cut limits. The
+  editor's **Kit** tab (Window menu) snaps parts by socket, turns, changes variant and
+  replaces, and Arrange has Loosen, one undo step each. Nothing of the kit format reaches a
+  console. The engine's own kit is `kits/old_town.kit.ron` (18 parts and a garden wall run,
+  `cargo xtask blender old-town`, CC0), with `scenes/old_town_kit.scene.ron`; its models are
+  in the asset group `old_town`.
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -4151,6 +4165,13 @@ cargo test --workspace
   it from the export (lights are not recognised, the `gltf` crate's punctual-lights
   feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
   is that joint's own matrix.
+- **A kit part's border is its outline in the socket's plane** (ADR 0126): open edges, or
+  where an end face meets the sides; a part that stops short of the socket has none. A socket
+  faces its empty's Blender -Y (glTF +Z): one turned the other way mates the part inside
+  out.
+- **A sheared matrix makes a box collide as its world bounds** (`box_turn`): anything that
+  shears a piece with a collider (a run on a slope) must give physics an upright, turned box
+  of its own.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web

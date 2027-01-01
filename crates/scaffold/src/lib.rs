@@ -411,8 +411,10 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
         // Replace the starter manifest with the demo's, keep the starter
         // masters next to its own.
         copy_tree(&src.join("assets"), &dest.join("assets"), &mut |_, b| b)?;
-        if src.join("ui").is_dir() {
-            copy_tree(&src.join("ui"), &dest.join("ui"), &mut |_, b| b)?;
+        for dir in ["ui", "kits"] {
+            if src.join(dir).is_dir() {
+                copy_tree(&src.join(dir), &dest.join(dir), &mut |_, b| b)?;
+            }
         }
         // The starter UI screens (`ui/`) draw with the engine's font.
         let manifest = dest.join("assets/manifest.toml");
@@ -422,7 +424,7 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
         }
         return Ok(());
     }
-    for dir in ["assets", "scenes", "prefabs", "ui"] {
+    for dir in ["assets", "scenes", "prefabs", "ui", "kits"] {
         let from = engine.join(dir);
         if from.is_dir() {
             copy_tree(&from, &dest.join(dir), &mut |_, b| b)?;

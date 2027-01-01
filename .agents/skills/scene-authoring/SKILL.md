@@ -102,6 +102,51 @@ A console that cannot hold the level in RAM loads it in pieces: declare the part
 Declare every part then: one declared part is enough for the level to be in pieces, and the others are held to no
 budget. `assets check` names them in a `note:`.
 
+## Modular kits: `kits/<name>.kit.ron` (issue #370, ADR 0126)
+
+A kit names parts that snap into levels. A scene places them as ordinary prefab instances.
+
+```ron
+(
+    footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 4.0,   // meters; `hide: 0.05`, `socket_grid: snap / 2`
+    parts: [(name: "wall", kind: "wall", prefabs: ["prefabs/kit/wall_a"], cells: (1, 1, 1))],
+    joins: [("wall.side", "wall.side"), ("wall.side", "corner.side"), ("wall.top", "roof.eave")],
+    runs: [(name: "retaining_wall", segments: ["prefabs/kit/rw_a"], cap: "prefabs/kit/rw_cap",
+            ends: "prefabs/kit/rw_end", max_turn: 12)],
+)
+```
+
+Assembling as text:
+- A part's origin is the middle of its footprint's floor, so a level is built on the `snap` grid:
+  with a 3 m footprint, walls in a row are at x = 0, 3, 6 and their ends at ±1.5 of each.
+- `rot: (0, 90, 0)` turns a part; kits are built for quarter turns.
+- Two parts meet where their sockets sit on each other. `cargo xtask kit check <kit> [--json]`
+  says which borders do not match and which faces would z-fight.
+- `cargo xtask kit stress <kit> --out sheet.png [--scene x.scene.ron]` writes the assemblies that
+  break kits as a scene (open it in the editor) and its sheet.
+- `cargo xtask kit list [--json]` lists the project's kits.
+- Replacing a part: change its `prefab.path` to another part of the same kind; its overrides stay.
+- Say what an instance is with `kit: Some((kit: "kits/town", part: "footing"))` (scene 18). The
+  Kit tab writes it. `scene check` then names each `foundation` part that floats above the ground,
+  the ground being the entities tagged `ground` (or on the `ground` physics layer) with a box or
+  ramp collider.
+- A run: an entity with a `points` prop (`Vec3s`, drawn as a path gizmo) and
+  `run: Some((kit: "kits/town", name: "retaining_wall", seed: 3, ground: Slope))` becomes the
+  pieces on resolve. `ground` is `None` (follow the path's own heights), `Slope` or `Step`.
+  Its boxes are turned about Y, exact for casts and overlaps; the `CharacterController` meets
+  their world bounds, so a diagonal run stops a body short of the drawn wall.
+- `loosen: Some((seed: 1, turn: 2.0, offset: 0.03, scale: 0.02))` crooks an instance (or a run's
+  pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
+  hides are cut with a warning. In the editor: Arrange > Loosen.
+
+The engine's own kit is `kits/old_town.kit.ron` (old houses and a garden wall run), and
+`scenes/old_town_kit.scene.ron` builds a house and two walls from it. Its models are in the
+asset group `old_town`: a scene that uses them says `requires: ["boot", "old_town"]`.
+
+Planning a kit (issue #364): pick the footprint from the smallest room the game needs, make
+`snap` half of it, and list walls, corners (in and out), openings, a foundation and a roof edge
+before any variant. Every variant of a part keeps the borders untouched.
+
 ## Per-platform variants (`platforms`)
 
 One scene, three looks — no `cfg` in game code. A platform without a variant draws the

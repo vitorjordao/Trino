@@ -158,6 +158,7 @@ impl World {
             quality: None,
             memory: None,
             stereo_preview: false,
+            kit: None,
             ships: crate::budget::Ships {
                 n64: false,
                 n3ds: false,

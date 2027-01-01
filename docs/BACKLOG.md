@@ -11,6 +11,10 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
+- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
+  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
+  named by materials so scenes can have them (#188), trim strip names (#369).
+
 ### P0 — blocks a real N64 release
 
 1. **N64 render throughput: grow the RSP path** (M). castle64 is CPU-light now.

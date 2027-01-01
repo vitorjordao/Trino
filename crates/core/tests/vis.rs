@@ -175,6 +175,9 @@ fn baked_cells_match_exported_ones() {
             t.vis = n.vis.map(|v| match v {
                 VisVolume::Cell { half } => (1, 0, 0, [half.x, half.y, half.z]),
                 VisVolume::Portal { half, a, b } => (2, a, b, [half.x, half.y, half.z]),
+                VisVolume::Room { .. } | VisVolume::Opening { .. } => {
+                    unreachable!("the house has no door")
+                }
             });
             t
         })

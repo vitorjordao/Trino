@@ -190,6 +190,41 @@ pub struct LoadedAssets {
     pub mixer: Option<Vec<u8>>,
 }
 
+impl LoadedAssets {
+    /// `other`'s assets after these.
+    pub fn append(&mut self, mut other: LoadedAssets) {
+        self.sprites.append(&mut other.sprites);
+        self.sounds.append(&mut other.sounds);
+        self.music.append(&mut other.music);
+        self.models.append(&mut other.models);
+        self.fonts.append(&mut other.fonts);
+        self.blobs.append(&mut other.blobs);
+        self.mixer = other.mixer.or_else(|| self.mixer.take());
+    }
+
+    /// The bytes these hold in memory: what a loader counts against what it
+    /// may have decoded ahead.
+    pub fn decoded_bytes(&self) -> u64 {
+        let len = |v: &Option<Vec<u8>>| v.as_ref().map_or(0, Vec::len);
+        let sprites = self.sprites.iter().map(|s| {
+            let blocks = s.compressed.as_ref().map_or(0, |c| c.data.len());
+            s.rgba.len() + len(&s.preview_3ds) + len(&s.graded) + len(&s.ktx2) + blocks
+        });
+        let sounds = self.sounds.iter().chain(&self.music).map(|s| s.blob.len());
+        let models = self.models.iter().map(|m| m.tmdl.len() + len(&m.graded));
+        let fonts = self.fonts.iter().map(|f| f.table.len());
+        let blobs = self.blobs.iter().map(|b| b.bytes.len());
+        let all = sprites
+            .chain(sounds)
+            .chain(models)
+            .chain(fonts)
+            .chain(blobs);
+        all.chain(self.mixer.as_ref().map(Vec::len))
+            .map(|n| n as u64)
+            .sum()
+    }
+}
+
 /// Load every baked asset from `out_dir`. `only` filters by handle (used by
 /// live reload to load just what changed); `None` loads everything, every
 /// group's assets included (tools and the editor show them all; a game host
@@ -668,6 +703,17 @@ impl BundleLoad {
     /// `out` in bundle order: the same assets, in the same order, as
     /// `threads` calls to [`step`](Self::step).
     pub fn step_many(&mut self, threads: u32, out: &mut LoadedAssets) -> Result<(), String> {
+        self.step_each(threads, |one, _| out.append(one))
+    }
+
+    /// [`step_many`](Self::step_many), handing `each` every asset on its
+    /// own, with the [`progress`](Self::progress) once it is in: what a
+    /// loader that uploads one asset at a time takes.
+    pub fn step_each(
+        &mut self,
+        threads: u32,
+        mut each: impl FnMut(LoadedAssets, (u64, u64)),
+    ) -> Result<(), String> {
         use trino_core::bundle::EntryKind as K;
         let b = trino_core::bundle::Bundle::parse(&self.bytes).expect("checked by open");
         // Plan the next assets: each one's entry and its variants' (slot
@@ -752,8 +798,9 @@ impl BundleLoad {
             let (kind, id, bytes, variants, read) = d?;
             self.done += read;
             let name = self.name.clone();
+            let mut one = LoadedAssets::default();
             push_entry(
-                out,
+                &mut one,
                 kind.label(),
                 format!("{id:08x}"),
                 id,
@@ -761,6 +808,7 @@ impl BundleLoad {
                 variants,
                 &|| format!("{name}: entry {id:08x}"),
             )?;
+            each(one, (self.done, self.total));
         }
         Ok(())
     }

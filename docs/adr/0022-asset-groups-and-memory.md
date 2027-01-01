@@ -109,8 +109,12 @@ loading screen animates:
   back and never waiting on the worker; the budget counts only main-thread time (or a
   job that ran inline when the worker's ring was full). GPU memory is freed two frames
   after its last draw (the PICA200 may still read it).
-- **PC** (`trino_runner_pc::GroupLoader`) and **Web** (`platform-web/src/groups.rs`):
-  the same loop; the Web fetches a bundle once, lazily, when the game first asks (#47),
+- **PC** (`trino_runner_pc::GroupLoader`, since #380): a thread per load opens,
+  decompresses and hashes the bundle and sends the assets in order, holding at most
+  32 MB of them ahead; the pump uploads them one at a time and looks at the clock after
+  each (a mesh's GPU streams go up in the load too). A budget of `Duration::MAX` waits for
+  the thread, so headless runs, goldens and replays have every asset by the next step.
+- **Web** (`platform-web/src/groups.rs`): decodes and uploads in the pump; the Web fetches a bundle once, lazily, when the game first asks (#47),
   and keeps the bytes so a level loaded again needs no network (until ADR 0091 §5). It doesn't keep a
   failure (#236): `Failed` stays put on every target until the group is unloaded, and the
   load after that sends a new request, past the browser's cache, when the last one

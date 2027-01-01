@@ -65,6 +65,8 @@ fn cells_stream_their_groups_on_pc() {
     let mut platform = PcPlatform::new(&profile.caps());
     trino_runner_pc::upload_assets(baked, &mut renderer, &mut audio, &mut platform, None).unwrap();
     let mut loader = GroupLoader::new(baked, &renderer, &mut platform);
+    // Loads are counted in frames here: none waits for the disk.
+    loader.set_budget(std::time::Duration::MAX);
 
     let resolved = resolve(&house(), &Library::default(), 0.0);
     assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);

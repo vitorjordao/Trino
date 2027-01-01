@@ -311,7 +311,11 @@ shipping a 3D game first**, then by cost:
 19. **Shadows follow-ups** (S–M each, from #57, ADR 0025 §10 and Consequences).
     - Baked static shadows into static receivers' vertex colors (with item 15's
       per-instance bake): free at run time on the consoles.
-    - Cascades for the PC map on Ultra, for long views past the shadow distance.
+    - Cascades (done, #379, ADR 0135). Left from it: `BakedScene`/TSCN carries no cascade
+      count (a baked scene draws one map); no row in the in-game `GraphicsOptions` page
+      (the preset chooses); the linear tier has no contact hardening (as with one map);
+      underground foundation faces are left out once #370 marks them in the bake; the
+      cost on the street of #361 has not been measured (a generated street was).
     - Receivers other than horizontal box tops in the editor (slopes, ramps); the API
       already takes any plane.
     - An RSP shadow command if an N64 game ever needs more than two projected shapes (a
@@ -1336,7 +1340,8 @@ loader (the engine's own `fonts/i18n` stays in boot).
 | Editor: Inspector › Shadows, the Shadow component, each platform's tier in the Game view, the Scene view's as tier / off / debug (receivers and casters outlined), `TRINO_EDITOR_SHADOWS`, `TRINO_EDITOR_INSPECT=shadows` | `shadows_panel_components_tiers_and_view_modes`, `platform_lines_list_each_tiers_shadows`, the layout audit at 960×600 and 1600×940 |
 | castle64 and Solid Eleven on engine shadows; the `c64_shadow` disc, `player_shadow.glb` and `blob.glb` gone | `the_match_matches_its_goldens_on_every_look`, `the_match_frame_cost_is_pinned`, `castle64_tnl_work_matches_the_baseline`; ares `castle64_hub.png`, the football template's `match.png` |
 
-Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades;
+Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades (since
+done, ADR 0135);
 the N64 projects at most two shapes a frame (the rest cast nothing); Phases 4 (an RSP
 shadow command) and 5 (baked static shadows) were evaluated and left as follow-ups.
 

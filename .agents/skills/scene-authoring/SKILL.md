@@ -36,6 +36,10 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
         // Shadows on every target (scene v7, ADR 0025): blobs on the N64, planar on the
         // 3DS, a map on the PC/Web. Every field defaults: `shadows: Some(())` works.
         shadows: Some((tier_max: Map, distance: 40.0, softness: 160, color: (0, 0, 0, 140), map_size: 0)),
+        // Long views on the PC/Web (scene v18, ADR 0135): the map in cascades, sharp near
+        // and reaching far. `cascades` 1..=4, or 0 for the player's quality preset (Low 1,
+        // Medium 2, High 3, Ultra 4; the preset also caps a number). Default 1: one map.
+        // shadows: Some((distance: 200.0, cascades: 0, cascade_split: 0.75)),
         // Stereo 3D on the 3DS top screen (ADR 0032; no version bump). Every field
         // defaults: `stereo: Some(())` works. Convergence = the view depth on the
         // screen's plane (put it on the player); separation ≈ convergence / 20.
@@ -214,6 +218,11 @@ rules in mind:
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
   planar, mapped, over budget, receivers).
+- **Long streets need cascades, not only `distance`** (ADR 0135): one map over 200 m has
+  texels tens of centimetres wide and thin beams break. Set `cascades: 0` (or 3) and keep
+  `distance` as far as shadows must show; Inspector › Shadows prints the texel size near
+  and far, and View › Shadow view › debug paints each cascade. A `BakedScene` does not
+  carry the count: a game that loads TSCN sets `ShadowSettings::cascades` itself.
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.

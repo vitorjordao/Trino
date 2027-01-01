@@ -108,7 +108,9 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
   `trace::frame_mark(n)` (the renderers already mark frames at `begin_frame`).
 - Names are `&'static str` literals (interned, ≤ 128 per ring).
 - The PC's GPU zones are a list (`renderer/gpu_zones.rs::ZONES`, asserted in debug): a new pass
-  adds its name there and calls the `Mark` it is handed where it starts. What a linear frame costs
+  adds its name there and calls the `Mark` it is handed where it starts. The sun's map is
+  `sun map` with one map; with cascades (ADR 0135) each map drawn is `cascade 0`..`cascade 3`,
+  a kept map has no zone, and `PcFrameTimes::cascades_drawn`/`cascades_kept` count them. What a linear frame costs
   by zone, the base way and the new one in turns: `cargo test --release -p trino-platform-pc
   --features trino-core/trace --test linear_frame -- --ignored --nocapture` (`TRINO_POWER=low` for
   the integrated GPU, `TRINO_BENCH_SIZE`, `TRINO_BENCH_FRAMES`).

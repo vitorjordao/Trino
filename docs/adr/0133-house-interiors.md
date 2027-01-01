@@ -106,6 +106,33 @@ preloaded from where this one's can. A door a game leaves open behind the player
 is not counted. A level without an exterior is budgeted with everything at once,
 as before.
 
+### Light at a shut door
+
+The sun has one shadow map. A caster thinner than about two of its texels leaks
+at its foot: the floor just behind it is looked up off its surface and with a
+bias, and both grow with the texel. The texel grows with the shadow distance.
+Measured on the PC with a 5 cm leaf, a doorway and `ShadowSettings::DEFAULT`
+otherwise (640x480, both T&L paths; `crates/platform-pc/tests/door_light.rs`):
+
+| Shadow distance | Pixels of sun at the foot of the shut leaf |
+|---|---|
+| 12 m | 0 |
+| 20 m | 37 |
+| 40 m | 369 |
+| 60 m | 1023 |
+
+A lamp's own map does not leak at any of these. So:
+
+- A room takes its light from its lamps, and the game lowers the sun while the
+  eye is in the room and the door is shut (`Door::amount` is the factor).
+  `examples/old-street` does this.
+- Where the sun must be right at the doorway, the shadow distance stays near
+  (12 m holds the leaf above).
+- Cascades (#379) make the near texel smaller; the ignored test beside the
+  measured one holds the leaf at 60 m with three.
+
+A thicker leaf only moves the numbers (8 cm still leaks at 40 m).
+
 ### What stays the game's
 
 - **A body in the way.** A `Door` has no leaf and no collider, and asked to shut it

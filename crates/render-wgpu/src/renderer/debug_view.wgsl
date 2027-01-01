@@ -125,10 +125,11 @@ fn view_normals(s: ViewSurface) -> vec3<f32> {
     return s.normal * inverseSqrt(len2);
 }
 
-// Whole meters and the rest apart: 16 bits hold no more.
+// `depth_value`: whole meters, steps of 1/1024, what is left of a step.
 fn view_depth(s: ViewSurface) -> vec3<f32> {
     let z = max(s.depth, 0.0);
-    return vec3<f32>(floor(z), z - floor(z), 0.0);
+    let steps = (z - floor(z)) * 1024.0;
+    return vec3<f32>(floor(z), floor(steps) / 1024.0, steps - floor(steps));
 }
 
 fn view_gloss(s: ViewSurface) -> vec3<f32> {

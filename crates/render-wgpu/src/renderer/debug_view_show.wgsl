@@ -44,8 +44,9 @@ fn fs_show(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     if kind == 2u {
         c = v.rgb * 0.5 + 0.5;
     } else if kind == 3u {
-        let span = max(show.range.y - show.range.x, 1e-3);
-        c = vec3<f32>(1.0 - clamp((v.x + v.y - show.range.x) / span, 0.0, 1.0));
+        let meters = v.x + (v.y + v.z / 1024.0);
+        let span = max(show.range.y - show.range.x, 1e-6);
+        c = vec3<f32>(1.0 - clamp((meters - show.range.x) / span, 0.0, 1.0));
     } else if kind == 4u {
         c = vec3<f32>(v.x);
     } else if kind == 5u {

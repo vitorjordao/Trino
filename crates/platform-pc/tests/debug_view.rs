@@ -486,8 +486,11 @@ fn every_view_writes_what_the_core_says_on_both_paths_and_tiers() {
                     };
                     let z = hit.as_ref().map_or(1.0, |h| h.sample.view_z);
                     let far = match view {
-                        // The two floats are one number.
-                        DebugView::Depth => (got[0] + got[1] - want[0] - want[1]).abs(),
+                        // The three floats are one number.
+                        DebugView::Depth => {
+                            let meters = |v: [f32; 4]| reference::depth_of([v[0], v[1], v[2]]);
+                            (meters(got) - meters(want)).abs()
+                        }
                         _ => (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f)),
                     };
                     worst = worst.max(far / tolerance(view, z));
@@ -845,4 +848,79 @@ fn a_view_is_the_same_whatever_lights_the_frame() {
     quality.render_scale = 0.5;
     r.apply_quality(&quality);
     assert!(frame(&mut r, Tier::Base) == want, "half the scale");
+}
+
+// --- a measurement ----------------------------------------------------------
+
+/// What a view adds to the lit frame, which is drawn with one too: the scene
+/// above with 2,000 boxes more, at 1080p with 4x MSAA. Blocks of frames with
+/// and without the view in turn, the median of the pairs. Run it alone:
+///
+/// ```sh
+/// cargo test -p trino-platform-pc --test debug_view -- --ignored --nocapture what_a_view_costs
+/// ```
+///
+/// `VK_DRIVER_FILES=/dev/null` measures OpenGL.
+#[test]
+#[ignore = "a measurement: run alone with --ignored --nocapture"]
+fn what_a_view_costs_at_1080p() {
+    const BLOCK: usize = 6;
+    const PAIRS: usize = 8;
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(1920, 1080);
+    r.set_msaa(true);
+    let mut scene = items();
+    for i in 0..2000 {
+        let (x, z) = ((i % 50) as f32, (i / 50) as f32);
+        let at = [x * 0.24 - 6.0, 0.0, z * 0.2];
+        let params = ModelParams {
+            texture: Some(CHECKS),
+            ..ModelParams::DEFAULT
+        };
+        scene.push(item(BOX, at, x, [0.1, 0.3, 0.1], params));
+    }
+    let run = |r: &mut PcRenderer, view: DebugView, n: usize| {
+        r.set_debug_view(view);
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            begin(r, Tier::Base);
+            draw(r, &scene);
+            r.end_frame();
+            r.wait_gpu();
+        }
+        t.elapsed().as_secs_f64() * 1000.0 / n as f64
+    };
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    println!("{}", r.adapter_info());
+    println!("| T&L | view | lit frame ms | with the view ms | added ms |\n|---|---|---|---|---|");
+    for gpu_path in [true, false] {
+        r.set_hw_tnl(gpu_path);
+        for view in DebugView::active() {
+            run(&mut r, DebugView::Off, 3);
+            let (mut off, mut on, mut added) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..PAIRS {
+                let a = run(&mut r, DebugView::Off, BLOCK);
+                // (Its first frame builds its pipelines.)
+                run(&mut r, view, 2);
+                let b = run(&mut r, view, BLOCK);
+                off.push(a);
+                on.push(b);
+                added.push(b - a);
+            }
+            println!(
+                "| {} | {} | {:.2} | {:.2} | {:+.2} |",
+                if gpu_path { "GPU" } else { "CPU" },
+                view.key(),
+                median(off),
+                median(on),
+                median(added)
+            );
+        }
+    }
 }

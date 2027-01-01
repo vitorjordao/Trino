@@ -442,6 +442,26 @@ impl Default for DebugSample {
     }
 }
 
+/// The steps of a meter that [`depth_value`]'s second float counts.
+const DEPTH_STEPS: f32 = 1024.0;
+
+/// A depth in three floats of 16 bits, where one alone is 3 cm wide at 50 m:
+/// whole meters, steps of 1/1024 of a meter, and what is left of a step. (A
+/// far camera over a small world, which the editor's parallel projection is,
+/// has all of a scene in a thousandth of a meter.)
+pub fn depth_value(meters: f32) -> [f32; 3] {
+    let z = meters.max(0.0);
+    let whole = (z as u32) as f32;
+    let steps = (z - whole) * DEPTH_STEPS;
+    let full = (steps as u32) as f32;
+    [whole, full / DEPTH_STEPS, steps - full]
+}
+
+/// The meters of a [`depth_value`].
+pub fn depth_of([whole, steps, rest]: [f32; 3]) -> f32 {
+    whole + (steps + rest / DEPTH_STEPS)
+}
+
 /// What `view` writes for a surface. The last float is 1 where something was
 /// drawn and 0 over the background.
 pub fn sample_value(view: DebugView, s: &DebugSample) -> [f32; 4] {
@@ -458,11 +478,8 @@ pub fn sample_value(view: DebugView, s: &DebugSample) -> [f32; 4] {
             [n.x, n.y, n.z, 1.0]
         }
         DebugView::Depth => {
-            // The whole meters apart from the rest: a float of 16 bits alone
-            // is 3 cm wide at 50 m.
-            let z = s.view_z.max(0.0);
-            let whole = (z as u32) as f32;
-            [whole, z - whole, 0.0, 1.0]
+            let [x, y, z] = depth_value(s.view_z);
+            [x, y, z, 1.0]
         }
         DebugView::Gloss => one(s.gloss),
         DebugView::Metal => one(s.metal),
@@ -512,7 +529,7 @@ pub fn view_color(view: DebugView, value: [f32; 4], range: (f32, f32), lit: [f32
         ViewKind::Lit | ViewKind::Edge => lit,
         ViewKind::Color | ViewKind::Masks => [x, y, z],
         ViewKind::Normal => [x * 0.5 + 0.5, y * 0.5 + 0.5, z * 0.5 + 0.5],
-        ViewKind::Depth => [depth_grey(x + y, range); 3],
+        ViewKind::Depth => [depth_grey(depth_of([x, y, z]), range); 3],
         ViewKind::Scalar => [x; 3],
         ViewKind::Lod => to_floats(LOD_COLORS[(x as usize).min(LOD_COLORS.len() - 1)]),
         ViewKind::Batch => batch_color(x as u32 + ((y as u32) << 10)),
@@ -522,7 +539,7 @@ pub fn view_color(view: DebugView, value: [f32; 4], range: (f32, f32), lit: [f32
 
 /// The grey of `meters` over `range`: white at its start, black at its end.
 pub fn depth_grey(meters: f32, range: (f32, f32)) -> f32 {
-    let span = (range.1 - range.0).max(1e-3);
+    let span = (range.1 - range.0).max(1e-6);
     1.0 - ((meters - range.0) / span).clamp(0.0, 1.0)
 }
 
@@ -621,7 +638,7 @@ pub fn read_value(view: DebugView, value: [f32; 4]) -> DebugProbe {
         ViewKind::Lit => DebugProbe::Background,
         ViewKind::Color => DebugProbe::Color([x, y, z]),
         ViewKind::Normal => DebugProbe::Normal([x, y, z]),
-        ViewKind::Depth => DebugProbe::Meters(x + y),
+        ViewKind::Depth => DebugProbe::Meters(depth_of([x, y, z])),
         ViewKind::Scalar => DebugProbe::Scalar(x),
         ViewKind::Masks => DebugProbe::Masks([x, y, z]),
         ViewKind::Lod => DebugProbe::Lod(whole(x) as u8),
@@ -785,6 +802,24 @@ mod tests {
             let c = view_color(v, [0.0; 4], DEFAULT_RANGE, LIT);
             assert_eq!(to_bytes(c), BACKGROUND, "{}", v.key());
         }
+    }
+
+    /// To a target of 16-bit floats and back, the fraction cut short as a
+    /// half float's is.
+    #[test]
+    fn a_depth_keeps_its_millimeters_in_half_floats() {
+        for (meters, off) in [
+            (0.0, 0.0),
+            (0.1234, 1e-6),
+            (0.999_512_3, 1e-6),
+            (49.987, 1e-5),
+            (1999.75, 1e-3),
+        ] {
+            let half = depth_value(meters).map(|v| f32::from_bits(v.to_bits() & !0x1FFF));
+            let back = depth_of(half);
+            assert!((back - meters).abs() <= off, "{meters}: {back}");
+        }
+        assert_eq!(depth_of(depth_value(-3.0)), 0.0);
     }
 
     #[test]

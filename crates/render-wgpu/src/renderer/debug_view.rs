@@ -895,7 +895,8 @@ impl PcRenderer {
         })
     }
 
-    /// `TRINO_VIEW=<view>[:near,far]`.
+    /// `TRINO_VIEW=<view>[:near,far]` (a page's is `?view=`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn view_from_env(&mut self) {
         let Ok(text) = std::env::var("TRINO_VIEW") else {
             return;

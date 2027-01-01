@@ -1331,6 +1331,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
 /// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
+/// | plants (with or without the rest but levels of `lod: Auto`, which say v27) | v26 ([`TSCN_FOLIAGE_VERSION`]) |
 /// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
@@ -1419,14 +1420,17 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// one ([`node_surfaces_with_sets`]). Only the PC's and the Web's bakes write
 /// it. `parse` does not look at it ([`BakedScene::validate_surface_sets`]).
 ///
+/// v26 (issue #374, ADR 0130): the scene has plants. v22's layout with the 8
+/// bytes of v23 at the environment's end (zero without that table), and the
+/// chunk `FOLI` ([`crate::foliage::foli_ids`]) names the blobs they are in.
 /// v27 (issue #376, ADR 0132): some LOD level's distance is negative: one of
 /// `lod: Auto`, its start worked out from its error for the nominal picture
 /// ([`LOD_LINES`]), with its reach in the word an impostor has its size in
 /// ([`Lods::reach`]). v23's layout otherwise, with a table of sets of length 0
 /// where no material has maps; an older reader would square the distance and
-/// never move it with the picture. (v24 to v26 are other parts of issue #381.)
+/// never move it with the picture. (v24 and v25 are other parts of issue #381.)
 ///
-/// Readers take v8 to v23 and v27; an older reader refuses what is above its
+/// Readers take v8 to v23, v26 and v27; an older reader refuses what is above its
 /// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
@@ -1490,6 +1494,8 @@ pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
 pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES;
 /// The version of a scene with a chunk directory (see [`TSCN_VERSION`]).
 pub const TSCN_CHUNKS_VERSION: u16 = 22;
+/// The version of a scene with plants (see [`TSCN_VERSION`]).
+pub const TSCN_FOLIAGE_VERSION: u16 = 26;
 /// The chunk directory's (offset, length) in the environment (v22).
 pub const TSCN_ENV_CHUNKS_BYTES: usize = 8;
 /// The environment of a v22 blob: a v19 one and the chunk directory's pointer.
@@ -1683,9 +1689,9 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // section's pointer and the cameras section's, and a v21 one a v23
     // without the scene directory's pointer and the surface sets'.
     let env = match version {
-        // (v27 has the environment of the version before it: when one of v24 to
-        // v26 adds bytes to it, v27 has them too, at length 0.)
-        TSCN_SURFACE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
+        // (v26 and v27 have the environment of the version before them: when one
+        // of v24 or v25 adds bytes to it, they have them too, at length 0.)
+        TSCN_SURFACE_VERSION | TSCN_FOLIAGE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,

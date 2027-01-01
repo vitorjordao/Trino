@@ -89,6 +89,8 @@ const PLANAR_ONCE: &str = "planar shadows, 32 bits";
 const LINEAR_SKY: &str = "linear sky";
 /// And cards with normal and packed maps (ADR 0121): a golden too.
 const SURFACE_MAPS: &str = "surface maps";
+/// And cards read by their height (ADR 0122): a golden too.
+const PARALLAX: &str = "parallax";
 /// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
@@ -949,6 +951,10 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((SURFACE_MAPS, Some(host.renderer.start_read_offscreen())));
+                    if let Err(e) = castle64::parallax::parallax_frame(&mut host.renderer) {
+                        self.failed = Some(e.into());
+                    }
+                    reads.push((PARALLAX, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -1006,6 +1012,7 @@ impl Run {
                             LEVEL_FADE,
                             LINEAR_SKY,
                             SURFACE_MAPS,
+                            PARALLAX,
                         ]
                         .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
@@ -1036,6 +1043,10 @@ impl Run {
                                 js::trino_frame("surface_maps", w, h, &px);
                                 castle64::surface_maps::check_surface_maps(caps, (w, h), pixel)
                                     .map(|worst| worst.is_some())
+                            } else if *name == PARALLAX {
+                                js::trino_frame("parallax", w, h, &px);
+                                castle64::parallax::check_parallax(caps, (w, h), pixel)
+                                    .map(|moved| moved.is_some())
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);

@@ -1,0 +1,270 @@
+//! The `parallax` step (issue #366, ADR 0122): two cards turned the same way,
+//! over a picture of sixteen cells, each at its own height. The right one, seen
+//! at a slant, is read where the view ray meets the height
+//! (`trino_core::surface_set::march`, at the `Medium` surface level); the left
+//! one's fade ends before the eye, so it is read flat. Each probe lies well inside a cell of what the core says
+//! it shows. The PC and the browsers draw it and keep it as a golden
+//! (`parallax.png`); the consoles draw no parallax and compile none of it.
+
+use trino_core::render3d::{Camera3, Light};
+use trino_core::surface_set as set;
+use trino_core::{
+    Caps, Color, DynVertex, DynamicMesh, Mat34, ModelParams, Parallax, Renderer, SpriteId, Surface,
+    SurfaceMaps, SurfaceSetting, TextureImage, Vec2, Vec3,
+};
+
+const CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 0.0, -4.0),
+    target: Vec3::ZERO,
+    fov_y: 0.8,
+    ..Camera3::DEFAULT
+};
+/// The ambient is all of the light: a pixel is its texel.
+const SUN: Light = Light {
+    dir: Vec3::new(0.0, -0.6, 0.8),
+    color: Color::WHITE,
+    ambient: 1.0,
+    ambient_color: Color::WHITE,
+    ..trino_core::DEFAULT_LIGHT
+};
+
+/// Where the cards stand: the marched one where the turn shows it at a slant.
+const CARDS: [f32; 2] = [1.0, -1.0];
+const HALF: f32 = 0.75;
+/// The cards turned about the upright axis: the view is at a slant.
+const TURN: (f32, f32) = (0.5, 0.866_025_4);
+
+const COLOR: SpriteId = SpriteId::from_path("runtime/selftest-parallax");
+const HEIGHT: SpriteId = SpriteId::from_path("runtime/selftest-parallax_h");
+const CELLS: usize = 4;
+const CELL: usize = 16;
+const SIDE: usize = CELLS * CELL;
+
+/// Cell `i`'s color and height.
+const fn cell(i: usize) -> ([u8; 3], u8) {
+    let v = i as u32;
+    let color = [
+        (40 + v * 7 % 16 * 13) as u8,
+        (40 + v * 11 % 16 * 13) as u8,
+        (40 + v * 5 % 16 * 13) as u8,
+    ];
+    let height = [255, 60, 180, 120];
+    (color, height[(i + i / CELLS * 2) % 4])
+}
+
+fn parallax_of(card: usize) -> Parallax {
+    Parallax {
+        // Deep enough that many probes show the next cell over.
+        depth_mm: 450,
+        steps: 48,
+        // The second's is over a metre from the eye.
+        fade_dm: if card == 0 { [120, 180] } else { [1, 10] },
+        flags: 0,
+    }
+}
+
+fn surface_of(card: usize) -> Surface {
+    Surface {
+        parallax: Some(parallax_of(card)),
+        ..Surface::of(SurfaceMaps::NONE.with_height(HEIGHT, 0))
+    }
+}
+
+/// The card's directions: along it (where u grows), up, and out of it.
+fn axes() -> (Vec3, Vec3, Vec3) {
+    let (s, c) = TURN;
+    (
+        Vec3::new(c, 0.0, s),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(s, 0.0, -c),
+    )
+}
+
+/// The card's corners and their coordinates: left below, left above, right
+/// above, right below.
+fn corners(card: usize) -> [(Vec3, Vec2); 4] {
+    let (right, up, _) = axes();
+    let middle = Vec3::new(CARDS[card], 0.0, 0.0);
+    [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)].map(|(x, y)| {
+        (
+            middle + right * (x * HALF) + up * (y * HALF),
+            Vec2::new(0.5 + x * 0.5, 0.5 - y * 0.5),
+        )
+    })
+}
+
+/// One frame of the step, for a caller that reads it back itself.
+pub fn parallax_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
+    if !renderer.caps().surface_maps {
+        return Ok(());
+    }
+    for (k, id) in [COLOR, HEIGHT].into_iter().enumerate() {
+        let mut rgba = [255; SIDE * SIDE * 4];
+        for (i, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (i % SIDE / CELL, i / SIDE / CELL);
+            let (c, h) = cell(y * CELLS + x);
+            *px = if k == 0 {
+                [c[0], c[1], c[2], 255]
+            } else {
+                [h, h, h, 255]
+            };
+        }
+        let image = TextureImage {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            rgba: &rgba,
+        };
+        if renderer.write_texture(id, &image, 1).is_err() {
+            return Err("parallax: a texture was refused");
+        }
+    }
+    renderer.begin_frame(Color::rgb(20, 24, 32));
+    renderer.set_camera(&CAMERA);
+    renderer.set_light(&SUN);
+    let (_, _, out) = axes();
+    for card in 0..CARDS.len() {
+        let vertices = corners(card).map(|(p, uv)| DynVertex {
+            uv,
+            ..DynVertex::new(p, out, Color::WHITE)
+        });
+        let mesh = DynamicMesh::new(&vertices, &[0, 1, 2, 0, 2, 3]).textured(COLOR);
+        let given = ModelParams {
+            texture: Some(COLOR),
+            ..ModelParams::DEFAULT
+        };
+        let params = surface_of(card).over(renderer, &given);
+        if params.layers.is_none() {
+            renderer.end_frame();
+            return Err("parallax: no id where the caps have them");
+        }
+        renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    }
+    renderer.end_frame();
+    Ok(())
+}
+
+/// The height the picture has at `uv`: the cell's.
+fn height(uv: Vec2) -> f32 {
+    let at = |t: f32| (((t - (t as i32 - (t < 0.0) as i32) as f32) * CELLS as f32) as usize).min(3);
+    f32::from(cell(at(uv.y) * CELLS + at(uv.x)).1) / 255.0
+}
+
+/// How far inside its cell `uv` is, as a share of a cell.
+fn inside(uv: Vec2) -> f32 {
+    let part = |t: f32| {
+        let t = t * CELLS as f32;
+        let f = t - (t as i32 - (t < 0.0) as i32) as f32;
+        f.min(1.0 - f)
+    };
+    part(uv.x).min(part(uv.y))
+}
+
+/// The pixels of a [`parallax_frame`] drawn at `size`, `read` giving one:
+/// `Ok(None)` where it can't read or the target draws no parallax; else how
+/// many probes a parallax moved to another cell.
+pub fn check_parallax(
+    caps: &Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<Option<u32>, &'static str> {
+    if !caps.surface_maps {
+        return Ok(None);
+    }
+    let screen = Vec2::new(size.0 as f32, size.1 as f32);
+    let (right, up, out) = axes();
+    let mut moved = 0;
+    for (card, middle) in CARDS.into_iter().enumerate() {
+        let mut probed = 0;
+        // Points of the card's face.
+        for i in 0..12 * 12 {
+            let at = |k: usize| (k as f32 + 0.5) / 12.0 * 0.8 + 0.1;
+            let (u, v) = (at(i % 12), at(i / 12));
+            let point = Vec3::new(middle, 0.0, 0.0)
+                + right * ((u * 2.0 - 1.0) * HALF)
+                + up * ((1.0 - v * 2.0) * HALF);
+            let p = CAMERA
+                .world_to_screen(point, screen)
+                .ok_or("parallax: a point is not in the picture")?;
+            // (The pixel's middle, on the card's plane.)
+            let pixel = Vec2::new(p.x as u32 as f32 + 0.5, p.y as u32 as f32 + 0.5);
+            let side = HALF * 2.0;
+            let du = CAMERA.world_to_screen(point + right * (side / 100.0), screen);
+            let dv = CAMERA.world_to_screen(point - up * (side / 100.0), screen);
+            let (Some(du), Some(dv)) = (du, dv) else {
+                return Err("parallax: a point is not in the picture");
+            };
+            let (a, b) = (du - p, dv - p);
+            let off = pixel - Vec2::new(p.x, p.y);
+            let det = a.x * b.y - a.y * b.x;
+            let s = (off.x * b.y - off.y * b.x) / det / 100.0;
+            let t = (off.y * a.x - off.x * a.y) / det / 100.0;
+            let uv = Vec2::new(u + s, v + t);
+            let world = point + right * (s * side) - up * (t * side);
+            let to = CAMERA.eye - world;
+            let dist = trino_core::math3d::sqrt(to.dot(to));
+            let frame = set::Frame {
+                t: right,
+                b: up,
+                n: out,
+                per_m: Vec2::new(1.0 / side, 1.0 / side),
+                ok: true,
+            };
+            let hit = set::march(
+                &height,
+                uv,
+                &frame,
+                to.normalized(),
+                &parallax_of(card),
+                dist,
+                SurfaceSetting::Medium,
+            );
+            // Where the read is near a cell's edge, filtering decides.
+            if inside(hit.uv) < 0.2 {
+                continue;
+            }
+            let cells = |t: Vec2| {
+                let k = |v: f32| (v * CELLS as f32) as i32;
+                (k(t.x), k(t.y))
+            };
+            let (x, y) = cells(hit.uv);
+            if !(0..CELLS as i32).contains(&x) || !(0..CELLS as i32).contains(&y) {
+                continue;
+            }
+            let Some(got) = read(pixel.x as u32, pixel.y as u32) else {
+                return Ok(None);
+            };
+            let [r, g, b] = cell(y as usize * CELLS + x as usize).0;
+            let off = (got.r.abs_diff(r))
+                .max(got.g.abs_diff(g))
+                .max(got.b.abs_diff(b));
+            if off > 3 {
+                return Err(match card {
+                    0 => "parallax: wrong cell where the ray meets the height",
+                    _ => "parallax: wrong cell past the fade",
+                });
+            }
+            probed += 1;
+            if cells(uv) != (x, y) {
+                moved += 1;
+            }
+        }
+        if probed < 20 {
+            return Err("parallax: too few probes inside a cell");
+        }
+    }
+    if moved < 5 {
+        return Err("parallax: nothing moved");
+    }
+    Ok(Some(moved))
+}
+
+/// The step: drawn three times (the first ones build the passes), then each
+/// probe against `trino_core::surface_set`.
+pub fn parallax(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    for _ in 0..3 {
+        parallax_frame(renderer)?;
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    Ok(check_parallax(&caps, size, |x, y| renderer.read_pixel(x, y))?.is_some())
+}

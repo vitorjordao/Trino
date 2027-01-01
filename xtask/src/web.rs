@@ -719,6 +719,7 @@ pub const GOLDENS: &[&str] = &[
     "scene_lights",
     "story",
     "surface_maps",
+    "parallax",
     "decals_corner",
 ];
 pub const MAX_MEAN: f32 = 3.0;

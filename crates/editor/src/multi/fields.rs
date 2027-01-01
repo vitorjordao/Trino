@@ -132,7 +132,7 @@ whole! {
     bool, u8, i8, u32, i32, String, [u8; 3], [u8; 4], BlockRef,
     // (The environment fields written whole: a choice, or a mask of a list.)
     Option<MergeDef>, Option<ProxyDef>, Option<DecalOn>, Option<KitRef>, Option<u32>,
-    AutoMask, FoliageArea, RunGround,
+    AutoMask, RunGround,
     // (A choice of one, or of none.)
     Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>, Option<f32>,
     GlowModeDef, RampDirDef, ShadowCastDef,
@@ -693,6 +693,43 @@ impl Fields for ShapeDef {
                 true
             }
         }
+    }
+}
+
+impl Fields for FoliageArea {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        use FoliageArea::*;
+        choose(was, now, to, at, said);
+        match (was, now, to) {
+            (Box(a), Box(b), Box(size)) => Fields::write(a, b, size, at.field("size"), said),
+            (Mesh(a), Mesh(b), Mesh(to)) => Fields::write(a, b, to, at.field("mesh"), said),
+            (Map { file: a, size: b }, Map { file: c, size: d }, Map { file, size }) => {
+                Fields::write(a, c, file, at.field("file"), said);
+                Fields::write(b, d, size, at.field("size"), said);
+            }
+            // Another kind of area: these numbers are not of it.
+            _ => {}
+        }
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        use FoliageArea::*;
+        // (The Area row is the whole of it, whatever part differs.)
+        let any = match (a, b) {
+            (Box(a), Box(b)) => Fields::differ(a, b, at.field("size"), out),
+            (Mesh(a), Mesh(b)) => Fields::differ(a, b, at.field("mesh"), out),
+            (Map { file: a, size: b }, Map { file: c, size: d }) => {
+                Fields::differ(a, c, at.field("file"), out)
+                    | Fields::differ(b, d, at.field("size"), out)
+            }
+            _ => {
+                out(at.kind());
+                true
+            }
+        };
+        if any {
+            out(at);
+        }
+        any
     }
 }
 

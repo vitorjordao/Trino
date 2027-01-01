@@ -2919,7 +2919,15 @@ impl App {
             {
                 // A painted mask, a kit, the foliage rules: what the
                 // products are made from is new.
-                self.products_rev += 1;
+                // (The rules are read into the library, which the scene is
+                // resolved with; the rest only makes the products again.)
+                if s.starts_with("assets/foliage/") {
+                    let root = self.project.root.clone();
+                    self.lib.load_foliage(&root);
+                    self.project.generation += 1;
+                } else {
+                    self.products_rev += 1;
+                }
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),

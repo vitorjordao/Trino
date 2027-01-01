@@ -15,7 +15,7 @@ thumbnail: a sphere of no stated size, where a texture's scale can't be judged.
 ### 1. One list, in the core
 
 `trino_core::DebugView` is the list: `off`, `base`, `normals`, `depth`, `gloss`, `metal`,
-`occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`. Its table (`VIEW_INFO`) holds each one's
+`occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`, `steps`. Its table (`VIEW_INFO`) holds each one's
 key, label, sentence, kind of value and whether a console's look has it. The variable, the command
 line, the editor's menus and their legends are made from that table and name no view themselves.
 
@@ -96,6 +96,7 @@ What follows from it:
 | `batches` | the draw call's number | copies merged into one call have one color |
 | `overdraw` | how many times the pixel was shaded | counts the 3D, shadows once each, and the holes of a cut texture (they were shaded). An upper bound: the GPU may skip more |
 | `wire` | the triangles' edges | over the lit frame |
+| `steps` | samples of a parallax's march | ADR 0122 §9: none past its fade or with none; the shadow's and the normal's reads are not counted |
 
 A toon outline's hull is no surface and no view draws it. The ring of a ripple in a console's look is
 light on the water: the views show the water under it, and `wire` shows its edges.

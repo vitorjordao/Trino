@@ -328,6 +328,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
+  GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
+  the layers: joints hide behind stones, and at the Ultra preset the stones shade them. It fades with the
+  distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
+  `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
+  preset: one shift; High: the march; consoles draw the surface flat.
 - **Projected decals** ([ADR 0129](docs/adr/0129-projected-decals.md), GitHub #373).
   `decal: Some((material: "materials/x", size: (w, h, d)))` on an entity cuts the material onto the
   `static` models inside that box when the scene is resolved: one mesh for each order, material and
@@ -389,6 +395,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the PC and the Web), blended across a doorway. The scene player opens doors by nearness and by
   A, once their rooms' asset groups are loaded, the editor previews them open and wraps a selection in a cell, `scene check` refuses rooms
   that leave a gap at their doorway, and `assets check` budgets a street one house at a time.
+- **Wind and foliage rules** (issue #374, [ADR 0130](docs/adr/0130-foliage.md)).
+  `Renderer::set_wind` and `set_sway` make plants lean and shake on the PC and the Web;
+  elsewhere they do nothing. `Caps` has a new field, `wind_sway`: code that builds a `Caps`
+  from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
+  file over a box, a mesh or a density map: the PC and the Web draw them instanced and
+  thin them with distance (the quality presets have a new `foliage_density`), the consoles
+  get merged patches. `Caps` also has `max_foliage_tris`.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

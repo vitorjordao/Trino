@@ -91,6 +91,8 @@ pub struct Overlay {
     pub extra: Vec<DrawItem>,
     /// The generated meshes, to upload.
     pub models: Vec<GenModel>,
+    /// The `TFOL` blobs of the scene's plants, which no item draws.
+    pub foliage: Vec<Vec<u8>>,
     /// What the bake would refuse.
     pub problems: Vec<String>,
 }
@@ -137,6 +139,12 @@ impl Overlay {
             hidden,
             extra,
             models: made.models,
+            foliage: made
+                .blobs
+                .into_iter()
+                .filter(|b| b.format == "TFOL")
+                .map(|b| b.bytes)
+                .collect(),
             problems: made
                 .problems
                 .into_iter()

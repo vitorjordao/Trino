@@ -538,6 +538,30 @@ intensity or less where they cross bright surfaces, and check in ares. Billboard
   what to write. Maps do nothing under `Unlit`, `water`, `liquid` or `ramp`: it says that too.
 - Each submesh may have a material with its own maps (`materials:` in the scene).
 
+**Parallax** (ADR 0122; PC and Web at `surface` Low and up, consoles flat) reads the textures
+where the view ray meets the height, so stones hide and shade each other:
+
+```ron
+    maps: (height: "sprites/cobbles_h", normal: "sprites/cobbles_n", orm: "sprites/cobbles_orm"),
+    parallax: (depth_mm: 40, steps: 24, fade: (12.0, 18.0), shadow: true),
+```
+
+- **Where:** walls, floors, paving, rubble, roof tiles. Columns, thin trims, steps and
+  anything whose outline the eye follows are geometry: parallax never moves a silhouette.
+- **`depth_mm` is on the surface** (a brick joint 5 to 10 mm, cobbles 20 to 40, rubble 60 to
+  100). Past a tenth of the picture's repeat, or at a low angle, depth starts to swim: lower it.
+- **The height map matters most.** No cliffs (blur the edges of each stone over a few texels),
+  joints wide enough to be seen (a one-texel joint is skipped between two samples), white on
+  the stones and the whole 0..255 used. Bake the color without painted shadows.
+- **`fade`** is where the depth starts to shrink and where it is gone, in metres from the eye:
+  pick where a stone is a few pixels. Nothing marches past it.
+- **`steps`** is the most a pixel takes (grazing); facing, a quarter. Raise it only if a
+  grazing look shows terraces.
+- **`write_depth: true`** for ground that things stand in (they sit in its hollows); it turns
+  the early depth test off, so not for walls.
+- Layered surfaces march the two layers with the most weight at each pixel, by the alpha of
+  their textures.
+
 Scenes/prefabs reference materials by logical path; games use the equivalent
 `ModelParams` (or export the scene to code — `scene-authoring` skill).
 

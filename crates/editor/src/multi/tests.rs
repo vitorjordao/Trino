@@ -70,6 +70,7 @@ const FULL: [&str; 2] = [
             (key: "l", value: F32s([1.0, 2.0]))])),
         decal: Some((material: "materials/a", size: (2.0, 2.0, 2.0), angle: 30.0, fade: 0.1,
             order: 1, on: ["x"], rect: (0.0, 0.0, 0.5, 0.5))),
+        foliage: Some((rules: "foliage/a", area: Box((1.0, 2.0, 3.0)), density: 0.5, seed: Some(4))),
         platforms: (n64: Some((scale: Some((0.5, 0.5, 0.5))))))"#,
     r#"(name: "b", transform: (pos: (0.0, 1.0, 1.0), rot: (1.0, 1.0, 1.0), scale: (2.0, 2.0, 2.0)),
         visible: true, tags: ["z"],
@@ -95,6 +96,7 @@ const FULL: [&str; 2] = [
             (key: "l", value: F32s([3.0, 4.0]))])),
         decal: Some((material: "materials/b", size: (3.0, 3.0, 3.0), angle: 40.0, fade: 0.2,
             order: 2, on: ["y"], rect: (0.5, 0.5, 1.0, 1.0))),
+        foliage: Some((rules: "foliage/b", area: Box((4.0, 5.0, 6.0)), density: 0.7, seed: Some(9))),
         platforms: (n64: Some((scale: Some((0.6, 0.6, 0.6))))))"#,
 ];
 
@@ -540,6 +542,9 @@ fn a_reset_is_offered_where_it_does_something() {
         r#"(name: "k", collider: Some((shape: Capsule(radius: 3.0, height: 4.0))))"#,
         r#"(name: "k", collider: Some((shape: Ramp(size: (3.0, 3.0, 3.0), dir: NegZ))))"#,
         r#"(name: "k", collider: Some((shape: Mesh("models/a"))))"#,
+        r#"(name: "k", foliage: Some((rules: "foliage/a", area: Mesh("models/a"))))"#,
+        r#"(name: "k", foliage: Some((rules: "foliage/a",
+            area: Map(file: "a.png", size: (3.0, 4.0)))))"#,
         r#"(name: "k", vis: Some(Cell(size: (1.0, 2.0, 3.0), exterior: true,
             environment: Some((ambient: 0.5)))))"#,
         r#"(name: "k", vis: Some(Portal(size: (1.0, 2.0, 3.0), a: "x", b: "y", open: false,
@@ -1854,6 +1859,16 @@ fn every_row_of_the_inspector_is_a_field() {
     ] {
         kinds.push(entity(&format!(
             r#"(name: "k", collider: Some((shape: {shape})), vis: Some({vis}))"#
+        )));
+    }
+    for area in [
+        r#"Mesh("models/a")"#,
+        r#"Mesh("models/b")"#,
+        r#"Map(file: "a.png", size: (3.0, 4.0))"#,
+        r#"Map(file: "b.png", size: (5.0, 6.0))"#,
+    ] {
+        kinds.push(entity(&format!(
+            r#"(name: "k", foliage: Some((rules: "foliage/a", area: {area})))"#
         )));
     }
     for a in kinds.iter().chain([&bare]) {

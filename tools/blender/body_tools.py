@@ -64,7 +64,7 @@ ADULT = {
     "thigh": [[0.20, 0.077, 0.090], [0.42, 0.072, 0.080], [0.66, 0.061, 0.068], [0.87, 0.054, 0.059]],
     "shin": [[0.14, 0.050, 0.055], [0.33, 0.052, 0.060], [0.55, 0.045, 0.052], [0.80, 0.034, 0.039]],
     "knee": [0.051, 0.057], "ankle": [0.032, 0.040],
-    "hand": {"length": 0.182, "width": 0.041, "thick": 0.0145, "finger": 0.0083},
+    "hand": {"length": 0.182, "width": 0.041, "thick": 0.0150, "finger": 0.0091},
     # Head sections: height as a share of chin..skull_top, half width, half depth, center y.
     "head": [[-0.02, 0.046, 0.064, -0.012], [0.07, 0.062, 0.082, -0.012], [0.17, 0.072, 0.092, -0.010], [0.30, 0.080, 0.099, -0.005],
              [0.44, 0.086, 0.102, -0.001], [0.58, 0.089, 0.105, 0.003], [0.74, 0.087, 0.105, 0.008], [0.88, 0.071, 0.087, 0.011],
@@ -509,8 +509,9 @@ def _hand_frame(t, s):
     return wr, along, wide, back
 
 
-def _finger(q, ring, base, d, wide, back, length, r, name, bends, tip=0.86, curl=5.0):
-    """From a base ring of 6: rings before, on and after each joint, a round tip."""
+def _finger(q, ring, base, d, wide, back, length, r, name, bends, tip=0.91, curl=5.0):
+    """From a base ring of 6: rings before, on and after each joint, a round tip.
+    The rings stand about a radius from the joint, or a fist turns their faces inside out."""
     prev = ring
     ax = _unit(d)
     side = _unit(wide - ax * np.dot(wide, ax))
@@ -519,8 +520,8 @@ def _finger(q, ring, base, d, wide, back, length, r, name, bends, tip=0.86, curl
     p, at = np.asarray(base, float), 0.0
     stops = []
     for b in bends:
-        stops += [(b - 0.062, 1.0, None), (b, 1.05, b), (b + 0.062, 0.965, None)]
-    stops += [(0.90, 0.88, None), (0.985, 0.52, None)]
+        stops += [(b - 0.095, 1.0, None), (b, 1.05, b), (b + 0.095, 0.965, None)]
+    stops += [(0.915, 0.93, None), (1.0, 0.56, None)]
     for f, k, joint in stops:
         p = p + ax * (f - at) * length
         at = f
@@ -566,18 +567,19 @@ def _hand(q, ring, t, s, joints=None):
         for k in range(11):
             q.face((a[k], a[k + 1], b[k + 1], b[k]), pal)
 
-    def row24(f, drop, th):
+    def row24(f, drop, th, groove):  # `groove`: how deep the line between two fingers is, none on the palm
         top, bot = [], []
         for name, x, flen, fr in FINGERS:
             o = wr + along * (ln * f - drop * ln * (x + 0.2) ** 2) + wide * x * W
-            rr = R * fr * 1.10
-            top += [o + wide * dx * rr + back * (th * hy + 0.0016 * (1 - x * x)) for dx, hy in ((-0.98, 0.60), (0, 1.0), (0.98, 0.60))]
-            bot += [o + wide * dx * rr - back * (th * hy - 0.0010 * (1 - x * x)) for dx, hy in ((-0.98, 0.66), (0, 0.96), (0.98, 0.66))]
+            rr = R * fr * 1.06
+            tx = th * (0.62 + 0.38 * math.cos(x * 1.45))  # the palm's arch goes on: no step at the outer knuckles
+            top += [o + wide * dx * rr + back * (tx * hy + 0.0016 * (1 - x * x)) for dx, hy in ((-0.98, groove), (0, 1.0), (0.98, groove))]
+            bot += [o + wide * dx * rr - back * (tx * hy - 0.0010 * (1 - x * x)) for dx, hy in ((-0.98, groove + 0.04), (0, 0.96), (0.98, groove + 0.04))]
         return q.add(top), q.add(bot)
 
-    t4, b4 = row24(0.415, 0.035, T * 0.96)
-    t5, b5 = row24(0.485, 0.050, T * 0.86)
-    t6, b6 = row24(0.535, 0.055, T * 0.74)
+    t4, b4 = row24(0.455, 0.030, T * 1.02, 0.98)
+    t5, b5 = row24(0.540, 0.050, T * 0.92, 0.97)
+    t6, b6 = row24(0.600, 0.055, T * 0.78, 0.80)
     back3, palm3 = r3[:6], r3[:5:-1]
     for near, far in ((back3, t4), (palm3, b4)):
         q.reduce3(near[0:2], far[0:4], pal)
@@ -598,31 +600,31 @@ def _hand(q, ring, t, s, joints=None):
         if i < 3:  # the web
             q.face((t6[a + 2], t6[a + 3], b6[a + 3], b6[a + 2]), f"web_{L}")
         base = sum(np.asarray(q.v[k]) for k in fing) / 6
-        d = along + wide * (0.115 * x)
-        length = ln * 0.465 * flen
+        d = along + wide * (0.060 * x)
+        length = ln * 0.305 * flen
         _finger(q, fing, base, d, wide, back, length, R * fr, f"{name}_{L}", (0.38, 0.69))
         if joints is not None:
-            _finger_joints(joints, name, L, base - along * ln * 0.075, base, d, length, (0.38, 0.69))
+            _finger_joints(joints, name, L, base - along * ln * 0.045, base, d, length, (0.38, 0.69))
     # The thumb: a hole of 1 x 2 faces has a border of 6.
     hole = [r1[0], r2[0], r3[0], r3[11], r2[11], r1[11]]
     # Its ring in the finger's order: near side, tip side, seen from the back.
     base = sum(np.asarray(q.v[k]) for k in hole) / 6
-    d = _unit(along * 0.80 - wide * 0.62 - back * 0.28)
+    d = _unit(along * 0.92 - wide * 0.34 - back * 0.12)
     tw = _unit(np.cross(back, d) if np.dot(np.cross(back, d), along) > 0 else np.cross(d, back))
     up = _unit(np.cross(d, tw))
     if np.dot(up, back) < 0:
         up = -up
     o = base - wide * W * 0.10 + along * ln * 0.012
     q_ring = hole
-    first = q.add([o + d * ln * 0.035 + tw * x * R * 1.55 + up * y * R * 1.36
+    first = q.add([o + d * ln * 0.080 + tw * x * R * 1.36 + up * y * R * 1.26
                    for x, y in ((-0.94, 0.52), (0, 0.98), (0.94, 0.52), (0.92, -0.62), (0, -0.92), (-0.92, -0.62))])
     q.bridge(q_ring, first, f"thumb_{L}")
-    start = o + d * ln * 0.035
-    tl = ln * 0.375
-    _finger(q, first, start, d, tw, up, tl, R * 1.20, f"thumb_{L}", (0.33, 0.68), tip=0.84, curl=3.0)
+    start = o + d * ln * 0.080
+    tl = ln * 0.31
+    _finger(q, first, start, d, tw, up, tl, R * 1.20, f"thumb_{L}", (0.40, 0.70), tip=0.88, curl=3.0)
     if joints is not None:
         side = "left" if s > 0 else "right"
-        pts = [base + wide * W * 0.25 - along * ln * 0.02, start + d * tl * 0.33, start + d * tl * 0.68, start + d * tl]
+        pts = [base + wide * W * 0.25 - along * ln * 0.02, start + d * tl * 0.40, start + d * tl * 0.70, start + d * tl]
         for nm, a, b in (("Metacarpal", 0, 1), ("Proximal", 1, 2), ("Distal", 2, 3)):
             joints[f"{side}Thumb{nm}"] = {"head": pts[a].tolist(), "tail": pts[b].tolist(), "kind": "none" if a == 0 else "bend"}
 
@@ -672,6 +674,10 @@ HEAD_COLS = (4, 12, 21, 31, 41.5, 54, 70, 87, 104, 122, 143, 167)
 HEAD_ROWS = (("jaw", 0.000, 0.150), ("chin", 0.060, 0.125), ("lip_low", 0.118, 0.095), ("lip_mid", 0.173, 0.065),
              ("lip_high", 0.228, 0.040), ("nose", 0.300, 0.015), ("eye_low", 0.368, 0.0), ("eye_mid", 0.442, 0.0),
              ("eye_high", 0.516, 0.0), ("brow", 0.580, 0.0), ("front", 0.680, 0.0), ("high", 0.785, 0.0), ("crown", 0.885, 0.0), ("top", 0.957, 0.0))
+# The nose by height over its tip: how far the ridge stands out, half the ridge's
+# width, how far the side (the wing, low down) stands out, and half the width there.
+NOSE = ((-0.021, 0.0000, 0.0050, 0.0000, 0.0120), (-0.012, 0.0080, 0.0050, 0.0036, 0.0118), (-0.001, 0.0172, 0.0054, 0.0090, 0.0132),
+        (0.010, 0.0140, 0.0044, 0.0055, 0.0120), (0.035, 0.0062, 0.0042, 0.0016, 0.0108), (0.060, 0.0032, 0.0054, 0.0008, 0.0130), (0.074, 0.0, 0.0066, 0.0, 0.0180))
 # From here up the columns ease to even steps: a dome wants no face.
 HEAD_EVEN = {"front": 0.15, "high": 0.4, "crown": 0.75, "top": 1.0}
 
@@ -699,14 +705,29 @@ def _face_shape(t):
 
     nose, eye, mouth, brow = lm["nose_tip"], lm["eye_l"], lm["mouth"], lm["brow"]
 
+    def nose_row(z):
+        """The nose at a height: how far its ridge stands out, half the ridge's
+        width, how far its side stands out and where (a share of `head_scale`)."""
+        up = (z - nose[2]) / hs
+        return [float(np.interp(up, [k[0] for k in NOSE], [k[i] for k in NOSE])) for i in (1, 2, 3, 4)]
+
+    def nose_x(x, z, x0, x1, x2):
+        """A column's place on a row the nose crosses: the first two of a side
+        (`x0`, `x1`, a coarse head has only `x0`) stand on its ridge and its
+        side, or the nose is as wide as the head's columns are apart."""
+        up, ax = (z - nose[2]) / hs, abs(x)
+        w = float(np.interp(up, (-0.022, -0.012, 0.052, 0.074), (0.0, 1.0, 1.0, 0.0)))
+        _, half, _, wing = (v * hs for v in nose_row(z))
+        to = (0.0, half, wing, x2) if x1 is not None else (0.0, 0.5 * (half + wing), x2)
+        at_ = (0.0, x0, x1, x2) if x1 is not None else (0.0, x0, x2)
+        return math.copysign(ax + w * (float(np.interp(ax, at_, to)) - ax), x) if ax < x2 else x
+
     def bump(x, z):
         """How far the face stands out (toward -Y) of the plain skull."""
         ax, u = abs(x), hs
-        # The nose: a ridge from between the eyes to the tip, then quickly back.
-        up = (z - nose[2]) / u
-        ridge = (max(0.0, 1 - up / 0.046) ** 1.25 if up >= 0 else max(0.0, 1 + up / 0.016) ** 0.8)
-        wide = (0.0095 + 0.0045 * ridge) * u
-        out = 0.026 * u * ridge * g(ax, wide)
+        # The nose: flat across its ridge, down its side, then into the cheek.
+        ridge, half, side, wing = (v * u for v in nose_row(z))
+        out = float(np.interp(ax, (half, wing, wing + 0.011 * u), (ridge, side, 0.0)))
         out -= 0.0085 * u * g(ax - eye[0], 0.021 * u) * g(z - eye[2] - 0.002 * u, 0.017 * u)      # the eye's hollow
         out += 0.0035 * u * g(ax - eye[0] * 0.95, 0.030 * u) * g(z - brow[2], 0.010 * u)            # brow
         out += 0.0040 * u * g(ax - 0.050 * u, 0.020 * u) * g(z - (nose[2] + 0.008 * u), 0.020 * u)   # cheek
@@ -724,6 +745,7 @@ def _face_shape(t):
         x, y = rx * _power(math.sin(a), 2.15), cy - ry * _power(math.cos(a), 2.15)
         return (x, y - bump(x, z) * max(0.0, math.cos(a)) ** 0.35, z)
 
+    at.nose_x = nose_x
     return radii, front, at, H
 
 
@@ -753,7 +775,7 @@ def _head(q, neck, t, tier, joints=None):
     n = len(neck)
     if tier == "full":
         cols = [math.radians(a) for a in HEAD_COLS] + [2 * math.pi - math.radians(a) for a in reversed(HEAD_COLS)]
-        rows = HEAD_ROWS
+        rows = HEAD_ROWS[:5] + (("nose_base", 0.256, 0.030),) + HEAD_ROWS[5:]  # the nose turns under its tip
         big = t["eye_radius"] / (0.0150 * hs)
         if big > 1.0:  # a drawing's eyes: the rows around them make room
             half = min(0.106, 0.074 * big)
@@ -779,7 +801,14 @@ def _head(q, neck, t, tier, joints=None):
         w = HEAD_EVEN.get(name, 0.0)
         ca = [a * (1 - w) + w * (i + 0.5) * 2 * math.pi / n for i, a in enumerate(cols)]
         zs = [chin + H * (f + rise * (1 - math.cos(a)) / 2) for a in ca]
-        rings.append(q.add([at(a, z) for a, z in zip(ca, zs)]))
+        pts = [at(a, z) for a, z in zip(ca, zs)]
+        x0, x1, x2 = (abs(pts[k][0]) for k in (0, 1, 2))
+        for i in (0, 1, n - 2, n - 1):
+            x, z = pts[i][0], zs[i]
+            nx_ = at.nose_x(x, z, x0, x1, x2) if tier == "full" else at.nose_x(x, z, x0, None, x1)
+            if nx_ != x:
+                pts[i] = (nx_, front(nx_, z), z)
+        rings.append(q.add(pts))
     q.bridge(prev, rings[0], "jaw")
     holes = []
     if c["face"]:

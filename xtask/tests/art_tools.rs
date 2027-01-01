@@ -398,6 +398,28 @@ fn art_tools_pass_in_blender() {
     );
 }
 
+/// The proportions a person found wrong in the lamplighter: the nose, the
+/// fingers and a lock that floated before the fringe.
+#[test]
+#[ignore = "needs Blender"]
+fn the_lamplighters_nose_fingers_and_locks_keep_their_proportions() {
+    let Some(blender) = find_blender() else {
+        eprintln!("skipped: no Blender (set TRINO_BLENDER)");
+        return;
+    };
+    let out = Command::new(blender)
+        .args(["--background", "--factory-startup", "--python"])
+        .arg(root().join("tools/blender/test_lamplighter_shape.py"))
+        .output()
+        .expect("run Blender");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("LAMPLIGHTER_SHAPE_PASS"),
+        "{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// Issue #394: verify every standalone part (`hand`, `arm`, `leg`, `foot`,
 /// `torso`, `head`) and the whole body for all five `body_tools.BUILDS`
 /// (`adult`, `slim`, `heroic`, `child`, `chibi`) across all three tiers
@@ -555,7 +577,7 @@ open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dum
         )
     };
     for tier in ["full", "low"] {
-        let want_tris = if tier == "full" { 6036 } else { 1104 };
+        let want_tris = if tier == "full" { 6084 } else { 1104 };
         for b in builds {
             let entry = &report["bodies"][format!("{b}_{tier}")];
             assert_eq!(entry["tris"].as_u64(), Some(want_tris), "{b}/{tier} tris");
@@ -753,7 +775,7 @@ open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dum
                 }
                 "full" => {
                     assert!(
-                        min_w >= 0.34 && min_a >= 0.32 && max_flip <= 66 && max_bad <= 21,
+                        min_w >= 0.34 && min_a >= 0.32 && max_flip <= 62 && max_bad <= 12,
                         "{b}/full exceeded table limits: w={min_w:.3} a={min_a:.3} flip={max_flip} bad={max_bad}"
                     );
                 }

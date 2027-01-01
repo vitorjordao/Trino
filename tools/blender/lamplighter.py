@@ -34,9 +34,10 @@ HAIR_STYLE = {
     "sides": {"roots": [(60, 112, 36, 4), (-112, -60, 36, 4), (48, 108, 68, 3), (-108, -48, 68, 3)], "len": 0.42, "flow": "down", "width": 0.22,
               "hang": 0.8, "lift": 0.018},
     "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.29, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
-    # The two loose locks of the brief: they are what the springs move.
-    "loose": [{"root": (8, 82), "through": [(0.10, 0.36, 0.45), (0.21, 0.47, 0.31), (0.26, 0.46, 0.13)], "width": 0.13},
-              {"root": (-150, 30), "through": [(-0.27, -0.44, 0.02), (-0.30, -0.47, -0.16), (-0.25, -0.48, -0.33)], "width": 0.13}],
+    # The two loose locks of the brief: they are what the springs move. They lie on
+    # the hair (0.05 heads over the skin) or a gap shows between them and the head.
+    "loose": [{"root": (8, 82), "through": [(0.056, 0.266, 0.470), (0.107, 0.379, 0.353), (0.150, 0.414, 0.204), (0.169, 0.411, 0.112)], "width": 0.17},
+              {"root": (-150, 30), "through": [(-0.208, -0.390, 0.078), (-0.192, -0.378, -0.060), (-0.185, -0.390, -0.200)], "width": 0.15}],
 }
 
 
@@ -385,6 +386,7 @@ def paint_lamplighter_texture(P, t, tex_out=None, size=1024):
 
     # ---- 6. Skin, soft blush, natural lips, hands, eyes, brows, lashes ----
     body_o = P["body"]
+    on_face, nz = _face_shape(t)[1], t["landmarks"]["nose_tip"][2]
     paint(tex, body_o, [
         {"op": "fill", "within": "*", "color": SKIN},
         {"op": "fill", "within": "eyeball*", "color": WHITE},
@@ -395,6 +397,10 @@ def paint_lamplighter_texture(P, t, tex_out=None, size=1024):
         {"op": "patch", "within": ["face", "jaw"], "at": (ex + 0.010, ey + 0.012, ez - 0.025), "radius": (0.028, 0.026, 0.017), "color": BLUSH, "soft": 0.92, "opacity": 0.44},
         {"op": "patch", "within": ["face", "jaw"], "at": (-(ex + 0.010), ey + 0.012, ez - 0.025), "radius": (0.028, 0.026, 0.017), "color": BLUSH, "soft": 0.92, "opacity": 0.44},
         {"op": "patch", "within": "face", "at": (0.0, my - 0.015, ez - 0.026), "radius": (0.013, 0.016, 0.012), "color": BLUSH, "soft": 0.92, "opacity": 0.22},
+        # Under the nose's tip, its nostrils and the crease beside its wings: the light alone loses them.
+        {"op": "patch", "within": "face", "at": (0.0, on_face(0.0, nz - 0.013), nz - 0.013), "radius": (0.016, 0.014, 0.0065), "color": SKIN_D, "soft": 0.90, "opacity": 0.55},
+        *({"op": "patch", "within": "face", "at": (sx * 0.0068, on_face(0.0068, nz - 0.0105), nz - 0.0105), "radius": (0.0036, 0.008, 0.0022), "color": (150, 92, 74), "soft": 0.95, "opacity": 0.60} for sx in (1, -1)),
+        *({"op": "patch", "within": "face", "at": (sx * 0.0170, on_face(0.0170, nz - 0.004), nz - 0.004), "radius": (0.0036, 0.012, 0.0070), "color": SKIN_D, "soft": 0.95, "opacity": 0.28} for sx in (1, -1)),
         {"op": "patch", "within": "ear*", "at": (0.085, 0.005, ez - 0.010), "radius": (0.035, 0.035, 0.035), "color": BLUSH, "soft": 0.85, "opacity": 0.22},
         {"op": "patch", "within": "ear*", "at": (-0.085, 0.005, ez - 0.010), "radius": (0.035, 0.035, 0.035), "color": BLUSH, "soft": 0.85, "opacity": 0.22},
         # Clean, soft lip color strictly within `lips` (no dark halo on surrounding skin).

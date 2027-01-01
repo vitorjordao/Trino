@@ -4,7 +4,7 @@
 (`hand`, `arm`, `leg`, `foot`, `torso`, `head`) from one proportion table (`proportions(build)`)
 across three detail tiers:
 
-- **`full`** (PC and Web): `6 036` triangles, `100%` quads, 3 rings per bending joint, 5 modeled
+- **`full`** (PC and Web): `6 084` triangles, `100%` quads, 3 rings per bending joint, 5 modeled
   fingers, eyes/mouth/ears, `66` joints (`54` humanoid + `12` helpers), `4` weights/vertex.
 - **`low`** (3DS): `1 104` triangles, `100%` quads, 2 rings per bending joint, mitten hands,
   `21` joints, `2` weights/vertex.
@@ -21,11 +21,11 @@ weights (#395) and `humanoid_helpers = true` on `full`. The limits in these tabl
 
 | Build | Tier | Profile | Tris | Blender `topo_check` (#392) | `model inspect --topology` (#392) | `model bend --range` (#393 + #395) |
 |---|---|---|---:|---|---|---|
-| `adult` (1.70 m, 6.8 h) | `full` | `bends` | 6 036 | 5 known findings (`palm_l` 6-pole, `left/rightUpperArm` 2 loops, `leftUpperLeg` crotch 5-poles, `density`); 0 open, 0.00 mm sym | 2 `islands` (eyeballs), 2 `slivers` (face corners); 0 open, 0 non-manifold | `min_w=0.350`, `min_a=0.336`, `max_flip=65`, `max_bad=21`, `tear=0.0 mm` |
-| `slim` (1.68 m, 7.2 h) | `full` | `bends` | 6 036 | 5 known findings (same as `adult`); 0 open, 0.00 mm sym | 2 `islands`, 2 `slivers`; 0 open, 0 non-manifold | `min_w=0.360`, `min_a=0.345`, `max_flip=65`, `max_bad=21`, `tear=0.0 mm` |
-| `heroic` (1.92 m, 7.9 h) | `full` | `bends` | 6 036 | 3 known findings (`palm_l` 6-pole, `leftUpperLeg` 5-poles, `density`; shoulders pass 3 loops); 0 open, 0.00 mm sym | 2 `islands`, 2 `slivers`; 0 open, 0 non-manifold | `min_w=0.341`, `min_a=0.327`, `max_flip=65`, `max_bad=21`, `tear=0.0 mm` |
-| `child` (1.15 m, 5.2 h) | `full` | `bends` | 6 036 | 5 known findings (same as `adult`); 0 open, 0.00 mm sym | 2 `islands`, 2 `slivers`; 0 open, 0 non-manifold | `min_w=0.369`, `min_a=0.357`, `max_flip=66`, `max_bad=21`, `tear=0.0 mm` |
-| `chibi` (0.95 m, 3.0 h) | `full` | `bends` | 6 036 | 3 known findings (`palm_l` 6-pole, `leftUpperLeg` 5-poles, `density`; shoulders pass 3 loops); 0 open, 0.00 mm sym | 2 `islands`, 4 `slivers` (2 face + 2 compact foot); 0 open, 0 non-manifold | `min_w=0.369`, `min_a=0.360`, `max_flip=65`, `max_bad=21`, `tear=0.0 mm` |
+| `adult` (1.70 m, 6.8 h) | `full` | `bends` | 6 084 | 5 known findings (`palm_l` 6-pole, `left/rightUpperArm` 2 loops, `leftUpperLeg` crotch 5-poles, `density`); 0 open, 0.00 mm sym | 2 `islands` (eyeballs), 2 `slivers` (face corners); 0 open, 0 non-manifold | `min_w=0.350`, `min_a=0.336`, `max_flip=60`, `max_bad=11`, `tear=0.0 mm` |
+| `slim` (1.68 m, 7.2 h) | `full` | `bends` | 6 084 | 5 known findings (same as `adult`); 0 open, 0.00 mm sym | 2 `islands`, 2 `slivers`; 0 open, 0 non-manifold | `min_w=0.360`, `min_a=0.345`, `max_flip=60`, `max_bad=11`, `tear=0.0 mm` |
+| `heroic` (1.92 m, 7.9 h) | `full` | `bends` | 6 084 | 3 known findings (`palm_l` 6-pole, `leftUpperLeg` 5-poles, `density`; shoulders pass 3 loops); 0 open, 0.00 mm sym | 2 `islands`, 2 `slivers`; 0 open, 0 non-manifold | `min_w=0.341`, `min_a=0.327`, `max_flip=58`, `max_bad=11`, `tear=0.0 mm` |
+| `child` (1.15 m, 5.2 h) | `full` | `bends` | 6 084 | 5 known findings (same as `adult`); 0 open, 0.00 mm sym | 2 `islands`, 2 `slivers`; 0 open, 0 non-manifold | `min_w=0.369`, `min_a=0.357`, `max_flip=60`, `max_bad=11`, `tear=0.0 mm` |
+| `chibi` (0.95 m, 3.0 h) | `full` | `bends` | 6 084 | 3 known findings (`palm_l` 6-pole, `leftUpperLeg` 5-poles, `density`; shoulders pass 3 loops); 0 open, 0.00 mm sym | 2 `islands`, 4 `slivers` (2 face + 2 compact foot); 0 open, 0 non-manifold | `min_w=0.369`, `min_a=0.360`, `max_flip=60`, `max_bad=11`, `tear=0.0 mm` |
 | `adult` | `low` | `bends` | 1 104 | 4 known findings (`left/rightToes` 1 loop, `leftUpperLeg` 5-poles, `density`); 0 open, 0.00 mm sym | **PASS** (0 findings) | `min_w=0.522`, `min_a=0.378`, `max_flip=6`, `max_bad=3`, `tear=0.0 mm` |
 | `slim` | `low` | `bends` | 1 104 | 4 known findings (same as `adult`); 0 open, 0.00 mm sym | **PASS** (0 findings) | `min_w=0.523`, `min_a=0.377`, `max_flip=6`, `max_bad=4`, `tear=0.0 mm` |
 | `heroic` | `low` | `bends` | 1 104 | 4 known findings (same as `adult`); 0 open, 0.00 mm sym | **PASS** (0 findings) | `min_w=0.603`, `min_a=0.378`, `max_flip=6`, `max_bad=4`, `tear=0.0 mm` |
@@ -91,7 +91,7 @@ Every relaxed limit above is deliberate or a known base-topology trade-off:
    no helper joints) keeps `min_w >= 0.52` and `min_a >= 0.37` (140° knee sits at `0.38` area);
    `parts` (N64) keeps `1.000` with zero failures.
 8. **`model bend --range` folded/stretched crease triangles on `full` and `low`:** `left_fist` /
-   `right_fist` (95° multi-finger curl) folds up to `66` tight inner-knuckle triangles (`21`
+   `right_fist` (95° multi-finger curl) folds up to `60` tight inner-knuckle triangles (`11`
    squashed/stretched) on `full`, and extreme ROM angles (`150°` elbow, `140°` knee, `110°` hip /
    shoulder) fold up to `12` (`full`) / `6` (`low`) inner-crease triangles (`max_bad <= 8` on
    `chibi/low`). Seams never tear (`0.0 mm` across all 5 builds and all 3 tiers).

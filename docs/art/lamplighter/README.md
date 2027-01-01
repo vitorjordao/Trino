@@ -30,7 +30,7 @@ Only its authors have reviewed it so far (human approval still open).
 | | PC and Web | 3DS | N64 | N64, far |
 |---|---|---|---|---|
 | Budget (#387) | 12 000 tris, 90 joints, ≤ 2× 1024² | 1 500 tris, 32 joints, ≤ 1× 256² | 500 tris, 12 rigid parts, vertex + cells | 250 tris |
-| Triangles | 11 778 | 1 464 (+ 36 face plates = 1 500) | 484 (+ 24 face plates) | 228 |
+| Triangles | 11 836 | 1 464 (+ 36 face plates = 1 500) | 484 (+ 24 face plates) | 228 |
 | Joints | **101**: 11 over the budget, for #396's helper joints and #398's hair and coat chains (engine cap 128) | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
 | Weights per vertex | 4 | 2 | 1 | 1 |
 | Textures | 1× 1024² (`sprites/lamplighter`) | vertex colors + 18 face cells | vertex colors + 18 face cells | vertex colors |
@@ -71,6 +71,11 @@ no holes at rest and its feet stay put; hair with locks and painted strand value
 lies on the shoulder with leather grain and stitching; the coat has wool twill and tailored seams;
 the face has soft blush, feathered lips, expressive irises and 21 live face joints; the hand has
 separate fingers; the elbow has a helper bone.
+
+A person's review of 2026-12-31 changed three things: the fingers were too long and thin (the middle
+one is a third shorter now, the palm longer, the thumb closed), the nose was a 36 mm column (26 mm at
+its wings, with nostrils) and the front lock floated 4 cm before the fringe (it lies on the hair).
+`tools/blender/test_lamplighter_shape.py` holds the three.
 
 **Still wrong, most visible first**
 - The face at rest is blank: a flat mouth and heavy eyelids. The baseline smiles a little and is

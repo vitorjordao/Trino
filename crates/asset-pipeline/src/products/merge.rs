@@ -931,14 +931,6 @@ fn decide(
         .iter()
         .map(|(c, m)| {
             let n = c.parts.len();
-            // Under a proxy every part is baked about the root, so that the
-            // building leaves on one frame.
-            if matches!(c.place, Place::Root(_)) {
-                return (
-                    Some(true),
-                    format!("merged {} (under a proxy)", describe(m, n)),
-                );
-            }
             if n < 2 {
                 return (None, String::new());
             }

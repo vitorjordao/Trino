@@ -563,3 +563,32 @@ fn a_turned_house_keeps_its_walls() {
     let turned = proxy_area(&a_house(45.0, "proxy: At(30.0)", &parts), &models);
     assert!((turned - straight).abs() < 1.0, "{turned} of {straight}");
 }
+
+#[test]
+fn clusters_under_a_proxy_keep_to_the_budget() {
+    let models = models();
+    let house = |n: u32| {
+        let parts: String = (0..n)
+            .map(|i| upright(&format!("p{i}"), "a", [i as f32 * 0.3, 1.0, 0.0], ""))
+            .collect();
+        a_house(0.0, "proxy: At(30.0)", &parts)
+    };
+    let left = |made: &Products| {
+        let culls = made.edits.iter();
+        culls.filter(|e| matches!(e.1, Edit::Cull { .. })).count()
+    };
+
+    // A console's budget holds under a proxy too.
+    let poor = tempfile::tempdir().unwrap();
+    std::fs::write(poor.path().join("trino.toml"), "[products]\nmerge_kb = 0\n").unwrap();
+    let resolved = resolve_for(&house(4), &Library::default(), 0.0, Target::N64);
+    let made = run(&resolved, Target::N64, &models, poor.path());
+    assert!(under_a_proxy(&made).is_empty(), "{:?}", made.report);
+    assert_eq!(left(&made), 4, "{:?}", made.edits);
+
+    // Copies of one mesh instance on the PC, under a proxy too.
+    let resolved = resolve_for(&house(12), &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models, &repo());
+    assert!(under_a_proxy(&made).is_empty(), "{:?}", made.report);
+    assert_eq!(left(&made), 12, "{:?}", made.edits);
+}

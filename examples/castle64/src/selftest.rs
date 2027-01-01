@@ -8662,28 +8662,31 @@ pub fn painted_masks(
         fov_y: 1.0,
         ..Camera3::DEFAULT
     };
-    renderer.begin_frame(Color::BLACK);
-    renderer.set_camera(&camera);
-    renderer.set_light(&DEFAULT_LIGHT);
-    // The scene's masks ride on its nodes: `draw_nodes` hands each to the
-    // renderer. A console's are in its copy of the model, and it draws the
-    // two cards by hand: `draw_nodes` would be 15 KB more of the base
-    // console's RAM for this step alone.
-    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-    trino_core::scene::draw_nodes(
-        renderer,
-        &[plain, painted],
-        &Mat34::IDENTITY,
-        0.0,
-        camera.eye,
-    );
-    #[cfg(any(target_os = "none", target_os = "horizon"))]
-    for node in [plain, painted] {
-        if let Some(model) = node.model {
-            renderer.draw_model_matrix(model, &node.matrix, Material::VertexLit, &node.params);
+    // Several identical frames: the 3DS LCD is double-buffered.
+    for _ in 0..3 {
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&camera);
+        renderer.set_light(&DEFAULT_LIGHT);
+        // The scene's masks ride on its nodes: `draw_nodes` hands each to the
+        // renderer. A console's are in its copy of the model, and it draws the
+        // two cards by hand: `draw_nodes` would be 15 KB more of the base
+        // console's RAM for this step alone.
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        trino_core::scene::draw_nodes(
+            renderer,
+            &[plain, painted],
+            &Mat34::IDENTITY,
+            0.0,
+            camera.eye,
+        );
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        for node in [plain, painted] {
+            if let Some(model) = node.model {
+                renderer.draw_model_matrix(model, &node.matrix, Material::VertexLit, &node.params);
+            }
         }
+        renderer.end_frame();
     }
-    renderer.end_frame();
     if renderer.stats().models != 2 {
         return Err("paint: a card was not drawn");
     }

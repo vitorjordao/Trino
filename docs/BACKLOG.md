@@ -282,6 +282,8 @@ shipping a 3D game first**, then by cost:
     TSCN v9's physics section). Left: TSCN chunks per cell (the scene's nodes still load
     whole), a distance trigger for exteriors, castle64's interior split into grouped rooms
     on the consoles.
+    From #377 (ADR 0133): a level holds 64 cells (a `u64` mask), one per house; a street
+    of many houses wants a 128-bit mask on the PC, or one cell per house placed often.
 12. **Audio**: Doppler and occlusion through portals, only if a game needs them. From
     #53 (ADR 0021 follow-ups): tracker music (XM/MOD; libdragon's `xm64`) on every target;
     Opus on the PC and the Web; ~~stereo masters~~ **done** for music on the PC and the Web (#197, ADR 0074);
@@ -340,8 +342,10 @@ shipping a 3D game first**, then by cost:
       (the preset chooses); the linear tier has no contact hardening (as with one map);
       underground foundation faces are left out once #370 marks them in the bake.
     - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
-      shadow 1.11 times one map's standing and 1.66 times walking (+1.9 ms of 30 ms),
-      over #379's 1.5 walking; the time is in the scene pass's read of the maps.
+      shadow 1.17 times one map's standing and 1.15 walking, but 3.4 with a character
+      that walks before the camera (+5.4 ms of 25 ms), over #379's 1.5: maps 0 and 1
+      hold it and are drawn every frame. Ideas, none tried: a small map of the moving
+      casters over kept static maps; a cheaper far map for them.
     - With one map, light leaks along creases (an eave against a wall): the offset and
       bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
       picture's top row and left column unshadowed.

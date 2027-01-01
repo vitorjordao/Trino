@@ -648,6 +648,15 @@ file = "scenes/showcase.scene.ron"
 [scenes.interior]
 file = "scenes/interior.scene.ron"
 
+# A house with an interior behind a shut door (issue #377); the self-tests'
+# `door` step. In its own group, so that it is no part of what the base N64
+# holds while the perf scenes run; loaded by that step only.
+[scenes.door]
+file = "scenes/door.scene.ron"
+groups = ["selftest_door"]
+
+[groups.selftest_door]
+
 # A 200-solid streamed venue (issue #115): the self-test times its load from
 # the baked physics section (TSCN v9) against gathering and gridding its
 # nodes. In its own group, loaded by that step only.

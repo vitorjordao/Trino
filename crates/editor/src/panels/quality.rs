@@ -97,7 +97,7 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 15] = [
+    const ALL: [Row; 16] = [
         Row::RenderScale,
         Row::DynRes,
         Row::DynMin,

@@ -27,6 +27,9 @@ const TOWER: ModelId = ModelId(0x6203);
 fn headless() -> Option<PcRenderer> {
     match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(mut r) => {
+            // The goldens are the GPU path's, whatever `TRINO_PC_TNL` says:
+            // the two paths differ on a few edge pixels, as on `main`.
+            r.set_hw_tnl(true);
             let boxed = |size, color| {
                 Primitive {
                     shape: Shape::Box { size },

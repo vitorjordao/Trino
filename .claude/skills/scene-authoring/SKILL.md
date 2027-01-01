@@ -85,7 +85,8 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
   (`Resolved::cell_streamer`) keep the cells in view, and a doorway further, loaded.
   `cargo xtask assets check` fails when a scene draws an asset none of its groups load
   (`cargo xtask assets group <asset> <group>` moves it), and checks each tier's RAM.
-  Versions 1–5 migrate to 6 on save.
+  Versions 1–5 migrate to 6 on save. The `TRINO_SCENE` player loads them too, and its
+  cells' as its camera sees them.
 
 ### A level in several files: `parts` (scene v17, issue #337, ADR 0105)
 
@@ -167,7 +168,7 @@ digit).
     model: Some((path: "models/tree", material: Some("materials/leaf"))),
     platforms: (
         n64: Some((model: Some("models/tree-low"), material: Some("materials/leaf-flat"), scale: Some((0.9, 0.9, 0.9)))),
-        n3ds: Some((visible: Some(false))),     // hidden there (subtree too)
+        n3ds: Some((visible: Some(false))),     // not drawn there (subtree too), still solid
         // pc: Some((disabled: true)),          // not on PC at all: no draw, collider or node
     ),
 ),
@@ -175,6 +176,11 @@ digit).
 
 - `model` / `material` replace the `model` component's; `scale` replaces the scale of this
   entity's own model (or instanced prefab) — its children keep theirs.
+- **`visible: Some(false)` keeps the collision**: a collider, trigger or character stays, as a
+  node without a model; cells, portals, props, lights and sounds leave with the look.
+  `disabled` removes the entity. The entity's own
+  `visible: false` (the hierarchy's eye) leaves it out of every platform. Ask a platform's
+  collision with `cargo xtask physics check|query --platform n64`.
 - **Variants are a look.** The collider keeps the PC model's bounds and scale (gameplay is
   the same on every target); only `disabled` removes it.
 - Who resolves them: the editor's Game view (its N64/3DS/PC profile), Play here,
@@ -182,7 +188,11 @@ digit).
   the `[scenes.*]` bake of each platform (`bake_scene_for`).
 - `cargo xtask scene check` resolves every scene for each platform and fails when a
   platform draws a model the manifest doesn't bake for it (`platforms = ["pc"]`): give the
-  entity a variant for that console.
+  entity a variant for that console. Only the platforms of `trino.toml [project]
+  platforms` are checked (all of them in a folder without a `trino.toml`).
+- It also warns when the scene's camera, or a camera entity, is inside a solid collider or
+  under a surface it then does not see (a terrain from below). `--json` prints the scenes,
+  errors and warnings.
 - In the editor: Inspector › **Platforms** (PC / N64 / 3DS columns; "= PC" is "same as
   PC"; the N64 column shows the variant's estimated N64 time per draw).
 
@@ -277,7 +287,8 @@ rules in mind:
   its center draws nothing. A big receiver box above the floor (a bridge's collider)
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
-  planar, mapped, over budget, receivers).
+  planar, mapped, over budget, receivers; blobs and planar are the ones drawn from the
+  scene's camera, the rest are counted as drawing none).
 - **Long streets need cascades, not only `distance`** (ADR 0135): one map over 200 m has
   texels tens of centimetres wide and thin beams break. Set `cascades: 0` (or 3) and keep
   `distance` as far as shadows must show; Inspector › Shadows prints the texel size near
@@ -287,8 +298,9 @@ rules in mind:
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
-- **Portal visibility:** a camera outside every cell sees everything. Nodes outside
-  all cells (`NO_CELL`: walls, sky, exterior) always draw.
+- **Portal visibility:** without an exterior cell, a camera outside every cell sees
+  everything and nodes outside all cells (`NO_CELL`: walls, sky) always draw. With one, it
+  sees what open portals show (below).
 - **Up to 64 cells** per scene. A cell's `groups` stream with it (see Asset groups above; up to 64
   distinct groups).
 
@@ -299,6 +311,56 @@ rules in mind:
   write a longer end of the path (`"east/hall"`).
 
 See `scenes/interior.scene.ron` for a working portal example.
+
+### A house with an interior (scene v18, ADR 0133)
+
+`scenes/door.scene.ron` is the whole recipe. Steps, in order:
+
+1. **The exterior is a cell.** One `vis: Some(Cell(size: (1, 1, 1), exterior: true))` in
+   the scene itself (never in a prefab). Every node in no other cell belongs to it, and so
+   is drawn from indoors only through an open door or a window.
+2. **One cell per house** (`Cell(size: ..)` around the inner faces), the room's content as
+   its children. A house turned about Y turns its cell with it; any other tilt is said by
+   `scene check`. More than 64 cells in a scene: give a house that is placed often one cell.
+3. **Two sides of a wall are two things.** The inner faces are the room's children, the
+   outer faces (the shell) are the street's. A house is closed from both sides: the room
+   has its own floor, every wall, its ceiling and the door leaf's inner face, or indoors
+   with the door shut they are not there. Make the shell at least 10 cm thick and overlap
+   it so no light or shadow shows through a crack. The engine moves no leaf: the game
+   swings or hides both faces as its `Door` opens. Tag each face `leaf:<the portal's
+   name>` (`tags: ["leaf:front-door"]`): the scene player and the editor's preview hide
+   them while the door is open, and a game can find them by the tag.
+4. **Boxes leave no gap.** Two rooms a doorway joins meet inside the wall between them,
+   and a room's box reaches the outer face of its walls to the street: a point in no box is
+   the street's, so an eye (an orbit camera) in a gap beside a doorway sees neither room.
+   `scene check` refuses rooms that do not meet and a doorway that stops short of a room,
+   and warns of a room whose box stops short of the outer face of its doorway to the
+   street, of a doorway under 10 cm and of a street model inside a room by more than the
+   wall's thickness.
+5. **The front door is a portal** that starts shut: `Portal(size: (1.2, 2.2, 0.4),
+   a: "inside", b: "street", open: false, preload: 4.0, limit: 2.0, stand_in: true)`.
+   `size` spans the whole thickness of the wall (a portal also covers the gap between two
+   boxes). `preload` (default 8 m) is how near the eye loads the room behind the shut door,
+   `limit` (2 s) how long an opening waits for it, `stand_in: true` with a `model` on the
+   entity is the black plane the game draws while the door is `covered`. `draw_nodes` never
+   draws it and an `EntityStore` spawns it hidden: set its `visible` to `door.covered()`.
+6. **Per-room environment:** `Cell(.., environment: Some((ambient: 0.25,
+   ambient_color: (255, 236, 200), exposure: -0.5)))`; what is left out is the
+   scene's, but `fog`: a room has the fog it says, or none. The game blends it across an open doorway with
+   `vis::blend_env(a, b, t)` from `Cells::crossing(eye, metres)`.
+7. **Game code, once a frame:** `door.update(..)` (or `step(..)` when the door is
+   simulated), `cells.visible(..)`, `groups.stream_at(..)`, then draw with the mask. A
+   simulated door (its collider follows the leaf, or it is in `state_hash`) uses `step`,
+   which never reads the asset groups, and `cover` for what to draw; `update` follows
+   this machine's loading and is presentation only. A level with an exterior streams with
+   `stream_at`, never `stream` (the street would load every room with an open door).
+8. **What the engine leaves to the game** (ADR 0133): a `Door` shuts through a body
+   standing in it (ask the physics first), sounds ignore cells, a drawn room's lamps
+   light through its walls, and `CellWorld` needs `cells_under` of every body, street
+   characters too.
+9. **The budget** (`cargo xtask assets check`) is the street's groups plus one house's
+   at a time; give each house's own assets a group of their own and name it in its
+   cells.
 
 ### Lights (scene v10, prefab v8; issue #176, ADR 0088)
 

@@ -194,6 +194,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0132](adr/0132-levels-of-detail-made-by-the-bake.md) | Levels of detail made by the bake: our own simplifier, `lod: Auto` from an error in pixels, 10 % to come back, a dissolve on the PC and the Web |
 | [0135](adr/0135-sun-shadow-cascades.md) | The sun's map in up to four cascades on the PC and the Web: one atlas, maps kept while they hold, one map (the default) as before |
 | [0137](adr/0137-ambient-occlusion-under-msaa.md) | Under MSAA the ambient occlusion reads one single-sampled copy of the depth (its first sample) and leaves open pixels alone; a switch of MSAA forgets the old depth |
+| [0133](adr/0133-house-interiors.md) | Houses with interiors: the street as a cell, portals that open and shut with rooms loaded before their door does, cells turned about Y, an environment per cell, TSCN v22 chunks |
 
 ## Plans and history
 

@@ -484,3 +484,75 @@ fn layers_print_and_edit_the_matrix() {
     assert!(r["ignore"].as_array().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Issue #381: `check` and `query` answer for the platform asked, and
+/// `check` names an entity whose collider a console has lost. A variant that
+/// only hides an entity keeps it (ADR 0009 §1).
+#[test]
+fn a_platform_answers_with_its_own_colliders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::write(dir.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    std::fs::write(
+        dir.join("trino.toml"),
+        "[project]\nname = \"p\"\ntitle = \"P\"\nplatforms = [\"pc\", \"n64\"]\n\n\
+         [n64]\npackage = \"p\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("scenes/yard.scene.ron"),
+        r#"(version: 11, name: "yard", entities: [
+            (name: "ground", collider: Some((shape: Box(size: (8.0, 0.2, 8.0)))),
+             platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
+            (name: "shelf", transform: (pos: (0.0, 2.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+             collider: Some((shape: Box(size: (1.0, 0.2, 1.0)))),
+             platforms: (n64: Some((visible: Some(false))))),
+        ])"#,
+    )
+    .unwrap();
+    let p = dir.to_str().unwrap();
+    let scene = "scenes/yard.scene.ron";
+    let run = |args: &[&str]| {
+        let mut all = args.to_vec();
+        all.extend(["--json", "--project", p]);
+        let o = xtask(&all);
+        assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+        json(&o)
+    };
+    let warnings = |r: &serde_json::Value| -> Vec<String> {
+        let all = r["scenes"][0]["issues"].as_array().unwrap().iter();
+        all.filter(|i| i["level"] == "warning")
+            .map(|i| i["message"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // The PC's level, and what the consoles the project builds have lost
+    // (the 3DS is not one of them).
+    let r = run(&["physics", "check", scene]);
+    assert_eq!(r["scenes"][0]["platform"], "pc");
+    assert_eq!(r["scenes"][0]["solids"], 2);
+    let w = warnings(&r);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].starts_with("`ground`: its collider is on the PC and not on N64, N64+Pak"),
+        "{w:?}"
+    );
+
+    let r = run(&["physics", "check", scene, "--platform", "n64"]);
+    assert_eq!(r["scenes"][0]["platform"], "n64");
+    assert_eq!(r["scenes"][0]["solids"], 1, "the hidden shelf stays solid");
+    assert_eq!(r["scenes"][0]["budget"].as_array().unwrap().len(), 1);
+    assert!(warnings(&r)[0].contains("and not on N64:"), "{r}");
+
+    let down = |x: &str, platform: &str| {
+        let ray = ["--ray", x, "0,-1,0"];
+        let mut args = vec!["physics", "query", scene, "--platform", platform];
+        args.extend(ray);
+        run(&args).to_string()
+    };
+    assert!(down("3,5,0", "pc").contains("ground"));
+    assert!(!down("3,5,0", "n64").contains("ground"));
+    assert!(down("0,5,0", "n64").contains("shelf"));
+}

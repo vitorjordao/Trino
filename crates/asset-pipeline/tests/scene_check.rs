@@ -1844,3 +1844,286 @@ fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
         p.message
     );
 }
+
+/// Issue #381: a project is checked for the platforms it builds
+/// (`trino.toml [project] platforms`), the engine's own folder, which has no
+/// `trino.toml`, for all.
+#[test]
+fn only_the_platforms_a_project_builds_are_asked_for() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.big]\nfile = \"big.glb\"\nplatforms = [\"pc\", \"n64\"]\n",
+    );
+    write(
+        root,
+        "scenes/yard.scene.ron",
+        r#"(version: 11, name: "yard", entities: [
+            (name: "big", model: Some((path: "models/big"))),
+            (name: "web-only", platforms: (web: Some((material: Some("materials/gone")))),
+             model: Some((path: "models/big"))),
+        ])"#,
+    );
+    let said = |root: &Path| {
+        let r = check(root);
+        let all: Vec<String> = r.problems.iter().map(|p| p.message.clone()).collect();
+        all.join("\n")
+    };
+    let all = said(root);
+    assert!(all.contains("on 3DS") && all.contains("[web]"), "{all}");
+
+    let toml = |platforms: &str| format!("[project]\nname = \"p\"\ntitle = \"P\"\n{platforms}");
+    write(root, "trino.toml", &toml("platforms = [\"pc\", \"n64\"]\n"));
+    assert_eq!(said(root), "", "neither the 3DS nor the Web is built");
+
+    write(root, "trino.toml", &toml(""));
+    let three = said(root);
+    assert!(
+        three.contains("on 3DS") && !three.contains("[web]"),
+        "without the field: pc, n64 and 3ds: {three}"
+    );
+
+    write(root, "trino.toml", &toml("platforms = [\"web\"]\n"));
+    let web = said(root);
+    assert!(web.contains("[web]") && !web.contains("3DS"), "{web}");
+}
+
+/// Issue #381: a camera under the ground photographs a house in the air
+/// (a surface seen from behind is not drawn), and nothing said so.
+#[test]
+fn a_camera_under_the_ground_or_inside_a_solid_is_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.ground]\nfile = \"models/ground.prim.ron\"\n\
+         [models.rock]\nfile = \"models/rock.prim.ron\"\n",
+    );
+    write(
+        root,
+        "assets/shared/models/ground.prim.ron",
+        "(shape: Plane(size: (20.0, 20.0)))",
+    );
+    write(
+        root,
+        "assets/shared/models/rock.prim.ron",
+        "(shape: Box(size: (4.0, 4.0, 4.0)))",
+    );
+    write(
+        root,
+        "assets/materials/both.material.ron",
+        "(version: 1, double_sided: true)",
+    );
+
+    let ground =
+        |more: &str| format!(r#"(name: "terrain", model: Some((path: "models/ground"{more})))"#);
+    let warnings = |eye: &str, entities: &str| -> Vec<(Option<Vec<usize>>, String)> {
+        write(
+            root,
+            "scenes/yard.scene.ron",
+            &format!(
+                r#"(version: 11, name: "yard",
+                    environment: (camera: (eye: {eye}, target: (0.0, 0.0, 5.0), fov: 60.0)),
+                    entities: [{entities}])"#
+            ),
+        );
+        let r = check(root);
+        let errors: Vec<_> = r.errors().map(|p| p.message.clone()).collect();
+        assert_eq!(errors, Vec::<String>::new());
+        r.warnings()
+            .map(|p| (p.entity.clone(), p.message.clone()))
+            .collect()
+    };
+    let none: Vec<(Option<Vec<usize>>, String)> = Vec::new();
+
+    // Under the ground, and above it.
+    let got = warnings("(0.0, -2.0, 0.0)", &ground(""));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, Some(vec![0]));
+    assert!(
+        got[0].1.starts_with("terrain: the scene's camera"),
+        "{got:?}"
+    );
+    assert!(got[0].1.contains("under it"), "{got:?}");
+    assert_eq!(warnings("(0.0, 2.0, 0.0)", &ground("")), none);
+    // Beside the ground there is nothing over the camera.
+    assert_eq!(warnings("(30.0, -2.0, 0.0)", &ground("")), none);
+    // A surface drawn from both sides hides nothing.
+    let both = r#", material: Some("materials/both")"#;
+    assert_eq!(warnings("(0.0, -2.0, 0.0)", &ground(both)), none);
+
+    // A room: a floor, and a ceiling that looks down. And a roof seen only
+    // from outside over a floor is a house with no ceiling, not the
+    // underground.
+    let ceiling = format!(
+        "{}, {}",
+        ground(""),
+        r#"(name: "ceiling", transform: (pos: (0.0, 3.0, 0.0), rot: (180.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/ground")))"#
+    );
+    assert_eq!(warnings("(0.0, 1.5, 0.0)", &ceiling), none);
+    let roof = format!(
+        "{}, {}",
+        ground(""),
+        r#"(name: "roof", transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/ground")))"#
+    );
+    assert_eq!(warnings("(0.0, 1.5, 0.0)", &roof), none);
+
+    // Inside a closed model.
+    let rock = r#"(name: "rock", model: Some((path: "models/rock")))"#;
+    let got = warnings("(0.0, 0.0, 0.0)", rock);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].1.starts_with("rock: the scene's camera"), "{got:?}");
+    assert_eq!(warnings("(0.0, 3.0, 0.0)", rock), none);
+
+    // Inside a solid, which need not be drawn; a trigger is no solid.
+    let wall = |more: &str| {
+        format!(r#"(name: "wall", collider: Some((shape: Box(size: (2.0, 2.0, 2.0)){more})))"#)
+    };
+    let got = warnings("(0.0, 0.5, 0.0)", &wall(""));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, Some(vec![0]));
+    assert!(got[0].1.contains("inside its collider"), "{got:?}");
+    assert_eq!(warnings("(0.0, 0.5, 0.0)", &wall(", trigger: true")), none);
+    assert_eq!(warnings("(0.0, 1.5, 0.0)", &wall("")), none);
+
+    // A camera entity too, but not inside the body that carries it.
+    let head = |parent: &str| {
+        format!(
+            r#"(name: "{parent}", collider: Some((shape: Box(size: (1.0, 2.0, 1.0)))), children: [
+                (name: "eye", transform: (pos: (0.0, 0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0)))])"#
+        )
+    };
+    assert_eq!(warnings("(0.0, 5.0, -8.0)", &head("player")), none);
+    let buried = format!(
+        "{}, {}",
+        ground(""),
+        r#"(name: "cctv", transform: (pos: (0.0, -1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0)))"#
+    );
+    let got = warnings("(0.0, 5.0, -8.0)", &buried);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].1.starts_with("terrain: the camera `cctv`"),
+        "{got:?}"
+    );
+}
+#[test]
+fn a_gap_in_the_shell_of_a_house_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let scene = |turn: f32, b_at: f32, door_at: f32| {
+        format!(
+            "(version: 18, name: \"s\", entities: [
+                (name: \"street\", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0),
+                    scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+                (name: \"house\", transform: (pos: (3.0, 0.0, 1.0), rot: (0.0, {turn:?}, 0.0),
+                    scale: (1.0, 1.0, 1.0)), children: [
+                    (name: \"a\", vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+                    (name: \"b\", transform: (pos: ({b_at:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                        scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+                    (name: \"door\", transform: (pos: ({door_at:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                        scale: (1.0, 1.0, 1.0)),
+                        vis: Some(Portal(size: (0.4, 2.0, 1.0), a: \"a\", b: \"b\"))),
+                ]),
+            ])"
+        )
+    };
+    let said = |text: String| {
+        write(root, "scenes/s.scene.ron", &text);
+        let problems = check(root).problems;
+        problems
+            .into_iter()
+            .map(|p| (p.level, p.message))
+            .collect::<Vec<_>>()
+    };
+    for turn in [0.0, 30.0, 45.0] {
+        // The boxes meet: nothing to say.
+        assert_eq!(said(scene(turn, 4.0, 2.0)), []);
+        // A wall of 0.3 m that neither box reaches into.
+        let gap = said(scene(turn, 4.3, 2.15));
+        let [(level, message)] = &gap[..] else {
+            panic!("{turn}: {gap:?}");
+        };
+        assert_eq!(*level, Level::Error);
+        assert!(
+            message.contains("the rooms `house/a` and `house/b` do not meet")
+                || message.contains("the rooms `a` and `b` do not meet"),
+            "{message}"
+        );
+    }
+    // A doorway that stops short of a room.
+    let short = said(scene(0.0, 4.0, 2.5));
+    assert!(
+        short
+            .iter()
+            .any(|(l, m)| *l == Level::Error && m.contains("does not reach the room")),
+        "{short:?}"
+    );
+}
+
+/// A room's box reaches the outer face of its walls to the street (issue
+/// #377): one that stops at the inner face is said, and the street's walls
+/// inside a box that reaches out are not.
+#[test]
+fn a_room_that_stops_short_of_its_doorway_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.wall]\nfile = \"wall.glb\"\n",
+    );
+    let at = |x: f32, z: f32| {
+        format!(
+            "transform: (pos: ({x:?}, 0.0, {z:?}), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0))"
+        )
+    };
+    // The front wall is 1.9..2.25: the room's inner face, the shell's outer
+    // one. `depth` is the room box's.
+    let said = |depth: f32, turn: f32, lamp_z: f32| {
+        let (front, door, lamp) = (at(1.5, 2.15), at(0.0, 2.075), at(0.0, lamp_z));
+        let text = format!(
+            "(version: 18, name: \"s\", entities: [
+                (name: \"street\", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0),
+                    scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+                (name: \"house\", transform: (pos: (3.0, 0.0, 1.0), rot: (0.0, {turn:?}, 0.0),
+                    scale: (1.0, 1.0, 1.0)), children: [
+                    (name: \"a\", vis: Some(Cell(size: (4.0, 3.0, {depth:?})))),
+                    (name: \"front\", {front}, model: Some((path: \"models/wall\"))),
+                    (name: \"lamp\", {lamp}, model: Some((path: \"models/wall\"))),
+                    (name: \"door\", {door},
+                        vis: Some(Portal(size: (1.2, 2.0, 0.35), a: \"a\", b: \"street\"))),
+                ]),
+            ])"
+        );
+        write(root, "scenes/s.scene.ron", &text);
+        let problems = check(root).problems;
+        problems
+            .into_iter()
+            .map(|p| (p.level, p.message))
+            .collect::<Vec<_>>()
+    };
+    for turn in [0.0, 30.0] {
+        // Out to the outer face: nothing to say, the shell wall included.
+        assert_eq!(said(4.5, turn, 8.0), [], "{turn}");
+        // At the inner face.
+        let short = said(3.8, turn, 8.0);
+        let [(level, message)] = &short[..] else {
+            panic!("{turn}: {short:?}");
+        };
+        assert_eq!(*level, Level::Warning);
+        assert!(
+            message.contains("stops 0.35 m short of the doorway's outer face"),
+            "{message}"
+        );
+        // A street model well inside the room is still said.
+        let inside = said(4.5, turn, 0.5);
+        assert!(
+            matches!(&inside[..], [(Level::Warning, m)] if m.contains("but the street's")),
+            "{turn}: {inside:?}"
+        );
+    }
+}

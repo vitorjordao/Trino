@@ -2424,6 +2424,23 @@ since #122.
   `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. A material
   draws a sheet's maps through its `maps` (ADR 0121), and a sheet swap takes them along;
   the shipped materials don't (the color has the relief).
+- **A house with an interior (2027-01-01, ADR 0133, issues #360, #377):** cells and portals
+  that doors close, the outside and turned houses, on every target.
+  - **Names:** a portal finds its cells in its own prefab instance first, then outward, then in
+    the scene; an ambiguous name is a note (`Resolved::notes`, a warning of `scene check`).
+  - **Core:** `VisVolume::{Room, Opening}` with `VisFlags`, `Cells::set_open`, one cell as the
+    **exterior** (the street is seen and loaded from inside only through a doorway), turned
+    volumes, `CellGroups::stream_at` (rooms behind shut doors from near), `trino_core::Door`
+    (`update` follows this machine's loading: presentation; `step` + `cover` in a simulation),
+    `CellEnv` + `vis::blend_env`. A level with none of these answers as before.
+  - **Format:** scene v18 (`Cell(exterior, environment)`, `Portal(open, preload, limit,
+    stand_in)`), TSCN v22's **chunk directory** (`BakedScene::chunk(tag)`; `bake::Chunks`) with
+    `DOOR` and `CENV`.
+  - **Editor:** the cell's exterior and environment and the portal's door fields in the
+    Inspector, turned wireframes, why the scene's camera draws a cell, GameObject › Wrap
+    Selection in a Cell. `scene check` says thin doorways and what is on which side.
+  - **Worked example:** `scenes/door.scene.ron`; self-test step `door`; the recipe in the
+    `scene-authoring` skill.
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -2588,8 +2605,8 @@ cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
 cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
-cargo xtask physics check [scene.ron ..] [--json]                    # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
-cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
+cargo xtask physics check [scene.ron ..] [--platform p] [--json]     # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
+cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--platform p] [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
 cargo xtask physics layers [add|remove <name> | set <a> <b> on|off] [--json]   # assets/physics.ron (the editor's Project › Physics)
 cargo xtask texture inspect <sprites/x> [--platform pc|n64|3ds] [--json]   # format (auto: why), candidates, bytes, PSNR, memory share
 cargo xtask texture report [--platform pc|n64|3ds] [--json]                # every texture, biggest first, totals vs RGBA8
@@ -2776,6 +2793,11 @@ cargo test --workspace
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
   after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
   per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A level with an exterior streams with `CellGroups::stream_at`**, not `stream` (ADR 0133):
+  `neighbors` of the exterior is every house with a window, at any distance.
+- **`Door::update` differs between machines** (it waits for this machine's loads): a door whose
+  angle drives a collider or enters `state_hash` uses `Door::step` with a fixed delay.
+- **A turned cell is about Y only**; any other tilt keeps the enclosing box and is a note.
 - **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
   under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
 - **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
@@ -2836,6 +2858,20 @@ cargo test --workspace
 - **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
   ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
   --drop x,y,z`.
+- **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
+  Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
+  `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
+  portals and props leave with the look (`prefab_told` holds that). What else asks "is it there"
+  takes the same rule: references name a hidden solid entity (`clip::On`, `follow_random`), and a
+  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`).
+- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
+  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
+  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
+  per-part materials there.
+- **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
+  below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
+  models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
+  x,y,z`. A camera with a floor under it counts as in a room, whatever is over it.
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
   with what Trino does today and the issue of each gap, a review list, and a runnable house on a
@@ -3026,6 +3062,12 @@ cargo test --workspace
   once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
   hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
   and hidden, before calling GUI work done.
+- **An idle window draws nothing, so another thread asks for its frame.** Whatever arrives on
+  a channel that `App::ui` drains (a watcher, a worker) is followed by
+  `ctx.request_repaint()` from the sending thread, on a cloned `egui::Context`; until then a
+  changed file showed only at the next key or pointer event (#381). Never poll faster
+  instead. Test it without stepping the harness: `Context::has_requested_repaint`
+  (`ui_tests.rs::an_outside_write_wakes_the_idle_window`).
 - **winit on macOS delivers a redraw after `ActiveEventLoop::exit()`:** a game that had asked to
   quit got one update more, and its last call came after it. A window loop returns at once while
   `event_loop.exiting()` (`trino-runner-pc`, `apps/pc`).

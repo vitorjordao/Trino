@@ -101,7 +101,9 @@ impl Entity {
             glow: node.glow,
             light: node.light,
             cell: node.cell,
-            visible: true,
+            // (A doorway's stand-in spawns hidden: show it while
+            // `Door::covered`.)
+            visible: !node.is_stand_in(),
             user: 0,
         }
     }

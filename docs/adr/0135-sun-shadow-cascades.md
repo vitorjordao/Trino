@@ -136,47 +136,54 @@ cascades.
 ## Measured
 
 AMD Radeon Graphics (RADV RENOIR), Vulkan, 1920 x 1080, release build with the trace zones,
-one `trun --bench` run (January 2027).
+`trun --bench` (January 2027). The GPU clock was 1.3 GHz or more in every run kept.
 
 **The old street of #361** (`env/street`'s scene and assets, High, its `distance` of 60 m
-and 2048 maps, linear light, 4x MSAA), camera `street`. GPU frame in ms. Three builds of 4
-passes of 2 rounds each were timed in turns (the committed shader and the two tried below);
-the table pools the rounds in which the GPU clock stayed at 1.3 GHz or more (16 of 24
-standing, 9 walking; the machine was loaded):
+and 2048 maps, linear light, 4x MSAA), camera `street`. Two bench calls, runs of 200 frames
+that alternate the builds. The second call repeated the first alone on the machine; the GPU
+clock fell in two of its three runs, so only one of them counts. GPU frame in ms:
 
-| | standing | walking |
-|---|---|---|
-| no shadows | 27.87 | 27.27 |
-| one map | 30.24 | 30.43 |
-| 3 maps | 30.55 | 32.35 |
-| the sun's shadow, one map | 2.42 | 2.96 |
-| the sun's shadow, 3 maps | 2.69 | 4.93 |
-| ratio | 1.11 | 1.66 |
+| first call, means of 3 runs | standing | walking | walking with a character | walkers |
+|---|---|---|---|---|
+| no shadows | 22.26 | 22.63 | 22.54 | 22.32 |
+| one map | 24.56 | 25.03 | 24.80 | 24.46 |
+| 3 maps | 24.94 | 25.37 | 30.16 | 29.12 |
+| maps drawn a frame | 0 | 0.06 | 2.5 | 2.5 |
 
-- The two rows of "the sun's shadow" are medians of each round's frame with it minus frame
-  without. **#379 asks for at most 1.5 times walking and about 1 time standing: standing is
-  met (1.11), walking is not** (1.66 on the GPU frame; 1.49 on the wall time of the frame,
-  which also holds the CPU's part). 3 maps add 0.3 ms standing and 1.9 ms walking.
-- Standing, no map is drawn (one map draws 1.76 ms of them every frame); walking, about one
-  a frame.
-- What is left is in the scene pass, which reads the maps: 18.4 ms against 15.9 (standing)
-  and 18.6 against 16.4 (walking).
-- Tried for that read, and left out for no measured gain: a lookup that picks its map
-  first and filters outside any loop (scene pass 18.40 walking against 18.63, inside the
-  spread), and the same with a blend band of 10 % instead of 15 % (17.83 against 18.35
-  standing, but no gain in the frame and none walking).
-- CPU (draws and `end_frame`) moves by 0.4 ms at most.
+| second call, 1 run | standing | walking | walking with a character | walkers |
+|---|---|---|---|---|
+| no shadows | 22.85 | 23.43 | 22.83 | no run |
+| one map | 25.17 | 25.31 | 25.04 | no run |
+| 3 maps | 25.04 | 25.62 | 30.48 | no run |
 
-**A generated street** (`cascades_by_zone`: 220 m, no MSAA, linear light off), mean ms,
-walking at 3 m/s:
+The sun's shadow (the frame with it minus the frame with no shadows in the same run), 3
+maps over one map:
 
-| | map passes | `shadow apply` | all GPU zones |
-|---|---|---|---|
-| one map, walking | 0.21 | 1.14 | 3.69 |
-| 3 maps, walking | 0.58 | 1.62 | 5.40 |
-| 3 maps, standing | 0.01 | 1.67 | 4.38 |
+| | standing | walking | walking with a character | walkers |
+|---|---|---|---|---|
+| second call | 0.95 | 1.17 | 3.46 | no run |
+| mean of the runs of both calls | 1.12 | 1.15 | 3.40 | 3.22 |
+| min to max | 0.95 to 1.28 | 1.01 to 1.22 | 3.19 to 3.52 | 2.79 to 3.45 |
 
-The 1080p walk of `a_walk_at_1080p_shows_what_fresh_maps_show` draws 1.02 maps a frame.
+Walking moves the camera 6 cm a frame, ahead and back over 6 m; the character is a
+person-sized caster 3.5 m ahead of that camera; the walkers are twelve of them, 4 to 48 m
+ahead of a camera that stands.
+
+**#379 asks for about 1 time one map standing and at most 1.5 times walking.** A camera that
+walks alone meets it (1.15). **With a caster that moves near the camera (a third-person
+character, a crowd) it is not met** (3.2 to 3.4): maps 0 and 1 hold it and are drawn every
+frame, the third every other frame, against one map drawn once.
+
+Per pass, walking with a character: one map's `sun map` 1.81; cascade 0 1.82, cascade 1
+2.98, cascade 2 1.58 (every other frame). Walking alone: cascade 0 1.91 on 1 frame in 20,
+cascade 1 3.11 on 1 in 100. The scene pass, which reads the maps, takes 17.71 against 15.68
+walking and 17.53 against 15.37 standing: with no map drawn, 3 maps cost 2.2 ms more to
+read and save the 1.82 ms one map takes to draw.
+
+Keeping map 0 too (with the margin and the far maps' rules) took walking from 1.65
+(1.64 to 1.66, 2 runs of the first call) to 1.15.
+
+The 1080p walk of `a_walk_at_1080p_shows_what_fresh_maps_show` draws 0.05 maps a frame.
 
 **N64** (`mips64-elf-size`, against the base of the branch): +256 bytes of text and +40 of
 data, from the new settings fields; no cascade code is linked.

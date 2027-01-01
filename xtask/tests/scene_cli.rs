@@ -89,6 +89,13 @@ fn scene_check_accepts_every_repo_scene() {
         "{out}"
     );
 
+    // None of them looks at its scene from under the ground or from within.
+    let err = text(&o.stderr);
+    assert!(
+        !err.contains("the scene's camera") && !err.contains("the camera `"),
+        "{err}"
+    );
+
     // One named file is checked alone.
     let one = xtask(&["scene", "check", "scenes/showcase.scene.ron"]);
     assert!(one.status.success(), "{}", text(&one.stderr));
@@ -963,6 +970,43 @@ fn scene_check_reads_the_exact_rotations() {
     for want in ["post/cap: its `quat`", "alone: its `quat`"] {
         assert!(!ok && said.contains(want), "{want}: {said}");
     }
+}
+
+/// Issue #381: `--json` is one JSON document on stdout, with each problem's
+/// file, entity and name.
+#[test]
+fn scene_check_says_it_in_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::write(
+        dir.join("trino.toml"),
+        "[project]\nname = \"p\"\ntitle = \"P\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
+    write(
+        &dir.join("scenes"),
+        "yard.scene.ron",
+        r#"(version: 2, name: "yard", environment: (camera: (eye: (0.0, 0.0, 0.0),
+            target: (0.0, 0.0, 5.0), fov: 60.0)),
+            entities: [(name: "wall", collider: Some((shape: Box(size: (2.0, 2.0, 2.0)))))])"#,
+    );
+    let o = xtask(&[
+        "scene",
+        "check",
+        "--json",
+        "--project",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out: serde_json::Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}:\n{}", text(&o.stdout)));
+    assert_eq!(out["scenes"][0]["path"], "scenes/yard.scene.ron");
+    assert_eq!(out["errors"], serde_json::json!([]));
+    let warning = &out["warnings"][0];
+    assert_eq!(warning["file"], "scenes/yard.scene.ron", "{out:#}");
+    assert_eq!(warning["entity"], serde_json::json!([0]));
+    assert_eq!(warning["name"], "wall");
 }
 
 /// A console with a master of its own draws its levels from where *they* are

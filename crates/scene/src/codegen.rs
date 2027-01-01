@@ -286,6 +286,54 @@ pub fn to_rust_of(
         receivers.concat()
     );
 
+    // Doors and cells' environments (issue #377): only for a scene that has
+    // them.
+    let doors = crate::bake::exported_doors(resolved);
+    if !doors.is_empty() {
+        let _ = writeln!(
+            out,
+            "/// The scene's doors (`trino_core::Door`, `Cells::set_preload`).\npub const DOORS: &[trino_core::DoorDef] = &["
+        );
+        for d in doors {
+            let _ = writeln!(
+                out,
+                "    trino_core::DoorDef {{ item: {}, portal: {}, preload: {}, limit: {} }},",
+                d.item,
+                d.portal,
+                f(d.preload),
+                f(d.limit)
+            );
+        }
+        let _ = writeln!(out, "];\n");
+    }
+    if resolved.cell_envs.iter().any(Option::is_some) {
+        let _ = writeln!(
+            out,
+            "/// (cell, environment): what a room changes (`trino_core::vis::blend_env`).\npub const CELL_ENVS: &[(u8, trino_core::CellEnv)] = &["
+        );
+        for (cell, e) in resolved.cell_envs.iter().enumerate() {
+            let Some(e) = e else { continue };
+            let fog = if e.fog.enabled() {
+                format!(
+                    "Fog {{ color: {}, near: {}, far: {} }}",
+                    color(e.fog.color),
+                    f(e.fog.near),
+                    f(e.fog.far)
+                )
+            } else {
+                "Fog::NONE".into()
+            };
+            let _ = writeln!(
+                out,
+                "    ({cell}, trino_core::CellEnv {{ ambient: {}, ambient_color: {}, fog: {fog}, exposure: {} }}),",
+                f(e.ambient),
+                color(e.ambient_color),
+                f(e.exposure)
+            );
+        }
+        let _ = writeln!(out, "];\n");
+    }
+
     // Asset groups (issue #56): only for a scene that has them, so a
     // boot-only scene's module is what it always was.
     let cells: Vec<(usize, &String)> = resolved

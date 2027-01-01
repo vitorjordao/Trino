@@ -52,6 +52,8 @@ fn cell(e: &mut Entity) {
     e.vis = Some(VisComponent::Cell {
         size: [1.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
 }
 
@@ -120,6 +122,11 @@ fn every(s: &Scene, lib: &Library) -> Vec<Named> {
 /// An entity known by its one tag.
 fn entity(random: &mut Random, i: usize) -> Entity {
     let mut e = tagged(&random.name(), &format!("t{i}"));
+    // (Some are solid: hidden by a variant, such a one is still there to be
+    // named, issue #381.)
+    if i % 2 == 0 {
+        e.collider = Some(Default::default());
+    }
     e.visible = !random.often(20);
     if random.often(20) {
         let mut v = Variant::default();
@@ -195,6 +202,10 @@ fn world(random: &mut Random, lib: &Library) -> Scene {
             size: [1.0; 3],
             a: end(random),
             b: end(random),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
     }
     s.entities.push(holder);
@@ -247,6 +258,12 @@ impl Drawn {
         let items = self.resolved.items.iter().enumerate();
         let named = items.filter(|(_, i)| i.name == name);
         named.map(|(at, _)| at).collect()
+    }
+
+    /// Is the entity `id` drawn here as a cell?
+    fn is_cell(&self, id: &str) -> bool {
+        let mut items = self.resolved.items.iter().zip(&self.ids);
+        items.any(|(i, of)| of == id && matches!(i.vis, Some(VisVolume::Cell { .. })))
     }
 
     /// The cell a portal that says `end` takes: the first that ends so.
@@ -438,14 +455,13 @@ fn a_reference_means_the_same_entity_afterwards_or_the_edit_is_refused() {
             for (k, (was, is)) in was.iter().zip(&is).enumerate() {
                 let kept = match (was, is) {
                     (Some(e), Some(now)) => e == now,
-                    // (What the edit hides is named still, and nothing else is.)
-                    (Some(e), None) => {
-                        let nothing = match k.checked_sub(refs.len()) {
-                            None => drawn.named(&refs[k]).is_empty(),
-                            Some(end) => drawn.first_cell(&cells[end]).is_none(),
-                        };
-                        nothing && !drawn.ids.contains(e)
-                    }
+                    // (What the edit hides is named still, and nothing else is.
+                    // A cell leaves with the look: a solid one that is hidden
+                    // is still drawn, and is no cell, issue #381.)
+                    (Some(e), None) => match k.checked_sub(refs.len()) {
+                        None => drawn.named(&refs[k]).is_empty() && !drawn.ids.contains(e),
+                        Some(end) => drawn.first_cell(&cells[end]).is_none() && !drawn.is_cell(e),
+                    },
                     // (Nothing here, and something elsewhere: no stranger.)
                     (None, Some(now)) => may[k].is_empty() || may[k].contains(now),
                     (None, None) => true,

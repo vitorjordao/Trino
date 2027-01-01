@@ -13,6 +13,7 @@ use trino_scene::{
     Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
+use crate::products::{MeshSource, SourceMeshes};
 use crate::{Manifest, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -147,6 +148,11 @@ pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
     manifest: Option<Manifest>,
+    /// The models the camera check baked, for the next scene.
+    camera_bakes: crate::products::Bakes,
+    /// What the scenes resolve for: the builds the project lists
+    /// ([`crate::ship::built_platforms`]) and their hardware tiers.
+    targets: Vec<Target>,
     /// A kind's keys have one type in the whole project, not only in one
     /// scene.
     kinds: KindTypes,
@@ -465,10 +471,17 @@ impl<'a> Checker<'a> {
                 say(Level::Warning, note);
             }
         }
+        let built = crate::ship::built_platforms(root);
+        let targets = Target::EVERY
+            .into_iter()
+            .filter(|t| built.contains(&Platform::of(*t)))
+            .collect();
         let mut check = Checker {
             root,
             lib,
             manifest,
+            camera_bakes: Default::default(),
+            targets,
             kinds: KindTypes::default(),
             uvs: HashMap::new(),
             levels: None,
@@ -739,6 +752,22 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// A camera inside a solid or under a surface it then does not see.
+    fn cameras(&mut self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
+        let assets = self.root.join("assets");
+        let kept = std::mem::take(&mut self.camera_bakes);
+        let meshes = self
+            .manifest
+            .as_ref()
+            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m).with(kept));
+        let source = meshes.as_ref().map(|m| m as &dyn MeshSource);
+        let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, source);
+        self.camera_bakes = meshes.map(SourceMeshes::into_bakes).unwrap_or_default();
+        for (at, w) in wrong {
+            found.say(Level::Warning, Some(at), w);
+        }
+    }
+
     /// `scene`, which `file` has or will have.
     pub fn scene(&mut self, file: &Path, scene: &Scene) {
         self.look(file);
@@ -767,7 +796,7 @@ impl<'a> Checker<'a> {
                 carried.extend(trino_scene::carried_problems(e, name))
             });
         });
-        for t in Target::EVERY.into_iter().filter(|t| *t != Target::Pc) {
+        for &t in self.targets.iter().filter(|t| **t != Target::Pc) {
             // Only what the platform's variants add to the PC's list.
             let there = resolve_for(scene, lib, 0.0, t);
             for (i, w) in there.warnings.iter().enumerate() {
@@ -796,12 +825,17 @@ impl<'a> Checker<'a> {
             found.say(Level::Warning, at, n.clone());
             found.out.last_mut().expect("just said").resolved = true;
         }
+        for (level, owner, message) in shell_problems(&r) {
+            found.say(level, Some(owner), message);
+            found.out.last_mut().expect("just said").resolved = true;
+        }
         if let Some(manifest) = &self.manifest {
             baked_cascades(self.root, manifest, &mut found);
-            platform_problems(scene, lib, manifest, &mut found);
-            product_problems(self.root, lib, manifest, &mut found);
+            platform_problems(scene, lib, manifest, &self.targets, &mut found);
+            product_problems(self.root, lib, manifest, &self.targets, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
         }
+        self.cameras(scene, &r, &mut found);
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -852,6 +886,188 @@ fn baked_cascades(root: &Path, manifest: &Manifest, found: &mut FileProblems) {
                 .into(),
         );
     }
+}
+
+/// The shell of a house with an interior (issue #377, ADR 0133), checked in
+/// a level with an exterior cell. Refused: a doorway that stops short of a
+/// room it joins, and two rooms a doorway joins whose boxes do not meet (an
+/// eye in that gap is in no room, so it sees only the street). Said: a
+/// doorway thinner than 10 cm, a room whose box stops short of the outer face
+/// of its doorway to the street, and a model of the street inside a room
+/// (indoors it would be drawn only through a door or a window) by more than
+/// the wall's thickness, which that doorway spans.
+fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
+    use trino_core::vis::{NO_TURN, turn_of};
+    use trino_core::{Vec3, VisFlags};
+    const THIN: f32 = 0.1;
+    // What two boxes may be apart and still meet.
+    const GAP: f32 = 0.01;
+    // Cells in cell order: name, centre, half extents, turn.
+    let cells: Vec<_> = r
+        .items
+        .iter()
+        .filter(|i| i.vis.is_some_and(|v| v.is_cell()))
+        .map(|i| {
+            let v = i.vis.expect("a cell");
+            let turn = if v.flags().has(VisFlags::TURNED) {
+                turn_of(&i.matrix)
+            } else {
+                NO_TURN
+            };
+            (i, v.half(), turn, v.flags().has(VisFlags::EXTERIOR))
+        })
+        .collect();
+    let Some(exterior) = cells.iter().position(|c| c.3) else {
+        return Vec::new();
+    };
+    // `p` along cell `c`'s axes, from its centre.
+    let local = |c: usize, p: Vec3| {
+        let (item, _, turn, _) = &cells[c];
+        let d = p - item.matrix.transform_point(Vec3::ZERO);
+        Vec3::new(
+            d.x * turn[0] + d.z * turn[1],
+            d.y,
+            d.z * turn[0] - d.x * turn[1],
+        )
+    };
+    // How far `p` is past cell `c`'s box (negative: inside, by how much).
+    let past = |c: usize, p: Vec3| {
+        let (l, h) = (local(c, p), cells[c].1);
+        (l.x.abs() - h.x).max(l.y.abs() - h.y).max(l.z.abs() - h.z)
+    };
+    // Whether the boxes of cells `a` and `b` meet or overlap: no axis of
+    // either separates them.
+    let meet = |a: usize, b: usize| {
+        let (ia, ha, ta, _) = &cells[a];
+        let (ib, hb, tb, _) = &cells[b];
+        let apart = ib.matrix.transform_point(Vec3::ZERO) - ia.matrix.transform_point(Vec3::ZERO);
+        let axes = [ta, tb].map(|t| [(t[0], t[1]), (-t[1], t[0])]);
+        let reach = |h: &Vec3, t: &[f32; 2], n: (f32, f32)| {
+            h.x * (t[0] * n.0 + t[1] * n.1).abs() + h.z * (t[0] * n.1 - t[1] * n.0).abs()
+        };
+        apart.y.abs() <= ha.y + hb.y + GAP
+            && axes.as_flattened().iter().all(|&n| {
+                (apart.x * n.0 + apart.z * n.1).abs() <= reach(ha, ta, n) + reach(hb, tb, n) + GAP
+            })
+    };
+    // How thick each room's wall to the street is: its thickest doorway there.
+    let mut walls = vec![GAP; cells.len()];
+    for v in r.items.iter().filter_map(|i| i.vis) {
+        if let Some((a, b)) = v.ends() {
+            let (a, b, h) = (usize::from(a), usize::from(b), v.half());
+            let thick = h.x.min(h.y).min(h.z) * 2.0;
+            for (room, other) in [(a, b), (b, a)] {
+                if other == exterior && room < cells.len() {
+                    walls[room] = walls[room].max(thick);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for item in &r.items {
+        let origin = item.matrix.transform_point(Vec3::ZERO);
+        match item.vis.map(|v| (v, v.ends())) {
+            Some((v, Some((a, b)))) => {
+                let h = v.half();
+                let thin = h.x.min(h.y).min(h.z);
+                if thin * 2.0 < THIN - 1e-4 {
+                    out.push((
+                        Level::Warning,
+                        item.owner.clone(),
+                        format!(
+                            "{}: a doorway {:.2} m thick: make the walls and the portal at least \
+                             {THIN} m, or light and shadow show through a crack",
+                            item.name,
+                            thin * 2.0
+                        ),
+                    ));
+                }
+                for end in [usize::from(a), usize::from(b)] {
+                    if end != exterior && end < cells.len() && past(end, origin) > thin + GAP {
+                        out.push((
+                            Level::Error,
+                            item.owner.clone(),
+                            format!(
+                                "{}: the portal does not reach the room `{}`: an eye in the gap \
+                                 between them is in the street",
+                                item.name, cells[end].0.name
+                            ),
+                        ));
+                    }
+                }
+                let (a, b) = (usize::from(a), usize::from(b));
+                // The face of a doorway to the street that is away from
+                // its room: the outer face of the wall.
+                let room = match (a == exterior, b == exterior) {
+                    (false, true) => Some(a),
+                    (true, false) => Some(b),
+                    _ => None,
+                };
+                if let Some(room) = room.filter(|&c| c < cells.len())
+                    && past(room, origin) <= thin + GAP
+                {
+                    let turn = if v.flags().has(VisFlags::TURNED) {
+                        turn_of(&item.matrix)
+                    } else {
+                        NO_TURN
+                    };
+                    let axis = if thin == h.y {
+                        Vec3::new(0.0, 1.0, 0.0)
+                    } else if thin == h.x {
+                        Vec3::new(turn[0], 0.0, turn[1])
+                    } else {
+                        Vec3::new(-turn[1], 0.0, turn[0])
+                    };
+                    let away = origin - cells[room].0.matrix.transform_point(Vec3::ZERO);
+                    let along = away.x * axis.x + away.y * axis.y + away.z * axis.z;
+                    let face = origin + axis * if along < 0.0 { -thin } else { thin };
+                    let short = past(room, face);
+                    if short > GAP {
+                        out.push((
+                            Level::Warning,
+                            item.owner.clone(),
+                            format!(
+                                "{}: the room `{}` stops {short:.2} m short of the doorway's \
+                                 outer face: an eye in the wall beside it is in the street — \
+                                 make the room's box reach the outer face of its walls",
+                                item.name, cells[room].0.name
+                            ),
+                        ));
+                    }
+                }
+                let rooms = a != exterior && b != exterior && a.max(b) < cells.len();
+                if rooms && !meet(a, b) {
+                    out.push((
+                        Level::Error,
+                        item.owner.clone(),
+                        format!(
+                            "{}: the rooms `{}` and `{}` do not meet: an eye in the wall beside \
+                             the doorway is in no room and sees only the street — make their \
+                             boxes meet inside the wall",
+                            item.name, cells[a].0.name, cells[b].0.name
+                        ),
+                    ));
+                }
+            }
+            _ if item.model.is_some() && usize::from(item.cell) == exterior => {
+                let room = (0..cells.len()).find(|&c| c != exterior && past(c, origin) < -walls[c]);
+                if let Some(room) = room {
+                    out.push((
+                        Level::Warning,
+                        item.owner.clone(),
+                        format!(
+                            "{}: inside the room `{}` but the street's: indoors it is drawn only \
+                             through a door or a window — make it a child of the room if it \
+                             belongs there",
+                            item.name, cells[room].0.name
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The maps and layers of the project's materials against the manifest (issue
@@ -1116,14 +1332,20 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
 
 /// Models a platform draws that its manifest does not bake for it (the
 /// draw would silently show nothing there).
-fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
+fn platform_problems(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+    targets: &[Target],
+    found: &mut FileProblems,
+) {
     let mut said: HashSet<(Vec<usize>, String)> = HashSet::new();
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
-    for target in Target::EVERY {
+    for &target in targets {
         let r = resolve_for(scene, lib, 0.0, target);
         for item in &r.items {
             let levels = item.lod.iter().filter_map(|l| match &l.draw {
@@ -1162,15 +1384,21 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
 /// What a scene's products (issue #381) refuse, on each platform that makes
 /// some, from that platform's own meshes, baked here from the masters (no
 /// baked folder to be missing or stale).
-fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
-    use crate::products::{self, Request, SourceMeshes, Stages};
+fn product_problems(
+    root: &Path,
+    lib: &Library,
+    manifest: &Manifest,
+    targets: &[Target],
+    found: &mut FileProblems,
+) {
+    use crate::products::{self, Request, Stages};
     let path = found.places.file;
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();
     let assets = root.join("assets");
     let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
-    for target in Target::EVERY {
+    for &target in targets {
         let resolved = resolve_for(found.scene, lib, 0.0, target);
         if !products::wanted(&resolved) {
             continue;

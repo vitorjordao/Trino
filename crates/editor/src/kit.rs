@@ -390,7 +390,6 @@ fn pointed(here: &[Here], from: Vec3, dir: Vec3) -> Option<Vec3> {
 fn snapped(app: &mut App, kit: &Kit, here: &[Here], pointer: Vec3) -> Option<Snapped> {
     let (part, prefab) = armed_prefab(app)?;
     let local = geom(app, &prefab)
-        .map_err(|e| eprintln!("DBG geom {e}"))
         .ok()?;
     // (A part it can join touches it, and it reaches within a grid step of
     // the pointer.)

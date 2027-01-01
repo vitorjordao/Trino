@@ -226,6 +226,11 @@ shipping a 3D game first**, then by cost:
     vertex today; its GPU could do it per fragment with normals passed through the
     citro3d shim (the PC's lit pipeline needs the same data).
 
+- **Building helpers follow-ups (#371, ADR 0127)** (S each). `model inspect` lists the
+  masks once #367 adds TMDL `SURF`; `kit check` (#370) should hold `age`'s border rule on
+  real kit parts; the engine has no underground flag, so a density tool there (#363) needs
+  one or takes faces below `y = 0`; `bake_maps` is Python, too slow for 1024 px maps.
+
 ### P2 — when a game asks for it
 
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that

@@ -177,7 +177,8 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         frame(&mut r, (0, 0, true), 0.0);
     }
     println!("GPU clock after the warm-up: {}", gpu_clock());
-    let mut means = vec![[[0.0f64; 2]; ROUNDS]; cells.len()];
+    // Each cell's mean of each round: CPU and GPU.
+    let mut means: Vec<Vec<[f64; 2]>> = vec![Vec::new(); cells.len()];
     let mut said = vec![String::new(); cells.len()];
     for round in 0..ROUNDS {
         for k in 0..cells.len() {
@@ -188,15 +189,17 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             };
             r.apply_quality(&settings[cells[k].0].1);
             let mut sent = 0;
+            let mut mean = [0.0f64; 2];
             for f in 0..WARM + MEASURED {
                 let (ms, n) = frame(&mut r, cells[k], f as f32 / 60.0);
                 sent = n;
                 if f >= WARM {
-                    for i in 0..2 {
-                        means[k][round][i] += ms[i] / MEASURED as f64;
+                    for (sum, ms) in mean.iter_mut().zip(ms) {
+                        *sum += ms / MEASURED as f64;
                     }
                 }
             }
+            means[k].push(mean);
             let stats = r.stats();
             said[k] = format!(
                 "{sent} plants, {} gpu draws, {} draw calls, {} gpu tris",
@@ -207,7 +210,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         }
     }
     println!("GPU clock after the rounds: {}", gpu_clock());
-    let spread = |v: [f64; ROUNDS]| {
+    let spread = |v: Vec<f64>| {
         let min = v.iter().copied().fold(f64::MAX, f64::min);
         let max = v.iter().copied().fold(f64::MIN, f64::max);
         let mean = v.iter().sum::<f64>() / ROUNDS as f64;
@@ -217,10 +220,12 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         if !plants {
             continue;
         }
-        let (with, without) = (means[k], means[k - 1]);
-        let of = |part: fn([f64; 2]) -> f64, m: [[f64; 2]; ROUNDS]| m.map(part);
-        let cost =
-            |part: fn([f64; 2]) -> f64| core::array::from_fn(|i| part(with[i]) - part(without[i]));
+        let (with, without) = (&means[k], &means[k - 1]);
+        let of = |part: fn(&[f64; 2]) -> f64, m: &[[f64; 2]]| m.iter().map(part).collect();
+        let cost = |part: fn(&[f64; 2]) -> f64| {
+            let pairs = with.iter().zip(without);
+            pairs.map(|(a, b)| part(a) - part(b)).collect()
+        };
         println!(
             "{}, {}: {}\n  frame ms: ground {}, with plants {}\n  plants' cost ms: {}; CPU \
              {}; GPU {}",

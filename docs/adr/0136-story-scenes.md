@@ -1,0 +1,111 @@
+# ADR 0136: Illustrated story scenes as data
+
+Status: accepted (January 2027, GitHub #380).
+
+## Context
+
+A game tells its story between levels with painted panels: a few layers, a slow camera, a
+caption, a voice. Trino had nothing for it. A game wrote the timeline by hand, once per
+target, with its own skip, pause, subtitles and loading screen. Not asked: video files and
+a 3D cutscene timeline.
+
+## Decisions
+
+### 1. The same pipeline as UI screens (ADR 0024)
+
+`stories/<name>.story.ron` → `trino_scene::story` (parse, validate, encode) → the
+`stories/<name>` blob (`TSTO`) on every target, with no manifest entry →
+`trino_core::story::{StoryBlob, Story, StoryPlayer}` (`no_std`, no allocation). The bake
+rides `ui::bake_through`, so the PC and Web packs and the N64 and 3DS images already carry
+it. The player draws with `fill_rect`, `draw_sprite` and `draw_text` only, so no backend
+changed.
+
+A panel has at most 4 layers, 8 camera keys and 8 voices; a story at most 32 panels. The
+camera is `(x, y, zoom)` keys, eased or linear. A layer covers the screen, and its
+`depth` (1 far, 0 near) scales how much the camera moves it.
+
+### 2. Time is `dt` alone
+
+The player advances by the game's `dt`, so a recording replays it and every target runs
+the same timeline. A voiced panel lasts as long as its longest voice across languages plus
+0.6 s, measured from the WAV master at bake time. The issue allowed reading the audio
+clock for the wait; baking the length is stronger, since nothing machine-dependent reaches
+the timeline at all.
+
+A load is the one thing that depends on the machine. A panel waits for its asset group and
+a story started with `start(Some(group))` ends when both the panels and that group are
+done, showing a progress bar. `state_hash` maps loading onto playing and waiting onto done
+and holds the panel, its time, the skip, the pause and the skipped flag. A game that
+records must hash only frames whose panel time moved, or accept that load frames differ.
+
+The player loads the current panel's group, preloads the next one and unloads the ones it
+loaded. It never unloads the group it waits for, nor one the game had asked for before. A
+skip shows no further panel, so a panel group still on its way is unloaded at once: asked
+ahead, it would have been read before the group the story waits for.
+
+A story covers a load, so its own groups must not queue behind it. The panels' groups are
+asked with `Platform::load_group_first` (a default method; no `GAME_API_VERSION` bump).
+`trino_core::group::GroupTable` serves those before plain requests, and each host's loader
+sets the bundle it was reading aside, keeps its position and what it installed, and takes
+it up afterwards. Nothing is read twice. On the Web the load is set aside once the other's
+bytes have arrived, and a download that fails fails its own group only.
+
+The limit: a recording stores buttons by frame and no loads. A skip or an A pressed while
+something loads can land on another step on a slower machine. `TREC` was not changed for
+it.
+
+### 3. Buttons and the player's settings
+
+A (or a click or tap) ends a panel after 0.3 s. Start pauses. Holding B for 0.8 s skips a
+`skippable` story; with hold-to-toggle on, one press starts the skip and another stops it.
+A change of language restarts the panel's voice, and seeks it to where the panel is on the
+backends that can (`set_voice_position`). The N64 and the 3DS cannot seek, and the N64
+cannot pause a bus either: there the voice starts again from its beginning, after a
+language change or a pause, while the panel's time goes on. The timeline stays the same on
+every target; the picture and the voice may end apart by what had already played.
+
+A caption whose voice speaks the player's language is a subtitle and follows
+`AccessSettings::captions`. A silent panel's text, and one whose voice speaks another
+language, always shows. The story says what its default voices speak (`voice_language`,
+else the project's default language), baked into the blob's header. With `reduce_motion` the camera
+stays at its first key and a panel whose camera would move fades in over at least 0.4 s.
+
+### 4. Tiers
+
+- **PC and Web:** layers of any size, up to four.
+- **3DS:** 400×240 layers at stereo depths (`set_layer_depth`, from each layer's `depth`);
+  the caption on the touch screen.
+- **N64:** two layers a panel: the N64 bake and `story check` refuse more (a PC-only game keeps
+  its four). A story gives the console its own merged background with `visible_on`. Layers are CI4 or CI8; the player draws each in
+  strips that fit texture memory (the rule PC strict mode holds a draw to), and they come
+  from the panel's group between panels.
+
+### 5. `cargo xtask story`
+
+`check` fails on a missing image, voice, music, font or string (naming the panel and
+language), on an asset outside the panel's group, on two stories of one name, on a name
+over 56 bytes (`StoryBlob::new`'s), and on a caption past 40 % of its screen at 200 % text; it warns when the camera shows past a layer's edge, and reports each
+panel's texture memory on each console. `shot` renders a contact sheet per target, `play` opens
+a window, and `play --headless` prints the timeline and its hash. The editor's Story tab
+(opened on demand) shows the panels, a time bar and the picture per platform. A panel that
+waits for A has no length of its own: `shot` and the tab show it for five seconds, or
+longer than its camera and twice its fade, so the preview is not the black of its fade.
+
+## Consequences
+
+- A story with a very long voice costs that audio in the panel's group.
+- Timing is fixed by the bake: replacing a voice needs a rebake to change the panel's
+  length.
+- The player's code is linked only by games that use it, and by the engine's self-test.
+  The N64 self-test ROM links it only with `TRINO_N64_STORY=1`: its ~20 KB of code is more
+  than the base console has to spare, and CI's default ROM does not run the step.
+
+## Measured
+
+**The recap over a real level** (PC, release, the old street of #361 at 8 ms of loading a
+frame; `cargo test --release -p trino-runner-pc --test story_priority -- --ignored
+--nocapture`). Alone, the street is ready 4 frames after it is asked for and its longest
+frame is 82.9 ms. Under the recap the first panel is up after 2 frames, the street is ready
+after 6, and the longest frame while loading is 87.9 ms. That frame is the street's own
+first load step, which the loader cannot split, so a recap over this level is not free of a
+long frame yet. The street has no interior group of its own.

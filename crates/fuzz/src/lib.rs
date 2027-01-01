@@ -138,6 +138,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Magic(&[b"TUIL"]),
     },
     Target {
+        name: "tsto",
+        formats: &["TSTO"],
+        run: c::tsto,
+        max_len: 1 << 14,
+        seeds: Seeds::Magic(&[b"TSTO"]),
+    },
+    Target {
         name: "tstr",
         formats: &["TSTR"],
         run: c::tstr,

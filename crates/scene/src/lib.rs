@@ -66,6 +66,7 @@ pub mod services;
 mod splice;
 pub use splice::lost_comments;
 pub mod steam;
+pub mod story;
 pub mod surface;
 pub mod tags;
 pub mod tally;

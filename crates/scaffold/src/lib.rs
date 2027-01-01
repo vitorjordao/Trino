@@ -433,8 +433,28 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
     // The engine's tuning tables (issue #184) belong to an example that
     // isn't copied: their generated Rust has no place in the project.
     let manifest = dest.join("assets/manifest.toml");
-    write(&manifest, &without_tuning(&read(&manifest)?))?;
+    write(
+        &manifest,
+        &without_story(&without_tuning(&read(&manifest)?)),
+    )?;
     leave_out_the_street(dest)?;
+    // The engine's demo story (issue #380): `stories/` isn't copied, nor is
+    // its art.
+    for dir in ["shared", "n64", "3ds"] {
+        let art = dest.join("assets").join(dir).join("sprites/story");
+        if art.is_dir() {
+            std::fs::remove_dir_all(&art).map_err(|e| format!("{}: {e}", art.display()))?;
+        }
+    }
+    let sounds = dest.join("assets/shared/sounds");
+    for n in 1..=3 {
+        for lang in ["", "_pt"] {
+            let wav = sounds.join(format!("story_p{n}{lang}.wav"));
+            if wav.is_file() {
+                std::fs::remove_file(&wav).map_err(|e| format!("{}: {e}", wav.display()))?;
+            }
+        }
+    }
     let tables = dest.join("assets/shared/tuning");
     if tables.is_dir() {
         std::fs::remove_dir_all(&tables).map_err(|e| format!("{}: {e}", tables.display()))?;
@@ -531,6 +551,24 @@ fn without_street(manifest: &str) -> String {
                 inside = ["[groups.old_street]", "[models.street_", "[sprites.street_"]
                     .iter()
                     .any(|own| line.starts_with(own));
+            }
+            !inside
+        })
+        .collect()
+}
+
+/// A manifest's text without the demo story's groups, sprites and sounds.
+fn without_story(manifest: &str) -> String {
+    let mut inside = false;
+    manifest
+        .split_inclusive('\n')
+        .filter(|line| {
+            if line.starts_with("# ---- ") {
+                inside = line.starts_with("# ---- the demo story");
+            } else if line.starts_with('[') {
+                inside = ["[groups.story_", "[sprites.story_", "[sounds.story_"]
+                    .iter()
+                    .any(|p| line.starts_with(p));
             }
             !inside
         })
@@ -866,6 +904,10 @@ mod tests {
         // Without the tuning table of an example that isn't copied.
         assert!(!manifest.contains("tuning"), "{manifest}");
         assert!(!c64.join("assets/shared/tuning").exists());
+        // Nor the demo story, whose `stories/` stays in the engine.
+        assert!(!manifest.contains("story"), "{manifest}");
+        assert!(!c64.join("assets/shared/sprites/story").exists());
+        assert!(!c64.join("assets/shared/sounds/story_p1.wav").exists());
         // Nor the old street, which is no demo's.
         assert!(!manifest.contains("street"), "{manifest}");
         assert!(manifest.contains("[models.lamplighter]"));

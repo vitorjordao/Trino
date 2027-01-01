@@ -90,7 +90,7 @@ fn value<'a>(args: &[&'a str], flag: &str) -> Option<&'a str> {
 }
 
 /// The games this checkout can replay headless, by the header's id.
-const GAMES: [&str; 3] = ["castle64", "showcase", "solid-eleven"];
+const GAMES: [&str; 4] = ["castle64", "showcase", "solid-eleven", "old-street"];
 
 /// The game a recording names (one of [`GAMES`], or the project's own).
 pub fn game_of(header: &trino_core::replay::Header, project: &Project) -> Option<String> {
@@ -331,6 +331,7 @@ pub fn make_game(name: &str, screen: trino_core::Vec2) -> Option<Box<dyn Game>> 
         "castle64" => Box::new(castle64::Castle64Game::new(screen)),
         "showcase" => Box::new(showcase::ShowcaseGame::with_screen(screen)),
         "solid-eleven" => Box::new(solid_eleven::SolidElevenGame::new(screen)),
+        "old-street" => Box::new(old_street::OldStreetGame::new(screen)),
         _ => return None,
     })
 }
@@ -753,10 +754,19 @@ fn run_on(
         "pc" if window || shot.is_some() => run_window(project, file, &name, until, shot, !window),
         "pc" => run_headless(&bytes, &name, until),
         "n64" | "3ds" => {
-            if project.is_engine && name != "castle64" {
+            if project.is_engine && !["castle64", "old-street"].contains(&name.as_str()) {
                 return Err(format!(
-                    "the engine's {platform} image runs castle64; replay `{name}` from its project"
+                    "the engine's {platform} image runs castle64 or old-street; replay `{name}` \
+                     from its project"
                 ));
+            }
+            // The engine's console images play castle64 unless told otherwise.
+            if project.is_engine && name == "old-street" {
+                // SAFETY: xtask is single-threaded here (before the build).
+                unsafe {
+                    std::env::set_var("TRINO_N64_GAME", &name);
+                    std::env::set_var("TRINO_3DS_GAME", &name);
+                }
             }
             run_console(project, platform, file, until, shot)
         }

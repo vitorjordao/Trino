@@ -20,6 +20,7 @@ showcase = { workspace = true }
 # `replay run --platform pc` replays the engine's games headless (#67).
 castle64 = { workspace = true }
 solid-eleven = { workspace = true }
+old-street = { workspace = true }
 # `net lobby`: the rooms online players meet in (UDP for the PC, a
 # WebSocket for the Web's WebRTC signalling; issue #67).
 trino-net = { workspace = true }
@@ -63,6 +64,7 @@ platformer = { workspace = true }
 castle64 = { workspace = true, features = ["entity-layout"] }
 showcase = { workspace = true }
 solid-eleven = { workspace = true }
+old-street = { workspace = true }
 trino-platform-pc = { workspace = true }
 trino-runner-pc = { workspace = true, features = ["golden"] }
 gif = { workspace = true }

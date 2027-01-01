@@ -120,6 +120,11 @@ Players, recordings and netplay.
   `TRINO_REPLAY` verdict. Never pipe a loader: its unflushed stdio arrives in 4 KB
   blocks. Snapshot recordings are refused: they are the PC's.
 
+A game crate's own walk-through recording: a waypoint bot over the simulation alone
+(`examples/old-street/src/bot.rs`), recorded and replayed by the crate's test
+(`TRINO_BLESS=1 cargo test -p old-street --test walk` rewrites `walk.trec`). Keep the simulation
+off assets and platform state, and the recording ends on the same hash everywhere.
+
 ## Netplay (`trino-net`)
 
 - **A game needs:**

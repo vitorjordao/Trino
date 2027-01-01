@@ -12,6 +12,9 @@
 //! rendering forever (the harness kills the emulator on match or timeout).
 
 #![cfg_attr(target_os = "none", no_std)]
+// `--features old-street` boots the walk instead: castle64's self-test is not
+// in that ROM.
+#![cfg_attr(feature = "old-street", allow(dead_code))]
 
 #[cfg(target_os = "none")]
 mod n64 {
@@ -55,6 +58,32 @@ mod n64 {
         let mut platform = N64Platform::new();
         N64Assets::load_all(&mut renderer, &mut audio, &mut platform);
 
+        // `TRINO_N64_GAME=old-street`: the walk into house A
+        // (`examples/old-street`, issue #361), replaying `/replay.trec` when
+        // the ROM has one.
+        #[cfg(feature = "old-street")]
+        {
+            let mut walk = old_street::OldStreetGame::new(Vec2::new(320.0, 240.0));
+            let mut host = trino_platform_n64::N64Host {
+                renderer,
+                audio,
+                input,
+                platform,
+            };
+            host.run_named(&mut walk, "n64-old-street")
+        }
+
+        #[cfg(not(feature = "old-street"))]
+        castle64_rom(renderer, audio, input, platform)
+    }
+
+    #[cfg(not(feature = "old-street"))]
+    fn castle64_rom(
+        mut renderer: N64Renderer,
+        mut audio: N64Audio,
+        input: N64Input,
+        mut platform: N64Platform,
+    ) -> ! {
         let mut game = castle64::Castle64Game::new(Vec2::new(320.0, 240.0));
 
         // `cargo xtask save soak n64` (issue #121): save a counter, an

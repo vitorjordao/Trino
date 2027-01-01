@@ -1707,13 +1707,20 @@ pub fn watch(p: &Project, accurate: bool, hw: &crate::hwtier::Options) -> ExitCo
 
 /// `TRINO_3DS_ENTITY_LAYOUT=1`: the engine's `.3dsx` links castle64's `entity
 /// layout` step (report only, ADR 0049; never run in Azahar by CI).
+/// `TRINO_3DS_GAME=old-street`: the walk into house A instead of castle64
+/// (issue #361).
 fn entity_layout_feature(p: &Project) -> Vec<String> {
     let on = std::env::var("TRINO_3DS_ENTITY_LAYOUT").is_ok_and(|v| v != "0" && !v.is_empty());
-    if on && p.is_engine {
-        vec!["--features".into(), "trino-app-3ds/entity-layout".into()]
-    } else {
-        Vec::new()
-    }
+    let game = std::env::var("TRINO_3DS_GAME").is_ok_and(|v| v == "old-street");
+    [
+        on.then_some("trino-app-3ds/entity-layout"),
+        game.then_some("trino-app-3ds/old-street"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|_| p.is_engine)
+    .flat_map(|feature| ["--features".into(), feature.into()])
+    .collect()
 }
 
 #[cfg(test)]

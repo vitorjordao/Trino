@@ -91,6 +91,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A mesh floor is no higher than the mesh** (GitHub #361, #375). `MeshInstance::support` (and
+  `FxMesh`'s) took a sloped triangle's plane at the uphill corner of the body's footprint, even
+  past the triangle's edge: on cobbles the body floated up to 4 cm over what is drawn. The corner
+  is now held inside the triangle's extent. A body on a sloped mesh stands a little lower near
+  edges; a recorded run over mesh colliders ends on another hash (record it again). Boxes and ramps
+  are as before.
+- **A `run` follows a mesh ground** (GitHub #370): its pieces stand on a `collider: Mesh` below the
+  path, not only on boxes and ramps. A scene with a run over one places those pieces on it now.
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.
@@ -335,6 +343,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
   was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
 
+- **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
+  street into house A and back, on the character controller, with the door waiting for its room and a
+  versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
+  [docs/OLD_STREET.md](docs/OLD_STREET.md), "Walk it".
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

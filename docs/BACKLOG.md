@@ -436,9 +436,12 @@ name the layers the weights are for (#188).
 | The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
 
 Left: no PC view meets 16.6 ms at 1080p High on the reference integrated GPU (63 ms in the street, 30 to 40
-elsewhere), and the time by pass is not measured yet; the consoles and the browser have no host that plays the scene, so the N64's and the 3DS's frames are
-estimates and WebGL2 is not measured; nobody walks through the door yet (#377); a person has not compared
-the targets' pictures. Found on the way: the scene
+elsewhere), and the time by pass is not measured yet; the N64's and the 3DS's frames of the scene are estimates
+and WebGL2 is not measured (the walk, `examples/old-street`, replays on the consoles but times nothing); a person
+has not compared the targets' pictures. Left by the walk (#361): it walks on its own ground cut from the drawn
+cobbles and walls written beside it, not the scene's colliders, because the street's walls have none; the sun's
+single shadow map leaks at a shut door past 12 m until cascades (#379, the `#[ignore]` test in
+`crates/platform-pc/tests/door_light.rs`); the engine never swings a leaf, each game does. Found on the way: the scene
 player (`TRINO_SCENE`) never loads the asset groups a scene `requires`, so this scene is empty there; and the PC's bake encodes the 3DS preview of a texture from the PC's
 master even where `assets/3ds/` has its own (the N64's format already follows the N64's).
 

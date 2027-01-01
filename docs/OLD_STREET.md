@@ -44,6 +44,38 @@ The pictures and the goldens are blessed once per wave of the epic, by whoever m
 `TRINO_SCENE=scenes/old-street.scene.ron` does not show the street today: the scene player uploads the
 boot assets and never asks for the groups of the scene's `requires` (read in the code, 2027-01-01).
 
+## Walk it
+
+```sh
+TRINO_GAME=old-street cargo run -p trino-app-pc
+```
+
+The left stick (WASD) walks, the right stick or L and R turn the camera, A (Z) opens and shuts house
+A's door from near it. `examples/old-street` is the game; it depends on `trino-core` only.
+
+- **What is simulated** is in the crate, so a recording ends on one hash on every target, with or
+  without assets: the walk's colliders (`scenes/walk-street.scene.ron`, exported to
+  `src/walk_gen.rs`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
+  `tests/ground.rs` rewrites it), the door (`Door::step`) and a `CharacterController`.
+- **What is drawn** is the street's own scene, compiled in on every target (`scene export`:
+  `src/street_pc.rs`, and the consoles' light copy `src/street_n64.rs`; `tests/codegen.rs` fails
+  when either is stale). A baked scene has to be `'static`, so it could not sit in the street's
+  asset group, and in `boot` it would need models that only that group holds. Its cells and
+  portals stream the room's group (`CellGroups::stream_at`), its door's leaves (`leaf:doorway`)
+  are swung 96 degrees by the game, and its stand-in fills the doorway while the room loads.
+- **The room has its own light**, as a game would do it: its cell's `environment` (here the
+  exposure) blends in across the doorway, its lamps (the fire, the candle, the lantern) light it,
+  and with the eye inside the sun comes in only as far as the door is open. The sun has one shadow map, which leaks a line at the foot of a thin leaf: with a 5 cm
+  leaf, nothing at a shadow distance of 12 m, 37 pixels at 20 m, 369 at 40 m and 1023 at the
+  street's 60 m ([ADR 0133](adr/0133-house-interiors.md), light at a shut door). Cascades (#379) are
+  what will hold it at 60 m.
+- **`walk.trec`** is the waypoint bot's walk (`src/bot.rs`): up the cobbles, up the steps, in through
+  the door, back out, the door shut, back to the start. `tests/walk.rs` checks every frame that the
+  body is in no wall and under no floor, `xtask/tests/old_street_walk.rs` replays it with no window
+  (pictures in `target/evidence/old-street-walk`), and `cargo xtask replay run
+  examples/old-street/walk.trec --platform pc|n64|web` replays it on a target.
+  `TRINO_BLESS=1 cargo test -p old-street --test walk` records it again.
+
 ## Pictures
 
 ### PC, 1280×720, High

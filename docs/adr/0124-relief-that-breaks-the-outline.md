@@ -85,7 +85,8 @@ because they cut the same edges.
   tries not at all. So no triangle of the strip faces against its face, whatever the height.
 - The move fades with the distance from the sharp edge: whole within half the width, none at the
   width. The middle of a face is untouched, so the strip has no step against what parallax draws
-  there.
+  there. (This is the move inward. The move across a face, above, reaches three spans however
+  narrow the strip: 0.18 m for a 60 mm relief.)
 - Colors, UVs, slots, toon data, the `_LOD` mask, joints and blend weights are the mean of the
   two ends. Submeshes keep their ranges. Markers, collision (which is the file's) and the
   outline are unchanged.

@@ -111,4 +111,21 @@ On the N64 the sheet is `CI4`. A textured draw there is alpha tested, not blende
 
 ## Measured
 
-To be filled from the `--bench` run.
+A GitHub runner (4 CPUs, 16 GB), release build, 2027-01-01
+(`tests/decals.rs::cut_time_on_ten_thousand_entities`): 10,000 entities, 100 of them decals
+on 9,900 static posts.
+
+| What | Time |
+|---|---|
+| resolve of the scene | 17 ms |
+| the decals stage, first run and three more | 22.3, 21.4, 21.3, 21.2 ms |
+| the world the stage cuts against | 0.76 ms |
+| the 100 cuts (1,682 triangles, one mesh) | 3.9 ms |
+
+`cargo xtask scene check` on the whole repository, five runs each, alternating: 0.84 s on
+`main` before the products stage, on the epic before this branch and with it; the
+differences are within the runs' spread.
+
+The base N64's image grows by 1,424 bytes (1,248 of `.text`), all of it the self-test step;
+its slack there is 36,864 bytes against a gate of 32,768. No GPU, N64 or 3DS frame time was
+measured: a decal is an ordinary blended draw of its target.

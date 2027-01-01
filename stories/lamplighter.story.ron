@@ -1,0 +1,55 @@
+// The engine's demo story (issue #380, ADR 0136): what the lamplighter does
+// at dusk on the old street. Art and narration: tools/story/lamplighter_story.py.
+// The N64 draws two layers: the sky and the street merged into `back`.
+(
+    version: 1,
+    panels: [
+        (
+            layers: [
+                (image: "sprites/story_p1_sky", depth: 1.0, visible_on: [Pc, N3ds, Web]),
+                (image: "sprites/story_p1_street", depth: 0.6, visible_on: [Pc, N3ds, Web]),
+                (image: "sprites/story_p1_back", depth: 0.8, visible_on: [N64]),
+                (image: "sprites/story_p1_man", depth: 0.2),
+            ],
+            camera: [(t: 0.0, at: (-0.04, 0.0), zoom: 1.08), (t: 5.0, at: (0.03, -0.01), zoom: 1.16)],
+            text: "story.lamp.p1",
+            voice: Some("sounds/story_p1"),
+            voices: [("pt-BR", "sounds/story_p1_pt")],
+            hold: Voice,
+            enter: Fade(0.6),
+            group: Some("story_p1"),
+        ),
+        (
+            layers: [
+                (image: "sprites/story_p2_sky", depth: 1.0, visible_on: [Pc, N3ds, Web]),
+                (image: "sprites/story_p2_street", depth: 0.5, visible_on: [Pc, N3ds, Web]),
+                (image: "sprites/story_p2_back", depth: 0.7, visible_on: [N64]),
+                (image: "sprites/story_p2_man", depth: 0.2),
+            ],
+            camera: [(t: 0.0, at: (0.04, 0.02), zoom: 1.2), (t: 5.0, at: (0.0, -0.03), zoom: 1.1)],
+            text: "story.lamp.p2",
+            voice: Some("sounds/story_p2"),
+            voices: [("pt-BR", "sounds/story_p2_pt")],
+            hold: Voice,
+            enter: Fade(0.6),
+            group: Some("story_p2"),
+        ),
+        (
+            layers: [
+                (image: "sprites/story_p3_sky", depth: 1.0, visible_on: [Pc, N3ds, Web]),
+                (image: "sprites/story_p3_street", depth: 0.6, visible_on: [Pc, N3ds, Web]),
+                (image: "sprites/story_p3_back", depth: 0.8, visible_on: [N64]),
+                (image: "sprites/story_p3_man", depth: 0.4),
+            ],
+            camera: [(t: 0.0, at: (0.0, 0.02), zoom: 1.2), (t: 6.0, at: (0.0, -0.01), zoom: 1.08)],
+            text: "story.lamp.p3",
+            voice: Some("sounds/story_p3"),
+            voices: [("pt-BR", "sounds/story_p3_pt")],
+            hold: Voice,
+            enter: Fade(0.8),
+            group: Some("story_p3"),
+        ),
+    ],
+    music: Some("music/theme"),
+    skippable: true,
+)

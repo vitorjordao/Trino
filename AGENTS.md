@@ -2298,6 +2298,19 @@ since #122.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
 
+- **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
+  panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
+  `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no
+  manifest entry). `trino_core::story::{StoryBlob, StoryPlayer}` (`no_std`, sprites,
+  rectangles and text only) runs on `dt` alone: a voiced panel's length is baked from its
+  longest voice, the audio clock is never read. Per-panel asset groups; a story started
+  with `start(Some(group))` covers that load. A advances, Start pauses, held B skips
+  (toggle with hold-to-toggle); reduced motion holds the camera and fades; 3DS layers at
+  stereo depths, captions on the touch screen; N64 two layers (`validate` refuses more).
+  `cargo xtask story check|shot|play`, the editor's Story tab, the `tsto` fuzz target,
+  the `story` self-test step (`castle64::story_check`). Demo:
+  `stories/lamplighter.story.ron` (art and voices by `tools/story/lamplighter_story.py`).
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,
@@ -2466,6 +2479,9 @@ cargo xtask ui shot <screen> [--platform p] [--size WxH] [--lang l] [--scale S] 
 TRINO_STEREO=anaglyph[:0.5] TRINO_SIM=3ds cargo run -p trino-app-pc   # the 3DS profile's stereo preview (side-by-side|left|right|flip)
 cargo xtask ui export <screen> <out.rs> [--json]                    # static Rust for include! (a game without blobs)
 cargo xtask ui list [--json]                                        # screens and languages
+cargo xtask story check [name..] [--platform p] [--json]            # stories: missing images/voices/strings by panel, captions at 200 %, texture memory
+cargo xtask story shot <name> [--platform p] [--lang l] [--panel n] [--at s] [--captions] [--reduce-motion] [--out x.png] [--json]
+cargo xtask story play <name> [--lang l] [--headless] [--json]      # a window, or the timeline and its hash
 cargo xtask access check [dir] [--platform p] [--json]              # palettes apart/readable per color-vision mode, theme 7:1, captions per language, every screen at 200 %
 cargo xtask access shot <screen|scene.ron> [--cvd m] [--view m|off] [--text 200] [--contrast] [--platform p] [--out x.png] [--json]   # as a player with those settings sees it
 cargo xtask i18n check [--platform p] [--strict] [--dir <project>] [--json]   # keys, placeholders, plurals, glyphs per target, UI overflow per language, TMEM

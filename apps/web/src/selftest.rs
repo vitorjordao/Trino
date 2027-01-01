@@ -371,6 +371,11 @@ fn soak_frame(s: &mut GroupSoak, host: &mut WebHost) -> Result<bool, String> {
     Ok(false)
 }
 
+/// The demo story's asset groups, one per panel (issue #380).
+fn story_groups() -> [trino_core::GroupId; 3] {
+    ["story_p1", "story_p2", "story_p3"].map(trino_core::GroupId::from_name)
+}
+
 /// One frame of `asset groups`: until both level groups downloaded and
 /// decoded, pump; then unload them and run the consoles' check on the
 /// downloaded bundles (`Ok(true)` once it passed).
@@ -378,12 +383,22 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
     use castle64::selftest::{LEVEL, LEVEL2, PHYSICS_GROUP, REPLAY_GROUP, STRIDER_GROUP};
     use trino_core::LoadState;
     host.pump_groups();
-    let states = [LEVEL, LEVEL2, STRIDER_GROUP, REPLAY_GROUP, PHYSICS_GROUP]
-        .map(|g| host.platform.group_state(g));
+    let [p1, p2, p3] = story_groups();
+    let states = [
+        LEVEL,
+        LEVEL2,
+        STRIDER_GROUP,
+        REPLAY_GROUP,
+        PHYSICS_GROUP,
+        p1,
+        p2,
+        p3,
+    ]
+    .map(|g| host.platform.group_state(g));
     if states.contains(&LoadState::Failed) {
         return Err("asset groups: a bundle failed to download or decode".into());
     }
-    if states != [LoadState::Ready; 5] {
+    if states != [LoadState::Ready; 8] {
         if frames > GROUP_WAIT_FRAMES {
             return Err(format!(
                 "asset groups: the bundles were not in after {frames} frames ({states:?})"
@@ -400,6 +415,9 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
     // The venue `physics cells` times (issue #115): downloaded, then
     // loaded from memory by the step like the consoles' cartridge.
     host.platform.unload_group(PHYSICS_GROUP);
+    for g in story_groups() {
+        host.platform.unload_group(g);
+    }
     host.pump_groups();
     let t0 = host.platform.now_micros();
     // The soak runs over animation frames next (`soak_frame`).
@@ -416,6 +434,9 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
     let r = castle64::selftest::replay(&mut GroupHost(host), &mut game, false, Some(&mut rec))?;
     rec.end();
     castle64::selftest::log_replay(&host.platform, &r);
+    // The demo story (issue #380) on its downloaded bundles.
+    host.platform.log("TRINO_STEP:story\n");
+    castle64::story_check::run(&mut GroupHost(host))?;
     js::log(&format!(
         "TRINO_STEP:asset groups took {}ms",
         (host.platform.now_micros() - t0) / 1000
@@ -546,7 +567,10 @@ impl Run {
                     castle64::selftest::STRIDER_GROUP,
                     castle64::selftest::REPLAY_GROUP,
                     castle64::selftest::PHYSICS_GROUP,
-                ] {
+                ]
+                .into_iter()
+                .chain(story_groups())
+                {
                     host.platform.load_group(g);
                 }
                 self.stage = Stage::Groups(0);
@@ -816,6 +840,15 @@ impl Run {
                     // spot's shadow, from exported code (issue #176).
                     showcase::lanterns::frame(&mut host.renderer);
                     reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
+                    // The demo story's second panel (issue #380), its
+                    // groups loaded from the bundles already downloaded.
+                    match castle64::story_check::golden(&mut GroupHost(host)) {
+                        Ok(()) => {
+                            reads.push(("story", Some(host.renderer.start_read_offscreen())));
+                            castle64::story_check::release(&mut host.platform);
+                        }
+                        Err(e) => self.failed = Some(e.into()),
+                    }
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {

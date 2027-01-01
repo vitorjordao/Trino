@@ -40,8 +40,8 @@ pub mod tsto;
 
 pub use player::{
     ADVANCE_GRACE, CAPTION_MAX_HEIGHT, CaptionBox, REDUCED_FADE, SKIP_SECONDS, StoryButtons,
-    StoryCamera, StoryEnv, StoryEvent, StoryPlayer, StoryState, caption_box, camera_at,
-    layer_rect,
+    StoryCamera, StoryEnv, StoryEvent, StoryPlayer, StoryState, camera_at, caption_box,
+    caption_line_height, caption_lines, layer_rect,
 };
 pub use tsto::{
     Hold, MAX_KEYS, MAX_LAYERS, MAX_PANELS, MAX_VOICES, Story, StoryError, StoryKey, StoryLayer,

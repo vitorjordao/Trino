@@ -193,6 +193,23 @@ pub fn caption_box(screen: Vec2, text_factor: f32) -> CaptionBox {
     }
 }
 
+/// A caption's lines at most `max` pixels wide, cut as
+/// [`StoryPlayer::draw`] cuts them; `width` measures a piece.
+pub fn caption_lines(
+    text: &str,
+    max: f32,
+    width: &dyn Fn(&str) -> f32,
+    emit: &mut dyn FnMut(&str),
+) {
+    wrap(text, max, width, emit);
+}
+
+/// The height of one caption line: what an empty string measures, at least
+/// seven font pixels.
+pub fn caption_line_height(measured: f32, scale: f32) -> f32 {
+    measured.max(7.0 * scale)
+}
+
 /// The state of one playing story. It holds no reference to the story: pass
 /// the same one to every call.
 #[derive(Clone, Copy, Debug, Default)]
@@ -252,6 +269,18 @@ impl StoryPlayer {
         self.music = music;
         self.state = StoryState::Loading;
         self.wait = wait.map_or(0, |g| g.0);
+    }
+
+    /// Show `panel` from `t` seconds, for a tool or a game's chapter menu:
+    /// its group is loaded at the next update.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn seek(&mut self, panel: u8, t: f32) {
+        if self.state == StoryState::Idle {
+            self.start(None);
+        }
+        self.panel = panel;
+        self.t = if t > 0.0 { t } else { 0.0 };
+        self.state = StoryState::Loading;
     }
 
     pub fn state(&self) -> StoryState {
@@ -474,7 +503,10 @@ impl StoryPlayer {
             let w = size.x * 0.5;
             let x = (size.x - w) * 0.5;
             let y = size.y - safe.bottom as f32 - 3.0 * unit;
-            renderer.fill_rect(Rect::new(x, y, w, 2.0 * unit), Color::rgba(255, 255, 255, 60));
+            renderer.fill_rect(
+                Rect::new(x, y, w, 2.0 * unit),
+                Color::rgba(255, 255, 255, 60),
+            );
             renderer.fill_rect(
                 Rect::new(x, y, w * self.progress as f32 * 0.01, 2.0 * unit),
                 Color::WHITE,
@@ -488,7 +520,12 @@ impl StoryPlayer {
             for k in 0..3 {
                 let k = k as f32;
                 renderer.fill_rect(
-                    Rect::new(x + 2.0 * k * unit, y + k * unit, 2.0 * unit, (6.0 - 2.0 * k) * unit),
+                    Rect::new(
+                        x + 2.0 * k * unit,
+                        y + k * unit,
+                        2.0 * unit,
+                        (6.0 - 2.0 * k) * unit,
+                    ),
                     Color::WHITE,
                 );
             }
@@ -533,14 +570,14 @@ impl StoryPlayer {
         let mut cuts = [(0usize, 0usize); MAX_CAPTION_LINES];
         let mut n = 0;
         let width = |s: &str| renderer.measure_text(font, s, scale).x;
-        wrap(text, b.max_width, &width, &mut |line| {
+        caption_lines(text, b.max_width, &width, &mut |line| {
             if n < MAX_CAPTION_LINES {
                 let start = line.as_ptr() as usize - text.as_ptr() as usize;
                 cuts[n] = (start, line.len());
                 n += 1;
             }
         });
-        let line_h = renderer.measure_text(font, "", scale).y.max(7.0 * scale);
+        let line_h = caption_line_height(renderer.measure_text(font, "", scale).y, scale);
         let h = n as f32 * line_h + 2.0 * b.pad;
         let safe = renderer.safe_area(screen);
         let top = if bottom {

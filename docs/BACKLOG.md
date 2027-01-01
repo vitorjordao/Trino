@@ -127,6 +127,11 @@ shipping a 3D game first**, then by cost:
     applied, but only a game's own options page sets it).
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
+- **Story scene follow-ups (#380, ADR 0136)** (S–M each).
+  - The recap over the load of #361's old-street interior group (the scene was not in the
+    branch the feature was built on; the self-test covers a stand-in level group).
+  - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
+  - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
   N64 code is at the 4 MB limit (#210).

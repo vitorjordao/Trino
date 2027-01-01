@@ -1,0 +1,10 @@
+// A caption too long for a panel at 200 % text.
+(
+    panels: [
+        (
+            layers: [(image: "sprites/story_p1_sky", depth: 1.0)],
+            text: "story.long",
+            group: Some("story_p1"),
+        ),
+    ],
+)

@@ -127,6 +127,16 @@ fn asset_groups_load_draw_and_unload_on_pc() {
             let m = selftest::anim_layers_measure(&mut host);
             panic!("{profile:?} {tier:?}: {e}\nanim layers measured: {m:?}")
         });
+        // The demo story (issue #380) through its groups, and the frame
+        // the consoles keep as their golden.
+        castle64::story_check::run(&mut host)
+            .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        castle64::story_check::golden(&mut host)
+            .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        castle64::story_check::release(&mut host.platform);
+        for _ in 0..4 {
+            host.pump();
+        }
         assert!(r.heap_baseline > 0, "the counting allocator reports a heap");
         // The bar animates: a load takes at least the frame it was asked in.
         let m = host.platform.memory();

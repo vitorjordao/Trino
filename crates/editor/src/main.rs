@@ -93,6 +93,7 @@ mod recent;
 mod scenes;
 mod selection;
 mod shipping;
+mod story_view;
 mod textures;
 mod theme;
 mod tools;

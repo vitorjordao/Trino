@@ -198,6 +198,29 @@ mod n64 {
         }
     }
 
+    /// The demo story through its asset groups (issue #380), and its
+    /// golden frame.
+    #[inline(never)]
+    fn story_step(renderer: &mut N64Renderer, audio: &mut N64Audio, platform: &mut N64Platform) {
+        runtime::log("TRINO_STEP:story\n");
+        let mut host = GroupHost {
+            renderer,
+            audio,
+            platform,
+        };
+        let done = castle64::story_check::run(&mut host)
+            .and_then(|_| castle64::story_check::golden(&mut host));
+        if let Err(e) = done {
+            runtime::log(&format!("TRINO_TEST_FAIL:{e}\n"));
+            loop {
+                trino_core::Renderer::begin_frame(host.renderer, trino_core::Color::BLACK);
+                trino_core::Renderer::end_frame(host.renderer);
+            }
+        }
+        host.renderer.dump_framebuffer();
+        castle64::story_check::release(host.platform);
+    }
+
     /// The animation steps with the strider's group (issue #65).
     #[inline(never)]
     fn anim_steps(renderer: &mut N64Renderer, audio: &mut N64Audio, platform: &mut N64Platform) {
@@ -1051,6 +1074,9 @@ mod n64 {
                         // 10) The cross-platform replay (issue #67): also a
                         // group load, so after every big allocation (#110).
                         replay_step(game, renderer, audio, platform);
+                        // The demo story (issue #380): its panels' groups
+                        // in and out, and a golden frame.
+                        story_step(renderer, audio, platform);
                         // 11) Audio control (Bongo-Kart #175, #177, #179):
                         // last, since the voice channels it plays on keep
                         // their sample buffers.

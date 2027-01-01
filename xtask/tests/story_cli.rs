@@ -1,0 +1,207 @@
+//! `cargo xtask story check|shot|play` through the real binary (issue #380):
+//! the loop for `stories/*.story.ron`, against the shipped story and broken
+//! fixtures (`tests/story_fixtures/`), and the story's PC goldens on every
+//! look.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn xtask(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(args)
+        .current_dir(root())
+        .env_remove("TRINO_PROJECT")
+        .output()
+        .expect("spawn xtask")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn json(o: &Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}\n{}", text(&o.stdout), text(&o.stderr)))
+}
+
+/// A shot needs a GPU: skip without one, unless `TRINO_REQUIRE_GPU` is set.
+fn gpu_missing(o: &Output) -> bool {
+    let missing = !o.status.success() && text(&o.stderr).contains("no GPU");
+    assert!(
+        !missing || std::env::var("TRINO_REQUIRE_GPU").is_err(),
+        "{}",
+        text(&o.stderr)
+    );
+    if missing {
+        eprintln!("skipping: {}", text(&o.stderr));
+    }
+    missing
+}
+
+fn messages(report: &serde_json::Value) -> Vec<String> {
+    report["stories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["issues"].as_array().unwrap().iter())
+        .map(|i| {
+            format!(
+                "{}: {}",
+                i["level"].as_str().unwrap(),
+                i["message"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn story_check_accepts_the_shipped_story() {
+    let o = xtask(&["story", "check", "--json"]);
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    let report = json(&o);
+    assert_eq!(report["errors"], 0, "{report}");
+    assert_eq!(report["warnings"], 0, "{report}");
+    let story = &report["stories"][0];
+    assert_eq!(story["name"], "lamplighter");
+    assert_eq!(story["panels"], 3);
+    for p in ["pc", "n64", "3ds", "web"] {
+        let bytes = story["texture_bytes"][p].as_array().unwrap();
+        assert_eq!(bytes.len(), 3, "{p}");
+        println!("{p} texture bytes per panel: {bytes:?}");
+    }
+}
+
+#[test]
+fn story_check_names_the_panel_of_what_is_missing() {
+    let o = xtask(&[
+        "story",
+        "check",
+        "xtask/tests/story_fixtures/missing.story.ron",
+        "--json",
+    ]);
+    assert!(!o.status.success());
+    let all = messages(&json(&o)).join("\n");
+    for want in [
+        "error: panel 2: image sprites/no_such_layer is not in the project",
+        "error: panel 2: voice sounds/no_such_voice is not in the project",
+        "error: panel 2: en-US has no string story.lamp.no_such_string",
+        "error: panel 2: pt-BR has no string story.lamp.no_such_string",
+    ] {
+        assert!(all.contains(want), "{want}\n{all}");
+    }
+    assert!(!all.contains("panel 1:"), "{all}");
+}
+
+#[test]
+fn story_check_fails_a_caption_that_overflows_at_200_percent() {
+    let dir = root().join("target/test-projects/story-long");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("stories")).unwrap();
+    // A project of its own: the engine's art, fonts and a very long string.
+    std::fs::create_dir_all(dir.join("assets/i18n")).unwrap();
+    std::fs::copy(
+        root().join("xtask/tests/story_fixtures/long.story.ron"),
+        dir.join("stories/long.story.ron"),
+    )
+    .unwrap();
+    for f in ["manifest.toml"] {
+        std::fs::copy(root().join("assets").join(f), dir.join("assets").join(f)).unwrap();
+    }
+    for sub in ["shared", "n64", "3ds"] {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            root().join("assets").join(sub),
+            dir.join("assets").join(sub),
+        )
+        .unwrap();
+    }
+    if !cfg!(unix) {
+        return;
+    }
+    let long = "a rather long sentence that goes on and on ".repeat(12);
+    std::fs::write(
+        dir.join("assets/i18n/en-US.ron"),
+        format!(
+            "Strings(lang: \"en-US\", name: \"English\", entries: {{\"story.long\": \"{long}\"}})"
+        ),
+    )
+    .unwrap();
+    let file = dir.join("stories/long.story.ron");
+    let o = xtask(&["story", "check", file.to_str().unwrap(), "--json"]);
+    let all = messages(&json(&o)).join("\n");
+    assert!(
+        all.contains("panel 1: n64 en-US: the caption overflows at 200 %"),
+        "{all}"
+    );
+}
+
+#[test]
+fn the_timeline_is_the_same_on_every_target_and_language() {
+    let mut runs = Vec::new();
+    for (platform, lang) in [
+        ("pc", "en-US"),
+        ("n64", "pt-BR"),
+        ("3ds", "es-ES"),
+        ("web", "pt-BR"),
+    ] {
+        let o = xtask(&[
+            "story",
+            "play",
+            "lamplighter",
+            "--headless",
+            "--platform",
+            platform,
+            "--lang",
+            lang,
+            "--json",
+        ]);
+        assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+        let r = json(&o);
+        println!(
+            "{platform} {lang}: {} frames, hash {}",
+            r["frames"], r["hash"]
+        );
+        runs.push((r["frames"].clone(), r["hash"].clone()));
+        assert_eq!(r["panels"].as_array().unwrap().len(), 3);
+    }
+    assert!(runs.windows(2).all(|w| w[0] == w[1]), "{runs:?}");
+}
+
+#[test]
+fn the_story_looks_like_its_goldens() {
+    for (platform, name) in [
+        ("pc", "story_native"),
+        ("n64", "story_n64"),
+        ("3ds", "story_3ds"),
+    ] {
+        let out = root().join(format!("target/story-test/{name}.png"));
+        let o = xtask(&[
+            "story",
+            "shot",
+            "lamplighter",
+            "--platform",
+            platform,
+            "--lang",
+            "en-US",
+            "--panel",
+            "2",
+            "--at",
+            "2",
+            "--captions",
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        if gpu_missing(&o) {
+            return;
+        }
+        assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+        let picture = trino_golden::read_png(&out).unwrap();
+        trino_golden::Goldens::new(root(), "pc")
+            .check(name, &picture)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+}

@@ -172,6 +172,11 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
         scenes || !p.starts_with(&materials)
     })?;
     list.walk(&project.join(crate::ui::UI_DIR), "ui", &|_| true)?;
+    list.walk(
+        &project.join(trino_scene::story::STORY_DIR),
+        "stories",
+        &|_| true,
+    )?;
     list.file(&project.join("trino.toml"), "trino.toml");
     // The quality presets may live anywhere in the project.
     let quality = crate::quality::ProjectQuality::load(project).ok()?;

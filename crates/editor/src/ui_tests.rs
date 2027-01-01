@@ -1234,6 +1234,10 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Saves));
         h.run_steps(4);
         crate::layout_audit::assert_clean(&mut h, size, true, &what("Saves tab"));
+        // The Story tab (issue #380), in a project without stories.
+        h.state_mut().cmds.push(Cmd::FocusTab(Tab::Story));
+        h.run_steps(4);
+        crate::layout_audit::assert_clean(&mut h, size, true, &what("Story tab"));
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
         h.state_mut().record_play_here();
         h.run_steps(30);
@@ -6848,4 +6852,61 @@ fn animation_helpers_and_springs_controls_and_layout() {
         );
         leave_temp_project(&repo);
     }
+}
+
+/// The Story tab (issue #380): the demo story previews on every platform,
+/// its time bar and panel list pick the moment shown, `story check` runs
+/// behind it and an edit on disk shows at once.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn story_tab_previews_panels_and_reloads() {
+    use crate::app::{Cmd, Tab};
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, tmp, repo)) = temp_project_app_with(size, |repo, dir| {
+        copy_tree(&repo.join("stories"), &dir.join("stories"));
+    }) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Story));
+    h.run_steps(6);
+    let story = &h.state().story;
+    assert_eq!(story.error, None);
+    assert_eq!(story.story().unwrap().panels, 3);
+    // The check runs on a thread: wait for it.
+    let start = std::time::Instant::now();
+    while h.state().story.checked.is_none() {
+        assert!(start.elapsed().as_secs() < 600, "story check never ended");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.run_steps(1);
+    }
+    let checked = h.state().story.checked.as_ref().unwrap();
+    assert!(checked.issues.is_empty(), "{:?}", checked.issues);
+    evidence(&mut h, "story-tab-pc.png");
+    crate::layout_audit::assert_clean(&mut h, size, true, "Story tab");
+    for (label, name) in [("N64", "story-tab-n64.png"), ("3DS", "story-tab-3ds.png")] {
+        click(&mut h, label);
+        h.run_steps(4);
+        assert_eq!(h.state().story.error, None, "{label}");
+        evidence(&mut h, name);
+    }
+    assert!(h.state().story.preview.as_ref().unwrap().bottom.is_some());
+    click(&mut h, "PC");
+    // The second panel, from its row.
+    h.run_steps(4);
+    h.get_by_label_contains("2  story.lamp.p2").click();
+    h.run_steps(4);
+    assert_eq!(h.state().story.panel, 1);
+    // An edit outside: the third panel goes.
+    let file = tmp.path().join("stories/lamplighter.story.ron");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut def = trino_scene::story::StoryDef::from_ron(&text).unwrap();
+    def.panels.pop();
+    std::fs::write(&file, def.to_ron()).unwrap();
+    let start = std::time::Instant::now();
+    while h.state().story.story().is_none_or(|s| s.panels != 2) {
+        assert!(start.elapsed().as_secs() < 30, "the edit never showed");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.run_steps(1);
+    }
+    leave_temp_project(&repo);
 }

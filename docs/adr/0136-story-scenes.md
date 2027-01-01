@@ -1,0 +1,80 @@
+# ADR 0136: Illustrated story scenes as data
+
+Status: accepted (January 2027, GitHub #380).
+
+## Context
+
+A game tells its story between levels with painted panels: a few layers, a slow camera, a
+caption, a voice. Trino had nothing for it. A game wrote the timeline by hand, once per
+target, with its own skip, pause, subtitles and loading screen. Not asked: video files and
+a 3D cutscene timeline.
+
+## Decisions
+
+### 1. The same pipeline as UI screens (ADR 0024)
+
+`stories/<name>.story.ron` → `trino_scene::story` (parse, validate, encode) → the
+`stories/<name>` blob (`TSTO`) on every target, with no manifest entry →
+`trino_core::story::{StoryBlob, Story, StoryPlayer}` (`no_std`, no allocation). The bake
+rides `ui::bake_through`, so the PC and Web packs and the N64 and 3DS images already carry
+it. The player draws with `fill_rect`, `draw_sprite` and `draw_text` only, so no backend
+changed.
+
+A panel has at most 4 layers, 8 camera keys and 8 voices; a story at most 32 panels. The
+camera is `(x, y, zoom)` keys, eased or linear. A layer covers the screen, and its
+`depth` (1 far, 0 near) scales how much the camera moves it.
+
+### 2. Time is `dt` alone
+
+The player advances by the game's `dt`, so a recording replays it and every target runs
+the same timeline. A voiced panel lasts as long as its longest voice across languages plus
+0.6 s, measured from the WAV master at bake time. The issue allowed reading the audio
+clock for the wait; baking the length is stronger, since nothing machine-dependent reaches
+the timeline at all.
+
+A load is the one thing that depends on the machine. A panel waits for its asset group and
+a story started with `start(Some(group))` ends when both the panels and that group are
+done, showing a progress bar. `state_hash` maps loading onto playing and waiting onto done
+and holds the panel, its time, the skip, the pause and the skipped flag. A game that
+records must hash only frames whose panel time moved, or accept that load frames differ.
+
+The player loads the current panel's group, preloads the next one and unloads the others.
+It never unloads the group it waits for.
+
+### 3. Buttons and the player's settings
+
+A (or a click or tap) ends a panel after 0.3 s. Start pauses. Holding B for 0.8 s skips a
+`skippable` story; with hold-to-toggle on, one press starts the skip and another stops it.
+A change of language restarts the panel's voice and seeks to where it was.
+
+A voiced panel's caption is a subtitle and follows `AccessSettings::captions`. A silent
+panel's text is the story's only words and always shows. With `reduce_motion` the camera
+stays at its first key and a panel whose camera would move fades in over at least 0.4 s.
+
+### 4. Tiers
+
+- **PC and Web:** layers of any size, up to four.
+- **3DS:** 400×240 layers at stereo depths (`set_layer_depth`, from each layer's `depth`);
+  the caption on the touch screen.
+- **N64:** two layers a panel, `validate` refuses more. A story gives the console its own
+  merged background with `visible_on`. Layers are 8-bit palettes, which libdragon cuts
+  into texture-memory strips as it draws; they come from the panel's group between panels.
+
+### 5. `cargo xtask story`
+
+`check` fails on a missing image, voice, music, font or string (naming the panel and
+language), on an asset outside the panel's group, and on a caption past 40 % of its screen
+at 200 % text; it warns when the camera shows past a layer's edge, and reports each
+panel's texture memory per target. `shot` renders a contact sheet per target, `play` opens
+a window, and `play --headless` prints the timeline and its hash. The editor's Story tab
+(opened on demand) shows the panels, a time bar and the picture per platform.
+
+## Consequences
+
+- A story with a very long voice costs that audio in the panel's group.
+- Timing is fixed by the bake: replacing a voice needs a rebake to change the panel's
+  length.
+- The player's code is linked only by games that use it (and by the engine's self-test).
+
+## Measured
+

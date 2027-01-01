@@ -129,6 +129,45 @@ match self.strings.table() {
 | PC | the window (1080p ×4, 4K ×9) | 0 | 512 / 16384 | pad, keyboard (Enter/Escape), mouse |
 | Web | the canvas | CSS `env(safe-area-inset-*)` | 512 / 16384 | pad, keyboard, mouse, touch |
 
+## Story scenes (`stories/*.story.ron`, ADR 0136)
+
+Painted panels with camera moves, captions, voice and music. Same shape as a screen: RON
+→ `stories/<name>` blob on every target, no manifest entry. Art and voices are ordinary
+manifest assets.
+
+```
+cargo xtask story check [name..] [--platform p] [--json]
+cargo xtask story shot <name> [--platform p --lang l --panel n --at s --captions --reduce-motion --out x.png]
+cargo xtask story play <name> [--lang l]          # a window, with sound
+cargo xtask story play <name> --headless --json   # the timeline and its hash
+```
+
+The editor's Story tab (Window menu, or `TRINO_EDITOR_TAB=story`) has the panel list, a
+time bar and the picture per platform. The demo is `stories/lamplighter.story.ron`.
+
+```ron
+(
+    music: Some("music/theme"), skippable: true,
+    panels: [(
+        layers: [(image: "sprites/street", depth: 1.0), (image: "sprites/man", depth: 0.2)],
+        camera: [(t: 0.0, at: (0.0, 0.0), zoom: 1.0), (t: 6.0, at: (0.05, 0.0), zoom: 1.15)],
+        text: "story.lamp.p1", voice: Some("sounds/p1"), voices: [("pt-BR", "sounds/p1_pt")],
+        hold: Voice, enter: Fade(0.6), group: Some("story_p1"),
+    )],
+)
+```
+
+- `depth` 1.0 is far, 0.0 near. The first layer must cover the screen at every camera key
+  (`check` warns).
+- `hold`: `Voice` (default with a voice), `Time(s)` (default 5 s without), `Input`.
+- One asset group per panel, holding its images and voices.
+- The N64 draws two layers: give it a merged one with `visible_on: [N64]` and keep the
+  others off it. Layers are `CI8` there, about 160×120.
+- Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
+  load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
+  draw of that frame.
+- The timeline is `dt` only. Don't read the audio clock; replacing a voice means a rebake.
+
 ## Verifying engine-side UI changes
 
 - Core: `cargo test -p trino-core --test ui`; formats and audit: `cargo test -p

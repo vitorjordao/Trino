@@ -1,0 +1,16 @@
+// Everything `story check` must name: a missing image, voice and string
+// (`cargo xtask story check xtask/tests/story_fixtures/missing.story.ron`).
+(
+    panels: [
+        (
+            layers: [(image: "sprites/story_p1_sky", depth: 1.0)],
+            text: "story.lamp.p1",
+            group: Some("story_p1"),
+        ),
+        (
+            layers: [(image: "sprites/no_such_layer", depth: 1.0)],
+            text: "story.lamp.no_such_string",
+            voice: Some("sounds/no_such_voice"),
+        ),
+    ],
+)

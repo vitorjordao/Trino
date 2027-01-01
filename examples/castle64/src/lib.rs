@@ -39,6 +39,7 @@ pub mod perf;
 pub mod progress;
 pub mod selftest;
 pub mod soak;
+pub mod story_check;
 
 use core::fmt::Write as _;
 use levels::{BlockKind, DoorColor, LEVELS, Level, TOTAL_STARS};

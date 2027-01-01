@@ -28,7 +28,7 @@
 //! background for a console with room for two layers). `at` is how many
 //! screens the camera is right and down of the panel's center, `zoom` how
 //! much closer. `hold` is `Time(seconds)`, `Voice` (the voice's length, the
-//! default when there is one) or `Input`. `voices` gives a language its own
+//! default when there is one, else five seconds) or `Input`. `voices` gives a language its own
 //! recording: `voices: [("pt-BR", "sounds/ch1_p1_pt")]`; the others play
 //! `voice`. `group` names the asset group that holds the panel's layers,
 //! which the player loads before the panel and frees after it.
@@ -50,6 +50,8 @@ pub const STORY_DIR: &str = "stories";
 pub const DEFAULT_FONT: &str = "fonts/i18n";
 /// What a voiced panel lasts past its voice.
 pub const VOICE_TAIL: f32 = 0.6;
+/// The layers a panel may draw on the N64.
+pub const N64_LAYERS: usize = 2;
 /// A panel with no voice and no `hold` lasts this.
 pub const DEFAULT_SECONDS: f32 = 5.0;
 
@@ -106,8 +108,11 @@ fn one() -> f32 {
 }
 
 /// How a panel ends.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 pub enum HoldDef {
+    /// `Voice` with a voice, [`DEFAULT_SECONDS`] without (the default).
+    #[default]
+    Auto,
     Time(f32),
     Voice,
     Input,
@@ -120,6 +125,12 @@ pub enum EnterDef {
     Cut,
     /// From black, over this many seconds.
     Fade(f32),
+}
+
+impl HoldDef {
+    fn is_auto(&self) -> bool {
+        *self == HoldDef::Auto
+    }
 }
 
 impl EnterDef {
@@ -189,8 +200,8 @@ pub struct PanelDef {
     /// A language's own recording: `(tag, sound)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub voices: Vec<(String, String)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hold: Option<HoldDef>,
+    #[serde(default, skip_serializing_if = "HoldDef::is_auto")]
+    pub hold: HoldDef,
     #[serde(default, skip_serializing_if = "EnterDef::is_cut")]
     pub enter: EnterDef,
     /// The asset group its layers are in.
@@ -199,14 +210,13 @@ pub struct PanelDef {
 }
 
 impl PanelDef {
-    /// The hold it ends by: what it says, else `Voice` with a voice and
-    /// [`DEFAULT_SECONDS`] without.
-    pub fn hold_or_default(&self) -> HoldDef {
-        self.hold.unwrap_or(if self.voice.is_some() {
-            HoldDef::Voice
-        } else {
-            HoldDef::Time(DEFAULT_SECONDS)
-        })
+    /// The hold it ends by (`Auto` resolved).
+    pub fn resolved_hold(&self) -> HoldDef {
+        match self.hold {
+            HoldDef::Auto if self.voice.is_some() => HoldDef::Voice,
+            HoldDef::Auto => HoldDef::Time(DEFAULT_SECONDS),
+            h => h,
+        }
     }
 
     /// The layers this target draws, far to near.
@@ -244,8 +254,7 @@ pub struct StoryDef {
 
 impl StoryDef {
     pub fn from_ron(text: &str) -> Result<StoryDef, String> {
-        let def: StoryDef =
-            ron::from_str(text).map_err(|e| format!("story parse error: {e}"))?;
+        let def: StoryDef = ron::from_str(text).map_err(|e| format!("story parse error: {e}"))?;
         if def.version > STORY_VERSION {
             return Err(format!(
                 "story version {} is newer than this engine's ({STORY_VERSION})",
@@ -315,7 +324,11 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
         }
         for (j, l) in p.layers.iter().enumerate() {
             if !l.image.starts_with("sprites/") {
-                bad(format!("layer {}: `{}` is not `sprites/<name>`", j + 1, l.image));
+                bad(format!(
+                    "layer {}: `{}` is not `sprites/<name>`",
+                    j + 1,
+                    l.image
+                ));
             }
             if !(0.0..=1.0).contains(&l.depth) {
                 bad(format!("layer {}: depth {} is not in 0..1", j + 1, l.depth));
@@ -324,8 +337,11 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
         for &platform in Platform::ALL {
             let n = p.layers_on(platform).count();
             if n > MAX_LAYERS {
+                bad(format!("{n} layers on {platform:?}: at most {MAX_LAYERS}"));
+            }
+            if platform == Platform::N64 && n > N64_LAYERS && n <= MAX_LAYERS {
                 bad(format!(
-                    "{n} layers on {platform:?}: at most {MAX_LAYERS}"
+                    "{n} layers on N64: the console draws {N64_LAYERS} (`visible_on` a merged one)"
                 ));
             }
             if n == 0 && !p.layers.is_empty() {
@@ -365,10 +381,7 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
             bad("`voices` without a default `voice`".into());
         }
         if p.voices.len() > MAX_VOICES {
-            bad(format!(
-                "{} voices: at most {MAX_VOICES}",
-                p.voices.len()
-            ));
+            bad(format!("{} voices: at most {MAX_VOICES}", p.voices.len()));
         }
         let mut seen = BTreeSet::new();
         for (lang, _) in &p.voices {
@@ -376,9 +389,12 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
                 bad(format!("two voices for {lang}"));
             }
         }
-        match p.hold_or_default() {
+        match p.resolved_hold() {
             HoldDef::Time(s) if !(s > 0.0 && s <= tsto::MAX_SECONDS) => {
-                bad(format!("hold Time({s}): seconds in 0..{}", tsto::MAX_SECONDS));
+                bad(format!(
+                    "hold Time({s}): seconds in 0..{}",
+                    tsto::MAX_SECONDS
+                ));
             }
             HoldDef::Voice if p.voice.is_none() => bad("hold Voice without a voice".into()),
             _ => {}
@@ -394,7 +410,9 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
         {
-            bad(format!("group `{g}`: lowercase letters, digits, `_` and `-`"));
+            bad(format!(
+                "group `{g}`: lowercase letters, digits, `_` and `-`"
+            ));
         }
     }
     // A language with its own voice in one panel has it in every voiced one.
@@ -477,9 +495,9 @@ pub fn to_tsto(
             voices.extend_from_slice(&id(sound).to_le_bytes());
             voice_count += 1;
         }
-        let (hold, secs) = match p.hold_or_default() {
+        let (hold, secs) = match p.resolved_hold() {
             HoldDef::Time(s) => (0u8, s),
-            HoldDef::Voice => (1, voice_seconds + VOICE_TAIL),
+            HoldDef::Voice | HoldDef::Auto => (1, voice_seconds + VOICE_TAIL),
             HoldDef::Input => (2, p.camera.last().map_or(0.0, |k| k.t)),
         };
         let (enter, fade) = match p.enter {

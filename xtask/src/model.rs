@@ -471,6 +471,10 @@ impl Report {
             },
             Err(e) => self.errors.push(format!("relief_edges: {e}")),
         }
+        if let Ok(mesh) = trino_asset_pipeline::model::load_mesh_with(path, &plain) {
+            let groove = trino_asset_pipeline::relief::grooves(&mesh, edges.lock);
+            self.warnings.extend(groove.map(str::to_string));
+        }
         match bake_model(path, &plain) {
             Ok(blob) => {
                 let without = trino_asset_pipeline::model::tmdl_tris(&blob);

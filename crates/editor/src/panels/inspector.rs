@@ -2802,7 +2802,8 @@ fn relief_section(
             });
             let mut pc = draft.divisions_on(Platform::Pc);
             let mut n64 = draft.divisions_on(Platform::N64);
-            let (was_pc, was_n64) = (pc, n64);
+            let mut n3ds = draft.divisions_on(Platform::N3ds);
+            let was = (pc, n64, n3ds);
             theme::prop(ui, "Divisions", |ui| {
                 ui.add(theme::slider(&mut pc, 0..=DIVISIONS_MAX));
             });
@@ -2810,16 +2811,22 @@ fn relief_section(
                 ui.add(theme::slider(&mut n64, 0..=DIVISIONS_MAX))
                     .on_hover_text("0 keeps the edges straight on the console");
             });
-            if (pc, n64) != (was_pc, was_n64) {
+            theme::prop(ui, "On the 3DS", |ui| {
+                ui.add(theme::slider(&mut n3ds, 0..=DIVISIONS_MAX))
+                    .on_hover_text("0 keeps the edges straight on the console");
+            });
+            if (pc, n64, n3ds) != was {
                 let mut each = match &draft.divisions {
                     PerPlatform::Each(map) => map.clone(),
                     PerPlatform::All(_) => Default::default(),
                 };
                 each.insert("pc".into(), pc);
-                match n64 {
-                    0 => each.remove("n64"),
-                    n => each.insert("n64".into(), n),
-                };
+                for (key, cuts) in [("n64", n64), ("3ds", n3ds)] {
+                    match cuts {
+                        0 => each.remove(key),
+                        n => each.insert(key.into(), n),
+                    };
+                }
                 draft.divisions = match each.len() {
                     1 => PerPlatform::All(pc),
                     _ => PerPlatform::Each(each),

@@ -289,9 +289,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   on a `[models.*]` entry has the bake cut a strip along the model's sharp edges and push it in by
   the material's height (`maps.height`, `relief_mm`): mesh data, so shadows, ambient occlusion and
   picking see it. The middle of a face stays flat (that is parallax's), kit borders and `snap.*`
-  sockets stay put, levels of detail are cut without it, and the N64 has no strip unless `divisions`
-  names `n64`. `model inspect` and the editor (Model › Relief edges) count the triangles. A project
-  without the key bakes the same bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
+  sockets stay put, levels of detail are cut without it, and a console has no strip unless
+  `divisions` names it (`n64`, `3ds`); the PC's console profiles draw the console's. `model inspect`
+  and the editor (Model › Relief edges) count the triangles, and `model inspect` says when a closed
+  piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
+  bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).
 
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),

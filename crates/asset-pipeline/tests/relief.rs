@@ -163,14 +163,15 @@ fn two_bakes_give_the_same_bytes() {
 #[test]
 fn without_the_key_and_where_there_is_no_strip_the_bytes_are_the_same() {
     let plain = project("");
-    // The N64 has none unless it is named, and `divisions = 0` is none at all.
+    // A console has none unless it is named, and `divisions = 0` is none at all.
     let asked = project(LINE);
     let off = project("relief_edges = { material = \"materials/stone\", divisions = 0 }");
     for platform in [Platform::Pc, Platform::Web, Platform::N64, Platform::N3ds] {
         let want = models(plain.path(), platform);
         assert_eq!(models(off.path(), platform), want, "{platform:?}");
         let got = models(asked.path(), platform);
-        assert_eq!(got == want, platform == Platform::N64, "{platform:?}");
+        let console = matches!(platform, Platform::N64 | Platform::N3ds);
+        assert_eq!(got == want, console, "{platform:?}");
     }
     let named = project(
         "relief_edges = { material = \"materials/stone\", divisions = { pc = 4, n64 = 2 } }",

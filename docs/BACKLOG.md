@@ -14,7 +14,10 @@ shipping a 3D game first**, then by cost:
 - **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
   bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
   the march of parallax faded on the strip (a per-vertex weight); the shell on edges and
-  screen-space displacement prototypes, measured against the strip.
+  screen-space displacement prototypes, measured against the strip. From its review: many
+  separate stones hit the vertex and triangle limits with a message that does not name
+  `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
+  editor reads a relieved model's master a second time to count the strip.
 
 - **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
   shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers

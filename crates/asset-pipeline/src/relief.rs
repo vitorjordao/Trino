@@ -103,7 +103,7 @@ pub struct ReliefEdgesDecl {
     /// The strip's width, in metres.
     #[serde(default = "width_default")]
     pub width: f32,
-    /// Cuts across the strip: a number (none on the N64), or one per platform.
+    /// Cuts across the strip: a number (none on a console), or one per platform.
     /// 0 makes no strip.
     #[serde(default = "divisions_default")]
     pub divisions: PerPlatform<u8>,
@@ -115,12 +115,12 @@ pub struct ReliefEdgesDecl {
 }
 
 impl ReliefEdgesDecl {
-    /// The strip's cuts on `platform`: none on the N64 unless it is named, the
-    /// PC's where a platform is not.
+    /// The strip's cuts on `platform`: none on a console (N64, 3DS) unless it
+    /// is named, else the PC's where a platform is not.
     pub fn divisions_on(&self, platform: Platform) -> u8 {
         match (&self.divisions, platform) {
-            (PerPlatform::All(_), Platform::N64) => 0,
-            (PerPlatform::Each(_), Platform::N64) => {
+            (PerPlatform::All(_), Platform::N64 | Platform::N3ds) => 0,
+            (PerPlatform::Each(_), Platform::N64 | Platform::N3ds) => {
                 self.divisions.get(platform).unwrap_or_default()
             }
             _ => self
@@ -422,11 +422,41 @@ impl Heights {
     }
 }
 
+/// What is wrong with `bake`'s strip on a piece of a kit: a closed model
+/// with no socket, whose ends move in.
+pub fn grooves(mesh: &MeshData, lock: ReliefLock) -> Option<&'static str> {
+    if lock != ReliefLock::Borders || mesh.markers.iter().any(|m| m.name.starts_with(SOCKET)) {
+        return None;
+    }
+    let mut seen: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+    let mut edges: BTreeMap<Edge, u32> = BTreeMap::new();
+    let mut of = |p: [f32; 3]| {
+        let key = p.map(|c| (f64::from(c) * 10_000.0).round() as i64);
+        let next = seen.len() as u32;
+        *seen.entry(key).or_insert(next)
+    };
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let p = t.map(|i| of(mesh.positions[i as usize]));
+        for k in 0..3 {
+            let (a, b) = (p[k], p[(k + 1) % 3]);
+            if a != b {
+                *edges.entry(edge(a, b)).or_default() += 1;
+            }
+        }
+    }
+    edges.values().all(|&users| users > 1).then_some(
+        "relief_edges: closed and with no `snap.*` socket, so its ends move in and two pieces \
+         side by side leave a groove; put sockets on the ends that join",
+    )
+}
+
 /// What the strip added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReliefStats {
     pub added_triangles: usize,
     pub moved_points: usize,
+    /// The furthest a point moved, in metres.
+    pub largest: f32,
 }
 
 /// Cut and move the strip of `bake` into `mesh`.
@@ -676,9 +706,42 @@ impl<'a> Strip<'a> {
             keep_normals: bake.keep_normals,
             mesh,
         };
+        strip.join();
         strip.lock(bake.lock);
         strip.find_sharp(bake.lock)?;
         Ok(strip)
+    }
+
+    /// A corner on another face's side (kit art has them): cut that side
+    /// there, so the two faces share their edges and neither is read as a
+    /// border.
+    fn join(&mut self) {
+        let open: Vec<Edge> = self
+            .edges
+            .iter()
+            .filter(|(_, users)| users.len() == 1)
+            .map(|(&e, _)| e)
+            .collect();
+        let ends: BTreeSet<u32> = open.iter().flat_map(|&(a, b)| [a, b]).collect();
+        let mut queue = VecDeque::new();
+        for (a, b) in open {
+            let (from, to) = (self.points[a as usize], self.points[b as usize]);
+            let mut on: Vec<(f64, u32)> = ends
+                .iter()
+                .filter(|&&p| p != a && p != b)
+                .filter(|&&p| to_segment(self.points[p as usize], from, to) < ON * ON)
+                .map(|&p| (along_segment(self.points[p as usize], from, to), p))
+                .filter(|&(t, _)| t > 0.0 && t < 1.0)
+                .collect();
+            on.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            let (mut start, mut done) = (a, 0.0);
+            for (t, p) in on {
+                // The share of what is left of the side.
+                let t_left = (t - done) / (1.0 - done);
+                self.split(edge(start, b), (p, start, t_left), &mut queue);
+                (start, done) = (p, t);
+            }
+        }
     }
 
     /// The joints of a kit: what is in the outline of a socket's plane, and
@@ -845,7 +908,8 @@ impl<'a> Strip<'a> {
                         None => break e,
                     }
                 };
-                self.split(e, &mut queue);
+                let m = self.halve(e);
+                self.split(e, (m, e.0, 0.5), &mut queue);
                 if self.tris.len() > TRIANGLES_MAX * 2 {
                     return Err(format!(
                         "relief_edges: over {TRIANGLES_MAX} triangles: lower divisions or width"
@@ -856,17 +920,30 @@ impl<'a> Strip<'a> {
         Ok(())
     }
 
-    fn split(&mut self, (a, b): Edge, queue: &mut VecDeque<u32>) {
-        let users = self.edges.remove(&(a, b)).unwrap_or_default();
-        let m = self.points.len() as u32;
+    /// The point halfway along `a b`, made.
+    fn halve(&mut self, (a, b): Edge) -> u32 {
         let mid = scale(add(self.points[a as usize], self.points[b as usize]), 0.5);
         self.points.push(mid);
+        self.points.len() as u32 - 1
+    }
+
+    /// Cut the triangles of `a b` at point `m`, `along` of the way from
+    /// `start`, one of its ends.
+    fn split(
+        &mut self,
+        (a, b): Edge,
+        (m, start, along): (u32, u32, f64),
+        queue: &mut VecDeque<u32>,
+    ) {
+        let users = self.edges.remove(&(a, b)).unwrap_or_default();
         let locked = self.locked_edges.remove(&(a, b));
         if locked {
             self.locked_edges.insert(edge(a, m));
             self.locked_edges.insert(edge(m, b));
         }
-        self.locked.push(locked);
+        if m as usize == self.locked.len() {
+            self.locked.push(locked);
+        }
         // One new vertex for each pair of vertices the edge had: a seam keeps
         // two.
         let mut mids: BTreeMap<Edge, u32> = BTreeMap::new();
@@ -887,7 +964,12 @@ impl<'a> Strip<'a> {
             let mw = *mids.entry(edge(x, y)).or_insert_with(|| {
                 let w = self.of.len() as u32;
                 self.of.push(m);
-                halfway(self.mesh, x as usize, y as usize);
+                let from_x = if self.of[x as usize] == start {
+                    along
+                } else {
+                    1.0 - along
+                };
+                between(self.mesh, x as usize, y as usize, from_x as f32);
                 w
             });
             for w in [[x, mw, z], [mw, y, z]] {
@@ -917,6 +999,7 @@ impl<'a> Strip<'a> {
         let mut stats = ReliefStats {
             added_triangles: self.tris.iter().filter(|t| t.alive).count() - self.before,
             moved_points: 0,
+            largest: 0.0,
         };
         for (p, tris) in around.iter().enumerate() {
             if self.locked[p] || tris.is_empty() {
@@ -984,6 +1067,7 @@ impl<'a> Strip<'a> {
         self.squeeze(&mut moved, &around, span);
         self.unfold(&mut moved);
         stats.moved_points = moved.iter().filter(|m| **m != [0.0; 3]).count();
+        stats.largest = moved.iter().map(|&m| dot(m, m)).fold(0.0, f64::max).sqrt() as f32;
         self.moved = moved;
         stats
     }
@@ -1265,24 +1349,29 @@ struct Face {
     count: f64,
 }
 
-/// A vertex halfway along an edge, appended to everything the mesh keeps per
-/// vertex but its position (written at the end).
-fn halfway(mesh: &mut MeshData, a: usize, b: usize) {
-    let half = |x: u8, y: u8| ((u16::from(x) + u16::from(y)).div_ceil(2)) as u8;
+/// A vertex `t` of the way from `a` to `b`, appended to everything the mesh
+/// keeps per vertex but its position (written at the end).
+fn between(mesh: &mut MeshData, a: usize, b: usize, t: f32) {
+    let s = 1.0 - t;
+    let mix = |x: f32, y: f32| x * s + y * t;
+    // (Halves up, as the halfway of two bytes does.)
+    let byte = |x: u8, y: u8| (mix(f32::from(x), f32::from(y)) + 0.5) as u8;
+    let signed = |x: i8, y: i8| mix(f32::from(x), f32::from(y)) as i8;
     let n = mesh.normals.len();
     let normal = {
         let (x, y) = (mesh.normals[a], mesh.normals[b]);
-        let s = [0, 1, 2].map(|k| f64::from(x[k]) + f64::from(y[k]));
-        unit(s).map_or(x, |v| v.map(|c| c as f32))
+        let (s, t) = (f64::from(s) * 2.0, f64::from(t) * 2.0);
+        let sum = [0, 1, 2].map(|k| f64::from(x[k]) * s + f64::from(y[k]) * t);
+        unit(sum).map_or(x, |v| v.map(|c| c as f32))
     };
     mesh.normals.push(normal);
     if mesh.colors.len() == n {
         let (x, y) = (mesh.colors[a], mesh.colors[b]);
-        mesh.colors.push([0, 1, 2, 3].map(|k| half(x[k], y[k])));
+        mesh.colors.push([0, 1, 2, 3].map(|k| byte(x[k], y[k])));
     }
     if mesh.uvs.len() == n {
         let (x, y) = (mesh.uvs[a], mesh.uvs[b]);
-        mesh.uvs.push([0, 1].map(|k| (x[k] + y[k]) * 0.5));
+        mesh.uvs.push([0, 1].map(|k| mix(x[k], y[k])));
     }
     // (A slot names a color: there is none halfway.)
     if mesh.slots.len() == n {
@@ -1290,15 +1379,15 @@ fn halfway(mesh: &mut MeshData, a: usize, b: usize) {
     }
     if mesh.toon_attrs.len() == n {
         let (x, y) = (mesh.toon_attrs[a], mesh.toon_attrs[b]);
-        mesh.toon_attrs.push([half(x[0], y[0]), half(x[1], y[1])]);
+        mesh.toon_attrs.push([byte(x[0], y[0]), byte(x[1], y[1])]);
     }
     if mesh.toon_normals.len() == n {
         let (x, y) = (mesh.toon_normals[a], mesh.toon_normals[b]);
-        let half = |x: i8, y: i8| ((i16::from(x) + i16::from(y)) / 2) as i8;
-        mesh.toon_normals.push([0, 1, 2].map(|k| half(x[k], y[k])));
+        mesh.toon_normals
+            .push([0, 1, 2].map(|k| signed(x[k], y[k])));
     }
     if mesh.lod_priority.len() == n {
-        let p = (mesh.lod_priority[a] + mesh.lod_priority[b]) * 0.5;
+        let p = mix(mesh.lod_priority[a], mesh.lod_priority[b]);
         mesh.lod_priority.push(p);
     }
     halfway_joints(mesh, a, b, n);
@@ -1606,6 +1695,99 @@ mod tests {
     }
 
     #[test]
+    fn a_corner_on_anothers_side_neither_locks_nor_opens_the_edge() {
+        // One quad in front, two on top: the corner between them lies on the
+        // front's upper side.
+        let mut m = wall(0.0);
+        m.positions.truncate(4);
+        m.normals.truncate(4);
+        m.colors.truncate(4);
+        m.uvs.truncate(4);
+        m.indices.truncate(6);
+        for (x0, x1) in [(0.0, 0.4), (0.4, 1.0)] {
+            let first = m.positions.len() as u32;
+            m.positions.extend([
+                [x0, 1.0, 0.0],
+                [x1, 1.0, 0.0],
+                [x1, 1.0, -0.5],
+                [x0, 1.0, -0.5],
+            ]);
+            m.normals.extend([[0.0, 1.0, 0.0]; 4]);
+            m.colors.extend([[255; 4]; 4]);
+            m.uvs.extend([[x0, 0.0], [x1, 0.0], [x1, -0.5], [x0, -0.5]]);
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+        }
+        let mut bake = strip(ReliefLock::Borders);
+        bake.keep_normals = true;
+        relieve(&mut m, &bake, &black(), 0.04).unwrap();
+        assert!(
+            m.positions
+                .iter()
+                .any(|p| (p[1] - 0.96).abs() < 1e-3 && (p[2] + 0.04).abs() < 1e-3),
+            "the edge stayed"
+        );
+        // Every edge left with one triangle is on the wall's own border.
+        let key = |i: u32| m.positions[i as usize].map(|c| (c * 10_000.0).round() as i32);
+        let mut edges: BTreeMap<[[i32; 3]; 2], u32> = BTreeMap::new();
+        for t in m.indices.as_chunks::<3>().0 {
+            for k in 0..3 {
+                let mut e = [key(t[k]), key(t[(k + 1) % 3])];
+                e.sort_unstable();
+                *edges.entry(e).or_default() += 1;
+            }
+        }
+        for (e, _) in edges.iter().filter(|(_, users)| **users == 1) {
+            let on = |f: &dyn Fn([i32; 3]) -> bool| e.iter().all(|&p| f(p));
+            assert!(
+                on(&|p| p[0] == 0)
+                    || on(&|p| p[0] == 10_000)
+                    || on(&|p| p[1] == 0)
+                    || on(&|p| p[2] == -5_000),
+                "a gap at {e:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_closed_piece_keeps_its_ends_only_with_sockets() {
+        let ends = |m: &MeshData| m.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        let socketed = |x: f32| {
+            let mut local = [[0.0; 4]; 3];
+            (local[0][2], local[1][1], local[2][0]) = (x.signum(), 1.0, -x.signum());
+            local[0][3] = x;
+            MarkerData {
+                name: "snap.wall".into(),
+                joint: None,
+                local,
+            }
+        };
+        let open = closed(2.0, 1.0, 0.4);
+        assert!(grooves(&open, ReliefLock::Borders).is_some());
+        assert!(grooves(&wall(0.0), ReliefLock::Borders).is_none());
+        let mut piece = open.clone();
+        piece.markers.extend([socketed(1.0), socketed(-1.0)]);
+        assert!(grooves(&piece, ReliefLock::Borders).is_none());
+        relieve(&mut piece, &strip(ReliefLock::Borders), &black(), 0.04).unwrap();
+        // Its ends still meet the next piece's, corner and all.
+        for corner in [[1.0, 1.0, 0.2], [-1.0, 1.0, -0.2], [1.0, 0.0, 0.2]] {
+            assert!(piece.positions.contains(&corner), "{corner:?} moved");
+        }
+        assert_eq!(ends(&piece), 1.0);
+        let mut bare = open;
+        relieve(&mut bare, &strip(ReliefLock::Borders), &black(), 0.04).unwrap();
+        assert!(!bare.positions.contains(&[1.0, 1.0, 0.2]));
+    }
+
+    #[test]
+    fn the_furthest_move_is_measured() {
+        // A corner of three faces goes in along all three.
+        let mut m = closed(1.4, 1.4, 1.4);
+        let stats = relieve(&mut m, &strip(ReliefLock::Borders), &black(), 0.04).unwrap();
+        let want = 0.04 * 3.0f32.sqrt();
+        assert!((stats.largest - want).abs() < 1e-3, "{stats:?}");
+    }
+
+    #[test]
     fn a_face_that_has_no_other_edge_still_sinks_by_the_span() {
         // No thickness holds an open wall: its corner goes the whole way.
         let mut m = wall(0.0);
@@ -1723,16 +1905,16 @@ mod tests {
     }
 
     #[test]
-    fn the_n64_has_no_strip_unless_it_is_named() {
+    fn a_console_has_no_strip_unless_it_is_named() {
         let decl: ReliefEdgesDecl = toml::from_str("material = \"materials/a\"").unwrap();
         assert_eq!(decl.divisions_on(Platform::Pc), 4);
-        assert_eq!(decl.divisions_on(Platform::N3ds), 4);
+        assert_eq!(decl.divisions_on(Platform::N3ds), 0);
         assert_eq!(decl.divisions_on(Platform::Web), 4);
         assert_eq!(decl.divisions_on(Platform::N64), 0);
         let each: ReliefEdgesDecl =
             toml::from_str("material = \"materials/a\"\ndivisions = { pc = 8, n64 = 1 }").unwrap();
         assert_eq!(each.divisions_on(Platform::Web), 8);
-        assert_eq!(each.divisions_on(Platform::N3ds), 8);
+        assert_eq!(each.divisions_on(Platform::N3ds), 0);
         assert_eq!(each.divisions_on(Platform::N64), 1);
     }
 

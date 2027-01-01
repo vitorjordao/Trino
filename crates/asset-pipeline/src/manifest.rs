@@ -370,7 +370,7 @@ pub struct ModelDecl {
     #[serde(default)]
     pub bend: crate::bend::InspectBend,
     /// A strip along the sharp edges, cut and moved by a material's height
-    /// (`crate::relief`, issue #368): none on the N64 unless asked.
+    /// (`crate::relief`, issue #368): none on a console unless asked.
     #[serde(default)]
     pub relief_edges: Option<crate::relief::ReliefEdgesDecl>,
     /// `relief_edges`' material, read with the manifest.

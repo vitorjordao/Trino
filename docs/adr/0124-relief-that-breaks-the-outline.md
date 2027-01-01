@@ -58,6 +58,11 @@ doing nothing only when no model's `relief_edges` uses that material.
 Two parts side by side meet: the joint's points do not move, and both parts cut it the same way
 because they cut the same edges.
 
+- A corner of one face lying on another's side (kit art has them) cuts that side there first, so
+  the two faces share their edges: otherwise both would read as borders.
+- A closed piece with no `snap.*` socket moves its ends in, and two of them side by side leave a
+  groove. `model inspect` says so.
+
 ### 4. Cutting, welding, moving
 
 - Positions are welded (0.1 mm), whatever the normals and UVs. Cutting bisects a triangle's
@@ -103,14 +108,16 @@ the strip would need a per-vertex weight (a new stream through every pipeline); 
 
 ### 7. Levels of detail are cut without it
 
-`lod1` and on come from the model without the strip, and their error includes the span: the
-switch can move the outline by that much, and the distance is worked out from it (ADR 0132).
+`lod1` and on come from the model without the strip, and their error includes the furthest a
+point of the strip moved (a corner of three faces moves more than the span): the switch can move
+the outline by that much, and the distance is worked out from it (ADR 0132).
 
 ### 8. Platforms
 
-`divisions` is a number or one per platform. A number applies to the PC, the Web and the 3DS.
-**The N64 has no strip unless `n64` is named**, and its bake is byte for byte what it was. A
-project without `relief_edges` bakes the same bytes for every platform.
+`divisions` is a number or one per platform. A number applies to the PC and the Web. **A console
+has no strip unless it is named** (`n64`, `3ds`), and its bake is byte for byte what it was: one
+3 m wall at 6 divisions is some 28 000 triangles. A project without `relief_edges` bakes the
+same bytes for every platform.
 
 The PC's console profiles (the editor's N64 and 3DS views, `TRINO_SIM`) draw the console's strip,
 not the PC's: a development bake writes a twin of the model, as `grading` does (`graded`, and

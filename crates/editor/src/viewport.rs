@@ -125,6 +125,20 @@ impl AssetPayload {
     }
 }
 
+/// What of a view's picture is under a point.
+struct SurfaceHit<'a> {
+    /// Along the ray, in its own length.
+    distance: f32,
+    sub: usize,
+    submeshes: usize,
+    item: &'a trino_scene::DrawItem,
+    /// Its own model is what is drawn there, not a LOD level.
+    own: bool,
+    impostor: bool,
+    /// Out of the face, toward the camera.
+    normal: Vec3,
+}
+
 pub struct ViewInput<'a> {
     pub scene: &'a Scene,
     pub resolved: &'a Resolved,
@@ -255,6 +269,8 @@ pub enum ViewAction {
     Drop(AssetPayload, Vec3),
     /// This material goes on that model.
     PutMaterial(crate::dress::Target, String),
+    /// A decal material dropped on a surface: a new projector there.
+    AddEntity(Box<trino_scene::Entity>),
     /// It was dropped on something that takes none: why.
     Refused(String),
     ToggleAnimate,
@@ -1456,6 +1472,65 @@ impl Viewport {
         pos: Pos2,
         whole: bool,
     ) -> Option<Result<crate::dress::Target, String>> {
+        let hit = match self.hit_at(proj, input, pos)? {
+            Ok(hit) => hit,
+            Err(why) => return Some(Err(why)),
+        };
+        let item = hit.item;
+        if hit.impostor {
+            return Some(Err(format!(
+                "`{}` is a picture of itself from this far (an impostor): go nearer",
+                item.name
+            )));
+        }
+        // What is there has the entity's `material`: the whole model's.
+        if !hit.own && !whole && !item.surfaces.is_empty() {
+            return Some(Err(format!(
+                "`{}` is a lighter model from this far, and has a material for each submesh: \
+                 go nearer, or hold Alt for the whole model",
+                item.name
+            )));
+        }
+        let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
+        Some(part.and_then(|part| {
+            let target = crate::dress::Target {
+                path: item.owner.clone(),
+                part,
+                slot: (hit.own && !whole).then_some((hit.sub, hit.submeshes)),
+                platform: self.target(),
+            };
+            crate::dress::check(input.scene, input.lib, &target).map(|()| target)
+        }))
+    }
+
+    /// The projector a decal material dropped at `pos` makes: on the surface
+    /// there, facing out of it.
+    pub(crate) fn decal_at(
+        &self,
+        proj: &Proj,
+        input: &ViewInput,
+        pos: Pos2,
+        material: &str,
+    ) -> Option<Result<(trino_scene::Entity, String), String>> {
+        let hit = match self.hit_at(proj, input, pos)? {
+            Ok(hit) => hit,
+            Err(why) => return Some(Err(why)),
+        };
+        let (o, d) = proj.ray(pos);
+        let at = o + d * hit.distance;
+        Some(Ok((
+            crate::dress::projector(material, at, hit.normal),
+            hit.item.name.clone(),
+        )))
+    }
+
+    /// The surface this view shows under `pos`.
+    fn hit_at<'i>(
+        &self,
+        proj: &Proj,
+        input: &ViewInput<'i>,
+        pos: Pos2,
+    ) -> Option<Result<SurfaceHit<'i>, String>> {
         use trino_scene::DrawItem;
         if !proj.rect.contains(pos) {
             return None;
@@ -1496,9 +1571,9 @@ impl Viewport {
         };
         let mut bounds: Vec<_> = input.resolved.items.iter().filter_map(bound).collect();
         bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, usize, usize, &DrawItem, bool, bool)> = None;
+        let mut best: Option<SurfaceHit<'i>> = None;
         for (t, item, asset, impostor) in bounds {
-            if best.is_some_and(|(near, ..)| near < t) {
+            if best.as_ref().is_some_and(|b| b.distance < t) {
                 break; // every bound from here on begins behind that surface
             }
             let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&asset.tmdl) else {
@@ -1513,37 +1588,21 @@ impl Viewport {
                 double_sided: item.params.double_sided,
                 any_scale,
             };
-            if let Some((t, sub)) = crate::dress::ray_mesh(o, d, &mesh, &drawn)
-                && best.is_none_or(|(near, ..)| t < near)
+            if let Some((t, sub, normal)) = crate::dress::ray_mesh_at(o, d, &mesh, &drawn)
+                && best.as_ref().is_none_or(|b| t < b.distance)
             {
-                best = Some((t, sub, mesh.submesh_count(), item, own, impostor));
+                best = Some(SurfaceHit {
+                    distance: t,
+                    sub,
+                    submeshes: mesh.submesh_count(),
+                    item,
+                    own,
+                    impostor,
+                    normal,
+                });
             }
         }
-        let (_, sub, submeshes, item, own, impostor) = best?;
-        if impostor {
-            return Some(Err(format!(
-                "`{}` is a picture of itself from this far (an impostor): go nearer",
-                item.name
-            )));
-        }
-        // What is there has the entity's `material`: the whole model's.
-        if !own && !whole && !item.surfaces.is_empty() {
-            return Some(Err(format!(
-                "`{}` is a lighter model from this far, and has a material for each submesh: \
-                 go nearer, or hold Alt for the whole model",
-                item.name
-            )));
-        }
-        let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
-        Some(part.and_then(|part| {
-            let target = crate::dress::Target {
-                path: item.owner.clone(),
-                part,
-                slot: (own && !whole).then_some((sub, submeshes)),
-                platform: self.target(),
-            };
-            crate::dress::check(input.scene, input.lib, &target).map(|()| target)
-        }))
+        best.map(Ok)
     }
 
     // -------------------------------------------------------------- show --
@@ -2308,7 +2367,37 @@ impl Viewport {
                 painter.rect_filled(plate, CornerRadius::same(6), c::BG1.gamma_multiply(0.9));
                 painter.galley(at, text, color);
             };
-            if let AssetPayload::Material(l) = &*payload {
+            let decal = match &*payload {
+                AssetPayload::Material(l) => input.lib.materials.get(l).is_some_and(|m| m.decal),
+                _ => false,
+            };
+            if let AssetPayload::Material(l) = &*payload
+                && decal
+            {
+                let on = match playing {
+                    true => Some(Err("this is the game running: stop it first".to_string())),
+                    false => self.decal_at(&proj, input, m, l),
+                };
+                match on {
+                    Some(Ok((entity, on))) => {
+                        note(
+                            m,
+                            format!("{} decal {l} on {on}", icon::PALETTE),
+                            c::ACCENT_TEXT,
+                        );
+                        if dropped {
+                            actions.push(ViewAction::AddEntity(Box::new(entity)));
+                        }
+                    }
+                    Some(Err(why)) => {
+                        note(m, format!("{} {why}", icon::WARNING), c::WARN);
+                        if dropped {
+                            actions.push(ViewAction::Refused(why));
+                        }
+                    }
+                    None => note(m, "Drop it on a surface".into(), c::TEXT_WEAK),
+                }
+            } else if let AssetPayload::Material(l) = &*payload {
                 // Alt: every submesh of the model.
                 let whole = ui.input(|i| i.modifiers.alt);
                 let on = match playing {

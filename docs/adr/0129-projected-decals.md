@@ -1,0 +1,100 @@
+# ADR 0129: Projected decals, cut into meshes at the bake
+
+Status: accepted (January 2027). Issue #373, part of #381. Builds on the scene products of
+the environment epic and on the decal bias of [ADR 0066](0066-texture-scroll-decals-and-wrap.md).
+
+## Context
+
+Tileable walls look alike until something breaks them: a leak under a sill, damp at the
+foot of a wall, a crack across two kit pieces. `decal: true` already draws a quad lying in
+a surface's plane over it. A screen-space decal needs passes the consoles and WebGL2 pay
+dearly for. The other kind costs a draw and no pass: the box is cut against the triangles
+under it when the scene is resolved, and the result is an ordinary mesh.
+
+## Decisions
+
+### 1. A projector component
+
+```ron
+decal: Some((material: "materials/leak", size: (0.6, 1.8, 0.4), angle: 60.0, fade: 0.1,
+             order: 0, on: ["world"], rect: (0.0, 0.0, 1.0, 0.25))),
+```
+
+The entity's transform is the projector: it projects along its local -Z, `size` is the
+whole box, depth last. `angle` leaves out faces turned further away. `fade` is the part of
+the depth at either end over which the vertex alpha goes to nothing. `on` names tags or
+collision layers; empty is everything. `rect` is the part of the texture it shows, so one
+sheet of marks laid out as a trim serves many decals in one draw. The entity has no model.
+
+### 2. The cut
+
+`trino_asset_pipeline::products::decals`, host only. The triangles of the static receivers
+in the box are clipped against its six sides (Sutherland-Hodgman, every edge cut from its
+inside vertex, so two triangles that share an edge get the same points), welded at 1/1024 m
+through a `BTreeMap`, and given UVs from the projection. Normals and vertex colors are the
+receiver's. Points are placed with `world::place`, as every product places them, so a decal
+and its receiver coincide bit for bit and the depth bias works. No offset is added.
+
+A receiver is `static`, opaque, not water and not a decal. Only originals are cut, never a
+cluster, a proxy or foliage.
+
+### 3. One mesh per order, material and cell
+
+Decals of one `order`, material and cell are one mesh and one node, drawn with
+`DrawFlags::DECAL | BLEND`. The node's name hashes the material, the cell's name and the
+order, so adding a decal renames no other product. The projector leaves the export: consoles
+load a mesh and no component.
+
+A decal may cut 256 triangles, 64 on the N64, whose decals are CPU draws.
+
+### 4. Burn
+
+`platforms: (n64: Some((decal: Some(Burn))))` makes no mesh on that console: the decal's
+texel at each receiver vertex in the box, times the tint, alpha and fade, is multiplied
+into the receiver's colors, and a painted copy of the receiver is written. It costs no draw
+and no texture, and its detail is the receiver's vertices: a wall of four corners shows
+nothing. `scene check` says so when no vertex changes.
+
+### 5. What `scene check` says
+
+A decal that touches nothing; one that would lie on a receiver that is not `static`; one
+that cuts more than the limit; a water or liquid material; a `Burn` that colors no vertex
+or cannot read the texture. The first four are judged per platform, from that platform's
+own meshes.
+
+### 6. The editor
+
+A material with `decal: true` dropped from Assets on a surface makes a projector there,
+facing it. Add component has **Decal**, and the Inspector edits every field. The products
+are made off the UI thread; while only a projector moves, the last cut stays drawn until
+the next one is ready. The same `cut_one` is public for a worker that cuts a single
+projector against a kept `World`; the editor does not use one yet.
+
+### 7. The starter sheet
+
+`sprites/decals`, 64 × 64, four strips: a leak, a crack, a stain, a worn line, white on
+transparent, colored by the material (`materials/grime`). Drawn by `tools/decal_sheet.py`
+(original, CC0). Soot and moss are the stain with another tint.
+
+On the N64 the sheet is `CI4`. A textured draw there is alpha tested, not blended, and an
+`I8` mask's color is its coverage: its faint texels would draw black around every mark.
+`CI4`'s one-bit alpha cuts them, so the marks have hard edges on that console.
+
+## What doesn't work
+
+- **Order between decals that overlap** is the order they are added in, lowest `order`
+  first. The consoles and the PC's console profiles sort blended triangles by their
+  farthest corner, so two overlapping decals can come out the other way there.
+- **A receiver with LODs**: the decal is cut from the base mesh and does not follow the
+  lighter levels.
+- **Dynamic, skinned and moving receivers** get nothing.
+- **Soft edges on the N64**: `fade` and a translucent tint don't blend there.
+- **The receiver's surface maps** (#365) are not carried by the decal's mesh.
+- **Parallax** (#366) is not in the engine yet. A flat decal over a marched surface would
+  float by up to its depth.
+- **Burn** needs vertices where the mark is.
+- Decals born at run time are not part of this.
+
+## Measured
+
+To be filled from the `--bench` run.

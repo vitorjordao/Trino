@@ -156,7 +156,16 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     }
     let Some(art) = &item.art else { return };
     if let Some(decal) = &art.decal {
-        let _ = write!(h, "{:?}", req.lib.materials.get(&decal.material));
+        let material = req.lib.materials.get(&decal.material);
+        let _ = write!(h, "{material:?}{:?}", req.lib.physics.layers);
+        // (A burned decal's texels are in the receivers' colors.)
+        if art.burn
+            && let Some(path) = material.and_then(|m| m.texture.as_deref())
+            && let Some((_, bytes)) = super::decals::master(req, path)
+        {
+            h.u32(bytes.len() as u32);
+            h.bytes(&bytes);
+        }
     }
     for path in side_files(art) {
         h.str(&path);

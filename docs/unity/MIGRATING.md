@@ -300,7 +300,8 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Tiling and offset | In the mesh's UVs | Bake into the mesh |
 | Scrolling UVs from a script | `uv_scroll` (repeats per second, the whole draw), on the clock of `set_water` | **Today** |
 | Texture wrap mode Clamp | `wrap: Clamp` | **Today** (both axes at once) |
-| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
+| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today** |
+| Decal Projector (URP/HDRP) | `decal: Some((material: .., size: ..))` on an entity, or drop a `decal: true` material on a wall in the editor. Cut into a mesh at the bake, on every target ([ADR 0129](../adr/0129-projected-decals.md)) | **Today**, on static surfaces; no run-time decals, none on characters |
 | Normal map | — | Not planned; bake the detail into the texture or use `detail` |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
 | Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |

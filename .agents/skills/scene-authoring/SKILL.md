@@ -155,6 +155,33 @@ platforms: (
   `scene export|budget --platform n64_expanded|n3ds_new`. `scene check` resolves the
   tiers too (a tier-only model drawn on the base console fails it).
 
+## Projected decals (issue #373, ADR 0129)
+
+A leak, a stain, a crack or a poster cut onto whatever static geometry is behind an entity:
+
+```ron
+(name: "leak", static: true, transform: (pos: (2.0, 2.1, 0.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+ decal: Some((material: "materials/grime", size: (0.6, 1.8, 0.4), angle: 60.0, fade: 0.1,
+              order: 0, on: ["brick"], rect: (0.0, 0.0, 1.0, 0.25)))),
+```
+
+- It projects along the entity's **local -Z**. With no rotation it looks at a wall that faces
+  +Z; `rot: (-90.0, 0.0, 0.0)` looks down at a floor. `size` is the whole box, depth last:
+  keep the depth small (0.2–0.4 m), or it also marks what is behind the wall's face.
+- The entity has no `model`. The material is an ordinary one; `texture` with alpha, `tint`.
+- Receivers are `static: true`, opaque and not water. `on` narrows them by tag or collision
+  layer. `angle` leaves out faces turned further away (a sill's side).
+- `rect` picks a strip of a sheet. `sprites/decals` (`materials/grime`) has four, from the
+  top: leak `(0, 0, 1, 0.25)`, crack `(0, 0.25, 1, 0.5)`, stain `(0, 0.5, 1, 0.75)`, worn line
+  `(0, 0.75, 1, 1)`. Decals of one material, `order` and cell are one draw.
+- Where water runs, where hands touch, where feet pass: a leak under a sill, damp at the foot
+  of a wall, a crack across the seam of two kit pieces, wear on the floor before a door.
+- The N64 draws decals on the CPU (64 triangles at most each): leave the small ones out
+  (`platforms: (n64: Some((disabled: true)))`) or burn them into the wall's vertex colors
+  (`platforms: (n64: Some((decal: Some(Burn))))`, which needs vertices where the mark is).
+- `cargo xtask scene check` names a decal that touches nothing, lies on something not static
+  or cuts too many triangles.
+
 ## Gameplay components (all optional)
 
 ```ron
@@ -214,7 +241,8 @@ rules in mind:
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
   planar, mapped, over budget, receivers).
-- **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
+- **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066), or project
+  it (`decal:` below, ADR 0129). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
 - **Portal visibility:** a camera outside every cell sees everything. Nodes outside

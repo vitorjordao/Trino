@@ -337,6 +337,14 @@ shipping a 3D game first**, then by cost:
     - Real-hardware numbers for the rollback cost (Azahar doesn't time the 3DS's
       clocks).
 
+## Left by projected decals (GitHub #373, ADR 0129)
+
+- The editor cuts a dragged decal with the whole product job; `cut_one` on a kept `World`
+  would follow the box frame by frame.
+- Overlapping decals of different `order` can swap on the painter-sorted targets.
+- A decal does not follow its receiver's LODs, carry its surface maps, or march its
+  parallax (a warning for that waits for #366).
+
 ## Engineering hygiene (ongoing)
 
 - Keep `docs/adr/` current: every format change gets a version bump, a migration and

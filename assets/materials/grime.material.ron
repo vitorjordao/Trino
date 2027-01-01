@@ -1,0 +1,8 @@
+// The starter decal sheet (`sprites/decals`, tools/decal_sheet.py) as dirt:
+// drop it on a wall and pick a strip with the decal's `rect`.
+(
+    version: 1,
+    tint: (55, 42, 30, 230),
+    texture: Some("sprites/decals"),
+    decal: true,
+)

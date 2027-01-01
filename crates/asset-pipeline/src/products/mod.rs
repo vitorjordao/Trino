@@ -43,6 +43,7 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub use decals::{Cut, MOST_TRIS, MOST_TRIS_N64, cut, cut_one};
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
@@ -426,10 +427,19 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         req,
         world: &world,
     };
+    // The receivers a burned decal colored: the masks stage writes them.
+    let mut burns = decals::Burns::new();
+    if req.stages.has(Stages::DECALS) {
+        burns = decals::run(&input, &mut out);
+    }
+    if stopped() {
+        return None;
+    }
+    if req.stages.has(Stages::MASKS) {
+        masks::run(&input, &burns, &mut out);
+    }
     type Stage = fn(&Input<'_, '_>, &mut Products);
-    let stages: [(Stages, Stage); 5] = [
-        (Stages::DECALS, decals::run),
-        (Stages::MASKS, masks::run),
+    let stages: [(Stages, Stage); 3] = [
         (Stages::MERGE, merge::run),
         (Stages::PROXIES, proxy::run),
         (Stages::FOLIAGE, foliage::run),

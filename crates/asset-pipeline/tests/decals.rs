@@ -1,0 +1,514 @@
+//! The decal cut and the decals stage of the scene products (issue #373,
+//! ADR 0129).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::model::MeshData;
+use trino_asset_pipeline::products::{
+    self, Edit, GenModel, Kind, Products, Request, SourceMeshes, Stages, World,
+};
+use trino_core::{DrawFlags, Vec3};
+use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
+
+fn write(root: &Path, file: &str, text: &str) {
+    let path = root.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+const MODELS: [(&str, &str); 4] = [
+    ("wall", "Box(size: (4.0, 3.0, 0.2))"),
+    ("side", "Box(size: (0.2, 3.0, 4.0))"),
+    ("sill", "Box(size: (0.8, 0.1, 0.2))"),
+    ("post", "Box(size: (0.05, 0.05, 0.05))"),
+];
+
+fn project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut manifest = String::from("version = 1\n\n[sprites.red]\nfile = \"red.png\"\n");
+    for (name, shape) in MODELS {
+        manifest.push_str(&format!("[models.{name}]\nfile = \"{name}.prim.ron\"\n"));
+        write(
+            root,
+            &format!("assets/shared/{name}.prim.ron"),
+            &format!("(version: 1, shape: {shape})"),
+        );
+    }
+    write(root, "assets/manifest.toml", &manifest);
+    write(root, "assets/materials/mark.material.ron", "(version: 1)");
+    write(
+        root,
+        "assets/materials/red.material.ron",
+        "(version: 1, texture: Some(\"sprites/red\"))",
+    );
+    let file = std::fs::File::create(root.join("assets/shared/red.png")).unwrap();
+    let mut png = png::Encoder::new(file, 2, 2);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    let mut png = png.write_header().unwrap();
+    png.write_image_data(&[255, 0, 0, 255].repeat(4)).unwrap();
+    dir
+}
+
+/// The wall's front is `z = 0`, the side's front `x = 0`: an inside corner
+/// along Y, with a sill out of the wall.
+const ROOM: &str = r#"
+    (name: "wall", static: true, tags: ["brick"], transform: (pos: (2.0, 1.5, -0.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     model: Some((path: "models/wall"))),
+    (name: "side", static: true, transform: (pos: (-0.1, 1.5, 2.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     model: Some((path: "models/side"))),
+    (name: "sill", static: true, transform: (pos: (1.4, 1.0, 0.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     model: Some((path: "models/sill"))),
+"#;
+
+fn decal(name: &str, at: [f32; 3], turn: [f32; 2], size: [f32; 3], rest: &str) -> String {
+    let [x, y, z] = at;
+    let [rx, ry] = turn;
+    let [w, h, d] = size;
+    format!(
+        "(name: \"{name}\", static: true, transform: (pos: ({x:?}, {y:?}, {z:?}), \
+         rot: ({rx:?}, {ry:?}, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/mark\", \
+         size: ({w:?}, {h:?}, {d:?}){rest}))),\n"
+    )
+}
+
+struct Made {
+    resolved: Resolved,
+    out: Products,
+    meshes: SourceMeshes,
+}
+
+fn made_for(root: &Path, entities: &str, target: Target) -> Made {
+    let lib = Library::load(root);
+    let scene = format!("(version: 18, name: \"s\", entities: [{entities}])");
+    let scene = Scene::from_ron(&scene).unwrap_or_else(|e| panic!("{e}\n{scene}"));
+    let resolved = resolve_for(&scene, &lib, 0.0, target);
+    assert_eq!(resolved.warnings, [""; 0]);
+    let assets = root.join("assets");
+    let manifest = Arc::new(Manifest::load(&assets.join("manifest.toml")).unwrap());
+    let meshes = SourceMeshes::new(&assets, target, manifest.clone());
+    let req = Request {
+        scene: "s",
+        target,
+        lib: &lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages(Stages::DECALS.0 | Stages::MASKS.0),
+        cancel: None,
+    };
+    let out = products::generate(&resolved, &req);
+    Made {
+        resolved,
+        out,
+        meshes,
+    }
+}
+
+fn made(root: &Path, entities: &str) -> Made {
+    made_for(root, entities, Target::Pc)
+}
+
+fn said(m: &Made) -> Vec<&str> {
+    m.out.problems.iter().map(|p| p.message.as_str()).collect()
+}
+
+fn decals(out: &Products) -> Vec<&GenModel> {
+    out.models
+        .iter()
+        .filter(|m| m.kind == Kind::Decal)
+        .collect()
+}
+
+/// A decal mesh in the world, with the node that draws it.
+fn placed(m: &Made, model: &GenModel) -> MeshData {
+    let mut mesh = MeshData::from_tmdl(&model.tmdl).unwrap();
+    let at = m.out.models.iter().position(|x| x.name == model.name);
+    let node = m.out.nodes.iter().find(|n| Some(n.model) == at).unwrap();
+    assert!(node.params.flags.decal() && node.params.flags.has(DrawFlags::BLEND));
+    for p in &mut mesh.positions {
+        for (i, v) in p.iter_mut().enumerate() {
+            *v += node.matrix.m[i][3];
+        }
+    }
+    mesh
+}
+
+/// Decal on the corner: 45 degrees to both walls.
+fn corner() -> String {
+    decal(
+        "corner",
+        [0.25, 2.0, 0.25],
+        [0.0, 45.0],
+        [0.8, 0.6, 1.0],
+        "",
+    )
+}
+
+/// Every vertex of `mesh` on the corner line, by the wall it is of.
+fn on_corner(mesh: &MeshData, normal: usize) -> BTreeSet<u32> {
+    (0..mesh.positions.len())
+        .filter(|&i| {
+            let p = mesh.positions[i];
+            mesh.normals[i][normal] > 0.9 && p[0].abs() < 1e-3 && p[2].abs() < 1e-3
+        })
+        .map(|i| mesh.positions[i][1].to_bits())
+        .collect()
+}
+
+#[test]
+fn a_decal_follows_a_corner_and_a_sill() {
+    let dir = project();
+    let m = made(dir.path(), &format!("{ROOM}{}", corner()));
+    assert_eq!(said(&m), [""; 0]);
+    let [model] = decals(&m.out)[..] else {
+        panic!("one mesh: {:?}", m.out.models.len());
+    };
+    let mesh = placed(&m, model);
+    // Both walls, and the two meet: the same points on the corner.
+    let (front, side) = (on_corner(&mesh, 2), on_corner(&mesh, 0));
+    let ends = |s: &BTreeSet<u32>| {
+        let ys = s.iter().map(|&b| f32::from_bits(b));
+        let lo = ys.clone().fold(f32::MAX, f32::min);
+        (lo.to_bits(), ys.fold(f32::MIN, f32::max).to_bits())
+    };
+    assert!(front.len() >= 2 && side.len() >= 2, "{front:?} {side:?}");
+    assert_eq!(ends(&front), ends(&side));
+
+    // Over the sill, from above and in front: its top, its front and the wall.
+    let over = decal("over", [1.4, 1.1, 0.15], [-45.0, 0.0], [0.4, 0.5, 0.6], "");
+    let m = made(dir.path(), &format!("{ROOM}{over}"));
+    assert_eq!(said(&m), [""; 0]);
+    let mesh = placed(&m, decals(&m.out)[0]);
+    let any = |f: &dyn Fn([f32; 3], [f32; 3]) -> bool| {
+        (0..mesh.positions.len()).any(|i| f(mesh.positions[i], mesh.normals[i]))
+    };
+    assert!(any(&|p, n| n[1] > 0.9 && (p[1] - 1.05).abs() < 1e-4), "top");
+    assert!(
+        any(&|p, n| n[2] > 0.9 && (p[2] - 0.2).abs() < 1e-4),
+        "front"
+    );
+    assert!(any(&|p, n| n[2] > 0.9 && p[2].abs() < 1e-4), "wall");
+}
+
+/// Is `p` on the triangle `t`, within `slack`?
+fn on_triangle(p: Vec3, t: [Vec3; 3], slack: f32) -> bool {
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let n = a.cross(b).normalized();
+    if n.dot(p - t[0]).abs() > slack {
+        return false;
+    }
+    (0..3).all(|i| {
+        let edge = t[(i + 1) % 3] - t[i];
+        n.cross(edge).normalized().dot(p - t[i]) >= -slack
+    })
+}
+
+#[test]
+fn every_cut_triangle_lies_in_a_receiver_and_in_the_box() {
+    let dir = project();
+    let mut all = String::from(ROOM);
+    // Projectors all over the room, turned every way.
+    let mut poses = Vec::new();
+    for k in 0..60u32 {
+        let spread = |m: u32, n: u32| (k * m % n) as f32 / n as f32;
+        let at = [
+            spread(7, 31) * 2.0,
+            0.5 + spread(11, 29) * 2.0,
+            spread(13, 23) * 0.6,
+        ];
+        let turn = [-60.0 + spread(5, 19) * 120.0, -20.0 + spread(3, 17) * 100.0];
+        let size = [
+            0.2 + spread(17, 37),
+            0.2 + spread(19, 41),
+            0.4 + spread(23, 43),
+        ];
+        let angle = format!(", angle: {:?}", 30.0 + spread(29, 47) * 60.0);
+        poses.push((format!("d{k}"), size));
+        all.push_str(&decal(&format!("d{k}"), at, turn, size, &angle));
+    }
+    let m = made(dir.path(), &all);
+    let world = World::new(&m.resolved, &m.meshes);
+    let mut surfaces = Vec::new();
+    for i in 0..m.resolved.items.len() as u32 {
+        world.triangles(i, &mut |p, _, _, _| surfaces.push(p));
+    }
+    let mut cut = 0;
+    for (index, item) in m.resolved.items.iter().enumerate() {
+        let Some((_, size)) = poses.iter().find(|(name, _)| *name == item.name) else {
+            continue;
+        };
+        let found = products::cut_one(&world, index as u32, &[]).unwrap();
+        let to_local = item.matrix.inverse();
+        for tri in found.mesh.indices.chunks(3) {
+            let p: [Vec3; 3] = std::array::from_fn(|k| {
+                let v = found.mesh.positions[tri[k] as usize];
+                Vec3::new(v[0], v[1], v[2])
+            });
+            for v in p {
+                let l = to_local.transform_point(v);
+                for (l, side) in [l.x, l.y, l.z].into_iter().zip(size) {
+                    assert!(l.abs() <= side * 0.5 + 2e-3, "{}: {l} of {side}", item.name);
+                }
+            }
+            assert!(
+                surfaces
+                    .iter()
+                    .any(|&t| p.iter().all(|&v| on_triangle(v, t, 2e-3))),
+                "{}: {p:?} is in no receiver",
+                item.name
+            );
+            cut += 1;
+        }
+    }
+    assert!(cut > 100, "the property was hardly asked: {cut}");
+}
+
+fn hash_of(m: &Made) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for model in decals(&m.out) {
+        for &b in &model.tmdl {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// The cut's bytes are pinned: another machine, thread or build that rounds
+/// otherwise fails here. Change the number only when the cut is meant to
+/// change (and `PRODUCTS_VERSION` with it).
+#[test]
+fn the_cut_is_the_same_bytes_everywhere() {
+    let dir = project();
+    let scene = format!("{ROOM}{}", corner());
+    let here = hash_of(&made(dir.path(), &scene));
+    let there = std::thread::scope(|s| {
+        let runs = [(); 2].map(|()| s.spawn(|| hash_of(&made(dir.path(), &scene))));
+        runs.map(|r| r.join().unwrap())
+    });
+    assert_eq!(there, [here; 2]);
+    assert_eq!(here, 0x2604_61e1_f5df_e5f2, "{here:#018x}");
+}
+
+#[test]
+fn moving_the_wall_moves_the_cut() {
+    let dir = project();
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let front = |scene: &str| {
+        let m = made(dir.path(), &format!("{scene}{mark}"));
+        assert_eq!(said(&m), [""; 0]);
+        let mesh = placed(&m, decals(&m.out)[0]);
+        let z: BTreeSet<u32> = mesh.positions.iter().map(|p| p[2].to_bits()).collect();
+        (m.out.key, z)
+    };
+    let (key, z) = front(ROOM);
+    assert_eq!(z, [0.0f32.to_bits()].into());
+    let (moved_key, moved) = front(&ROOM.replace("1.5, -0.1)", "1.5, 0.0)"));
+    assert_ne!(key, moved_key);
+    assert_eq!(moved, [0.1f32.to_bits()].into());
+}
+
+#[test]
+fn a_hundred_decals_one_sheet_few_draws() {
+    let dir = project();
+    let mut all = String::from(ROOM);
+    for k in 0..100 {
+        let at = [
+            0.2 + (k % 20) as f32 * 0.18,
+            1.3 + (k / 20) as f32 * 0.3,
+            0.0,
+        ];
+        all.push_str(&decal(
+            &format!("d{k}"),
+            at,
+            [0.0, 0.0],
+            [0.15, 0.2, 0.1],
+            "",
+        ));
+    }
+    let mut m = made(dir.path(), &all);
+    assert_eq!(said(&m), [""; 0]);
+    assert_eq!(decals(&m.out).len(), 1);
+    assert_eq!(decals(&m.out)[0].from, 100);
+    assert_eq!(m.out.nodes.len(), 1);
+    assert!(decals(&m.out)[0].tris >= 200);
+    // The projectors leave the scene, the mesh comes in.
+    let walls = 3;
+    products::apply(&mut m.resolved, &m.out);
+    assert_eq!(m.resolved.items.len(), walls + 1);
+}
+
+#[test]
+fn a_decal_lands_only_where_it_is_asked() {
+    let dir = project();
+    let at = [2.0, 2.0, 0.0];
+    let flat = |rest: &str| decal("mark", at, [0.0, 0.0], [0.5, 0.5, 0.6], rest);
+    let brick = made(dir.path(), &format!("{ROOM}{}", flat(", on: [\"brick\"]")));
+    assert_eq!(said(&brick), [""; 0]);
+    assert_eq!(decals(&brick.out).len(), 1);
+    // The default collision layer is `world`; the wall has no collider.
+    let other = made(dir.path(), &format!("{ROOM}{}", flat(", on: [\"wood\"]")));
+    assert_eq!(said(&other), ["mark: the decal touches nothing"]);
+    let solid = ROOM.replace(
+        "model: Some((path: \"models/wall\"))",
+        "model: Some((path: \"models/wall\")), \
+         collider: Some((shape: Box(size: (4.0, 4.0, 0.2))))",
+    );
+    let world = made(dir.path(), &format!("{solid}{}", flat(", on: [\"world\"]")));
+    assert_eq!(said(&world), [""; 0]);
+}
+
+#[test]
+fn what_a_decal_cannot_do_is_said() {
+    let dir = project();
+    let far = decal("far", [9.0, 9.0, 9.0], [0.0, 0.0], [0.5, 0.5, 0.5], "");
+    let m = made(dir.path(), &format!("{ROOM}{far}"));
+    assert_eq!(said(&m), ["far: the decal touches nothing"]);
+    assert!(m.out.nodes.is_empty());
+
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let loose = ROOM.replace("name: \"wall\", static: true,", "name: \"wall\",");
+    let m = made(dir.path(), &format!("{loose}{mark}"));
+    assert_eq!(
+        said(&m),
+        [
+            "mark: the decal would lie on `wall`, which is not `static` (make it static, or \
+          narrow the decal with `on`)"
+        ]
+    );
+
+    // 48 posts: 96 triangles, past the N64's 64 and within the PC's 256.
+    let mut posts = String::new();
+    for k in 0..48 {
+        let (x, y) = ((k % 8) as f32 * 0.1, (k / 8) as f32 * 0.1);
+        posts.push_str(&format!(
+            "(name: \"p{k}\", static: true, transform: (pos: ({x:?}, {y:?}, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+             model: Some((path: \"models/post\"))),\n"
+        ));
+    }
+    let big = decal("big", [0.35, 0.25, 0.05], [0.0, 0.0], [1.0, 1.0, 0.2], "");
+    let scene = format!("{posts}{big}");
+    assert_eq!(said(&made(dir.path(), &scene)), [""; 0]);
+    assert_eq!(
+        said(&made_for(dir.path(), &scene, Target::N64)),
+        ["big: the decal cuts 96 triangles (at most 64): make its box smaller"]
+    );
+}
+
+#[test]
+fn a_burned_decal_colors_the_receivers_and_makes_no_mesh() {
+    let dir = project();
+    // On the side's two lower front corners: the box holds vertices.
+    let mark = "(name: \"mark\", static: true, transform: (pos: (0.0, 0.0, 2.0), \
+                rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/red\", \
+                size: (5.0, 0.5, 0.4))), platforms: (n64: Some((decal: Some(Burn))))),";
+    let scene = format!("{ROOM}{mark}");
+    let pc = made(dir.path(), &scene);
+    assert_eq!(said(&pc), [""; 0]);
+    assert_eq!(decals(&pc.out).len(), 1);
+
+    let n64 = made_for(dir.path(), &scene, Target::N64);
+    assert_eq!(said(&n64), [""; 0]);
+    assert!(decals(&n64.out).is_empty() && n64.out.nodes.is_empty());
+    let copies: BTreeMap<u32, &GenModel> = n64
+        .out
+        .edits
+        .iter()
+        .filter_map(|(i, e)| match e {
+            Edit::Model { model, .. } => Some((*i, &n64.out.models[*model])),
+            _ => None,
+        })
+        .collect();
+    let [(item, copy)] = copies.into_iter().collect::<Vec<_>>()[..] else {
+        panic!("the side alone");
+    };
+    assert_eq!(n64.resolved.items[item as usize].name, "side");
+    assert_eq!(copy.kind, Kind::Paint);
+    let mesh = MeshData::from_tmdl(&copy.tmdl).unwrap();
+    let red = mesh.colors.iter().filter(|c| c[0] > 0 && c[1] == 0).count();
+    assert_eq!(red, 2, "the corners in the box, and no other");
+    // The texture is in the key: another picture, other colors.
+    let file = std::fs::File::create(dir.path().join("assets/shared/red.png")).unwrap();
+    let mut png = png::Encoder::new(file, 1, 1);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    let mut png = png.write_header().unwrap();
+    png.write_image_data(&[0, 255, 0, 255]).unwrap();
+    png.finish().unwrap();
+    assert_ne!(
+        n64.out.key,
+        made_for(dir.path(), &scene, Target::N64).out.key
+    );
+}
+
+/// The time ADR 0129 states: 100 decals in a scene of 10,000 entities.
+/// `trun --bench cargo test --release -p trino-asset-pipeline --test decals
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing, printed"]
+fn cut_time_on_ten_thousand_entities() {
+    let dir = project();
+    let mut all = String::new();
+    // A floor of 9,900 posts, a hundred decals over them.
+    for k in 0..9_900 {
+        let (x, z) = ((k % 100) as f32 * 0.25, (k / 100) as f32 * 0.25);
+        all.push_str(&format!(
+            "(name: \"p{k}\", static: true, transform: (pos: ({x:?}, 0.0, {z:?}), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+             model: Some((path: \"models/post\"))),\n"
+        ));
+    }
+    for k in 0..100 {
+        let (x, z) = ((k % 10) as f32 * 2.5, (k / 10) as f32 * 2.5);
+        all.push_str(&decal(
+            &format!("d{k}"),
+            [x, 0.03, z],
+            [-90.0, 0.0],
+            [0.6, 0.6, 0.1],
+            "",
+        ));
+    }
+    let lib = Library::load(dir.path());
+    let scene = format!("(version: 18, name: \"s\", entities: [{all}])");
+    let scene = Scene::from_ron(&scene).unwrap();
+    let started = std::time::Instant::now();
+    let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    let resolving = started.elapsed();
+    let assets = dir.path().join("assets");
+    let manifest = Arc::new(Manifest::load(&assets.join("manifest.toml")).unwrap());
+    let meshes = SourceMeshes::new(&assets, Target::Pc, manifest.clone());
+    let req = Request {
+        scene: "s",
+        target: Target::Pc,
+        lib: &lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages::DECALS,
+        cancel: None,
+    };
+    let mut times = Vec::new();
+    let mut last = Products::default();
+    for _ in 0..4 {
+        let started = std::time::Instant::now();
+        last = products::generate(&resolved, &req);
+        times.push(started.elapsed());
+    }
+    let started = std::time::Instant::now();
+    let world = World::new(&resolved, &meshes);
+    let indexing = started.elapsed();
+    let first = (resolved.items.len() - 100) as u32;
+    let started = std::time::Instant::now();
+    let tris: usize = (first..first + 100)
+        .map(|i| products::cut_one(&world, i, &[]).map_or(0, |c| c.tris()))
+        .sum();
+    let cutting = started.elapsed();
+    println!(
+        "entities {} resolve {resolving:?}; decals stage, first then warm {times:?}; \
+         world {indexing:?}; 100 cuts {cutting:?}, {tris} triangles, {} meshes",
+        resolved.items.len(),
+        last.models.len(),
+    );
+    assert!(tris > 0);
+}

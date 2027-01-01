@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
@@ -16,6 +18,10 @@ use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 use crate::bake::{BakeReport, BakedEntry};
 use crate::manifest::Platform;
 use crate::stamp::bake_changed_and_stamp;
+
+/// The folders beside `assets/` a bake reads that a project may only make
+/// later: `paint/` with its first stroke, `kits/` with its first kit.
+const LATE: [&str; 2] = ["paint", "kits"];
 
 /// Watch `assets_root`, rebaking into `out_dir` on change. Returns a guard —
 /// dropping it stops watching. `on_change` runs on the watcher thread with
@@ -219,6 +225,11 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
     };
 
     let also_watched = also.clone();
+    let also_names: Vec<PathBuf> = also_watched
+        .iter()
+        .filter_map(|d| from_project(d))
+        .collect();
+    let (made, folders) = channel::<PathBuf>();
     let mut seen = Seen::new(&out_dir);
     let mut debouncer = new_debouncer(
         Duration::from_millis(150),
@@ -234,8 +245,19 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     .filter(|e| !matches!(e.event.kind, EventKind::Access(_)))
                     .flat_map(|e| &e.event.paths)
                     .collect();
-                let paths: Vec<(&PathBuf, Option<PathBuf>)> =
+                let mut paths: Vec<(&PathBuf, Option<PathBuf>)> =
                     paths.into_iter().map(|p| (p, from_project(p))).collect();
+                // The project's own folder is watched for the folders made
+                // later: its other entries are nothing to the bake.
+                paths.retain(|(p, rel)| {
+                    let Some(rel) = rel.as_ref().filter(|r| r.components().count() == 1) else {
+                        return true;
+                    };
+                    if LATE.iter().any(|d| rel == Path::new(d)) && p.is_dir() {
+                        let _ = made.send((*p).clone());
+                    }
+                    bakes.contains(rel) || also_names.contains(rel)
+                });
                 let mut ids = Vec::new();
                 // Read once a batch: a project's own bake writes a thousand
                 // files in one.
@@ -294,6 +316,10 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         .watch(&watched_root, RecursiveMode::Recursive)
         .map_err(|e| format!("failed to watch {}: {e}", watched_root.display()))?;
     if let Some(project) = watched_root.parent() {
+        // (One that cannot be watched costs only the late folders.)
+        if let Err(e) = debouncer.watch(project, RecursiveMode::NonRecursive) {
+            eprintln!("trino-assets: watch {}: {e}", project.display());
+        }
         for dir in ["scenes", "prefabs", "paint", "kits", crate::ui::UI_DIR] {
             let d = project.join(dir);
             if d.is_dir() {
@@ -310,5 +336,23 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
             .map_err(|e| format!("failed to watch {}: {e}", d.display()))?;
     }
 
+    // A folder made later is followed from a thread of its own: the watcher
+    // cannot be asked from its callback. It ends with the watcher, whose
+    // callback holds the sender.
+    let debouncer = Arc::new(Mutex::new(debouncer));
+    let watcher = Arc::downgrade(&debouncer);
+    std::thread::spawn(move || {
+        for dir in folders {
+            let Some(watcher) = watcher.upgrade() else {
+                break;
+            };
+            let Ok(mut watcher) = watcher.lock() else {
+                break;
+            };
+            if let Err(e) = watcher.watch(&dir, RecursiveMode::Recursive) {
+                eprintln!("trino-assets: watch {}: {e}", dir.display());
+            }
+        }
+    });
     Ok(debouncer)
 }

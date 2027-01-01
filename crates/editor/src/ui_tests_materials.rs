@@ -1199,3 +1199,34 @@ fn a_new_material_goes_in_any_folder_there_is() {
     assert!(h.state().lib.materials.contains_key(made));
     leave_temp_project(&repo);
 }
+
+/// A material that says `decal`, dropped on a surface, is a projector on it
+/// (issue #373): the model keeps its own.
+#[test]
+#[ignore = "headless GPU UI test; run serially with --ignored --test-threads=1"]
+fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    let stone = "materials/stone";
+    h.state_mut().lib.materials.get_mut(stone).unwrap().decal = true;
+    h.run_steps(3);
+    let before = h.state().doc.scene.entities.len();
+    let on_slab = on_screen(&h, -1.0, 60.0, 0.0);
+    drag_tile(&mut h, "stone", on_slab, egui::Modifiers::NONE);
+    let scene = &h.state().doc.scene;
+    assert_eq!(scene.entities.len(), before + 1);
+    let mark = scene.entities.last().unwrap();
+    let decal = mark.decal.as_ref().expect("a decal");
+    assert_eq!(decal.material, stone);
+    assert_eq!(mark.fixed, Some(true));
+    // It looks down into the top of the slab, and sits on it.
+    assert_eq!(mark.transform.rot, [-90.0, 0.0, 0.0]);
+    assert!(
+        (mark.transform.pos[1] - 60.0).abs() < 1e-3,
+        "{:?}",
+        mark.transform.pos
+    );
+    assert_eq!(model(&h, "slab").material, None);
+    leave_temp_project(&repo);
+}

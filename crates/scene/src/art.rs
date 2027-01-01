@@ -86,6 +86,15 @@ pub struct DecalDef {
     /// Tags or collision layers of what it lands on; empty is everything.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<String>,
+    /// `(u0, v0, u1, v1)`: the part of the material's texture it shows, a
+    /// strip of a sheet of marks. The whole of it when not written.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub rect: Option<[f32; 4]>,
 }
 
 /// What a platform does with a decal.
@@ -360,8 +369,9 @@ enum AutoName {
 
 impl LodChain {
     /// The field's own text. (Which of the two it is, a list or a name, is not
-    /// something serde can ask RON and keep the errors of either.)
-    fn parse(text: &str) -> Result<LodChain, String> {
+    /// something serde can ask RON and keep the errors of either.) An error
+    /// says the line of the text it is at.
+    fn parse(text: &str) -> Result<LodChain, (String, usize)> {
         use ron::extensions::Extensions;
         // Whatever the file enables for itself, the field's text still reads.
         let options = ron::Options::default().with_default_extension(
@@ -374,9 +384,7 @@ impl LodChain {
             return options
                 .from_str(text)
                 .map(LodChain::Levels)
-                // (The inner position is of the field's own text: the file's
-                // is the outer error's.)
-                .map_err(|e| format!("lod: {}", e.code));
+                .map_err(|e| (format!("lod: {}", e.code), e.span.start.line));
         }
         if let Ok(AutoName::Auto) = options.from_str(text) {
             return Ok(LodChain::Auto(AutoLod::default()));
@@ -386,10 +394,11 @@ impl LodChain {
             cull,
             impostor,
         } = options.from_str(text).map_err(|e| {
-            format!(
+            let said = format!(
                 "lod: expected a list of levels, `Auto` or `Auto(..)`: {}",
                 e.code
-            )
+            );
+            (said, e.span.start.line)
         })?;
         Ok(LodChain::Auto(AutoLod {
             pixels,
@@ -402,8 +411,38 @@ impl LodChain {
 impl<'de> Deserialize<'de> for LodChain {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let text = <Box<ron::value::RawValue>>::deserialize(d)?;
-        LodChain::parse(text.trim().get_ron()).map_err(serde::de::Error::custom)
+        let (whole, own) = (text.get_ron(), text.trim().get_ron());
+        LodChain::parse(own).map_err(|(said, line)| {
+            // The file's position of this error is the end of the field:
+            // count the lines from the bad one to there.
+            let before = own.as_ptr() as usize - whole.as_ptr() as usize;
+            let lines = |s: &str| s.bytes().filter(|&b| b == b'\n').count();
+            let bad = lines(&whole[..before]) + line.saturating_sub(1);
+            let up = lines(whole).saturating_sub(bad);
+            serde::de::Error::custom(format!("{said}{LINES_UP}{up}"))
+        })
     }
+}
+
+/// Between a `lod` error and how many lines above its file position it is.
+const LINES_UP: &str = " #lines-up ";
+
+/// A file's parse error at the line of the bad `lod` level, not at the end of
+/// the field.
+pub(crate) fn at_the_lods_line(mut e: ron::error::SpannedError) -> ron::error::SpannedError {
+    if let ron::Error::Message(m) = &e.code
+        && let Some((said, up)) = m.rsplit_once(LINES_UP)
+        && let Ok(up) = up.parse::<usize>()
+    {
+        let said = said.to_string();
+        if up > 0 {
+            let line = e.span.end.line.saturating_sub(up);
+            e.span.start = ron::error::Position { line, col: 1 };
+            e.span.end = e.span.start;
+        }
+        e.code = ron::Error::Message(said);
+    }
+    e
 }
 
 impl Serialize for LodChain {
@@ -567,6 +606,14 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
         }
         if !limit(d.fade) {
             say(format!("`decal` fade {} is below 0", d.fade));
+        }
+        if let Some([u0, v0, u1, v1]) = d.rect
+            && !(0.0 <= u0 && u0 < u1 && u1 <= 1.0 && 0.0 <= v0 && v0 < v1 && v1 <= 1.0)
+        {
+            say(format!(
+                "`decal` rect {:?} is not (u0, v0, u1, v1) inside the texture",
+                [u0, v0, u1, v1]
+            ));
         }
     }
 

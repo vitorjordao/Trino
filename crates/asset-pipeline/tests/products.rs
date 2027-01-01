@@ -94,7 +94,8 @@ fn a_scene_without_products_bakes_the_same_bytes() {
     }
 }
 
-/// None of the repository's scenes asks for products.
+/// None of the repository's scenes asks for products, but the one made for
+/// the `decals` self-test step.
 #[test]
 fn a_scene_without_the_fields_wants_no_products() {
     let root = repo();
@@ -102,6 +103,9 @@ fn a_scene_without_the_fields_wants_no_products() {
     let files = trino_asset_pipeline::scene_check::scene_files(&root);
     assert!(!files.is_empty());
     for file in files {
+        if file.ends_with("scenes/selftest-decals.scene.ron") {
+            continue;
+        }
         let scene = Scene::load(&file).unwrap();
         for target in Target::EVERY {
             let resolved = resolve_for(&scene, &lib, 0.0, target);

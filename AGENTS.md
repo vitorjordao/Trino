@@ -2297,6 +2297,14 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Projected decals (2027-01, ADR 0129, GitHub #373):** `decal: Some((material: .., size:
+  ..))` on an entity cuts the static triangles in its box into one mesh per (order,
+  material, cell), a scene product (`products/decals.rs`, `cut_one` public), on every
+  target; `platforms.*.decal: Burn` paints the receivers' vertex colors instead. Materials
+  with `decal: true` dropped on a wall in the editor make a projector. Starter sheet
+  `sprites/decals` (`tools/decal_sheet.py`, four strips picked by `rect`), material
+  `materials/grime`; self-test step `decals`. Not done: run-time decals, characters,
+  receivers' LODs and surface maps.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key

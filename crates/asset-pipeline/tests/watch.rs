@@ -461,3 +461,48 @@ fn a_part_saved_in_a_folder_of_the_games_own_bakes_its_level() {
     scene("levels/bay/south.scene.ron", "three");
     assert_eq!(told("levels/bay/south.scene.ron", true).0, [bay]);
 }
+
+/// `paint/` comes with a project's first stroke, `kits/` with its first kit:
+/// made after the watcher started, they are followed all the same (issue
+/// #381).
+#[test]
+fn a_folder_made_after_the_start_is_watched() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let assets = root.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(assets.join("manifest.toml"), "version = 1\n").unwrap();
+    let (tx, rx) = mpsc::channel();
+    let guard = watch_project(
+        assets,
+        Platform::Pc,
+        root.join("target/out"),
+        &[],
+        move |c: Changed| {
+            let _ = tx.send(c);
+        },
+    );
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    std::fs::create_dir_all(root.join("paint")).unwrap();
+    std::fs::write(root.join("beside.txt"), "not the bake's").unwrap();
+    // The folder's watch is added after its event.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut told = false;
+    let mut said: Vec<String> = Vec::new();
+    while !told && Instant::now() < deadline {
+        std::fs::write(root.join("paint/a.tpnt"), [1]).unwrap();
+        while let Ok(c) = rx.recv_timeout(Duration::from_millis(500)) {
+            told |= c.files.iter().any(|f| f == "paint/a.tpnt");
+            said.extend(c.files);
+            if told {
+                break;
+            }
+        }
+    }
+    assert!(told, "never told of paint/a.tpnt: {said:?}");
+    assert!(!said.iter().any(|f| f == "beside.txt"), "{said:?}");
+}

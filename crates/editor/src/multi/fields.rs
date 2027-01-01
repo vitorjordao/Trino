@@ -198,7 +198,7 @@ fields! {
     LodDef { distance, path, impostor, platforms }
     LodPlatforms { pc, n64, n3ds, web, n64_expanded, n3ds_new }
     Variant { model, material, scale, visible, disabled, decal, masks, merge, proxy, foliage }
-    DecalDef { material, size, angle, fade, order, on }
+    DecalDef { material, size, angle, fade, order, on, rect }
     RunDef { kit, name, points, seed, ground }
     LoosenDef { seed, turn, offset, scale }
     FoliageDef { rules, area, density, seed }
@@ -253,6 +253,7 @@ impl Part for RunDef {}
 impl Part for LoosenDef {}
 impl Part for FoliageDef {}
 impl Part for [f32; 3] {}
+impl Part for [f32; 4] {}
 
 impl<T: Part> Fields for Option<T> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {

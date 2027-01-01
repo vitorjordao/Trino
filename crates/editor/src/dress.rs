@@ -3,6 +3,7 @@
 
 use trino_core::render3d::{Mesh, POSE_JOINTS};
 use trino_core::{AnimRef, Mat34, SubmeshSurface, Vec3};
+use trino_scene::art::DecalDef;
 use trino_scene::{Entity, Library, ModelComponent, Override, Scene, Variant};
 
 /// Whose model a material goes on.
@@ -296,9 +297,44 @@ thread_local! {
     pub static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A decal's projector on the face at `at` whose normal is `out`: a box a
+/// metre across and half a metre deep, looking into the face.
+pub fn projector(material: &str, at: Vec3, out: Vec3) -> Entity {
+    let leaf = material.rsplit('/').next().unwrap_or("decal");
+    let mut e = Entity::new(leaf);
+    e.fixed = Some(true);
+    e.transform.pos = [at.x, at.y, at.z];
+    // (It projects along its own -Z: +Z is `out`. Angles as a file has
+    // them, on whole tenths.)
+    let tenth = |v: f32| (v.to_degrees() * 10.0).round() / 10.0;
+    let pitch = -out.y.clamp(-1.0, 1.0).asin();
+    let yaw = if out.x.abs() + out.z.abs() < 1e-6 {
+        0.0
+    } else {
+        out.x.atan2(out.z)
+    };
+    e.transform.rot = [tenth(pitch), tenth(yaw), 0.0];
+    e.decal = Some(DecalDef {
+        material: material.to_string(),
+        size: [1.0, 1.0, 0.5],
+        angle: 60.0,
+        fade: 0.0,
+        order: 0,
+        on: Vec::new(),
+        rect: None,
+    });
+    e
+}
+
 /// Where the ray meets what is drawn of a mesh: the distance and the submesh.
 /// It goes through every vertex: for a mesh whose bound the ray enters.
 pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, usize)> {
+    ray_mesh_at(o, d, mesh, drawn).map(|(t, sub, _)| (t, sub))
+}
+
+/// [`ray_mesh`], with the side of the face that was hit: a unit normal out of
+/// it, toward the ray's origin.
+pub fn ray_mesh_at(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, usize, Vec3)> {
     #[cfg(test)]
     WALKED.set(WALKED.get() + 1);
     let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
@@ -314,7 +350,7 @@ pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, us
         0 => mesh.submesh_draws(),
         n => mesh.submesh_draws().min(n),
     };
-    let mut best: Option<(f32, usize)> = None;
+    let mut best: Option<(f32, usize, Vec3)> = None;
     for sub in 0..submeshes {
         let range = mesh.with_submesh(sub as u8 + 1);
         let own = drawn.surfaces.get(sub).map(|s| s.double_sided);
@@ -325,8 +361,11 @@ pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, us
             let Some(t) = ray_triangle(o, d, tri, both) else {
                 continue;
             };
-            if best.is_none_or(|(bt, _)| t < bt) {
-                best = Some((t, sub));
+            if best.is_none_or(|(bt, ..)| t < bt) {
+                let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized();
+                // (A back face of a two-sided surface is seen from behind.)
+                let n = if n.dot(d) > 0.0 { n * -1.0 } else { n };
+                best = Some((t, sub, n));
             }
         }
     }
@@ -685,6 +724,20 @@ mod tests {
 
     /// Of the faces under the pointer the nearest one is meant, wherever it is
     /// in the file.
+    #[test]
+    fn a_dropped_projector_looks_into_the_face() {
+        let (up, side) = (Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
+        let slope = Vec3::new(0.0, 0.6, -0.8);
+        for out in [up, up * -1.0, side, slope, Vec3::new(0.0, 0.0, 1.0)] {
+            let e = projector("materials/leak", Vec3::new(1.0, 2.0, 3.0), out);
+            let z = e.transform.matrix().transform_dir(Vec3::new(0.0, 0.0, 1.0));
+            // (The core's sine is a fast one.)
+            assert!((z - out).dot(z - out) < 1e-4, "{out:?}: {z:?}");
+            assert_eq!(e.name, "leak");
+            assert_eq!(e.fixed, Some(true));
+        }
+    }
+
     #[test]
     fn the_nearest_face_is_the_one() {
         let face = |y: f32| {

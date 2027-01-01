@@ -839,9 +839,8 @@ pub struct Tally {
     pub pictures: usize,
 }
 
-/// The folders the scene's products read (issue #381) that nothing else
-/// watches.
-const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
+/// Follow one more folder, its subfolders too when the flag says so.
+type WatchFolder = Box<dyn FnMut(&Path, bool) -> bool>;
 
 pub struct App {
     pub project: Project,
@@ -1005,11 +1004,21 @@ pub struct App {
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
     pub(crate) asset_events: Receiver<Vec<u32>>,
+    /// A file of `assets/` a console's bake may read changed (its override,
+    /// which rebakes nothing of the PC's).
+    source_events: Receiver<()>,
+    /// Counts those, for [`crate::products::Sources`].
+    sources_rev: u64,
+    /// Counts changes of the files the products read beside the scene
+    /// ([`crate::products::FOLDERS`]); not the assets' generation, which
+    /// uploads and bakes everything again.
+    products_rev: u64,
+    product_sources: crate::products::Sources,
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
     /// opened from outside `scenes/`). It owns the watcher.
-    watch_folder: Box<dyn FnMut(&Path) -> bool>,
+    watch_folder: WatchFolder,
     /// What the file watcher follows: what `App::new` registered, and the
     /// folders [`App::watch_folder`] added since.
     watched: crate::scenes::Watched,
@@ -1378,12 +1387,23 @@ impl App {
 
         // Asset pipeline watcher: masters → rebake → changed handles.
         let (tx, asset_events) = std::sync::mpsc::channel();
-        let watcher = pipeline::watch::watch(
+        let (stx, source_events) = std::sync::mpsc::channel();
+        let watcher = pipeline::watch::watch_project(
             project.assets_dir(),
             pipeline::Platform::Pc,
             project.baked_dir(),
+            &[],
             move |changed| {
-                let _ = tx.send(changed);
+                // (Text under `assets/` is no master, but a fake object.)
+                let master = |f: &String| {
+                    f.starts_with("assets/") && (!f.ends_with(".ron") || f.ends_with(".prim.ron"))
+                };
+                if changed.files.iter().any(master) {
+                    let _ = stx.send(());
+                }
+                if !changed.ids.is_empty() {
+                    let _ = tx.send(changed.ids);
+                }
             },
         )
         .expect("failed to start asset watcher");
@@ -1441,18 +1461,18 @@ impl App {
             }
             watched.trees.push(PathBuf::from(dir));
         }
-        // What the scene's products read beside these (issue #381), where the
-        // project has it.
-        for dir in PRODUCT_DIRS {
-            let path = Path::new(dir);
-            if !path.is_dir() {
-                continue;
-            }
-            if let Err(e) = file_watcher.watch(path, RecursiveMode::Recursive) {
-                log.warn(format!("cannot watch {dir}: {e}"));
-            }
-            watched.trees.push(PathBuf::from(dir));
+        // What the scene's products read beside these (issue #381). The
+        // project's own folder tells when one of them is made.
+        crate::products::follow_folders(Path::new(""), &mut watched, &mut |dir| {
+            file_watcher
+                .watch(dir, RecursiveMode::Recursive)
+                .inspect_err(|e| log.warn(format!("cannot watch {}: {e}", dir.display())))
+                .is_ok()
+        });
+        if let Err(e) = file_watcher.watch(Path::new("."), RecursiveMode::NonRecursive) {
+            log.warn(format!("cannot watch the project's folder: {e}"));
         }
+        watched.folders.push(PathBuf::new());
         // trino.toml (the Project tab's Packaging page, issue #61).
         let toml = Path::new("trino.toml");
         if toml.is_file()
@@ -1559,16 +1579,24 @@ impl App {
             game_cmd: None,
             export: None,
             asset_events,
+            source_events,
+            sources_rev: 0,
+            products_rev: 0,
+            product_sources: Default::default(),
             _asset_watcher: Box::new(watcher),
             file_events,
-            watch_folder: Box::new(move |dir: &Path| {
+            watch_folder: Box::new(move |dir: &Path, recursive: bool| {
                 // (The project's root is the working directory.)
                 let dir = if dir.as_os_str().is_empty() {
                     Path::new(".")
                 } else {
                     dir
                 };
-                file_watcher.watch(dir, RecursiveMode::NonRecursive).is_ok()
+                let mode = match recursive {
+                    true => RecursiveMode::Recursive,
+                    false => RecursiveMode::NonRecursive,
+                };
+                file_watcher.watch(dir, mode).is_ok()
             }),
             watched,
             written: Default::default(),
@@ -1917,7 +1945,10 @@ impl App {
             }
         };
         let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
-        let said = self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
+        let sources = &mut self.product_sources;
+        let assets = (project.generation, self.sources_rev);
+        let rev = self.products_rev;
+        let said = self.products[i].frame(ctx, doc.id(), content, rev, resolved, target, || {
             let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
             let models = project.models.values();
             crate::products::Work {
@@ -1926,6 +1957,7 @@ impl App {
                 models: models
                     .map(|m| (m.logical.clone(), m.tmdl.clone()))
                     .collect(),
+                meshes: sources.get(assets, &project.root, target),
                 root: project.root.clone(),
                 file: file.to_string_lossy().into_owned(),
                 target,
@@ -2394,12 +2426,15 @@ impl App {
             if self.watched.folders.contains(&folder) {
                 continue;
             }
-            if !(self.watch_folder)(&folder) {
+            if !(self.watch_folder)(&folder, false) {
                 self.log.warn(format!("cannot watch {}", folder.display()));
             }
             self.watched.folders.push(folder);
         }
         // Assets (rebaked by the pipeline watcher).
+        while self.source_events.try_recv().is_ok() {
+            self.sources_rev += 1;
+        }
         let mut changed_ids: Vec<u32> = Vec::new();
         while let Ok(ids) = self.asset_events.try_recv() {
             changed_ids.extend(ids);
@@ -2578,13 +2613,23 @@ impl App {
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
                 }
-            } else if PRODUCT_DIRS
+            } else if crate::products::FOLDERS.iter().any(|d| s == *d) {
+                // One of the folders the products read came or went.
+                let watch = &mut self.watch_folder;
+                let came =
+                    crate::products::follow_folders(Path::new(""), &mut self.watched, &mut |d| {
+                        watch(d, true)
+                    });
+                if came {
+                    self.products_rev += 1;
+                }
+            } else if crate::products::FOLDERS
                 .iter()
                 .any(|d| s.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
             {
                 // A painted mask, a kit, the foliage rules: what the
                 // products are made from is new.
-                self.project.generation += 1;
+                self.products_rev += 1;
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -7655,6 +7700,10 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::PutMaterial(target, material) => {
                 app.cmds.push(Cmd::PutMaterial(target, material))
             }
+            ViewAction::AddEntity(entity) => app.cmds.push(Cmd::Create {
+                parent: None,
+                entity,
+            }),
             ViewAction::Refused(why) => app.log.toast(Level::Error, why),
             ViewAction::ToggleAnimate => app.animate = !app.animate,
             ViewAction::ToggleEffects => app.effects = !app.effects,

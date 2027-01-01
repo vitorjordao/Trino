@@ -70,6 +70,19 @@ impl<T: Send + 'static> Later<T> {
         have: Option<Content>,
         prepare: impl FnOnce() -> F,
     ) -> Option<(Content, T)> {
+        self.start(ctx, content, have, false, prepare)
+    }
+
+    /// [`Later::frame`]; with `eager` it starts while the content still
+    /// changes, so that what is shown follows a drag at the job's own rate.
+    pub fn start<F: FnOnce() -> T + Send + 'static>(
+        &mut self,
+        ctx: &egui::Context,
+        content: Content,
+        have: Option<Content>,
+        eager: bool,
+        prepare: impl FnOnce() -> F,
+    ) -> Option<(Content, T)> {
         #[cfg(test)]
         {
             self.asked += 1;
@@ -90,7 +103,7 @@ impl<T: Send + 'static> Later<T> {
         if have == Some(content) {
             return None;
         }
-        if !settled {
+        if !settled && !eager {
             // Nothing else may ask for the frame that finds it settled.
             ctx.request_repaint();
             return None;

@@ -1087,3 +1087,29 @@ groups = ["lamplighter"]
 file = "sprites/lamplighter/mouth_o.png"
 formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]
+
+# ---- decals (issue #373) ----
+# The starter sheet: four marks, a strip each (tools/decal_sheet.py); and the
+# wall and scene the `decals` self-test step draws.
+[groups.decals]
+
+[sprites.decals]
+file = "sprites/decals.png"
+# One-bit alpha on the N64: a textured draw there is alpha tested, and an
+# `I8` mask's color is its coverage, so its faint texels would draw black.
+formats = { n64 = "CI4" }
+groups = ["decals"]
+
+[sprites.decals.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/decal_sheet.py"
+license = "CC0-1.0"
+
+[models.selftest_decal_wall]
+file = "models/proxies/decal-wall.prim.ron"
+groups = ["decals"]
+
+[scenes.selftest_decals]
+file = "scenes/selftest-decals.scene.ron"
+groups = ["decals"]

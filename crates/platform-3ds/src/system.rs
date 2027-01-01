@@ -105,6 +105,10 @@ impl Platform for N3dsPlatform {
         self.groups.table.request_load(group)
     }
 
+    fn load_group_first(&mut self, group: GroupId) -> LoadState {
+        self.groups.table.request_load_first(group)
+    }
+
     fn unload_group(&mut self, group: GroupId) {
         self.groups.table.request_unload(group);
     }

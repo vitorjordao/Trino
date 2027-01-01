@@ -29,6 +29,8 @@ fn house() -> Scene {
         room.vis = Some(VisComponent::Cell {
             size: [8.0, 4.0, 8.0],
             groups,
+            exterior: false,
+            environment: None,
         });
         s.entities.push(room);
     }
@@ -41,6 +43,10 @@ fn house() -> Scene {
             size: [0.2, 2.0, 1.5],
             a: a.into(),
             b: b.into(),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
         s.entities.push(door);
     }

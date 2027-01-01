@@ -695,19 +695,12 @@ pub fn shape_like(s: &ShapeDef) -> ShapeDef {
 
 /// A new room.
 pub fn cell() -> VisComponent {
-    VisComponent::Cell {
-        size: [8.0, 4.0, 8.0],
-        groups: Vec::new(),
-    }
+    VisComponent::cell([8.0, 4.0, 8.0])
 }
 
 /// A new doorway between two rooms.
 pub fn portal(a: String, b: String) -> VisComponent {
-    VisComponent::Portal {
-        size: [1.5, 2.5, 0.2],
-        a,
-        b,
-    }
+    VisComponent::portal([1.5, 2.5, 0.2], a, b)
 }
 
 /// The fields that name something or say which one an entity is: a new one has

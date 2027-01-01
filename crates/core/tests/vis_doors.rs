@@ -11,6 +11,8 @@ use trino_core::{
     Camera3, CellEnv, CellGroups, Cells, Door, DoorEvent, DoorState, GroupId, LoadState, Lods,
     ModelParams, Platform, StateHasher, VisFlags, VisVolume,
 };
+use trino_core::{Caps, Entity, EntityStore, Material, ModelId, Renderer, SpriteId};
+use trino_core::{SpriteParams, Transform3};
 
 const SCREEN: Vec2 = Vec2::new(320.0, 240.0);
 /// cos and sin of 30 degrees, as a node turned about Y has them: its local X
@@ -164,7 +166,30 @@ fn the_crossing_of_a_doorway_goes_from_one_cell_to_the_other() {
         assert_eq!((a, b), (HALL, ROOM));
         assert!((t - 0.625).abs() < 1e-4, "{t}");
         assert_eq!(c.crossing(at(-1.5, 0.0), 1.0), None, "too far");
-        assert_eq!(c.crossing(at(0.0, 0.75), 1.0), None, "beside the doorway");
+        assert_eq!(c.crossing(at(0.0, 2.0), 1.0), None, "far beside it");
+    }
+}
+
+/// 0.3 m from the wall, a walk from in front of the doorway to well beside it
+/// passes from the blend to the hall's own without a jump.
+#[test]
+fn the_crossing_fades_beside_the_doorway() {
+    for turn in [NO_TURN, TURN_30] {
+        let mut c = house(turn, closed());
+        c.set_open(0, 1.0);
+        let t = |z: f32| {
+            let eye = turned(turn, 0.3, 1.0, z);
+            c.crossing(eye, 1.0).map_or(0.0, |(_, _, t)| t)
+        };
+        assert!((t(0.0) - 0.35).abs() < 1e-4, "{}", t(0.0));
+        assert_eq!(t(2.0), 0.0);
+        let mut last = t(0.0);
+        for i in 1..=200 {
+            let now = t(i as f32 * 0.01);
+            assert!(now <= last + 1e-5, "{i}: {last} then {now}");
+            assert!(last - now < 0.005, "{i}: {last} then {now}");
+            last = now;
+        }
     }
 }
 
@@ -646,6 +671,107 @@ fn a_volume_stays_as_small_as_it_was() {
     assert_eq!(std::mem::size_of::<Option<VisVolume>>(), 16);
     // What a game pays to hold the cells (ADR 0133): on the base N64 it is
     // stack or heap of the game that builds them.
-    println!("Cells<4> {} bytes", std::mem::size_of::<Cells<4>>());
-    println!("Cells<16> {} bytes", std::mem::size_of::<Cells<16>>());
+    // 64 cells of 32 bytes, 38 a portal, and two counts: a change of these
+    // is a change of what every game with cells pays.
+    let word = std::mem::size_of::<usize>();
+    let pinned = |portals: usize| (64 * 32 + portals * 38 + 1 + 2 * word).next_multiple_of(word);
+    assert_eq!(std::mem::size_of::<Cells<4>>(), pinned(4));
+    assert_eq!(std::mem::size_of::<Cells<16>>(), pinned(16));
+}
+
+/// A room turned by 30 degrees with a wide, thin doorway to the street, and
+/// views in which that doorway's rectangle is on the screen only because it
+/// is turned the way it is: ignoring the turn, or turning it the other way,
+/// gives the other answer in both.
+#[test]
+fn a_turned_doorway_is_where_it_is_turned_to() {
+    let flags = VisFlags(VisFlags::TURNED);
+    let room = VisVolume::Room {
+        half: Vec3::new(2.0, 1.5, 2.0),
+        flags,
+    };
+    let door = VisVolume::Opening {
+        half: Vec3::new(0.05, 1.0, 1.5),
+        a: 1,
+        b: 0,
+        flags,
+    };
+    let street = VisVolume::Room {
+        half: Vec3::ONE,
+        flags: VisFlags(VisFlags::EXTERIOR),
+    };
+    let c: Cells<4> = Cells::from_placed([
+        (Vec3::new(0.0, 100.0, 0.0), NO_TURN, street),
+        (turned(TURN_30, 2.0, 1.5, 0.0), TURN_30, room),
+        (turned(TURN_30, 0.0, 1.0, 0.0), TURN_30, door),
+    ]);
+    let on = camera(NO_TURN, (-0.5, 3.0), (3.064, 1.184));
+    assert_eq!(c.visible(&on, SCREEN), bits(&[0, 1]));
+    let off = camera(NO_TURN, (-2.0, -2.5), (2.0, -2.5));
+    assert_eq!(c.visible(&off, SCREEN), bits(&[0]));
+}
+
+/// Counts the models drawn.
+#[derive(Default)]
+struct Drawn(u32);
+
+impl Renderer for Drawn {
+    fn caps(&self) -> &Caps {
+        &Caps::N64
+    }
+    fn begin_frame(&mut self, _: Color) {}
+    fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
+    fn draw_model(&mut self, _: ModelId, _: &Transform3, _: Material, _: &ModelParams) {
+        self.0 += 1;
+    }
+    fn end_frame(&mut self) {}
+}
+
+#[test]
+fn a_stand_in_is_not_drawn_until_the_game_shows_it() {
+    let card = VisVolume::Opening {
+        half: Vec3::new(0.5, 1.0, 0.1),
+        a: 0,
+        b: 1,
+        flags: VisFlags(VisFlags::STAND_IN),
+    };
+    let mut card = node(Mat34::IDENTITY, card);
+    card.model = Some(ModelId(1));
+    let mut r = Drawn::default();
+    trino_core::scene::draw_nodes(&mut r, &[card], &Mat34::IDENTITY, 0.0, Vec3::ZERO);
+    assert_eq!(r.0, 0, "the scene's nodes");
+    let mut world: EntityStore<2> = EntityStore::new();
+    let id = world.spawn(Entity::from_node(&card)).unwrap();
+    world.draw(&mut r, &Mat34::IDENTITY, 0.0, Vec3::ZERO);
+    assert_eq!(r.0, 0, "the spawned entity");
+    // While its door waits the game shows it.
+    world.get_mut(id).unwrap().visible = true;
+    world.draw(&mut r, &Mat34::IDENTITY, 0.0, Vec3::ZERO);
+    assert_eq!(r.0, 1);
+}
+
+/// A door saved in mid-swing and restored goes on as it would have: all of it
+/// is in the `Door`, and one step sets the cells again.
+#[test]
+fn a_door_restored_in_mid_swing_goes_on_the_same() {
+    let mut cells = house(NO_TURN, closed());
+    let mut door = Door::new(0, false, 2.0);
+    door.ask(true);
+    for _ in 0..7 {
+        door.step(1.0 / 30.0, 0.1, &mut cells);
+    }
+    assert!(
+        door.amount() > 0.0 && door.amount() < 1.0,
+        "{}",
+        door.amount()
+    );
+    let (mut saved, mut loaded) = (door, house(NO_TURN, closed()));
+    for _ in 0..40 {
+        let a = door.step(1.0 / 30.0, 0.1, &mut cells);
+        let b = saved.step(1.0 / 30.0, 0.1, &mut loaded);
+        assert_eq!((a, door.state()), (b, saved.state()));
+        assert_eq!(door.amount().to_bits(), saved.amount().to_bits());
+        assert_eq!(cells.open(0), loaded.open(0));
+    }
+    assert_eq!(door.state(), DoorState::Open);
 }

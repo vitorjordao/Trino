@@ -648,6 +648,15 @@ file = "scenes/showcase.scene.ron"
 [scenes.interior]
 file = "scenes/interior.scene.ron"
 
+# A house with an interior behind a shut door (issue #377); the self-tests'
+# `door` step. In its own group, so that it is no part of what the base N64
+# holds while the perf scenes run; loaded by that step only.
+[scenes.door]
+file = "scenes/door.scene.ron"
+groups = ["selftest_door"]
+
+[groups.selftest_door]
+
 # A 200-solid streamed venue (issue #115): the self-test times its load from
 # the baked physics section (TSCN v9) against gathering and gridding its
 # nodes. In its own group, loaded by that step only.
@@ -1087,6 +1096,257 @@ groups = ["lamplighter"]
 file = "sprites/lamplighter/mouth_o.png"
 formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]
+
+# ---- the demo story (issue #380, ADR 0136): the lamplighter at dusk ----
+# Original art and a synthetic narrator painted and recorded by
+# tools/story/lamplighter_story.py, CC0-1.0. One group per panel: the player
+# loads a panel's before it and frees it after. The N64 draws two layers
+# (`back` merges the sky and the street; `visible_on` in the story), so its
+# `sky` and `street` are empty, and everyone else's `back` is.
+[groups.story_p1]
+
+[sprites.story_p1_sky]
+file = "sprites/story/p1_sky.png"
+formats = { n64 = "CI4" }
+groups = ["story_p1"]
+
+[sprites.story_p1_sky.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p1_street]
+file = "sprites/story/p1_street.png"
+formats = { n64 = "CI4" }
+groups = ["story_p1"]
+
+[sprites.story_p1_street.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p1_man]
+file = "sprites/story/p1_man.png"
+formats = { n64 = "CI8" }
+groups = ["story_p1"]
+
+[sprites.story_p1_man.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p1_back]
+file = "sprites/story/p1_back.png"
+formats = { n64 = "CI8" }
+groups = ["story_p1"]
+
+[sprites.story_p1_back.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sounds.story_p1]
+file = "sounds/story_p1.wav"
+bus = "voice"
+groups = ["story_p1"]
+
+[sounds.story_p1.origin]
+kind = "generated"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+tool = "flite (voice rms)"
+
+[sounds.story_p1_pt]
+file = "sounds/story_p1_pt.wav"
+bus = "voice"
+groups = ["story_p1"]
+
+[sounds.story_p1_pt.origin]
+kind = "generated"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+tool = "espeak-ng (pt-br)"
+
+[groups.story_p2]
+
+[sprites.story_p2_sky]
+file = "sprites/story/p2_sky.png"
+formats = { n64 = "CI4" }
+groups = ["story_p2"]
+
+[sprites.story_p2_sky.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p2_street]
+file = "sprites/story/p2_street.png"
+formats = { n64 = "CI4" }
+groups = ["story_p2"]
+
+[sprites.story_p2_street.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p2_man]
+file = "sprites/story/p2_man.png"
+formats = { n64 = "CI8" }
+groups = ["story_p2"]
+
+[sprites.story_p2_man.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p2_back]
+file = "sprites/story/p2_back.png"
+formats = { n64 = "CI8" }
+groups = ["story_p2"]
+
+[sprites.story_p2_back.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sounds.story_p2]
+file = "sounds/story_p2.wav"
+bus = "voice"
+groups = ["story_p2"]
+
+[sounds.story_p2.origin]
+kind = "generated"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+tool = "flite (voice rms)"
+
+[sounds.story_p2_pt]
+file = "sounds/story_p2_pt.wav"
+bus = "voice"
+groups = ["story_p2"]
+
+[sounds.story_p2_pt.origin]
+kind = "generated"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+tool = "espeak-ng (pt-br)"
+
+[groups.story_p3]
+
+[sprites.story_p3_sky]
+file = "sprites/story/p3_sky.png"
+formats = { n64 = "CI4" }
+groups = ["story_p3"]
+
+[sprites.story_p3_sky.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p3_street]
+file = "sprites/story/p3_street.png"
+formats = { n64 = "CI4" }
+groups = ["story_p3"]
+
+[sprites.story_p3_street.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p3_man]
+file = "sprites/story/p3_man.png"
+formats = { n64 = "CI8" }
+groups = ["story_p3"]
+
+[sprites.story_p3_man.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sprites.story_p3_back]
+file = "sprites/story/p3_back.png"
+formats = { n64 = "CI8" }
+groups = ["story_p3"]
+
+[sprites.story_p3_back.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+
+[sounds.story_p3]
+file = "sounds/story_p3.wav"
+bus = "voice"
+groups = ["story_p3"]
+
+[sounds.story_p3.origin]
+kind = "generated"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+tool = "flite (voice rms)"
+
+[sounds.story_p3_pt]
+file = "sounds/story_p3_pt.wav"
+bus = "voice"
+groups = ["story_p3"]
+
+[sounds.story_p3_pt.origin]
+kind = "generated"
+author = "Trino contributors"
+source = "tools/story/lamplighter_story.py"
+license = "CC0-1.0"
+tool = "espeak-ng (pt-br)"
+
+# The load the story's self-test plays over: a stand-in for the level a story
+# covers, never drawn. Six copies of a picture, so it takes several frames.
+[groups.story_behind]
+compression = { n64 = 2 }
+
+[sprites.story_behind_0]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_1]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_2]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_3]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_4]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_5]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
 
 # ---- the old street (issue #361, docs/OLD_STREET.md) ----
 # The reference place of the environment art epic: a kit of parts on a 3 m grid, the ground

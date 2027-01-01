@@ -136,6 +136,7 @@ whole! {
     // (A choice of one, or of none.)
     Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>, Option<f32>,
     GlowModeDef, RampDirDef, ShadowCastDef,
+    Option<trino_scene::CellEnvDef>,
     trino_scene::curve::TangentDef, trino_scene::curve::WrapDef,
 }
 
@@ -635,26 +636,66 @@ impl Fields for VisComponent {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
         use VisComponent::*;
         choose(was, now, to, at, said);
+        macro_rules! write {
+            ($($name:ident: $a:ident $b:ident $to:ident),*) => {$(
+                Fields::write($a, $b, $to, at.field(stringify!($name)), said);
+            )*};
+        }
         match (was, now, to) {
-            (Cell { size: a, groups: b }, Cell { size: c, groups: d }, Cell { size, groups }) => {
-                Fields::write(a, c, size, at.field("size"), said);
-                write_set(b, d, groups, at.field("groups"), said);
+            (
+                Cell {
+                    size: a,
+                    groups: b,
+                    exterior: c,
+                    environment: d,
+                },
+                Cell {
+                    size: e,
+                    groups: f,
+                    exterior: g,
+                    environment: h,
+                },
+                Cell {
+                    size,
+                    groups,
+                    exterior,
+                    environment,
+                },
+            ) => {
+                write!(size: a e size, exterior: c g exterior, environment: d h environment);
+                write_set(b, f, groups, at.field("groups"), said);
             }
             (
-                Portal { size: s, a, b },
+                Portal {
+                    size: s,
+                    a,
+                    b,
+                    open: c,
+                    preload: d,
+                    limit: e,
+                    stand_in: f,
+                },
                 Portal {
                     size: t,
-                    a: c,
-                    b: d,
+                    a: g,
+                    b: h,
+                    open: i,
+                    preload: j,
+                    limit: k,
+                    stand_in: l,
                 },
-                to,
+                Portal {
+                    size,
+                    a: m,
+                    b: n,
+                    open,
+                    preload,
+                    limit,
+                    stand_in,
+                },
             ) => {
-                let Portal { size, a: e, b: f } = to else {
-                    return;
-                };
-                Fields::write(s, t, size, at.field("size"), said);
-                Fields::write(a, c, e, at.field("a"), said);
-                Fields::write(b, d, f, at.field("b"), said);
+                write!(size: s t size, a: a g m, b: b h n, open: c i open);
+                write!(preload: d j preload, limit: e k limit, stand_in: f l stand_in);
             }
             _ => {}
         }
@@ -662,21 +703,52 @@ impl Fields for VisComponent {
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         use VisComponent::*;
         match (a, b) {
-            (Cell { size: a, groups: b }, Cell { size: c, groups: d }) => {
-                Fields::differ(a, c, at.field("size"), out)
-                    | differ_set(b, d, at.field("groups"), out)
+            (
+                Cell {
+                    size: a,
+                    groups: b,
+                    exterior: c,
+                    environment: d,
+                },
+                Cell {
+                    size: e,
+                    groups: f,
+                    exterior: g,
+                    environment: h,
+                },
+            ) => {
+                Fields::differ(a, e, at.field("size"), out)
+                    | differ_set(b, f, at.field("groups"), out)
+                    | Fields::differ(c, g, at.field("exterior"), out)
+                    | Fields::differ(d, h, at.field("environment"), out)
             }
             (
-                Portal { size: s, a, b },
+                Portal {
+                    size: s,
+                    a,
+                    b,
+                    open: c,
+                    preload: d,
+                    limit: e,
+                    stand_in: f,
+                },
                 Portal {
                     size: t,
-                    a: c,
-                    b: d,
+                    a: g,
+                    b: h,
+                    open: i,
+                    preload: j,
+                    limit: k,
+                    stand_in: l,
                 },
             ) => {
                 Fields::differ(s, t, at.field("size"), out)
-                    | Fields::differ(a, c, at.field("a"), out)
-                    | Fields::differ(b, d, at.field("b"), out)
+                    | Fields::differ(a, g, at.field("a"), out)
+                    | Fields::differ(b, h, at.field("b"), out)
+                    | Fields::differ(c, i, at.field("open"), out)
+                    | Fields::differ(d, j, at.field("preload"), out)
+                    | Fields::differ(e, k, at.field("limit"), out)
+                    | Fields::differ(f, l, at.field("stand_in"), out)
             }
             _ => {
                 out(at.kind());

@@ -245,6 +245,7 @@ fn folder_to_watch(file: &str) -> Result<Option<PathBuf>, ()> {
         "scenes",
         "prefabs",
         trino_asset_pipeline::ui::UI_DIR,
+        trino_asset_pipeline::story::STORY_DIR,
     ];
     let folder: PathBuf = Path::new(file)
         .parent()

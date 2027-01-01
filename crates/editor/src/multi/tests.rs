@@ -537,6 +537,10 @@ fn a_reset_is_offered_where_it_does_something() {
         r#"(name: "k", collider: Some((shape: Capsule(radius: 3.0, height: 4.0))))"#,
         r#"(name: "k", collider: Some((shape: Ramp(size: (3.0, 3.0, 3.0), dir: NegZ))))"#,
         r#"(name: "k", collider: Some((shape: Mesh("models/a"))))"#,
+        r#"(name: "k", vis: Some(Cell(size: (1.0, 2.0, 3.0), exterior: true,
+            environment: Some((ambient: 0.5)))))"#,
+        r#"(name: "k", vis: Some(Portal(size: (1.0, 2.0, 3.0), a: "x", b: "y", open: false,
+            preload: 1.0, limit: 1.0, stand_in: true)))"#,
     ];
     kinds.extend(more.iter().map(|e| entity(e)));
     let mut wrong = Vec::new();
@@ -1835,6 +1839,15 @@ fn every_row_of_the_inspector_is_a_field() {
         ),
         (r#"Mesh("models/a")"#, "Cell(size: (1.0, 2.0, 3.0))"),
         (r#"Mesh("models/b")"#, "Cell(size: (1.0, 2.0, 3.0))"),
+        (
+            "Sphere(radius: 1.0)",
+            r#"Cell(size: (1.0, 2.0, 3.0), exterior: true, environment: Some((ambient: 0.5)))"#,
+        ),
+        (
+            "Sphere(radius: 1.0)",
+            r#"Portal(size: (1.0, 2.0, 3.0), a: "x", b: "y", open: false, preload: 1.0,
+                limit: 1.0, stand_in: true)"#,
+        ),
     ] {
         kinds.push(entity(&format!(
             r#"(name: "k", collider: Some((shape: {shape})), vis: Some({vis}))"#

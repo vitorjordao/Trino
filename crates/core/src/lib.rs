@@ -93,6 +93,7 @@ pub mod sky_table;
 pub mod snapshot;
 pub mod sprite_alpha;
 pub mod stereo;
+pub mod story;
 pub mod surface;
 pub mod surface_set;
 pub mod target;

@@ -66,6 +66,7 @@ pub mod ship;
 pub mod simplify;
 pub mod springs;
 pub mod stamp;
+pub mod story;
 pub mod texel;
 pub mod texture;
 pub mod tier;

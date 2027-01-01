@@ -1609,6 +1609,7 @@ fn double_clicking_a_prefab_opens_it() {
     // (A second apart from the clicks above, or these count as a third
     // and a fourth click of the same series.)
     h.state_mut().assets_tab = crate::panels::assets::AssetTab::Models;
+    h.state_mut().assets_filter = "bridge".into();
     h.run_steps(90);
     let model = crate::ui_tests::assets_label(&h, "bridge");
     double_click(&mut h, model);

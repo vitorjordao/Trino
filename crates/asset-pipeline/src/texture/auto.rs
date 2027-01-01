@@ -630,9 +630,12 @@ fn chain_bytes(
     };
     let bytes = match (BcFormat::parse(&c.format), Ktx2Mode::parse(&c.format)) {
         (Some(f), _) => f.chain_bytes(width, height),
-        (_, Some(mode)) => ktx2::encode_mipmapped(mode, width, height, rgba, mean)?
-            .ktx2
-            .len() as u64,
+        (_, Some(mode)) => match mode.chain_file_bytes(width, height, mean) {
+            Some(bytes) => bytes,
+            None => ktx2::encode_mipmapped(mode, width, height, rgba, mean)?
+                .ktx2
+                .len() as u64,
+        },
         _ => trino_core::mip::rgba8_chain_bytes(width, height) as u64,
     };
     Ok((trino_core::mip::levels(width, height), bytes))
@@ -679,6 +682,37 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    /// A report adds up a chain's bytes; it has nothing of it encoded.
+    #[test]
+    fn measuring_a_mipmapped_texture_encodes_no_more_than_a_plain_one() {
+        let encodes = |green: u8, chain| {
+            let declared = TextureSettings {
+                chain,
+                ..settings(Some("KTX2-UASTC"))
+            };
+            // (Another picture each time: none is remembered.)
+            let rgba = [10, green, 30, 255].repeat(64 * 64);
+            let before = ktx2::ENCODES.get();
+            let c = choose(
+                Platform::Web,
+                "sprites/x",
+                Source::Sprite,
+                &declared,
+                64,
+                64,
+                &rgba,
+            )
+            .unwrap();
+            (ktx2::ENCODES.get() - before, c)
+        };
+        let (plain, one) = encodes(201, None);
+        let (mipmapped, all) = encodes(202, Some(MipAlpha::Opacity));
+        assert!(plain > 0);
+        assert_eq!(mipmapped, plain);
+        assert_eq!((one.levels, all.levels), (1, 5));
+        assert!(all.chain_bytes > one.chain_bytes);
     }
 
     fn auto(platform: Platform, kind: &str) -> Choice {

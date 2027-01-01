@@ -212,7 +212,9 @@ fn the_material_editor_takes_a_set_and_switches_each_map() {
     let textures: Vec<String> = ["sprites/brick", "sprites/brick_n", "sprites/brick_orm"]
         .map(String::from)
         .into();
-    let mut h = Harness::new_ui_state(
+    // (Tall: nothing scrolls here, and a click below the window is lost.)
+    let size = eframe::egui::vec2(420.0, 2000.0);
+    let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut MatState| {
             if material_editor(ui, &mut s.def, &textures) {
                 s.changes += 1;

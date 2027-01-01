@@ -328,6 +328,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **An impostor takes a material** (GitHub #376, ADR 0132 §7): `material` and `materials` in an
+  `*.impostor.ron`, `--material` on `cargo xtask impostor new`.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short, and

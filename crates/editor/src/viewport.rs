@@ -145,6 +145,8 @@ pub struct ViewInput<'a> {
     pub scene_rev: u64,
     /// The content `resolved` is of.
     pub content: crate::kept::Content,
+    /// The doors shown open (View menu, a portal's Inspector).
+    pub doors: &'a crate::interior::DoorPreview,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
     /// were this far away (both views), to see each switch live.
@@ -453,6 +455,40 @@ pub fn target_of(profile: SimProfile) -> trino_scene::Target {
     }
 }
 
+/// The light the game sets for a camera at `eye`, and the stops of exposure
+/// over the scene's: the scene's, but for what the cell there says (a cell's
+/// `environment`, issue #377).
+fn room_light(input: &ViewInput, env: &trino_scene::Environment, eye: Vec3) -> (Light, f32) {
+    let scene = env.cell_env();
+    let room = match input.doors.none() {
+        true => input.resolved.env_at(&scene, eye, 1.0),
+        false => {
+            let cells = input.doors.cells(input.resolved);
+            input.resolved.env_in(&cells, &scene, eye, 1.0)
+        }
+    };
+    let light = Light {
+        ambient: room.ambient,
+        ambient_color: room.ambient_color,
+        fog: room.fog,
+        ..env.core_light()
+    };
+    (light, room.exposure)
+}
+
+/// `post` with `stops` more of exposure.
+fn with_stops(
+    post: Option<trino_core::PostSettings>,
+    stops: f32,
+) -> Option<trino_core::PostSettings> {
+    if stops == 0.0 {
+        return post;
+    }
+    let mut post = post.unwrap_or_default();
+    post.exposure *= stops.exp2();
+    Some(post)
+}
+
 /// From where a view looks, for what is drawn of a scene.
 struct Sight {
     /// Where its LOD levels are measured from.
@@ -472,7 +508,11 @@ impl Sight {
     /// the Inspector's preview distance, for the entity being tuned). `None`
     /// is in a cell out of view, or past a camera's `far`.
     fn pick(&self, input: &ViewInput, item: &trino_scene::DrawItem) -> Option<LodPick> {
-        if !trino_core::vis::in_view(item.cell, self.cells) {
+        // (A view that culls by cells is the game's: no stand-in.)
+        if !trino_core::vis::in_view(item.cell, self.cells)
+            || (self.cells != u64::MAX && item.stand_in())
+            || input.doors.hides(input.resolved, item)
+        {
             return None;
         }
         if let Some(from) = self.through.map(|i| &input.resolved.items[i])
@@ -512,6 +552,7 @@ struct RenderKey {
     lod_preview: Option<(Vec<usize>, f32)>,
     /// The key of the products drawn (issue #381).
     products: u64,
+    doors: crate::interior::DoorPreview,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -529,7 +570,11 @@ fn headlight(camera: &trino_core::Camera3) -> Light {
 /// The interior cells `camera` sees, in a picture of `size`.
 fn cells_in_view(input: &ViewInput, camera: &trino_core::Camera3, (w, h): (u32, u32)) -> u64 {
     let screen = trino_core::Vec2::new(w as f32, h as f32);
-    input.resolved.visible_cells(camera, screen)
+    let has_cells = || input.resolved.items.iter().any(|i| i.vis.is_some());
+    match !input.doors.none() && has_cells() {
+        true => input.doors.cells(input.resolved).visible(camera, screen),
+        false => input.resolved.visible_cells(camera, screen),
+    }
 }
 
 /// One picture of the scene: the view's own, or the selected camera's.
@@ -1149,9 +1194,12 @@ impl Viewport {
         let ortho = rc.scale != 1.0;
         let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
         r.set_camera(&camera);
-        let light = env.core_light();
         // (Through a camera of the scene, the picture is the game's.)
         let own = self.kind == ViewKind::Scene && self.through.is_none();
+        let (light, stops) = match own {
+            true => (env.core_light(), 0.0),
+            false => room_light(input, env, camera.eye),
+        };
         let fog = match own {
             true => scene_view_fog(light.fog, self.cam.dist),
             false => light.fog,
@@ -1211,7 +1259,8 @@ impl Viewport {
             ViewKind::Scene => self.post_view,
             ViewKind::Game => PostView::Game,
         });
-        r.set_post(env.core_post().filter(|_| !plain).as_ref());
+        let post = with_stops(env.core_post(), stops);
+        r.set_post(post.filter(|_| !plain).as_ref());
         r.set_shadow_receivers(&input.resolved.receivers());
 
         let flash = self
@@ -1471,7 +1520,7 @@ impl Viewport {
             &Shot {
                 rc: RenderCam::plain(camera),
                 camera,
-                light: env.core_light(),
+                light: room_light(input, env, camera.eye).0,
                 sight: &sight,
                 size,
                 // (The game's picture, whatever this view shows.)
@@ -1693,6 +1742,7 @@ impl Viewport {
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
             products: input.products.map_or(0, |o| o.key),
+            doors: input.doors.clone(),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
@@ -4404,11 +4454,21 @@ fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
         let p = gizmo::translation(&item.matrix);
         let color = if loaded { color } else { c::UNLOADED };
         let stroke = Stroke::new(1.0, color.gamma_multiply(0.7));
+        // The box `trino_core::vis` tests: along the node's axes when it is
+        // turned about Y, else the world's.
+        let [x, z] = if volume.flags().has(trino_core::VisFlags::TURNED) {
+            trino_core::vis::turn_of(&item.matrix)
+        } else {
+            trino_core::vis::NO_TURN
+        };
+        let frame = trino_core::Mat34 {
+            m: [[x, 0.0, -z, p.x], [0.0, 1.0, 0.0, p.y], [z, 0.0, x, p.z]],
+        };
         for [a, b] in gizmo::box_lines(
             proj,
-            &trino_core::Mat34::IDENTITY,
-            [p.x - half.x, p.y - half.y, p.z - half.z],
-            [p.x + half.x, p.y + half.y, p.z + half.z],
+            &frame,
+            [-half.x, -half.y, -half.z],
+            [half.x, half.y, half.z],
         ) {
             painter.line_segment([a, b], stroke);
         }

@@ -176,17 +176,23 @@ pub fn render(
         }
     }
     let stats = r.last_ui_stats().unwrap_or_default();
+    let (width, height, rgba) = frame(&mut r);
+    Ok(Shot {
+        width,
+        height,
+        rgba,
+        stats,
+    })
+}
+
+/// The frame just drawn, RGBA8; the 3DS's touch screen centered under the
+/// top one.
+pub fn frame(r: &mut PcRenderer) -> (u32, u32, Vec<u8>) {
     let (w, h) = r.internal_size();
     let top = r.read_offscreen();
     let Some(bottom) = r.second_screen() else {
-        return Ok(Shot {
-            width: w,
-            height: h,
-            rgba: top,
-            stats,
-        });
+        return (w, h, top);
     };
-    // The 3DS: the touch screen centered under the top one.
     let (bw, bh) = (bottom.x as u32, bottom.y as u32);
     let pixels = r.read_second_screen();
     let width = w.max(bw);
@@ -204,12 +210,7 @@ pub fn render(
         let to = (((h + y) * width + x0) * 4) as usize;
         rgba[to..to + (bw * 4) as usize].copy_from_slice(&pixels[from..from + (bw * 4) as usize]);
     }
-    Ok(Shot {
-        width,
-        height,
-        rgba,
-        stats,
-    })
+    (width, height, rgba)
 }
 
 pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {

@@ -59,6 +59,8 @@ pub struct Bundles {
     /// Groups whose bundle was here, whole.
     seen: HashSet<u32>,
     current: Option<Cursor>,
+    /// Loads set aside for one asked first, as far as they got.
+    parked: Vec<Cursor>,
     /// Every bundle that arrived stays ([`Bundles::set_keep`]).
     keep: bool,
 }
@@ -212,6 +214,7 @@ impl Bundles {
         if self.current.as_ref().is_some_and(|c| c.group == g) {
             self.current = None;
         }
+        self.parked.retain(|c| c.group != g);
         // (One asked for again meanwhile starts over from the same bytes.)
         if !self.keep
             && self.table.state(g) == LoadState::Unloaded
@@ -260,8 +263,39 @@ impl Bundles {
     /// there is nothing to do until another frame.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self, tier: HwTier) -> Option<Step> {
+        let want = self.table.current_load();
+        if let Some(want) = want
+            && self.current.as_ref().is_some_and(|c| c.group != want)
+        {
+            // It goes ahead once its bytes are here; meanwhile this one
+            // goes on.
+            let here = self.parked.iter().any(|c| c.group == want)
+                || match self.download(want) {
+                    None => false,
+                    Some(Ok(_)) => true,
+                    // Told once, so the group fails now: the one being read
+                    // keeps its place.
+                    Some(Err(e)) => {
+                        self.table.finish(want, false);
+                        return Some(Step::Failed(want, e));
+                    }
+                };
+            if here && let Some(c) = self.current.take() {
+                self.parked.push(c);
+            }
+        }
         if self.current.is_none() {
-            let g = self.table.current_load()?;
+            let g = want?;
+            if let Some(i) = self.parked.iter().position(|c| c.group == g) {
+                self.current = Some(self.parked.swap_remove(i));
+            } else if matches!(self.downloads.get(&g.0), Some(Download::Pending(s)) if s.borrow().is_none())
+            {
+                // Its bytes are on the way: a load set aside goes on.
+                self.current = self.parked.pop();
+            }
+        }
+        if self.current.is_none() {
+            let g = want?;
             match self.download(g)? {
                 Err(e) => {
                     self.fail(g);
@@ -488,6 +522,74 @@ mod tests {
 
     fn lost() -> Result<Vec<u8>, String> {
         Err("HTTP 503".into())
+    }
+
+    #[test]
+    fn a_group_asked_first_goes_ahead_and_the_other_is_taken_up_where_it_was() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)), Ok(bundle_of(OTHER))]);
+        p.b.add(OTHER.0, "level2", Some("assets/g.pak"));
+        let one = |p: &mut Page| match p.b.next(HwTier::Base) {
+            Some(Step::Asset { group, asset, .. }) => (group, asset.id),
+            Some(Step::Ready(g)) => (g, 0),
+            _ => (GroupId::BOOT, 0),
+        };
+        p.load(LEVEL);
+        p.arrive();
+        assert_eq!(one(&mut p), (LEVEL, 7));
+        // Asked first, its bytes on the way: the level goes on meanwhile.
+        p.load(OTHER);
+        p.b.table.request_load_first(OTHER);
+        assert_eq!(one(&mut p), (LEVEL, 9));
+        p.arrive();
+        assert_eq!(one(&mut p), (OTHER, 7));
+        assert_eq!(one(&mut p), (OTHER, 9));
+        assert_eq!(one(&mut p), (OTHER, 0));
+        // Nothing of the level is decoded twice.
+        assert_eq!(one(&mut p), (LEVEL, 0));
+    }
+
+    #[test]
+    fn a_failed_download_of_a_group_asked_first_fails_it_and_the_other_goes_on() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)), lost()]);
+        p.b.add(OTHER.0, "level2", Some("assets/g.pak"));
+        p.load(LEVEL);
+        p.arrive();
+        assert!(matches!(p.b.next(HwTier::Base), Some(Step::Asset { .. })));
+        p.load(OTHER);
+        p.b.table.request_load_first(OTHER);
+        p.arrive();
+        p.frame();
+        assert_eq!(p.b.table.state(OTHER), LoadState::Failed);
+        assert_eq!(p.why, ["HTTP 503"]);
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+        assert_eq!(p.loaded, [9], "nothing of the level is decoded twice");
+    }
+
+    #[test]
+    fn a_set_aside_group_goes_on_while_the_next_ones_bytes_are_on_the_way() {
+        const NEXT: GroupId = GroupId::from_name("level3");
+        let answers = [LEVEL, OTHER, NEXT].map(|g| Ok(bundle_of(g)));
+        let mut p = Page::new(answers.into());
+        p.b.add(OTHER.0, "level2", Some("assets/g.pak"));
+        p.b.add(NEXT.0, "level3", None);
+        p.load(LEVEL);
+        p.arrive();
+        assert!(matches!(p.b.next(HwTier::Base), Some(Step::Asset { .. })));
+        p.load(OTHER);
+        p.b.table.request_load_first(OTHER);
+        p.arrive();
+        // The level is set aside for the other, which loads whole.
+        for _ in 0..3 {
+            assert!(p.b.next(HwTier::Base).is_some());
+        }
+        assert_eq!(p.b.table.state(OTHER), LoadState::Ready);
+        p.load(NEXT);
+        p.b.table.request_load_first(NEXT);
+        // The next one has not arrived: the level goes on.
+        assert!(matches!(
+            p.b.next(HwTier::Base),
+            Some(Step::Asset { group: LEVEL, .. })
+        ));
     }
 
     #[test]

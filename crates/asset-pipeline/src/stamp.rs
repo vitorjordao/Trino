@@ -207,6 +207,11 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
         scenes || !p.starts_with(&materials)
     })?;
     list.walk(&project.join(crate::ui::UI_DIR), "ui", &|_| true)?;
+    list.walk(
+        &project.join(trino_scene::story::STORY_DIR),
+        "stories",
+        &|_| true,
+    )?;
     // What the scenes' products read beside the meshes (issue #381).
     for dir in ["paint", "kits"] {
         list.walk(&project.join(dir), dir, &|_| true)?;

@@ -205,12 +205,18 @@ fn broken_scenes_resolve_with_warnings_instead_of_failing() {
         size: [1.0; 3],
         a: "hall".into(),
         b: "nowhere".into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     scene.entities.push(door);
     let mut hall = Entity::new("hall");
     hall.vis = Some(VisComponent::Cell {
         size: [4.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     scene.entities.push(hall);
     // More cells than the visibility mask holds (the hall is cell 0).
@@ -219,6 +225,8 @@ fn broken_scenes_resolve_with_warnings_instead_of_failing() {
         c.vis = Some(VisComponent::Cell {
             size: [1.0; 3],
             groups: Vec::new(),
+            exterior: false,
+            environment: None,
         });
         scene.entities.push(c);
     }

@@ -4,9 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use trino_core::{HwTier, asset_id};
+use trino_core::{HwTier, ModelId, asset_id};
+use trino_scene::{DrawItem, LodDraw, LodItem, Resolved};
 
-use super::{MapMeshes, Products, Request, Stages, bake_scene, scene_name};
+use super::{
+    MapMeshes, Products, Request, Stages, generate, resolve_scene, scene_name, write_tscn,
+};
+use crate::console_models::ConsoleModels;
 use crate::{Manifest, Platform, TierBlob, manifest::BlobDecl};
 
 /// A file a product adds to a console image.
@@ -30,23 +34,25 @@ pub struct ConsoleScene {
 }
 
 /// Bake the scene `decl` for a console, graded when it asks, with the
-/// products made from `models` (the image's TMDL by logical path).
+/// products made from the image's `models`.
 pub fn console_scene(
     assets_root: &Path,
     manifest: &Manifest,
     decl: &BlobDecl,
     platform: Platform,
-    models: &BTreeMap<String, Vec<u8>>,
+    models: &ConsoleModels,
 ) -> Result<ConsoleScene, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let lut = crate::model::scene_grading(assets_root, manifest, decl, platform)?;
     let lut = lut.as_deref().map(trino_core::Lut::parse).transpose();
     let lut = lut.map_err(|e| format!("{}: {e:?}", decl.file))?;
-    let (bounds, submeshes) = crate::model::manifest_model_facts(assets_root);
-    // (No console draws a surface with maps.)
-    let maps = Default::default();
-    let lib = crate::model::scene_library(assets_root, &decl.file, bounds, submeshes, maps)?;
-    let meshes = MapMeshes { models, project };
+    // (Made once for the image: they cost a bake of every model.)
+    let facts = models.facts.clone();
+    let lib = crate::model::scene_library(assets_root, &decl.file, facts)?;
+    let meshes = MapMeshes {
+        models: &models.blobs,
+        project,
+    };
     let scene = scene_name(manifest, &decl.file);
     // Base first, then the expanded tier (`tier_twins`' order).
     let mut made: Vec<Products> = Vec::new();
@@ -60,7 +66,11 @@ pub fn console_scene(
             stages: Stages::ALL,
             cancel: None,
         };
-        let (blob, products) = bake_scene(project, &decl.file, &req, lut.as_ref())?;
+        let (authored, mut resolved) =
+            resolve_scene(project, &decl.file, &lib, target, lut.as_ref())?;
+        absent_level(&decl.file, &resolved, models)?;
+        let products = generate(&resolved, &req);
+        let blob = write_tscn(&decl.file, &authored, &mut resolved, &products)?;
         made.push(products);
         Ok(blob)
     })?;
@@ -68,6 +78,25 @@ pub fn console_scene(
         tscn,
         files: files(&made),
     })
+}
+
+/// A level named by hand that the image leaves out would draw nothing there.
+fn absent_level(file: &str, scene: &Resolved, models: &ConsoleModels) -> Result<(), String> {
+    for level in &models.left_out {
+        let id = ModelId(asset_id(level));
+        let names = |i: &DrawItem| {
+            let of_lod = |l: &LodItem| matches!(l.draw, LodDraw::Model(m, _) if m == id);
+            i.model.as_ref().is_some_and(|m| m.0 == id) || i.lod.iter().any(of_lod)
+        };
+        if let Some(i) = scene.items.iter().find(|i| names(i)) {
+            return Err(format!(
+                "scene `{file}`: `{}` draws `{level}`, which is no lighter than the level before \
+                 it and is not in the image (name that one, or use `lod: Auto`)",
+                i.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One untagged file where the tiers made the same bytes, else one a tier.

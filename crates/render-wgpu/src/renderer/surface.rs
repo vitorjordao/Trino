@@ -101,7 +101,7 @@ fn linear_patched(source: &str) -> String {
             // Before the lamps: their maps are asked about the point shown.
             (
                 "var lamps_seen = 0xffffffffu;",
-                "let lit_by = u32(in.glow.w + 0.5) & 31u;
+                "let lit_by = lin_bits(in.glow.w) & 31u;
     let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, lin_sets.sets[lit_by].eye.xyz, lin_sets.sets[lit_by].to_sun.xyz);
     var lamps_seen = 0xffffffffu;",
             ),
@@ -249,11 +249,7 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
 /// The GPU T&L path's module in the base tier.
 pub(crate) fn mesh_base_wgsl() -> String {
     let lit = patched(
-        concat!(
-            include_str!("shaders_tnl.wgsl"),
-            include_str!("layers.wgsl"),
-            include_str!("shaders_tnl_lit.wgsl"),
-        ),
+        gpu_tnl::MESH_WGSL,
         "mesh_lit_color",
         &[
             (

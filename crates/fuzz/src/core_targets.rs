@@ -611,11 +611,21 @@ pub fn tscn(data: &[u8]) {
                 for l in node.lod.iter() {
                     keep(l);
                 }
+                // v27: how far a level that `lod: Auto` worked out reaches.
+                keep(
+                    (0..node.lod.len().min(64))
+                        .map(|i| node.lod.reach(i))
+                        .sum::<f32>(),
+                );
                 keep(node.lod_from(Vec3::new(1.0, 2.0, 3.0)));
                 keep(node.lod_from_biased(Vec3::ZERO, 0.5));
                 // v8's accessibility block (issue #96).
                 keep(node.semantic());
                 keep(node.outline());
+            }
+            // v22's chunks (issue #377): each by its tag.
+            for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
+                keep(scene.chunk(tag));
             }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.

@@ -92,7 +92,8 @@ struct InstIn {
     @location(12) mv2: vec4<f32>,
     // x: tint (RGBA8 packed), y: emissive (RGB8, its strength in 1/16 in
     // the top byte), z: flags, w: the detail layer's UV scale (f32 bits,
-    // 0 = none; a power of two), the shape flags in its empty mantissa and
+    // 0 = none; a power of two), the shape flags in its empty mantissa (the
+    // share of a change of detail too, and in the sign which level) and
     // the texture scroll's u in the low 16 bits, in 1/65536 of a repeat.
     @location(13) misc: vec4<u32>,
     // The palette's four colors (RGB8 packed; white = unchanged). The top
@@ -141,7 +142,8 @@ struct MeshOut {
     @location(1) color_w: vec4<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) view_z: f32,
-    // x: 1 = affine color, y: the detail layer's UV scale, z: alpha cutoff.
+    // x: 1 = affine color, y: the detail layer's UV scale, z: what it leaves
+    // out (`cut_out`).
     @location(4) @interpolate(flat) params: vec3<f32>,
     // What the vertex weighs the draw's layers with (white: nothing).
     @location(5) weights: vec3<f32>,
@@ -149,6 +151,12 @@ struct MeshOut {
 
 fn unpack(c: u32) -> vec4<u32> {
     return vec4<u32>(c & 255u, (c >> 8u) & 255u, (c >> 16u) & 255u, c >> 24u);
+}
+
+// What `cut_out` takes of a copy.
+fn mesh_cut(inst: InstIn) -> u32 {
+    let share = ((inst.misc.w >> 19u) & 15u) | ((inst.misc.w >> 31u) << 4u);
+    return (inst.palette.w >> 24u) | (share << 8u);
 }
 
 fn xform_point(r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
@@ -408,8 +416,8 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     out.view_z = p.z;
     out.params = vec3<f32>(
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
-        bitcast<f32>(inst.misc.w & 0xFF800000u),
-        cut_at(inst.palette.w >> 24u),
+        bitcast<f32>(inst.misc.w & 0x7F800000u),
+        f32(mesh_cut(inst)),
     );
     out.weights = weights;
     var mv: MeshVert;
@@ -444,12 +452,6 @@ fn mul_mix(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(mix(vec3<f32>(1.0), by, c.a), 1.0);
 }
 
-// Where a cutout draw's alpha is cut (ADR 0085): halfway below `first`, the
-// first alpha (0..=255) it keeps, so no rounding decides for a texel.
-fn cut_at(first: u32) -> f32 {
-    return select((f32(first) - 0.5) / 255.0, 0.5, first == 128u);
-}
-
 @fragment
 fn fs_mesh(in: MeshOut) -> @location(0) vec4<f32> {
     return mesh_color(in);
@@ -481,7 +483,7 @@ fn mesh_color(in: MeshOut) -> vec4<f32> {
 @fragment
 fn fs_mesh_cut(in: MeshOut) -> @location(0) vec4<f32> {
     let c = mesh_color(in);
-    if c.a < in.params.z {
+    if cut_out(c.a, u32(in.params.z + 0.5), in.clip.xy) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

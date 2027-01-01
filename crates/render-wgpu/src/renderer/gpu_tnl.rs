@@ -46,12 +46,14 @@ use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
 use super::OFFSCREEN_FORMAT;
 use super::affine;
 use super::batch::TexKey;
+use super::cut::Cut;
 use super::linear;
 use super::see_through::{Other, Reach};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("shaders_tnl_lit.wgsl")
 );
@@ -60,6 +62,7 @@ pub(crate) const MESH_WGSL: &str = concat!(
 /// screen-space pass shares (`water.wgsl`) and its entry points.
 pub(crate) const MESH_WATER_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("water.wgsl"),
     include_str!("shaders_tnl_water.wgsl")
@@ -391,10 +394,13 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 }
 
 /// The copy of a cutout draw: the first alpha it keeps
-/// (`Renderer::set_alpha_cutoff`, ADR 0085), in the top byte the last
-/// palette entry leaves free.
-pub fn cutoff_instance(mut inst: GpuInstance, first: u8) -> GpuInstance {
-    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (first as u32) << 24;
+/// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
+/// entry leaves free, and its share of a change of detail (ADR 0132) in the
+/// detail scale's word, four bits over the shape flags and the sign.
+pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
+    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
+    let share = cut.share_bits();
+    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
     inst
 }
 

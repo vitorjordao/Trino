@@ -408,6 +408,67 @@ fn a_cutoff_and_levels_of_detail_keep_the_surface() {
     assert_eq!(scene.node(1).alpha_cutoff_byte(), None);
 }
 
+/// Maps and levels of `lod: Auto` in one scene (v27, issue #376): each is
+/// read as it is alone.
+#[test]
+fn maps_and_automatic_levels_live_in_one_blob() {
+    let (mut s, mut lib) = town();
+    let alone = bake::to_tscn_for(&s, &lib, Target::Pc).0;
+    let post = s.entities[1].model.as_mut().unwrap();
+    post.lod = trino_scene::art::LodChain::Auto(Default::default());
+    let level = trino_scene::ModelLod {
+        path: "models/post.lod1".into(),
+        error: 0.01,
+        tris: 10,
+    };
+    lib.model_lods.insert("models/post".into(), vec![level]);
+    lib.model_bounds
+        .insert("models/post".into(), ([-1.0; 3], [1.0; 3]));
+    // (With bounds known, a list of materials is held to the submeshes.)
+    lib.model_submeshes.insert("models/house".into(), 3);
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&alone), TSCN_SURFACE_VERSION);
+    assert_eq!(version(&blob), trino_core::scene::TSCN_LODS_VERSION);
+    let (a, b) = (leak(alone), leak(blob));
+    let (a, b) = (BakedScene::parse(a).unwrap(), BakedScene::parse(b).unwrap());
+    assert_eq!(b.validate_surface_sets(), Ok(()));
+    assert_eq!(a.surface_sets().len(), 3);
+    assert_eq!(a.surface_sets().len(), b.surface_sets().len());
+    for i in 0..4 {
+        let (x, y) = (a.node(i), b.node(i));
+        assert_eq!(x.surface(a.surface_sets()), y.surface(b.surface_sets()));
+        assert!((y.lod.reach(0) > 0.0) == (i == 1), "node {i}");
+    }
+    assert_eq!(b.node(1).surface(b.surface_sets()), stone().surface());
+}
+
+/// The chunk directory (v22), the sets (v23) and the levels (v27) in one
+/// blob: each pointer is its own.
+#[test]
+fn a_chunk_lives_beside_the_sets() {
+    let (s, lib) = town();
+    let resolved = trino_scene::resolve_for(&s, &lib, 0.0, Target::Pc);
+    let mut chunks = bake::Chunks::default();
+    chunks.insert(*b"PNTM", vec![7, 8, 9]);
+    let (blob, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.chunk(*b"PNTM"), Some(&[7, 8, 9][..]));
+    assert_eq!(scene.validate_surface_sets(), Ok(()));
+    assert_eq!(scene.surface_sets().len(), 3);
+    let plain = BakedScene::parse(leak(bake::to_tscn_for(&s, &lib, Target::Pc).0)).unwrap();
+    assert_eq!(plain.chunk(*b"PNTM"), None);
+    for i in 0..4 {
+        let (x, y) = (plain.node(i), scene.node(i));
+        assert_eq!(
+            x.surface(plain.surface_sets()),
+            y.surface(scene.surface_sets())
+        );
+    }
+}
+
 #[test]
 fn a_damaged_table_is_refused_and_draws_nothing_odd() {
     let (s, lib) = town();

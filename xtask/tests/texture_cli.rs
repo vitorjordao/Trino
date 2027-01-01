@@ -116,11 +116,18 @@ fn report_lists_every_texture_biggest_first_with_totals() {
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|p| p["bytes"].as_u64())
+            .filter_map(|p| p["memory_bytes"].as_u64())
             .max()
             .unwrap()
     };
     assert!(textures.windows(2).all(|w| size(&w[0]) >= size(&w[1])));
+    // The PC's total is what its textures hold in memory, mips included.
+    let held: u64 = textures
+        .iter()
+        .flat_map(|t| t["platforms"].as_array().unwrap())
+        .filter(|p| p["platform"] == "pc")
+        .filter_map(|p| p["memory_bytes"].as_u64())
+        .sum();
     // The totals: the 3DS takes less linear memory than RGBA8 would, and
     // `auto` picked most of the PC's formats.
     let totals = doc["totals"].as_array().unwrap();
@@ -134,6 +141,7 @@ fn report_lists_every_texture_biggest_first_with_totals() {
         tpc["auto"].as_u64().unwrap() * 2 > textures.len() as u64,
         "{tpc}"
     );
+    assert_eq!(tpc["memory_bytes"].as_u64(), Some(held), "{tpc}");
     assert_eq!(
         totals.iter().find(|t| t["platform"] == "n64").unwrap()["rgba8_bytes"],
         serde_json::Value::Null
@@ -370,4 +378,118 @@ fn a_map_that_cannot_be_made_says_why() {
     fails(&both, "not both");
     let sizes = ["pack-orm", "--occlusion", "h.png", "--metal", "small.png"];
     fails(&sizes, "one size for the three");
+}
+
+/// A wall of two triangles in front of the camera, its texture once over it.
+fn write_wall(path: &Path) {
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let mut bin: Vec<u8> = Vec::new();
+    let mut floats = |v: &[f32]| bin.extend(v.iter().flat_map(|f| f.to_le_bytes()));
+    for (x, y) in corners {
+        floats(&[x, y, 0.0]);
+    }
+    for _ in corners {
+        floats(&[0.0, 0.0, -1.0]);
+    }
+    for (x, y) in corners {
+        floats(&[0.5 + 0.5 * x, 0.5 - 0.5 * y]);
+    }
+    bin.extend([0u16, 2, 1, 0, 3, 2].iter().flat_map(|i| i.to_le_bytes()));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path.with_extension("bin"), &bin).unwrap();
+    let text = r#"{"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+"nodes": [{"name": "wall", "mesh": 0}], "materials": [{"name": "plate"}],
+"meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}]}],
+"buffers": [{"uri": "wall.bin", "byteLength": 140}],
+"bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 48}, {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+ {"buffer": 0, "byteOffset": 96, "byteLength": 32}, {"buffer": 0, "byteOffset": 128, "byteLength": 12}],
+"accessors": [
+ {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-1, -1, 0], "max": [1, 1, 0]},
+ {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+ {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+ {"bufferView": 3, "componentType": 5123, "count": 6, "type": "SCALAR"}]}"#;
+    std::fs::write(path, text).unwrap();
+}
+
+/// What a person is told to look with shows the maps: a material's, a model's
+/// own, in `scene shot` and in `access shot`.
+#[test]
+fn the_shots_draw_the_maps() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    // (Without it the command reads the engine's own scenes.)
+    std::fs::write(
+        p.join("trino.toml"),
+        "[project]\nname = \"maps\"\ntitle = \"Maps\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
+    let shared = p.join("assets/shared/sprites");
+    let gray = [150, 150, 150, 255].repeat((SIDE * SIDE) as usize);
+    write_png(&shared.join("plate.png"), &gray);
+    // (Leans to one side and the other, in bands.)
+    let bands: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|i| [if i % SIDE / 8 % 2 == 0 { 60 } else { 196 }, 128, 228, 255])
+        .collect();
+    write_png(&shared.join("plate_n.png"), &bands);
+    write_wall(&p.join("assets/shared/models/wall.gltf"));
+    std::fs::write(
+        p.join("assets/manifest.toml"),
+        "version = 1\n\n[sprites.plate]\nfile = \"sprites/plate.png\"\n\n\
+         [sprites.plate_n]\nfile = \"sprites/plate_n.png\"\nkind = \"normal\"\n\n\
+         [models.wall]\nfile = \"models/wall.gltf\"\ntexture = \"sprites/plate\"\n\n\
+         [models.own]\nfile = \"models/wall.gltf\"\ntexture = \"sprites/plate\"\n\
+         maps = { plate = { normal = \"sprites/plate_n\" } }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(p.join("assets/materials")).unwrap();
+    std::fs::write(
+        p.join("assets/materials/plate.material.ron"),
+        "(version: 1, texture: Some(\"sprites/plate\"), maps: (normal: \"sprites/plate_n\"))",
+    )
+    .unwrap();
+    std::fs::create_dir_all(p.join("scenes")).unwrap();
+    let shot = |tool: &str, name: &str, model: &str| {
+        let scene = format!("scenes/{name}.scene.ron");
+        let text = format!(
+            "(version: 3, name: \"{name}\", environment: (camera: (eye: (0.0, 0.0, -2.0), \
+             target: (0.0, 0.0, 0.0), fov: 50.0), light: (dir: (0.7, -0.3, 0.6), \
+             color: (255, 255, 255), ambient: 0.2, ambient_color: (255, 255, 255))), \
+             entities: [(name: \"wall\", model: Some({model}))])"
+        );
+        std::fs::write(p.join(&scene), text).unwrap();
+        let out = p.join(format!("{tool}-{name}.png"));
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args([tool, "shot", &scene, "--size", "160x90", "--out"])
+            .arg(&out)
+            .current_dir(p)
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .expect("spawn xtask");
+        let said = text_of(&o);
+        if !o.status.success() && said.contains("no GPU") {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{said}");
+            return None;
+        }
+        assert!(o.status.success(), "{said}");
+        Some(trino_runner_pc::golden::read_png(&out).unwrap().2)
+    };
+    for tool in ["scene", "access"] {
+        let Some(bare) = shot(tool, "bare", "(path: \"models/wall\")") else {
+            return;
+        };
+        let material = "(path: \"models/wall\", material: Some(\"materials/plate\"))";
+        for (name, model) in [("material", material), ("own", "(path: \"models/own\")")] {
+            let mapped = shot(tool, name, model).unwrap();
+            let moved = bare
+                .iter()
+                .zip(&mapped)
+                .filter(|(a, b)| a.abs_diff(**b) > 8);
+            let share = moved.count() as f32 / bare.len() as f32;
+            assert!(share > 0.2, "{tool} shot, {name}: {share} of it moved");
+        }
+    }
+}
+
+fn text_of(o: &Output) -> String {
+    format!("{}{}", text(&o.stdout), text(&o.stderr))
 }

@@ -38,7 +38,9 @@ const WIDE: f32 = 2.0;
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
     static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    let held = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    surface_ref::exact_filters();
+    held
 }
 
 fn renderer() -> Option<PcRenderer> {
@@ -589,8 +591,13 @@ fn a_draw_without_a_light_state_is_plain_and_counted() {
         let (with, none) = draw(STATES - 1, false);
         let (plain, _) = draw(STATES - 1, true);
         assert_eq!(none, 0, "gpu {hw}");
-        assert!(with != plain, "gpu {hw}: the maps show when there is room");
-        assert!(crowded == plain, "gpu {hw}: {:?}", diff(&crowded, &plain));
+        // (One texel in a frame rounds another way among 40 draws than alone
+        // on a software adapter, so not `==`: the maps themselves are far past
+        // it.)
+        let shown = diff(&with, &plain);
+        assert!(shown.0 > 1.0 && shown.1 > 16, "gpu {hw}: {shown:?}");
+        let off = diff(&crowded, &plain);
+        assert!(off.0 < 0.001 && off.1 <= 1, "gpu {hw}: {off:?}");
     }
 }
 
@@ -1067,6 +1074,13 @@ fn a_frame_without_sets_builds_no_pipeline() {
     }
 }
 
+/// When the host hears of the first data map: before the warm-up or after.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Noted {
+    Before,
+    After,
+}
+
 /// A project with data maps has what draws them built at the load, and the
 /// first wall costs the frame no pipeline.
 #[test]
@@ -1078,15 +1092,26 @@ fn a_data_map_has_the_warm_up_build_its_pipelines() {
         if lit.is_some() {
             request = request.with_linear(LinearPasses::default());
         }
-        let jobs = |noted: bool| {
+        // (A host may ask first and load after, as `apps/pc` does, and a
+        // group comes later still.)
+        let jobs = |noted: Option<Noted>| {
             let mut r = renderer()?;
             let mut scene = one(Surface::NONE, UPRIGHT);
             scene.linear = lit;
             scene.upload(&mut r);
-            if noted {
+            if noted == Some(Noted::Before) {
                 r.note_data_map();
             }
-            let jobs = r.precompile(&request).total;
+            let mut jobs = r.precompile(&request).total;
+            if noted == Some(Noted::After) {
+                let built = r.pipeline_counts();
+                r.note_data_map();
+                assert_ne!(r.pipeline_counts(), built, "what was missing is built");
+                let again = r.pipeline_counts();
+                r.note_data_map();
+                assert_eq!(r.pipeline_counts(), again, "the next map asks nothing");
+                jobs += r.precompile_status().total;
+            }
             // (What the frame itself builds at its first draw.)
             scene.draw(&mut r);
             let before = r.pipeline_counts().render_thread;
@@ -1094,13 +1119,15 @@ fn a_data_map_has_the_warm_up_build_its_pipelines() {
             scene.draw(&mut r);
             Some((jobs, r.pipeline_counts().render_thread - before))
         };
-        let Some((without, late)) = jobs(false) else {
+        let Some((without, late)) = jobs(None) else {
             return;
         };
-        let (with, hitch) = jobs(true).unwrap();
-        assert!(with > without, "{with} jobs, {without} without maps");
         assert!(late > 0, "not asked for: built at the draw");
-        assert_eq!(hitch, 0, "linear {}", lit.is_some());
+        for noted in [Noted::Before, Noted::After] {
+            let (with, hitch) = jobs(Some(noted)).unwrap();
+            assert!(with > without, "{with} jobs, {without} without maps");
+            assert_eq!(hitch, 0, "linear {}, {noted:?}", lit.is_some());
+        }
     }
 }
 

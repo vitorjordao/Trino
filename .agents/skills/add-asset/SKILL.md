@@ -233,6 +233,45 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   (`target/evidence/texture_formats/`: every format of a photo-like master, and
   Azahar's frame vs the PC's).
 
+## Texel density and the texture budget (issue #363, ADR 0120)
+
+- **Declare the target in the manifest** and the tools judge against it (without
+  `[art] texel_density` nothing is said about density):
+  ```toml
+  [art]
+  texel_density = { pc = 512, web = 256, n3ds = 64, n64 = 32 }  # pixels per metre
+  tolerance = 0.25                                              # the default
+  max_texture = { pc = 1024, web = 1024 }
+  texture_budget_mb = { pc = 512, web = 192 }                   # MiB, mips included
+  ```
+  A model with a reason to differ (held in the hand, a far backdrop) sets its own:
+  `[models.sword] texel_density = { pc = 1024 }`; what it leaves out is the project's.
+- **The number:** px/m = texture pixels along a metre of surface. A 1 m face with one
+  repeat of a 512² texture is 512; the same face at scale 2 in a scene is 256; two
+  repeats on it is 1024.
+- **Read it:** `cargo xtask model inspect models/x` (per submesh and platform: median,
+  5th to 95th percentile, U/V stretch), `scene check` (warnings) and `scene budget`
+  (every entity off target, worst first by area on screen, with what size or tiling
+  would fix it), `texture report` (mip chains, `max_texture`, textures no scene camera
+  can use, and boot, each group and each scene against the budget; it fails over
+  budget), and the editor's Inspector on a selected model.
+- **Tile instead of enlarging.** A tileable surface under its target usually repeats
+  too little: raise its UVs' repeats before painting a bigger image. A texture over its
+  target at the same tiling can halve until it lands. The help only offers tiling where
+  the UVs already repeat (an unwrap or an atlas can't) and never a size past
+  `max_texture`.
+- **What a texture costs, with its mip chain** (MiB):
+
+  | Size | BC1 | BC7 / BC3 | RGBA8 |
+  |---|---|---|---|
+  | 256² | 0.04 | 0.08 | 0.33 |
+  | 512² | 0.17 | 0.33 | 1.33 |
+  | 1024² | 0.67 | 1.33 | 5.33 |
+  | 2048² | 2.67 | 5.33 | 21.33 |
+  | 4096² | 10.67 | 21.33 | 85.33 |
+
+- `mipmaps = true` counts in the report and on the GPU (PC and Web only).
+
 ## Fake objects (placeholder models)
 
 Need a crate/pillar/enemy *now*, art later? Create a `.prim.ron` and declare it as a model:
@@ -283,6 +322,27 @@ file = "scenes/level1.scene.ron"   # path from the PROJECT ROOT; bakes to a TSCN
 - **Baked scenes**: load with `BakedScene::parse(platform.blob(BlobId::from_path("scenes/level1"))?)`
   (see `scene-authoring`).
 
+## Levels of detail (lighter meshes, made by the bake)
+
+```toml
+[models.hut]
+file = "models/hut.glb"
+lods = { levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }   # metres (ADR 0132)
+```
+
+- Bakes `models/hut.lod1`, `.lod2`, `.lod3` beside it, in its groups, on every platform it bakes
+  for. Each differs from the model by at most its `error`, shading included. `error` left out is
+  4 mm and three times more per level; up to 6 levels.
+- `cargo xtask model inspect models/hut` lists them: triangles, bytes, measured error, where each
+  platform starts to draw it, and a warning for a level that is never drawn because it is no lighter
+  than the one before. Consoles' images leave such a level out. `assets check` names models whose
+  levels no scene asks for.
+- `lock`: `borders` keeps open edges and the points around markers, so parts of a kit at different
+  levels show no gap, and the outline around a `snap.*` marker in the plane it faces out of; `all` also every hard edge and seam; `sockets` only the markers; `none`.
+- In a scene: `lod: Auto` (`scene-authoring`). In the editor: the model's Inspector › Levels of
+  detail; an entity's LOD section shows the made levels beside those written by hand.
+- Name no model `<x>.lod1` yourself: the manifest refuses it when `<x>` has `lods`.
+
 ## Impostors (a model as a far-away billboard)
 
 A model pre-rendered from N yaws into one atlas, drawn as **one billboard, 2 triangles**
@@ -312,9 +372,10 @@ pitch, tiles and Bake). Both write:
 - The view shown is the rendered yaw nearest to the camera's direction in model space
   (`Impostor::view_for`, deterministic). The quad covers the bounding sphere; the light is
   baked in (billboards are unlit) and turns with the object.
-- Each `.timp` records a hash of the model it came from: `impostor check` (and the
-  editor's "stale" badge) catch a model edit that wasn't re-baked.
-- Textured models render with their vertex colors only (the bake ignores textures).
+- Each `.timp` records a hash of the model and its textures: `impostor check` (and the
+  editor's "stale" badge) catch an edit of either that wasn't re-baked.
+- A model is drawn under the textures baked into it (its manifest `texture`, its submeshes'
+  `textures`), holes cut out. A texture that only a material names is not there.
 - **N64 cost:** textured triangles are CPU-submitted (~44 µs a billboard,
   `N64_COST.us_per_billboard`). Most static meshes run on the RSP for less, so an impostor
   can make the N64 *slower* — give the N64 its own distance or `Never` in the LOD level.

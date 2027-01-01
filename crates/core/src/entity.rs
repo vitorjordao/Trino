@@ -25,7 +25,7 @@ use crate::math::Vec3;
 use crate::math3d::Mat34;
 use crate::physics::{Aabb, Collider};
 use crate::render::{AnimRef, ClipId, ModelId, ModelParams, Renderer};
-use crate::scene::{LodPick, Lods, SceneNode, Tags};
+use crate::scene::{LodPick, LodState, LodStates, Lods, SceneNode, Tags};
 
 /// One live entity. Plain data; game logic lives in the game, keyed by
 /// `user` (a kind or an index into game-side arrays) or by tags.
@@ -287,6 +287,17 @@ impl<const N: usize> EntityStore<N> {
             .count()
     }
 
+    /// No console draws a surface with maps: [`spawn_iter`](Self::spawn_iter).
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    pub fn spawn_surfaced(
+        &mut self,
+        _: &mut dyn Renderer,
+        nodes: impl IntoIterator<Item = SceneNode>,
+        _: crate::SurfaceSets<'_>,
+    ) -> usize {
+        self.spawn_iter(nodes)
+    }
+
     /// Remove an entity; false if the handle is stale.
     pub fn despawn(&mut self, id: EntityId) -> bool {
         if self.get(id).is_none() {
@@ -487,14 +498,42 @@ impl<const N: usize> EntityStore<N> {
         eye: Vec3,
         visible: u64,
     ) {
-        let bias = renderer.lod_bias();
-        for (_, e) in self.iter() {
-            if !crate::vis::in_view(e.cell, visible) {
+        self.draw_in_opts(renderer, root, time, eye, visible, LodStates::none());
+    }
+
+    /// [`Self::draw_in`] that knows what each slot drew last
+    /// ([`crate::scene::draw_nodes_opts`]): `lod.levels` has one state per slot,
+    /// and an entity spawned where another was starts its own.
+    pub fn draw_in_opts(
+        &self,
+        renderer: &mut dyn Renderer,
+        root: &Mat34,
+        time: f32,
+        eye: Vec3,
+        visible: u64,
+        lod: LodStates,
+    ) {
+        let scales = (renderer.lod_bias(), renderer.lod_view());
+        let fade = lod.fade(renderer);
+        for (i, slot) in self.slots.iter().enumerate() {
+            let mut state = lod.levels.get_mut(i);
+            let Some(e) = slot
+                .as_ref()
+                .filter(|e| e.visible && crate::vis::in_view(e.cell, visible))
+            else {
+                if let Some(state) = state {
+                    *state = LodState::NEW;
+                }
                 continue;
+            };
+            if let Some(state) = &mut state {
+                state.claim(self.generations[i]);
             }
-            let pick = e.lod_from_biased(eye, bias);
+            let (pick, _, from) = e
+                .lod
+                .step_at(e.model, e.position() - eye, scales, state, fade);
             // Culled by distance; a marker without a model may still glow.
-            if !e.visible || (pick == LodPick::None && (e.model.is_some() || e.glow.is_none())) {
+            if pick == LodPick::None && from.is_none() && (e.model.is_some() || e.glow.is_none()) {
                 continue;
             }
             let mut params = e.params;
@@ -502,8 +541,16 @@ impl<const N: usize> EntityStore<N> {
                 params.anim = Some(AnimRef::new(clip, time * speed));
             }
             let matrix = root.mul(&e.matrix);
-            if pick != LodPick::None {
-                pick.draw(renderer, &matrix, &params, eye);
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            if let Some(f) = from {
+                renderer.set_lod_fade(Some(f.fade(true)));
+                f.pick.draw(renderer, &matrix, &params, eye);
+                renderer.set_lod_fade(Some(f.fade(false)));
+            }
+            pick.draw(renderer, &matrix, &params, eye);
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            if from.is_some() {
+                renderer.set_lod_fade(None);
             }
             if let Some(glow) = &e.glow {
                 let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);

@@ -375,6 +375,8 @@ pub fn to_rust_of(
         let lod = if item.lod.is_empty() {
             "Lods::NONE".to_string()
         } else {
+            // (`lod: Auto`: each level with its reach, ADR 0132.)
+            let auto = item.lod.iter().any(|l| l.reach > 0.0);
             let levels: Vec<String> = item
                 .lod
                 .iter()
@@ -400,13 +402,19 @@ pub fn to_rust_of(
                         ),
                         crate::LodDraw::Cull => ("None".to_string(), "None".to_string()),
                     };
-                    format!(
+                    let level = format!(
                         "LodLevel {{ distance: {}, model: {model}, impostor: {impostor} }}",
                         f(l.distance)
-                    )
+                    );
+                    if auto {
+                        format!("({level}, {})", f(l.reach))
+                    } else {
+                        level
+                    }
                 })
                 .collect();
-            format!("Lods::List(&[{}])", levels.join(", "))
+            let form = if auto { "Auto" } else { "List" };
+            format!("Lods::{form}(&[{}])", levels.join(", "))
         };
         let tags: Vec<String> = item
             .tags
@@ -488,6 +496,19 @@ pub fn to_rust_of(
                 Some(trino_core::VisVolume::Portal { half, a, b }) => format!(
                     "Some(VisVolume::Portal {{ half: {}, a: {a}, b: {b} }})",
                     v3(half)
+                ),
+                // (The flags' path is written whole: the module's `use` line
+                // stays what it was for a scene without them.)
+                Some(trino_core::VisVolume::Room { half, flags }) => format!(
+                    "Some(VisVolume::Room {{ half: {}, flags: trino_core::VisFlags({}) }})",
+                    v3(half),
+                    flags.0
+                ),
+                Some(trino_core::VisVolume::Opening { half, a, b, flags }) => format!(
+                    "Some(VisVolume::Opening {{ half: {}, a: {a}, b: {b}, flags: \
+                     trino_core::VisFlags({}) }})",
+                    v3(half),
+                    flags.0
                 ),
                 None => "None".into(),
             },

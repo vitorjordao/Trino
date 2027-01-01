@@ -35,7 +35,9 @@ const WIDE: f32 = 2.0;
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
     static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    let held = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    surface_ref::exact_filters();
+    held
 }
 
 fn renderer() -> Option<PcRenderer> {

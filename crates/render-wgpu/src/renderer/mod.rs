@@ -14,6 +14,7 @@ mod batch;
 mod bench;
 pub(crate) mod blend;
 mod cpu_tnl;
+mod cut;
 mod cvd;
 mod depth_blit;
 mod draw_report;
@@ -78,6 +79,7 @@ use batch::{
     build_segments, make_command,
 };
 pub use bench::{Bench, Calibration};
+use cut::{Cut, Fading};
 use cvd::CvdKind;
 pub use shadow::ShadowView;
 pub use surface::SurfaceView;
@@ -664,6 +666,8 @@ pub struct PcRenderer {
     /// cleared at `begin_frame`.
     alpha_cutoff: Option<u8>,
     back_faces: bool,
+    /// `set_lod_fade`, what it leaves of a draw; cleared at `begin_frame`.
+    fading: Fading,
     /// `set_translucent_shadows`; cleared at `begin_frame`.
     translucent_shadows: bool,
     /// What the scene pipelines are built from, and the ten again for a
@@ -1312,6 +1316,7 @@ pub(crate) fn depth_sample_type(webgl2: bool) -> wgpu::TextureSampleType {
 /// shares with the GPU T&L path's water pipelines (`water.wgsl`).
 pub(crate) const SCENE_WGSL: &str = concat!(
     include_str!("shaders.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("water.wgsl"),
     include_str!("layers.wgsl")
 );
@@ -2070,9 +2075,8 @@ struct Mix {
     blend: bool,
     /// `gpu_tnl::order_rank`.
     order: u8,
-    /// The first alpha an opaque draw's texture keeps
-    /// ([`PcRenderer::cut_of`]).
-    cut: Option<u8>,
+    /// What an opaque draw leaves out ([`PcRenderer::cut_of`]).
+    cut: Option<Cut>,
 }
 
 impl Mix {
@@ -2085,8 +2089,8 @@ impl Mix {
         cut: None,
     };
 
-    /// Of a draw with `params`, cut at `cut`, on a target with `caps`.
-    fn of(params: &ModelParams, caps: &Caps, cut: Option<u8>) -> Mix {
+    /// Of a draw with `params` that leaves `cut` out, on a target with `caps`.
+    fn of(params: &ModelParams, caps: &Caps, cut: Option<Cut>) -> Mix {
         let mut mix = Mix {
             add: params.blend == trino_core::Blend::Add,
             multiply: params.blend == trino_core::Blend::Multiply && caps.draw_modes,
@@ -3444,6 +3448,7 @@ impl PcRenderer {
             tri2d_verts: Vec::new(),
             tri2d_buf: None,
             alpha_cutoff: None,
+            fading: Fading::Whole,
             back_faces: false,
             translucent_shadows: false,
             sources,
@@ -4117,8 +4122,32 @@ impl PcRenderer {
     /// from here on every warm-up asked for builds the pipelines that draw
     /// with maps too ([`trino_core::PrecompileRequest::with_surfaces`]). The
     /// hosts call it as they load; a game without such textures builds none.
+    /// What was asked before the first one (a host that warms up and then
+    /// loads, a group loaded later) gets them too.
     pub fn note_data_map(&mut self) {
-        self.data_maps = true;
+        if std::mem::replace(&mut self.data_maps, true) {
+            return;
+        }
+        for w in &mut self.warm_waiting {
+            w.request.surfaces = true;
+        }
+        let float = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        for i in 0..self.asked.len() {
+            self.asked[i].surfaces = true;
+            let asked = precompile::Asked {
+                request: self.asked[i],
+                float,
+                again: None,
+            };
+            if !self.warm_waiting.contains(&asked) {
+                self.warm_waiting.push_back(asked);
+            }
+        }
+        self.warm_next();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
     }
 
     /// The float scene's format `request` names, if it names one.
@@ -4181,15 +4210,20 @@ impl PcRenderer {
         }
         self.warm_next();
         if request.mode == trino_core::PrecompileMode::Blocking {
-            while !self.warm.is_idle() {
-                self.warm_hand_all();
-                for b in self.warm.finish() {
-                    self.warm_install(b);
-                }
-                self.warm_next();
-            }
+            self.warm_finish();
         }
         self.precompile_status()
+    }
+
+    /// Everything asked for, built before this returns.
+    fn warm_finish(&mut self) {
+        while !self.warm.is_idle() {
+            self.warm_hand_all();
+            for b in self.warm.finish() {
+                self.warm_install(b);
+            }
+            self.warm_next();
+        }
     }
 
     /// Start the first waiting request with something left to build, once
@@ -7670,7 +7704,7 @@ impl PcRenderer {
             // (None of a draw that isn't cut.)
             let cut = (self.pending_mix.get(*index as usize))
                 .and_then(|m| m.cut)
-                .unwrap_or(0) as u16;
+                .unwrap_or(Cut::at(0));
             let lit = surf.is_some();
             let k = kind(surf, *blend);
             if Some((*tex, k)) != run {
@@ -7705,12 +7739,12 @@ impl PcRenderer {
                         Some(t) => [
                             (t.filter == TexFilter::Point) as u16
                                 | ((t.wrap == TexWrap::Clamp) as u16) << 1
-                                | cut << 8,
+                                | cut.in_mode(),
                             t.detail
                                 .filter(|d| self.sprites.contains_key(&d.sprite.0))
                                 .map_or(0, |d| d.scale() as u16),
                         ],
-                        None => [0; 2],
+                        None => [cut.in_mode(), 0],
                     },
                     weights: paint[i],
                 };
@@ -7744,7 +7778,7 @@ impl PcRenderer {
                             v.tex[1] & 255 | (l.emissive.b as u16) << 8,
                         ];
                         v.base[3] = l.strength;
-                        v.gloss += 2.0 * cut as f32;
+                        v.gloss += 2.0 * cut.bits() as f32;
                         // `LinOut::glow`'s fourth number: 22 bits, exact in
                         // f32.
                         let metal = (s.metal as u32) << 14;
@@ -7901,6 +7935,9 @@ impl PcRenderer {
             .unwrap_or(mesh);
         match plan {
             ShadowPlan::None => {}
+            // (Two levels would darken the floor twice: the one that comes
+            // has the blob.)
+            ShadowPlan::Blob { .. } if self.fading.share().is_some_and(|s| !s.comes()) => {}
             ShadowPlan::Blob { radius } => {
                 let Some(b) = self.shadows.blob(&ctx, sphere.0, sphere.1, radius) else {
                     return;
@@ -7970,12 +8007,16 @@ impl PcRenderer {
     }
 
     /// Note the parts of a caster of `model` drawn with `params` that their
-    /// textures cut, in `map_cuts`. For the maps of the sun and the lamps
-    /// alike.
+    /// textures cut, in `map_cuts`; all of them while it changes its level of
+    /// detail. For the maps of the sun and the lamps alike.
     fn caster_cuts(&mut self, model: ModelId, params: &ModelParams) -> std::ops::Range<usize> {
         let from = self.map_cuts.len();
-        let Some((tmdl, layout)) = (self.meshes.get(&model.0))
-            .filter(|_| self.alpha_cutoff.is_some_and(|first| first > 0))
+        let share = self.fading.share();
+        if share.is_some() {
+            self.ensure_torn_sprite();
+        }
+        let holes = self.alpha_cutoff.is_some_and(|first| first > 0);
+        let Some((tmdl, layout)) = (self.meshes.get(&model.0)).filter(|_| holes || share.is_some())
         else {
             return from..from;
         };
@@ -7995,18 +8036,27 @@ impl PcRenderer {
             };
             let part = mesh.with_submesh(sel);
             let texture = part.texture_for(&p);
-            let cut = self.cut_of(texture, &p, gpu_tnl::MeshPass::of(&part, &p));
-            if let (Some(t), Some(first)) = (texture, cut) {
-                let mut texture = TexKey::model(t.0, &p, self.tex_filter);
-                texture.layers = 0;
-                texture.bind.detail = None;
-                self.map_cuts.push(shadow_map::CasterCut {
-                    submesh: sel,
-                    texture,
-                    shift: trino_core::surface::uv_shift(offset),
-                    cutoff: shadow_map::cut_at(first),
-                });
-            }
+            let Some(cut) = self.cut_of(texture, &p, gpu_tnl::MeshPass::of(&part, &p)) else {
+                continue;
+            };
+            // (A mask no cutoff was asked for casts whole, in a change of
+            // detail as out of one: only the pattern cuts it.)
+            let holed =
+                texture.filter(|t| holes && self.sprites.get(&t.0).is_some_and(|e| e.alpha));
+            let (id, cut) = match (holed, share) {
+                (Some(t), _) => (t, cut),
+                (None, Some(s)) => (TORN_SPRITE, Cut::at(0).with_share(s)),
+                (None, None) => continue,
+            };
+            let mut texture = TexKey::model(id.0, &p, self.tex_filter);
+            texture.layers = 0;
+            texture.bind.detail = None;
+            self.map_cuts.push(shadow_map::CasterCut {
+                submesh: sel,
+                texture,
+                shift: trino_core::surface::uv_shift(offset),
+                cut,
+            });
         }
         from..self.map_cuts.len()
     }
@@ -8032,23 +8082,66 @@ impl PcRenderer {
         }
     }
 
-    /// The first alpha the game's cutoff keeps of a draw of `texture`
-    /// (`set_alpha_cutoff`, ADR 0085). `None` without a cutoff, for a draw
-    /// that blends, water and liquids, and for a texture that is opaque.
+    /// The camera the game set last: a stereo recording holds it in its
+    /// commands.
+    fn camera_now(&self) -> Camera3 {
+        let recorded = (self.screen == 0 && self.stereo.recording)
+            .then(|| {
+                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
+                    trino_core::stereo::StereoCmd::Camera(c) => Some(*c),
+                    _ => None,
+                })
+            })
+            .flatten();
+        recorded.unwrap_or(self.camera)
+    }
+
+    /// What a draw of `texture` leaves out: under the game's cutoff
+    /// (`set_alpha_cutoff`, ADR 0085), and to the other level of a change of
+    /// detail (`set_lod_fade`, ADR 0132). `None` for a draw that leaves out
+    /// nothing by either (a mask is cut without them too, at a half) and for
+    /// one that blends, water and liquids.
     fn cut_of(
         &self,
         texture: Option<SpriteId>,
         params: &ModelParams,
         pass: gpu_tnl::MeshPass,
-    ) -> Option<u8> {
-        let first = self.alpha_cutoff?;
-        let cuts = pass == gpu_tnl::MeshPass::Opaque
-            && params.water.is_none()
-            && params.layers.liquid().is_none()
-            && texture
-                .and_then(|t| self.sprites.get(&t.0))
-                .is_some_and(|e| e.alpha);
-        cuts.then_some(first)
+    ) -> Option<Cut> {
+        let share = self.fading.share();
+        if (self.alpha_cutoff.is_none() && share.is_none())
+            || pass != gpu_tnl::MeshPass::Opaque
+            || params.water.is_some()
+            || params.layers.liquid().is_some()
+        {
+            return None;
+        }
+        let sprite = texture.and_then(|t| self.sprites.get(&t.0));
+        let holed = sprite.is_some_and(|e| e.alpha);
+        let own = self.alpha_cutoff.filter(|_| holed);
+        let Some(share) = share else {
+            return own.map(Cut::at);
+        };
+        let first = match own {
+            Some(first) => first,
+            None if sprite.is_some_and(|e| e.cutout) => cut::HALF,
+            // (Its texture blends.)
+            None if holed => return None,
+            None => 0,
+        };
+        Some(Cut::at(first).with_share(share))
+    }
+
+    /// `params` of a draw in a change of detail that has no pixels to share
+    /// out, since it blends: the level fades by its opacity.
+    fn faded(
+        &self,
+        texture: Option<SpriteId>,
+        mesh: &Mesh,
+        params: &ModelParams,
+    ) -> Option<ModelParams> {
+        let share = self.fading.share()?;
+        let pass = gpu_tnl::MeshPass::of(mesh, params);
+        (self.cut_of(texture, params, pass).is_none()).then(|| share.faded(params))
     }
 
     /// The Map tier's frame: the triangles of the casters over the box
@@ -8283,7 +8376,7 @@ impl PcRenderer {
 
     /// Record how the `added` triangles appended at `before` blend (the
     /// list is only materialized once a draw says something).
-    fn tag_mix(&mut self, before: usize, added: usize, params: &ModelParams, cut: Option<u8>) {
+    fn tag_mix(&mut self, before: usize, added: usize, params: &ModelParams, cut: Option<Cut>) {
         let mix = Mix::of(params, &self.caps, cut);
         if mix != Mix::PLAIN || !self.pending_mix.is_empty() {
             self.pending_mix.resize(before, Mix::PLAIN);
@@ -10377,12 +10470,7 @@ impl PcRenderer {
             return Some((flat, None));
         }
         self.ensure_white_sprite();
-        if !self.sprites.contains_key(&TORN_SPRITE.0) {
-            self.upload_sprite(TORN_SPRITE, 1, 1, &[255; 4]);
-            if let Some(e) = self.sprites.get_mut(&TORN_SPRITE.0) {
-                (e.alpha, e.cutout) = (true, true);
-            }
-        }
+        self.ensure_torn_sprite();
         let own = ModelParams {
             texture: None,
             detail: None,
@@ -10399,6 +10487,16 @@ impl PcRenderer {
             lamps,
         };
         Some((own, Some(draw)))
+    }
+
+    /// [`TORN_SPRITE`], there from its first use on.
+    fn ensure_torn_sprite(&mut self) {
+        if !self.sprites.contains_key(&TORN_SPRITE.0) {
+            self.upload_sprite(TORN_SPRITE, 1, 1, &[255; 4]);
+            if let Some(e) = self.sprites.get_mut(&TORN_SPRITE.0) {
+                (e.alpha, e.cutout) = (true, true);
+            }
+        }
     }
 
     /// `params` as the paths any draw takes read them: without a toon surface
@@ -10429,6 +10527,9 @@ impl PcRenderer {
             // (The hull has no texture: it would draw a cut out card's whole
             // outline, not its picture's.)
             .filter(|o| o.px > 0.0 && self.caps.toon && self.alpha_cutoff.is_none())
+            // (A hull can't be shared out: in a change of detail the level
+            // that has more of the pixels draws it.)
+            .filter(|_| self.fading.share().is_none_or(|s| s.leads()))
             .map(|o| (params.layers, o));
         if ramp || outline.is_some() {
             // (An untextured or outline draw binds it: the toon numbers go with
@@ -10887,20 +10988,20 @@ type GpuInstanceOf = (
     bool,
 );
 
-/// `inst` with what the draw modes of ADR 0085 ask of it: the first alpha
-/// its texture keeps when it is cut (half, unless the game said), and the fog
-/// of a multiply draw (the linear tier's is per pixel).
+/// `inst` with what the draw modes of ADR 0085 ask of it: what it leaves out
+/// when it is cut (a mask's texels under a half, unless the game said), and
+/// the fog of a multiply draw (the linear tier's is per pixel).
 fn moded_instance(
     inst: gpu_tnl::GpuInstance,
     pass: gpu_tnl::MeshPass,
     linear: bool,
     cutout: bool,
-    cutoff: Option<u8>,
+    cutoff: Option<Cut>,
 ) -> gpu_tnl::GpuInstance {
     if pass == gpu_tnl::MeshPass::Multiply && !linear {
         gpu_tnl::multiply_instance(inst)
     } else if cutout {
-        gpu_tnl::cutoff_instance(inst, cutoff.unwrap_or(shadow_map::HALF))
+        gpu_tnl::cutoff_instance(inst, cutoff.unwrap_or(Cut::at(cut::HALF)))
     } else {
         inst
     }
@@ -11039,6 +11140,7 @@ impl Renderer for PcRenderer {
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
         self.scene_asked = false;
         self.alpha_cutoff = None;
+        self.fading = Fading::Whole;
         self.back_faces = false;
         self.translucent_shadows = false;
         self.skies.begin_frame();
@@ -11364,16 +11466,7 @@ impl Renderer for PcRenderer {
     }
 
     fn camera_eye(&self) -> Option<trino_core::Vec3> {
-        // (A stereo recording holds the frame's camera in its commands.)
-        let recorded = (self.screen == 0 && self.stereo.recording)
-            .then(|| {
-                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
-                    trino_core::stereo::StereoCmd::Camera(c) => Some(c.eye),
-                    _ => None,
-                })
-            })
-            .flatten();
-        Some(recorded.unwrap_or(self.camera.eye))
+        Some(self.camera_now().eye)
     }
 
     fn set_light(&mut self, light: &Light) {
@@ -11548,6 +11641,18 @@ impl Renderer for PcRenderer {
 
     fn lod_bias(&self) -> f32 {
         self.quality.lod_bias
+    }
+
+    fn lod_view(&self) -> f32 {
+        // The lines the preset asks for: dynamic resolution breathes, and the
+        // levels would change with it.
+        let scale = match (&self.quality.applied, &self.dynres) {
+            _ if self.target.is_some() => 1.0,
+            (Some(q), Some(_)) => q.start_scale(),
+            _ => self.quality.scale,
+        };
+        let lines = self.current_screen_size().y * scale;
+        trino_core::scene::lod_view(lines, self.camera_now().fov_y)
     }
 
     fn set_post(&mut self, post: Option<&trino_core::PostSettings>) {
@@ -11767,6 +11872,9 @@ impl Renderer for PcRenderer {
             });
             return;
         }
+        if self.fading == Fading::Nothing {
+            return;
+        }
         trino_core::zone!("draw");
         if self.gpu.is_none() && self.gpu_tnl_active() {
             self.warm_wait(precompile::JobKind::GpuTnl);
@@ -11832,6 +11940,11 @@ impl Renderer for PcRenderer {
                 .filter(|t| self.sprites.contains_key(&t.0)),
         };
         let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, matrix));
+        // (Into `own`: what follows changes it again and reads it whole.)
+        if let Some(p) = self.faded(texture, &mesh, params) {
+            own = p;
+        }
+        let params = &own;
         if let Some(t) = liquid.map(|l| l.mask).or(texture) {
             texture_budget(
                 TextureBudget {
@@ -12625,9 +12738,13 @@ impl Renderer for PcRenderer {
     }
 
     fn set_alpha_cutoff(&mut self, cutoff: Option<f32>) {
-        self.alpha_cutoff = cutoff
-            .filter(|_| self.caps.draw_modes)
-            .map(shadow_map::first_kept);
+        self.alpha_cutoff = cutoff.filter(|_| self.caps.draw_modes).map(cut::first_kept);
+    }
+
+    fn set_lod_fade(&mut self, fade: Option<trino_core::LodFade>) -> bool {
+        let fades = self.profile.is_native();
+        self.fading = Fading::of(fade.filter(|_| fades));
+        fades
     }
 
     fn set_back_faces(&mut self, only: bool) {
@@ -12685,7 +12802,7 @@ impl Renderer for PcRenderer {
         palettes: &[Palette],
         params: &ModelParams,
     ) {
-        if !self.meshes.contains_key(&model.0) {
+        if !self.meshes.contains_key(&model.0) || self.fading == Fading::Nothing {
             return;
         }
         if !self.gpu_tnl_active() || (self.screen == 0 && self.stereo.recording) {
@@ -12777,7 +12894,7 @@ impl Renderer for PcRenderer {
                     Some(c) => *c,
                     None => (i.params(params, palettes), None, false),
                 };
-                let mut p = ModelParams { layers, ..p };
+                let p = ModelParams { layers, ..p };
                 let whole = liquid.is_some_and(|l| l.painted);
                 let own_colors = mesh;
                 let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
@@ -12795,6 +12912,7 @@ impl Renderer for PcRenderer {
                 };
                 let surface = surface.filter(|_| mesh.has_uvs());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
+                let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
                 let layers = layer_set(&self.layer_sets, p.layers.0)
                     .filter(|_| texture.is_some() && self.caps.surface_layers);
                 let relief = layers.is_some_and(|l| l.relief_mm > 0);
@@ -12966,6 +13084,23 @@ impl Renderer for PcRenderer {
             });
             return;
         }
+        if self.fading == Fading::Nothing {
+            return;
+        }
+        // In a change of detail it is cut by the pattern as by its texture,
+        // and one that blends fades.
+        let share = self.fading.share();
+        let solid = params.tint.a == 255;
+        let cutoff = share
+            .filter(|_| solid)
+            .map(|s| Cut::at(cut::HALF).with_share(s));
+        let faded = share
+            .filter(|_| !solid)
+            .map(|s| trino_core::BillboardParams {
+                tint: s.faded_color(params.tint),
+                ..*params
+            });
+        let params = faded.as_ref().unwrap_or(params);
         let Some(entry) = self.sprites.get(&sprite.0) else {
             self.frame_stats.not_loaded += 1;
             return;
@@ -13018,7 +13153,7 @@ impl Renderer for PcRenderer {
                 swell: None,
                 offset: [0, 0],
                 back_faces: false,
-                cutoff: None,
+                cutoff,
             });
             return;
         }

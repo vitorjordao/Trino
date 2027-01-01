@@ -646,7 +646,8 @@ pub struct TextureReport {
     /// no budget; Web, its transcoded size against `Caps::WEB`, while
     /// `bytes` is its download).
     pub memory: &'static str,
-    /// Bytes counted against that memory, and its size.
+    /// Bytes counted against that memory, and its size. On the PC and the
+    /// Web a sprite with `mipmaps = true` counts its whole chain.
     pub memory_bytes: u64,
     pub memory_budget: Option<u64>,
     /// Notes: why PSNR is unknown, a TMEM overflow.
@@ -944,6 +945,19 @@ pub fn report(platform: crate::Platform, choice: Choice, width: u32, height: u32
             Vec::new()
         },
     }
+}
+
+/// What `platform` holds of `entries` in texture memory, mip chains
+/// included: `texture report`'s total, and on the PC what `TRINO_TEXTURES`
+/// counts for those textures.
+pub fn memory_total(entries: &[TextureEntry], platform: crate::Platform) -> u64 {
+    entries
+        .iter()
+        .flat_map(|e| &e.platforms)
+        .filter(|(p, _)| *p == platform)
+        .filter_map(|(_, r)| r.as_ref().ok())
+        .map(|r| r.memory_bytes)
+        .sum()
 }
 
 #[cfg(test)]

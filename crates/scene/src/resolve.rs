@@ -6,11 +6,12 @@ use std::collections::HashSet;
 
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
-    AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
-    SpriteId, Vec3, VisVolume,
+    AnimRef, ClipId, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane, SpriteId, Vec3,
+    VisVolume,
 };
 
-use crate::art::{ArtItem, DecalOn, MergeDef};
+use crate::art::{ArtItem, DecalOn, LodChain, MergeDef};
+use crate::lod::{LodDraw, LodItem, auto_levels};
 use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
@@ -79,7 +80,8 @@ pub struct DrawItem {
     pub more_props: Vec<crate::PropsComponent>,
     /// One surface per submesh of its model (`materials`, issue #177): empty
     /// for the usual single-surface model. Only the model's own draw uses
-    /// them (a LOD level draws with `params`).
+    /// them, and that of a level the bake made of it (another model as a LOD
+    /// level draws with `params`).
     pub surfaces: Vec<trino_core::SubmeshSurface>,
     /// The stylized liquid its model is (a material's `liquid`, ADR 0073),
     /// on the platforms that draw liquids; `params` is its plain form. Then
@@ -162,7 +164,7 @@ impl DrawItem {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
         match &self.model {
-            Some((own, _)) if *own == model && !self.surfaces.is_empty() => {
+            Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
                 let material = trino_core::Material::VertexLit;
                 let named = self.named_surfaces(r);
                 let surfaces = named.as_ref().unwrap_or(&self.surfaces);
@@ -205,85 +207,6 @@ impl DrawItem {
             || self.camera.is_some()
             || self.props.is_some()
     }
-
-    /// Model to draw for a camera at `eye` (LOD applied; `None` for an
-    /// impostor level too — see [`lod_from`](Self::lod_from)).
-    pub fn model_from(&self, eye: trino_core::Vec3) -> Option<ModelId> {
-        self.lod_from(eye).model()
-    }
-
-    /// What to draw for a camera at `eye`: what the game's
-    /// `SceneNode::lod_from` picks for the same node.
-    pub fn lod_from(&self, eye: trino_core::Vec3) -> LodPick {
-        self.lod_from_biased(eye, 1.0)
-    }
-
-    /// [`lod_from`](Self::lod_from) with the LOD starts multiplied by `bias`
-    /// (`SceneNode::lod_from_biased`; the quality preset's `lod_bias`).
-    pub fn lod_from_biased(&self, eye: trino_core::Vec3, bias: f32) -> LodPick {
-        let p = self.matrix.transform_point(trino_core::Vec3::ZERO);
-        let d = p - eye;
-        self.pick_sq(d.dot(d), bias)
-    }
-
-    /// What to draw at `distance` from the camera (the editor's LOD
-    /// preview slider).
-    pub fn lod_at(&self, distance: f32) -> LodPick {
-        self.pick_sq(distance * distance, 1.0)
-    }
-
-    /// Index of the level drawn at `distance` (`None` = the base model).
-    pub fn level_at(&self, distance: f32) -> Option<usize> {
-        let d2 = distance * distance;
-        self.lod
-            .iter()
-            .take_while(|l| d2 >= l.distance * l.distance)
-            .count()
-            .checked_sub(1)
-    }
-
-    fn pick_sq(&self, dist_sq: f32, bias: f32) -> LodPick {
-        let mut pick = self
-            .model
-            .as_ref()
-            .map_or(LodPick::None, |(id, _)| LodPick::Model(*id));
-        for l in &self.lod {
-            let start = l.distance * bias;
-            if dist_sq >= start * start {
-                pick = l.draw.pick();
-            } else {
-                break;
-            }
-        }
-        pick
-    }
-}
-
-/// One resolved LOD level.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LodItem {
-    /// Where it starts on the resolved platform.
-    pub distance: f32,
-    pub draw: LodDraw,
-}
-
-/// What a resolved LOD level draws.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LodDraw {
-    Model(ModelId, String),
-    /// `impostors/<name>` and its baked descriptor for the platform.
-    Impostor(String, trino_core::Impostor),
-    Cull,
-}
-
-impl LodDraw {
-    pub fn pick(&self) -> LodPick {
-        match self {
-            LodDraw::Model(id, _) => LodPick::Model(*id),
-            LodDraw::Impostor(_, imp) => LodPick::Impostor(*imp),
-            LodDraw::Cull => LodPick::None,
-        }
-    }
 }
 
 /// A sprite in screen space (2D accumulation of the entity chain).
@@ -305,6 +228,12 @@ pub struct Resolved {
     pub items: Vec<DrawItem>,
     /// Missing prefabs/materials, cycles, stale overrides — never fatal.
     pub warnings: Vec<String>,
+    /// Said and refusing nothing: the file does something, maybe not what was
+    /// meant (a portal's cell name that fits two cells). `scene check` and the
+    /// editor show them as warnings; no bake stops at one.
+    pub notes: Vec<String>,
+    /// Whose each of [`notes`](Self::notes) is, as [`Resolved::noted`] gives it.
+    noted: Vec<Vec<usize>>,
     /// Whose each of [`warnings`](Self::warnings) is, in the same order: the
     /// entity's index path (a prefab part's is its instance's), empty for
     /// one that is the scene's. Ask with [`Resolved::warned`].
@@ -351,6 +280,14 @@ impl Resolved {
             .filter(|p| !p.is_empty())
     }
 
+    /// The entity note `i` is about: its index path.
+    pub fn noted(&self, i: usize) -> Option<&[usize]> {
+        self.noted
+            .get(i)
+            .map(Vec::as_slice)
+            .filter(|p| !p.is_empty())
+    }
+
     /// The warnings nobody has yet are `path`'s.
     fn warn_of(&mut self, path: &[usize]) {
         if self.warned.len() < self.warnings.len() {
@@ -366,6 +303,8 @@ impl Resolved {
             items: Vec::new(),
             warnings: self.warnings.clone(),
             warned: self.warned.clone(),
+            notes: self.notes.clone(),
+            noted: self.noted.clone(),
             stages: self.stages,
             cell_groups: self.cell_groups.clone(),
             shadows: self.shadows,
@@ -385,6 +324,8 @@ impl Resolved {
             items: _,
             warnings: _,
             warned: _,
+            notes: _,
+            noted: _,
             stages: _,
             cell_groups: _,
             shadows,
@@ -468,6 +409,24 @@ impl Resolved {
     }
 }
 
+/// A cell met on the way through the scene.
+struct CellAt {
+    /// Its name path.
+    name: String,
+    /// The prefab instances it is in ([`Ctx::within`]).
+    within: Vec<u32>,
+}
+
+/// A portal waiting for its cells.
+struct PortalAt {
+    /// Its item.
+    item: usize,
+    /// The names of the cells it joins.
+    ends: [String; 2],
+    /// The prefab instances it is in ([`Ctx::within`]).
+    within: Vec<u32>,
+}
+
 struct Ctx<'a> {
     lib: &'a Library,
     target: Target,
@@ -481,10 +440,15 @@ struct Ctx<'a> {
     art: Inherited,
     /// Where `out.items` begins in the scene's list ([`resolve_part`]).
     base: usize,
-    /// Name paths of the cells so far, in index order.
-    cells: Vec<String>,
-    /// Portals waiting for cell names: (item index, a, b).
-    portals: Vec<(usize, String, String)>,
+    /// The cells so far, in index order.
+    cells: Vec<CellAt>,
+    /// Portals waiting for cell names.
+    portals: Vec<PortalAt>,
+    /// The prefab instances the entities being visited are in, outermost
+    /// first: one number for each instance of the scene, whatever its name.
+    within: Vec<u32>,
+    /// How many instances were entered.
+    instances: u32,
     /// Name path of the prefab instance's root the entities being visited
     /// belong to (what `./x` in a prop reference is relative to).
     scope: Option<String>,
@@ -521,6 +485,8 @@ impl<'a> Ctx<'a> {
             base: 0,
             cells: Vec::new(),
             portals: Vec::new(),
+            within: Vec::new(),
+            instances: 0,
             scope: None,
             away: Vec::new(),
             said: HashSet::new(),
@@ -897,32 +863,87 @@ pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
 }
 
+/// The cells that `name` fits for a portal in the prefab instances `within`:
+/// those of the innermost of its instances that has one, or else of the whole
+/// scene, in the order of the tree (issue #360, ADR 0133). A portal takes the
+/// first.
+fn cells_named(cells: &[CellAt], within: &[u32], name: &str) -> Vec<usize> {
+    let fits = |depth: usize| {
+        let inside = &within[..depth];
+        let all = cells.iter().enumerate();
+        all.filter(|(_, c)| c.within.starts_with(inside) && name_matches(&c.name, name))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>()
+    };
+    let levels = (0..=within.len()).rev().map(fits);
+    levels
+        .into_iter()
+        .find(|f| !f.is_empty())
+        .unwrap_or_default()
+}
+
 /// Resolve portal cell names to indices (cells may come after portals).
 fn link_portals(ctx: &mut Ctx) {
     let portals = std::mem::take(&mut ctx.portals);
-    for (at, a, b) in portals {
-        let find = |n: &str| ctx.cells.iter().position(|c| name_matches(c, n));
-        let item = &mut ctx.out.items[at];
-        match (find(&a), find(&b)) {
-            (Some(ia), Some(ib)) => {
-                if let Some(VisVolume::Portal { a, b, .. }) = &mut item.vis {
-                    (*a, *b) = (ia as u8, ib as u8);
-                }
+    for portal in portals {
+        let found = portal
+            .ends
+            .each_ref()
+            .map(|n| cells_named(&ctx.cells, &portal.within, n));
+        let item = &mut ctx.out.items[portal.item];
+        let [Some(&ia), Some(&ib)] = found.each_ref().map(|f| f.first()) else {
+            let missing = &portal.ends[usize::from(!found[0].is_empty())];
+            item.vis = None;
+            // (It may be in what is away.)
+            if !ctx.away.is_empty() {
+                continue;
             }
-            (fa, _) => {
-                let missing = if fa.is_none() { a } else { b };
-                item.vis = None;
-                // (It may be in what is away.)
-                if !ctx.away.is_empty() {
-                    continue;
-                }
-                ctx.out.warnings.push(format!(
-                    "{}: portal names unknown cell `{missing}` — portal ignored",
-                    item.name
-                ));
-                let owner = item.owner.clone();
-                ctx.out.warn_of(&owner);
+            ctx.out.warnings.push(format!(
+                "{}: portal names unknown cell `{missing}` — portal ignored",
+                item.name
+            ));
+            let owner = item.owner.clone();
+            ctx.out.warn_of(&owner);
+            continue;
+        };
+        if let Some(VisVolume::Portal { a, b, .. } | VisVolume::Opening { a, b, .. }) =
+            &mut item.vis
+        {
+            (*a, *b) = (ia as u8, ib as u8);
+        }
+        for (name, found) in portal.ends.iter().zip(&found) {
+            let joined = &ctx.cells[found[0]];
+            // The whole path was written: there is no longer end of it.
+            if joined.name == *name {
+                continue;
             }
+            let note = if found.len() > 1 {
+                let all: Vec<String> = found
+                    .iter()
+                    .map(|&i| format!("`{}`", ctx.cells[i].name))
+                    .collect();
+                format!(
+                    "{}: portal name `{name}` fits the cells {} — it joins `{}`; name one by a \
+                     longer end of its path",
+                    item.name,
+                    all.join(", "),
+                    joined.name
+                )
+            } else if !name.contains('/')
+                && !portal.within.is_empty()
+                && joined.within.iter().any(|w| !portal.within.contains(w))
+            {
+                // (Its own may have been taken out of this instance.)
+                format!(
+                    "{}: portal name `{name}` fits no cell of its own prefab instance — it \
+                     joins `{}`, inside another one; name it by its path if that is meant",
+                    item.name, joined.name
+                )
+            } else {
+                continue;
+            };
+            ctx.out.notes.push(note);
+            ctx.out.noted.push(item.owner.clone());
         }
     }
 }
@@ -1447,9 +1468,18 @@ fn visit(
             (None, Some(p)) => LodDraw::Model(ModelId(trino_core::asset_id(p)), p.clone()),
             (None, None) => LodDraw::Cull,
         };
-        lod.push(LodItem { distance, draw });
+        lod.push(LodItem::at(distance, draw));
     }
     lod.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    // (`auto_levels` gives its own in order: those of the bake before what a
+    // person wrote, whose distance is of another kind.)
+    if let Some(m) = model_c
+        && let LodChain::Auto(auto) = &m.lod
+    {
+        let warnings = &mut ctx.out.warnings;
+        let say = |w| warnings.push(format!("{name}: {w}"));
+        lod = auto_levels(ctx.lib, ctx.target, &m.path, &matrix, auto, say);
+    }
     // Variants are a look, not gameplay: the collider stays the PC one
     // (the base model's bounds, the base scale), so a game's simulation is
     // the same on every target. Only `disabled` removes it.
@@ -1489,7 +1519,10 @@ fn visit(
         Some(crate::VisComponent::Cell { size, groups }) => {
             if ctx.cells.len() < MAX_CELLS {
                 ctx.cell = ctx.cells.len() as u8;
-                ctx.cells.push(name.clone());
+                ctx.cells.push(CellAt {
+                    name: name.clone(),
+                    within: ctx.within.clone(),
+                });
                 ctx.out.cell_groups.push(groups.clone());
                 Some(VisVolume::Cell {
                     half: world_half(&base_matrix, *size),
@@ -1502,8 +1535,11 @@ fn visit(
             }
         }
         Some(crate::VisComponent::Portal { size, a, b }) => {
-            ctx.portals
-                .push((ctx.out.items.len(), a.clone(), b.clone()));
+            ctx.portals.push(PortalAt {
+                item: ctx.out.items.len(),
+                ends: [a.clone(), b.clone()],
+                within: ctx.within.clone(),
+            });
             Some(VisVolume::Portal {
                 half: world_half(&base_matrix, *size),
                 a: 0,
@@ -1633,7 +1669,10 @@ fn visit(
                     // The instanced prefab is the object itself: it takes the
                     // variant's scale like a model would.
                     ctx.out.warn_of(owner);
+                    ctx.within.push(ctx.instances);
+                    ctx.instances += 1;
                     visit(ctx, &root, owner, &matrix, own, &name, true);
+                    ctx.within.pop();
                     ctx.scope = outer_scope;
                     ctx.around.leave(added);
                 }

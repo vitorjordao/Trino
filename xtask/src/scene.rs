@@ -31,6 +31,7 @@ use std::process::ExitCode;
 
 use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
 use trino_asset_pipeline::scene_check::{self, Checker};
+use trino_asset_pipeline::texel::{self, Periods, ProjectArt, Textures};
 use trino_scene::{Library, Resolved, Scene, Target, codegen, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
@@ -86,12 +87,15 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
 }
 
 /// Materials + prefabs from disk, plus baked model bounds (`Auto`
-/// colliders resolve against them).
+/// colliders resolve against them) and the PC's levels of detail.
 pub fn load_library(root: &Path) -> Library {
+    library_for(root, trino_asset_pipeline::Platform::Pc)
+}
+
+/// [`load_library`] with the levels `platform` makes of its own masters.
+fn library_for(root: &Path, platform: trino_asset_pipeline::Platform) -> Library {
     let mut lib = Library::load(root);
-    (lib.model_bounds, lib.model_submeshes) =
-        trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
-    lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
+    trino_asset_pipeline::platform_model_facts(&root.join("assets"), platform).fill(&mut lib);
     lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
@@ -118,6 +122,7 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
         check.scene_file(path);
     }
     let report = check.report;
+    let texel = texel_warnings(root, &lib, &report);
     for (path, items) in &report.scenes {
         println!("ok  {} ({items} draw items)", path.display());
     }
@@ -130,12 +135,60 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     for p in report.warnings() {
         eprintln!("warning: {p}");
     }
+    for p in texel {
+        eprintln!("warning: {p}");
+    }
     let mut code = ExitCode::SUCCESS;
     for p in report.errors() {
         eprintln!("error: {p}");
         code = ExitCode::FAILURE;
     }
     code
+}
+
+/// How many surfaces off their texel density target `scene check` lists per
+/// scene and platform (`scene budget --json` lists all).
+const TEXEL_LISTED: usize = 10;
+
+/// The surfaces of the checked scenes outside `[art] texel_density` (issue
+/// #363), each platform's worst first by its area on screen; nothing without
+/// that key.
+fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> Vec<String> {
+    let assets = root.join("assets");
+    let Ok(manifest) = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")) else {
+        return Vec::new();
+    };
+    if !manifest.judges_texel_density() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let project = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
+    let periods = std::cell::RefCell::new(Periods::default());
+    for platform in trino_asset_pipeline::Platform::ALL {
+        if project.and_then(|t| t.get(platform)).is_none() {
+            continue;
+        }
+        let art = ProjectArt::load(&assets, &manifest, platform.into());
+        for (path, _) in &report.scenes {
+            let Ok(scene) = Scene::load(&root.join(path)) else {
+                continue;
+            };
+            let surfaces = art.scene(&scene, lib, &manifest);
+            let lines = surfaces.report_lines(TEXEL_LISTED, &|t| {
+                periods.borrow_mut().get(&assets, &manifest, t, platform)
+            });
+            let off = surfaces.off_target().len();
+            let at = format!("{}: [{}] texel density:", path.display(), platform.key());
+            out.extend(lines.iter().map(|l| format!("{at} {l}")));
+            if off > TEXEL_LISTED {
+                out.push(format!(
+                    "{at} ... and {} more (scene budget lists all)",
+                    off - TEXEL_LISTED
+                ));
+            }
+        }
+    }
+    out
 }
 
 fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool) -> ExitCode {
@@ -362,7 +415,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let lib = load_library(root);
+    let pc = load_library(root);
     let assets = root.join("assets");
     let manifest = match trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")) {
         Ok(m) => m,
@@ -379,14 +432,22 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     // The same with the scene's products (issue #381), and what made them.
     let mut after = Vec::new();
     let mut reports = Vec::new();
+    // Texel density (issue #363), per target; `None` without a goal.
+    let mut texel = Vec::new();
+    let periods = std::cell::RefCell::new(Periods::default());
     for target in targets {
-        // Each platform's own models.
+        // Each platform's own models, and its levels of them.
         let models = platform_models(&assets, &manifest, target);
+        let platform = trino_asset_pipeline::Platform::of(target);
+        let levels = manifest.models.values().any(|d| d.lods.is_some());
+        let own = (levels && platform != trino_asset_pipeline::Platform::Pc)
+            .then(|| library_for(root, platform));
+        let lib = own.as_ref().unwrap_or(&pc);
         let mut meshes: std::collections::HashMap<u32, Vec<u8>> = models
             .iter()
             .map(|(name, blob)| (trino_core::asset_id(name), blob.clone()))
             .collect();
-        let mut resolved = resolve_for(&scene, &lib, 0.0, target);
+        let mut resolved = resolve_for(&scene, lib, 0.0, target);
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
         let row = |resolved: &Resolved, meshes: &std::collections::HashMap<u32, Vec<u8>>| {
             let mut b = trino_scene::budget::estimate(
@@ -406,8 +467,16 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b
         };
         rows.push(row(&resolved, &meshes));
+        let goal = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
+        let density = goal.and_then(|t| t.get(platform)).map(|_| {
+            let textures = Textures::load(&assets, &manifest, platform);
+            texel::scene_surfaces(&scene, lib, &manifest, target, &textures, &|id| {
+                meshes.get(&id.0).map(Vec::as_slice)
+            })
+        });
+        texel.push((target, density));
         if !no_products && products::wanted(&resolved) {
-            let made = scene_products(root, &manifest, file, &lib, &resolved, target, &models);
+            let made = scene_products(root, &manifest, file, lib, &resolved, target, &models);
             if let Some(p) = made.problems.first() {
                 eprintln!("error: {}", p.message);
                 return ExitCode::FAILURE;
@@ -524,8 +593,13 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     s.over_budget,
                     s.receivers
                 );
+                let texel = texel
+                    .iter()
+                    .find(|(t, _)| *t == b.target)
+                    .and_then(|(_, t)| t.as_ref())
+                    .map_or(String::new(), |t| format!(",\"texel_density\":{}", texel_json(t)));
                 format!(
-                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}}}",
+                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}{texel}}}",
                     b.target.key(),
                     b.target.hw_tier().key(),
                     b.model_bytes,
@@ -539,6 +613,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     b.tnl.culled,
                     b.billboards,
                     b.lod,
+                    b.lod_tris,
                     b.rsp_draws,
                     b.rsp_tris,
                     b.cpu_draws,
@@ -625,6 +700,9 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b.billboards,
             b.lod
         );
+        if let Some(line) = trino_scene::budget::lod_line(b) {
+            println!("       {line}");
+        }
         // The tier's hardware and the models' share of its RAM (#54).
         if let Some(line) = trino_scene::budget::hardware_line(b.target) {
             println!("       {line}");
@@ -709,6 +787,21 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 println!("       off the GPU path: {}", r.join(", "));
             }
         }
+        // The scene as authored: its products have no row of their own.
+        if let Some((_, Some(t))) = texel.get(n) {
+            let platform = trino_asset_pipeline::Platform::of(b.target);
+            let lines = t.report_lines(usize::MAX, &|l| {
+                periods.borrow_mut().get(&assets, &manifest, l, platform)
+            });
+            println!(
+                "       texel density: {} of {} textured surfaces off target",
+                lines.len(),
+                t.surfaces.iter().filter(|s| s.verdict.is_some()).count()
+            );
+            for line in lines {
+                println!("         {line}");
+            }
+        }
         if !b.wasted.is_empty() {
             println!(
                 "       sent but unseen ({}): {}",
@@ -718,6 +811,30 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// A platform's off-target surfaces (worst first) for `scene budget --json`.
+fn texel_json(t: &texel::SceneSurfaces) -> String {
+    let list: Vec<serde_json::Value> = t
+        .off_target()
+        .into_iter()
+        .map(|s| {
+            serde_json::json!({
+                "entity": s.entity,
+                "model": s.model,
+                "submesh": s.submesh,
+                "use": s.use_.label(),
+                "texture": s.texture,
+                "width": s.size.0,
+                "height": s.size.1,
+                "px_per_m": s.spread.median,
+                "target": s.target,
+                "verdict": s.verdict.map(|v| v.label()),
+                "screen_px": s.screen_px,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
 
 /// Each sprite's N64 TMEM bytes (by handle), from its master's size and

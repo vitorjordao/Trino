@@ -226,28 +226,34 @@ fn tops(scene: &Scene, edit: Reshape) -> Vec<Top> {
     }
 }
 
+/// What [`own_refs`] tells.
+type Refer<'a, 'f> = dyn FnMut(&'a str, Option<&[String]>, Option<&str>) + 'f;
+
 /// The entities of a file that have `e`'s own data: `e`, and those its
 /// instance adds to its prefab, with what is under them. In the order
 /// [`own_refs`] and [`own_refs_mut`] share: blocks, a portal's cells, and of
 /// an instance what each override changes and adds.
 ///
-/// `f` gets each reference, whether it is a portal's cell, and what `./` is
-/// relative to where it is written (`scope` for `e`'s own).
+/// `f` gets each reference; of a portal's cell, the roots of the prefab
+/// instances the portal is in (`within` for `e`'s own, as
+/// [`Room::within`]); and what `./` is relative to where it is written
+/// (`scope` for `e`'s own).
 fn own_refs<'a>(
     e: &'a Entity,
     name: &str,
     scope: Option<&str>,
+    within: &mut Vec<String>,
     lib: &Library,
-    f: &mut dyn FnMut(&'a str, bool, Option<&str>),
+    f: &mut Refer<'a, '_>,
 ) {
     for field in e.blocks().flat_map(|b| &b.fields) {
         for r in field.value.refs() {
-            f(r, false, scope);
+            f(r, None, scope);
         }
     }
     if let Some(VisComponent::Portal { a, b, .. }) = &e.vis {
-        f(a, true, scope);
-        f(b, true, scope);
+        f(a, Some(within), scope);
+        f(b, Some(within), scope);
     }
     let Some(inst) = e.prefab.as_ref().filter(|i| !i.overrides.is_empty()) else {
         return;
@@ -259,7 +265,7 @@ fn own_refs<'a>(
         let blocks = o.blocks.iter().flat_map(|b| &b.fields);
         for field in o.props.iter().chain(blocks) {
             for r in field.value.refs() {
-                f(r, false, inner);
+                f(r, None, inner);
             }
         }
         for added in &o.added {
@@ -269,7 +275,11 @@ fn own_refs<'a>(
                 "" => above.to_string(),
                 under => joined(above, under),
             };
-            own_tree(added, &above, inner, lib, f);
+            within.extend(inner.map(String::from));
+            own_tree(added, &above, inner, within, lib, f);
+            if inner.is_some() {
+                within.pop();
+            }
         }
     }
 }
@@ -278,13 +288,14 @@ fn own_tree<'a>(
     e: &'a Entity,
     above: &str,
     scope: Option<&str>,
+    within: &mut Vec<String>,
     lib: &Library,
-    f: &mut dyn FnMut(&'a str, bool, Option<&str>),
+    f: &mut Refer<'a, '_>,
 ) {
     let name = joined(above, &e.name);
-    own_refs(e, &name, scope, lib, f);
+    own_refs(e, &name, scope, within, lib, f);
     for c in &e.children {
-        own_tree(c, &name, scope, lib, f);
+        own_tree(c, &name, scope, within, lib, f);
     }
 }
 
@@ -329,7 +340,8 @@ struct Said<'a> {
     /// Which of the holder's ([`own_refs`]).
     nth: usize,
     text: &'a str,
-    portal: bool,
+    /// For a portal's cell: the instances the portal is in.
+    portal: Option<Vec<String>>,
     /// What it is relative to, when it is written so.
     scope: Option<String>,
     /// The path from the root it stands for, when that is what is written.
@@ -366,31 +378,39 @@ impl<'a> Collect<'a, '_> {
         let (holder, lib, refs) = (self.holders.len(), self.lib, self.refs);
         let (said, mut nth) = (&mut self.said, 0);
         let before = said.len();
-        own_refs(e, name, self.scope, lib, &mut |text, portal, scope| {
-            let at = nth;
-            nth += 1;
-            if text.is_empty() {
-                return;
-            }
-            let own = text == "." || text.starts_with("./");
-            let (scope, whole) = match (portal, own, scope) {
-                (true, ..) => (None, None),
-                (false, true, Some(scope)) => (Some(scope), Some(absolute(text, scope))),
-                // (Of no prefab it names nothing, and in a prefab a whole
-                // path is one of the scene it will be in.)
-                (false, true, None) => return,
-                (false, false, _) if refs == Refs::Prefab => return,
-                (false, false, _) => (None, None),
-            };
-            said.push(Said {
-                holder,
-                nth: at,
-                text,
-                portal,
-                scope: scope.map(String::from),
-                whole,
-            });
-        });
+        let within = &mut Vec::new();
+        own_refs(
+            e,
+            name,
+            self.scope,
+            within,
+            lib,
+            &mut |text, portal, scope| {
+                let at = nth;
+                nth += 1;
+                if text.is_empty() {
+                    return;
+                }
+                let own = text == "." || text.starts_with("./");
+                let (scope, whole) = match (portal.is_some(), own, scope) {
+                    (true, ..) => (None, None),
+                    (false, true, Some(scope)) => (Some(scope), Some(absolute(text, scope))),
+                    // (Of no prefab it names nothing, and in a prefab a whole
+                    // path is one of the scene it will be in.)
+                    (false, true, None) => return,
+                    (false, false, _) if refs == Refs::Prefab => return,
+                    (false, false, _) => (None, None),
+                };
+                said.push(Said {
+                    holder,
+                    nth: at,
+                    text,
+                    portal: portal.map(<[String]>::to_vec),
+                    scope: scope.map(String::from),
+                    whole,
+                });
+            },
+        );
         if said.len() > before {
             self.holders.push(Holder {
                 path: path.clone(),
@@ -719,7 +739,11 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
     // The entities of every path that is said, will be said, or is on the way
     // to one of those.
     let ways = Ways::new(&tops);
-    let paths: HashSet<&str> = said.iter().filter(|s| !s.portal).map(Said::path).collect();
+    let paths: HashSet<&str> = said
+        .iter()
+        .filter(|s| s.portal.is_none())
+        .map(Said::path)
+        .collect();
     let mut wanted: HashSet<String> = HashSet::new();
     for path in &paths {
         for to in ways.may_be(path) {
@@ -734,7 +758,7 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
     let mut verdicts: HashMap<&str, (Verdict, String)> = HashMap::new();
     let mut new: Vec<Option<String>> = vec![None; said.len()];
     let mut gained = Vec::new();
-    for (n, s) in said.iter().enumerate().filter(|(_, s)| !s.portal) {
+    for (n, s) in said.iter().enumerate().filter(|(_, s)| s.portal.is_none()) {
         let holder = &holders[s.holder];
         let (verdict, to) = verdicts
             .entry(s.path())
@@ -778,7 +802,7 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
         }
     }
 
-    if portals && said.iter().any(|s| s.portal) {
+    if portals && said.iter().any(|s| s.portal.is_some()) {
         link_portals(scene, lib, &tops, &holders, &said, &mut new, &mut gained)?;
     }
 
@@ -836,16 +860,25 @@ fn link_portals(
     sorted.sort_by(|&a, &b| (&after[a].1, a).cmp(&(&after[b].1, b)));
     let shown = |i: usize, when: usize, bit: u8| rooms[i].shown[when] & bit != 0;
 
-    for (n, s) in said.iter().enumerate().filter(|(_, s)| s.portal) {
+    let portals_of = said.iter().enumerate();
+    for (n, s, within) in portals_of.filter_map(|(n, s)| Some((n, s, s.portal.as_ref()?))) {
         let holder = &holders[s.holder].name;
-        let was: Vec<usize> = (0..rooms.len())
+        // A portal looks in its own instances first, the innermost before the
+        // ones around it (issue #360): the order in which it takes a cell.
+        let further = |i: &usize| {
+            let both = within.iter().zip(&rooms[*i].within);
+            within.len() - both.take_while(|(a, b)| a == b).count()
+        };
+        let mut was: Vec<usize> = (0..rooms.len())
             .filter(|&i| name_matches(&rooms[i].name, s.text))
             .collect();
+        was.sort_by_key(further);
         let first_was = |bit: u8| was.iter().copied().find(|&i| shown(i, 0, bit));
         let ends_so = |name: &str| {
             let all = sorted.iter().copied();
-            all.filter(|&i| name_matches(&after[i].0, name))
-                .collect::<Vec<_>>()
+            let mut found: Vec<usize> = all.filter(|&i| name_matches(&after[i].0, name)).collect();
+            found.sort_by_key(further);
+            found
         };
         // The cells it means: the first shown on each target, or, shown on
         // none, the first there is.
@@ -927,14 +960,15 @@ fn link_portals(
 pub fn still_names(entities: &[Entity], moved: &[(String, String)], lib: &Library) -> bool {
     let mut any = false;
     let mut look = |e: &Entity, name: &str| {
-        own_refs(e, name, None, lib, &mut |r, portal, scope| {
+        let within = &mut Vec::new();
+        own_refs(e, name, None, within, lib, &mut |r, portal, scope| {
             // (`./x` in what an instance changes is from its prefab's root.)
             let whole = scope.and_then(|root| match r.strip_prefix("./") {
                 Some(rest) => Some(joined(root, rest)),
                 None => (r == ".").then(|| root.to_string()),
             });
             let r = whole.as_deref().unwrap_or(r);
-            any |= moved.iter().any(|(old, new)| match portal {
+            any |= moved.iter().any(|(old, new)| match portal.is_some() {
                 // (A cell by the end of its path.)
                 true => {
                     under(r, old, new).is_some() || name_matches(old, r) && !name_matches(new, r)

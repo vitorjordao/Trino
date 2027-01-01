@@ -31,7 +31,7 @@ pub const CARD: ModelId = ModelId::from_path("models/selftest_card");
 
 /// Three cards as plants in one `TFOL` patch, ranks 0, 100 and 200.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-fn foliage_blob() -> [u8; 24 + 8 + 40 + 12 + 3 * 16] {
+fn foliage_blob(wind: u8) -> [u8; 24 + 8 + 40 + 12 + 3 * 16] {
     use trino_core::foliage::{PATCH_SIZE, TFOL_MAGIC, TFOL_VERSION, pack_plant};
     let mut out = [0u8; 24 + 8 + 40 + 12 + 3 * 16];
     let mut at = 0;
@@ -47,9 +47,9 @@ fn foliage_blob() -> [u8; 24 + 8 + 40 + 12 + 3 * 16] {
         put(&n.to_le_bytes());
     }
     put(&PATCH_SIZE.to_le_bytes());
-    // The species: the card, which the wind leaves alone.
+    // The species: the card, and how much the wind moves it.
     put(&CARD.0.to_le_bytes());
-    put(&[0; 4]);
+    put(&[wind, 0, 0, 0]);
     // The patch.
     put(&[0; 8]);
     for v in [min.x, min.y, min.z, max.x, max.y, max.z] {
@@ -78,13 +78,14 @@ fn foliage_blob() -> [u8; 24 + 8 + 40 + 12 + 3 * 16] {
 }
 
 /// Foliage ([`trino_core::foliage`], issue #374): the plants of a blob drawn
-/// near, thinned with distance and past their end. `Ok(false)` where
+/// near, thinned with distance, past their end and leaning in the wind. `Ok(false)` where
 /// `read_pixel` is unsupported (the counts are still checked). The consoles
 /// draw merged patches instead, so this is the PC's and the Web's.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn foliage(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     use trino_core::foliage::{Foliage, FoliageView};
-    let blob = foliage_blob();
+    use trino_core::wind::Wind;
+    let blob = foliage_blob(0);
     let plants = Foliage::parse(&blob).map_err(|_| "foliage: the blob did not parse")?;
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -133,6 +134,38 @@ pub fn foliage(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
             if lit != ((k as u32) < want) {
                 return Err("foliage: a plant is not where its view says");
             }
+        }
+    }
+    // Where the tier sways, a wind leans the cards: the row through them
+    // changes.
+    if read && renderer.caps().wind_sway {
+        let leaning = foliage_blob(255);
+        let leaning = Foliage::parse(&leaning).map_err(|_| "foliage: the blob did not parse")?;
+        let wind = Wind {
+            strength: 8.0,
+            gust: 0.0,
+            flutter: 0.0,
+            ..Wind::BREEZE
+        };
+        let v = view.transform_point(Vec3::new(0.0, 0.15, -0.02));
+        let row = (screen.y * 0.5 - v.y * focal / v.z) as u32;
+        let mut rows = [[0u8; 64]; 2];
+        for (blown, out) in rows.iter_mut().enumerate() {
+            for _ in 0..3 {
+                renderer.begin_frame(Color::BLACK);
+                renderer.set_camera(&camera);
+                renderer.set_light(&DEFAULT_LIGHT);
+                renderer.set_wind(0.0, (blown == 1).then_some(&wind));
+                leaning.draw(renderer, &near);
+                renderer.end_frame();
+            }
+            for (i, g) in out.iter_mut().enumerate() {
+                let px = screen.x as u32 / 4 + i as u32 * (screen.x as u32 / 2) / 64;
+                *g = renderer.read_pixel(px, row).map_or(0, |c| c.g);
+            }
+        }
+        if rows[0] == rows[1] {
+            return Err("foliage: the wind moved no plant");
         }
     }
     Ok(read)

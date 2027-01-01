@@ -417,6 +417,11 @@ fn walking_back_from_a_lawn_changes_it_without_a_step() {
         let (_, full, _) = seen(&mut r, metres, false);
         // The share of what the whole lawn would cover.
         let kept = share / full;
+        // With the whole lawn short of where plants fade out, the thinned and
+        // widened ones keep four fifths of its cover.
+        if metres <= 40.0 {
+            assert!(kept >= 0.8, "{metres} m keeps {kept} of the cover");
+        }
         eprintln!(
             "walk {metres:>4} m: {plants:>5} plants, covers {share:.3} of {full:.3}, colour \
              {:.0} {:.0} {:.0}",

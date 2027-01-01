@@ -200,6 +200,26 @@ fn the_shader_precompile_step_warms_the_pc_and_skips_the_consoles() {
     }
 }
 
+/// The `foliage` step (issue #374): the native profile also leans the cards
+/// in the wind, which the console looks have no tier for.
+#[test]
+fn the_foliage_step_draws_and_sways_on_the_native_profile() {
+    use trino_core::Renderer as _;
+    let save_dir = tempfile::tempdir().unwrap();
+    for gpu in [true, false] {
+        let Some((mut renderer, _)) = pc_target(SimProfile::Native, save_dir.path()) else {
+            return;
+        };
+        assert!(renderer.caps().wind_sway);
+        renderer.set_hw_tnl(gpu);
+        assert_eq!(
+            castle64::selftest::foliage(&mut renderer),
+            Ok(true),
+            "GPU path {gpu}"
+        );
+    }
+}
+
 /// The `dynamic mesh` step on the PC's profiles: the native one draws the
 /// two quads and the rewrite on both T&L paths; the console profiles take
 /// none.

@@ -328,7 +328,7 @@ def scene():
     environment: (
         clear: (168, 192, 218),
         camera: (eye: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), target: ({n(target[0])}, {n(target[2])}, {n(target[1])}), fov: 52.0),
-        light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 232, 196), ambient: 0.86, ambient_color: (222, 226, 236), ground_color: (128, 108, 86)),
+        light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 232, 196), ambient: 0.86, ambient_color: (222, 226, 236)),
         fog: Some((color: (224, 204, 180), near: 24.0, far: 520.0)),
         ao: Some((radius: 0.55, intensity: 1.0)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),

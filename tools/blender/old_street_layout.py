@@ -239,8 +239,9 @@ def land_tone(x, y):
     return lerp(e, (0.34, 0.42, 0.26), wood * smooth(30, 60, math.hypot(x, y - 20)))
 
 
-def far_land(name="street_far", cell=8.0, size=200.0):
-    """The hills, under the near ground where that lies over them."""
+def far_land(name="street_far", cell=8.0, size=200.0, tile=2.0):
+    """The hills, under the near ground where that lies over them. The N64 takes 16 repeats of a
+    64 texel picture to a side, so its copy has a wider `tile`."""
     m = Mesh(name)
     n = round(2 * size / cell)
     cx, cy = 0.0, 25.0
@@ -251,7 +252,7 @@ def far_land(name="street_far", cell=8.0, size=200.0):
         return hills(x, y) - 2.5 * smooth(19.0, 13.0, e)
     xs, ys = steps(cx - size, cx + size, n), steps(cy - size, cy + size, n)
     Z = {(x, y): z(x, y) for x in xs for y in ys}
-    m.sheet(xs, ys, lambda x, y: (x, y, Z[x, y]), "grass", uv=lambda x, y: (x / 2.0, y / 2.0), col=land_tone)
+    m.sheet(xs, ys, lambda x, y: (x, y, Z[x, y]), "grass", uv=lambda x, y: (x / tile, y / tile), col=land_tone)
     return m
 
 
@@ -544,7 +545,7 @@ STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0)
 def worlds():
     """Every mesh that is not a part of the kit: name -> how it is made."""
     out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky,
-           "street_far_low": lambda: far_land("street_far_low", 40.0, 160.0)}
+           "street_far_low": lambda: far_land("street_far_low", 40.0, 160.0, 16.0)}
     for i, (a, b) in enumerate(STRETCHES):
         out[f"street_low_{i}"] = lambda i=i, a=a, b=b: light_street(i, a, b)
     for h in HOUSES:

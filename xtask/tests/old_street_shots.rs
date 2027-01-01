@@ -25,6 +25,7 @@ use trino_core::{
     Color, LightPicker, LightView, ModelId, NodeAccess, QualitySettings, Renderer, Vec2,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_runner_pc::golden::Goldens;
 use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";
@@ -112,9 +113,10 @@ impl Street {
         };
         let root = root();
         let t = Instant::now();
+        // `scene shot`'s folder, which other goldens bake into too: once for all.
         let baked = root
             .join("target/assets")
-            .join(format!("old-street-{}", look.name));
+            .join(format!("post-{}", look.name));
         trino_asset_pipeline::bake_if_stale(&root.join("assets"), look.platform, &baked)
             .unwrap_or_else(|e| panic!("{e}"));
         let bake_ms = t.elapsed().as_millis();
@@ -277,6 +279,42 @@ fn pictures() {
     }
     println!("{table}");
     std::fs::write(dir.join("draws.md"), table).unwrap();
+}
+
+/// The street as it was the last time somebody looked: the PC's close
+/// cameras, and the street itself as the consoles' looks draw it (the PC
+/// renderer's, not ares or Azahar frames). Not the bird's eye: its
+/// cut-out leaves are a pixel or two wide, and a software adapter draws them
+/// past the drivers' tolerance (mean 1.22 of 1).
+#[test]
+fn the_street_matches_its_goldens() {
+    let _turn = BAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let goldens = Goldens::new(root(), "pc");
+    let mut failures = Vec::new();
+    for look in &LOOKS {
+        let Some(mut street) = Street::open(look, Some((320, 180))) else {
+            return;
+        };
+        let (cameras, most_draws) = match look.target {
+            Target::Pc => (&CAMERAS[..5], 300),
+            _ => (&CAMERAS[..1], 60),
+        };
+        for camera in cameras {
+            let picture = street.picture(camera);
+            // The budget of issue #361, for the view of the whole street.
+            let draws = street.r.frame_times().draw_calls;
+            assert!(
+                *camera != "street" || draws <= most_draws,
+                "{}: {draws} draw calls",
+                look.name
+            );
+            let name = format!("old_street_{camera}_{}", look.name);
+            if let Err(e) = goldens.check(&name, &picture) {
+                failures.push(e.to_string());
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// What a frame costs at 1080p on the High preset, each camera.

@@ -118,6 +118,11 @@ impl Cut {
         (self.0 >> 8) as u32
     }
 
+    /// From [`bits`](Self::bits).
+    pub fn of_bits(bits: u16) -> Cut {
+        Cut(bits)
+    }
+
     /// The whole number, exact in an `f32`.
     pub fn bits(self) -> u16 {
         self.0

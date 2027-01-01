@@ -282,8 +282,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   They drew the first material on all of it. An asset dragged over the Scene view shows where it will land,
   and one dropped on a row of the Hierarchy is no longer lost.
 
+- **`scene shot` and `access shot` draw a model's `materials`, one for each submesh**, and its liquid, as the
+  scene player does. They drew the first material on all of it. `access shot` also gives a scene the
+  semantic colors of `--cvd` and the outlines of `--contrast`.
+
 ### New
 
+- **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
+  `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
+  with no display, and View › Surface view in the editor with the value under the pointer. A game that
+  picks LOD levels by itself says each draw's with `Renderer::set_draw_lod` to have them in the `lod` view;
+  scenes, `EntityStore` and impostors do. A surface with maps shows what its maps say (the bent normal, the
+  gloss, the metal, the occlusion). Nothing changes while none is on.
+- **A material at its real size in the editor** (ADR 0119 §6): on a plane, a cylinder, a sphere and an
+  outside corner, beside a figure of 1.8 m and a rule, in the scene's light and in the consoles' looks.
+- **`scene shot` draws impostors** at the distances where a scene shows them; it left them out before.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

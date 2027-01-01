@@ -169,17 +169,20 @@ impl DrawItem {
         params: &ModelParams,
         access: &NodeAccess,
     ) {
-        let draw = |r: &mut dyn Renderer, pick: LodPick| match pick {
-            LodPick::Model(id) => self.draw_with(r, id, matrix, params, access),
+        let draw = |r: &mut dyn Renderer, pick: LodPick, level: u8| match pick {
+            LodPick::Model(id) => {
+                let tag = trino_core::LodTag::level(level);
+                self.draw_tagged(r, id, matrix, params, access, tag)
+            }
             LodPick::Impostor(imp) => imp.draw(r, matrix, eye, params.tint),
             LodPick::None => {}
         };
         if let Some(from) = &now.from {
             r.set_lod_fade(Some(from.fade(true)));
-            draw(r, from.pick);
+            draw(r, from.pick, from.level);
             r.set_lod_fade(Some(from.fade(false)));
         }
-        draw(r, now.pick);
+        draw(r, now.pick, now.level);
         if now.from.is_some() {
             r.set_lod_fade(None);
         }

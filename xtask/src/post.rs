@@ -11,10 +11,13 @@
 //!   same LUT (else the consoles' mood differs from the PC's). Non-zero
 //!   exit on errors (mismatches are warnings).
 //! - `scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom]
-//!   [--size WxH] [--out x.png] [--json]`: the scene rendered headless as
+//!   [--view <view> [--range near,far] [--probe x,y]..] [--size WxH]
+//!   [--out x.png] [--json]`: the scene rendered headless as
 //!   that target shows it, its post stack as the flag says (`game`: the
 //!   scene's), its glows drawn, the consoles' assets and environment
-//!   graded as their bake grades them: before/after images.
+//!   graded as their bake grades them: before/after images. `--view` shows
+//!   one thing its surfaces are made of instead (issue #362), and `--probe`
+//!   reads the value under a pixel.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -22,7 +25,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 use trino_asset_pipeline::{Manifest, Platform};
-use trino_core::{Color, Family, Lut, LutId, ModelId, Renderer};
+use trino_core::{Color, DebugProbe, DebugView, Family, LodTag, Lut, LutId, ModelId, Renderer};
 use trino_render_wgpu::{PcRenderer, PostView};
 use trino_scene::level::{real_files, without_parts};
 
@@ -32,7 +35,8 @@ const LUT_USAGE: &str = "xtask: usage:\n  \
 const POST_USAGE: &str = "xtask: usage:\n  cargo xtask post check [dir] [--json]";
 pub const SHOT_USAGE: &str = "xtask: usage:\n  \
     cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] \
-    [--post game|on|off|bloom] [--camera <entity>] [--time <seconds>] [--size WxH] [--out <file.png>] [--json]";
+    [--post game|on|off|bloom] [--view <view> [--range <near,far>] [--probe <x,y>]..] \
+    [--camera <entity>] [--time <seconds>] [--size WxH] [--out <file.png>] [--json]";
 
 fn finish(result: Result<bool, String>, json: bool) -> ExitCode {
     match result {
@@ -381,6 +385,10 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
                 PostView::parse(&v).ok_or_else(|| format!("--post {v}: game, on, off or bloom"))?
             }
         };
+        let look = Look {
+            post: view,
+            ..take_debug_view(&mut args)?
+        };
         let size = match crate::web::take_value(&mut args, "--size")? {
             None => None,
             Some(s) => Some(
@@ -404,7 +412,7 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
         };
         let path = root.join(file);
         let from = camera.as_deref();
-        let (w, h, rgba, stats) = shot(root, &path, family, view, size, from, time)?;
+        let (w, h, rgba, stats) = shot(root, &path, family, &look, size, from, time)?;
         let stem = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -412,32 +420,41 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
             .unwrap_or_else(|| "scene".into());
         let out = out.map_or_else(
             || {
-                root.join("target/post").join(format!(
-                    "{stem}-{}-post-{}.png",
-                    family.key(),
-                    view.key()
-                ))
+                let shows = match look.view {
+                    DebugView::Off => format!("post-{}", view.key()),
+                    v => format!("view-{}", v.key()),
+                };
+                root.join("target/post")
+                    .join(format!("{stem}-{}-{shows}.png", family.key()))
             },
             |o| root.join(o),
         );
         crate::ui_render::write_png(&out, w, h, &rgba)?;
         if json {
-            println!(
-                "{}",
-                json!({
-                    "scene": file,
-                    "platform": family.key(),
-                    "post": view.key(),
-                    "out": out.display().to_string(),
-                    "width": w,
-                    "height": h,
-                    "post_passes": stats.post_passes,
-                    "bloom_levels": stats.bloom_levels,
-                    "glows": stats.glows,
-                    "graded_models": stats.graded_models,
-                    "graded_environment": stats.graded_env,
-                })
-            );
+            let mut said = json!({
+                "scene": file,
+                "platform": family.key(),
+                "post": view.key(),
+                "out": out.display().to_string(),
+                "width": w,
+                "height": h,
+                "post_passes": stats.post_passes,
+                "bloom_levels": stats.bloom_levels,
+                "glows": stats.glows,
+                "graded_models": stats.graded_models,
+                "graded_environment": stats.graded_env,
+            });
+            if look.view.is_active() {
+                said["view"] = json!(look.view.key());
+                said["legend"] = look.legend();
+                said["probes"] = look
+                    .probes
+                    .iter()
+                    .zip(&stats.probes)
+                    .map(probe_json)
+                    .collect();
+            }
+            println!("{said}");
         } else {
             println!(
                 "wrote {} ({w}x{h}; post passes {}, bloom levels {}, glows {}, graded models {}{})",
@@ -452,15 +469,94 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
                     ""
                 }
             );
+            if look.view.is_active() {
+                println!("{}: {}", look.view.label(), look.view.description());
+            }
+            for ((x, y), value) in look.probes.iter().zip(&stats.probes) {
+                println!("  {x},{y}: {value}");
+            }
         }
         Ok(true)
     })();
     finish(result, json)
 }
 
+/// What a shot shows of its scene.
+#[derive(Clone, Debug, Default)]
+pub struct Look {
+    pub post: PostView,
+    /// One thing the surfaces are made of in the picture's place (issue #362).
+    pub view: DebugView,
+    /// The meters the depth view spreads from white to black.
+    pub range: Option<(f32, f32)>,
+    /// Pixels to read of the view.
+    pub probes: Vec<(u32, u32)>,
+}
+
+impl From<PostView> for Look {
+    fn from(post: PostView) -> Look {
+        Look {
+            post,
+            ..Look::default()
+        }
+    }
+}
+
+impl Look {
+    /// The view's colors with what each stands for.
+    fn legend(&self) -> serde_json::Value {
+        let range = self.range.unwrap_or(trino_core::debug_view::DEFAULT_RANGE);
+        let mut rows = Vec::new();
+        trino_core::debug_view::legend(self.view, range, &mut |label, color| {
+            rows.push(json!({ "label": label.to_string(), "color": color }));
+        });
+        rows.into()
+    }
+}
+
+/// `--view <view> [--range near,far] [--probe x,y]..`.
+fn take_debug_view(args: &mut Vec<String>) -> Result<Look, String> {
+    let mut look = Look::default();
+    if let Some(v) = crate::web::take_value(args, "--view")? {
+        look.view = DebugView::parse(&v).ok_or_else(|| {
+            let names: Vec<_> = DebugView::all().map(DebugView::key).collect();
+            format!("--view {v}: {}", names.join(", "))
+        })?;
+    }
+    if let Some(r) = crate::web::take_value(args, "--range")? {
+        let range = trino_render_wgpu::parse_view_range(&r);
+        look.range = Some(range.ok_or_else(|| format!("--range {r}: <near,far> in meters"))?);
+    }
+    while let Some(p) = crate::web::take_value(args, "--probe")? {
+        let at = p.split_once(',');
+        let at = at.and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
+        look.probes
+            .push(at.ok_or_else(|| format!("--probe {p}: <x,y> in pixels from the top left"))?);
+    }
+    if !look.view.is_active() && (look.range.is_some() || !look.probes.is_empty()) {
+        return Err("--range and --probe read a debug view: say which with --view".into());
+    }
+    Ok(look)
+}
+
+/// A probed pixel: where, the value (`null` where nothing was drawn) and how
+/// a person reads it.
+fn probe_json((&(x, y), value): (&(u32, u32), &DebugProbe)) -> serde_json::Value {
+    let number = match *value {
+        DebugProbe::Background => serde_json::Value::Null,
+        DebugProbe::Color(c) | DebugProbe::Normal(c) | DebugProbe::Masks(c) => json!(c),
+        DebugProbe::Meters(v) | DebugProbe::Scalar(v) | DebugProbe::Edge(v) => json!(v),
+        DebugProbe::Lod(slot) => json!(LodTag::slot_label(slot)),
+        DebugProbe::Batch(n) | DebugProbe::Count(n) => json!(n),
+    };
+    json!({ "x": x, "y": y, "value": number, "text": value.to_string() })
+}
+
 /// What a shot drew.
 #[derive(Default)]
 pub struct ShotStats {
+    /// What the view says at each of [`Look::probes`].
+    pub probes: Vec<DebugProbe>,
     pub post_passes: u32,
     pub bloom_levels: u32,
     pub glows: u32,
@@ -482,8 +578,8 @@ pub struct ExtraModel {
     pub tmdl: Vec<u8>,
 }
 
-/// `file` rendered headless as `family` shows it, with the post stack as
-/// `view` says and animated entities evaluated at `time` seconds. The console
+/// `file` rendered headless as `family` shows it, with the post stack and
+/// the debug view as `look` says and animated entities evaluated at `time` seconds. The console
 /// families draw their bake's graded models and, for a scene the manifest
 /// bakes with `bake_grading`, its graded environment. Seen from the scene's
 /// camera on the entity `camera` (issue #339) when one is named, else from
@@ -492,7 +588,7 @@ pub fn shot(
     root: &Path,
     file: &Path,
     family: Family,
-    view: PostView,
+    look: &Look,
     size: Option<(u32, u32)>,
     camera: Option<&str>,
     time: f32,
@@ -518,7 +614,7 @@ pub fn shot(
         root,
         &[scene],
         family,
-        view,
+        look,
         size,
         camera,
         time,
@@ -584,7 +680,7 @@ pub fn shot_scenes(
     root: &Path,
     scenes: &[trino_scene::Scene],
     family: Family,
-    view: PostView,
+    look: &Look,
     size: Option<(u32, u32)>,
     camera: Option<&str>,
     time: f32,
@@ -598,7 +694,22 @@ pub fn shot_scenes(
         let (w, h) = size.unwrap_or((1280, 720));
         r.set_internal_size(w, h);
     }
-    r.set_post_view(view);
+    r.set_post_view(look.post);
+    if let Some((near, far)) = look.range {
+        r.set_debug_view_range(near, far);
+    }
+    if !r.set_debug_view(look.view) {
+        let has: Vec<_> = DebugView::active()
+            .filter(|v| r.offers_view(*v))
+            .map(DebugView::key)
+            .collect();
+        return Err(format!(
+            "--view {}: the {} look has {}",
+            look.view.key(),
+            family.key(),
+            has.join(", ")
+        ));
+    }
     let mut base_graded_models = 0u32;
     let (mut lib, defs) = if root.join("assets/manifest.toml").is_file() {
         let baked = root
@@ -714,20 +825,20 @@ pub fn shot_scenes(
             r.set_shadow_receivers(&resolved.receivers());
             r.set_post(resolved.post.as_ref());
             lamps.apply(&mut r);
+            if resolved.items.iter().any(|i| i.liquid.is_some()) {
+                r.set_water(time, &[]);
+            }
             stats.glows = 0;
             for item in &resolved.items {
                 if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
                     continue;
                 }
-                let pick = item.lod_in(cam.eye, (r.lod_bias(), r.lod_view()));
-                if let trino_core::LodPick::Impostor(imp) = pick {
-                    imp.draw(&mut r, &item.matrix, cam.eye, item.params.tint);
-                }
-                if let Some(id) = pick.model() {
-                    // (Its maps, layers, bands and submeshes' materials too.)
-                    let access = trino_core::scene::NodeAccess::NONE;
-                    item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
-                }
+                // (The level, a material per part, maps, layers and its liquid, as
+                // a scene draws them.)
+                let scales = (r.lod_bias(), r.lod_view());
+                let now = item.lod_step(None, cam.eye, scales, false);
+                let access = trino_core::NodeAccess::NONE;
+                item.draw_lod(&mut r, &now, &item.matrix, cam.eye, &item.params, &access);
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
                     stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;
@@ -740,6 +851,14 @@ pub fn shot_scenes(
         stats.post_passes = t.post_passes;
         stats.bloom_levels = t.bloom_levels;
         let (w, h) = r.internal_size();
+        for &(x, y) in &look.probes {
+            let outside = || format!("--probe {x},{y}: the picture is {w}x{h}");
+            // (A frame without 3D has nothing under any pixel.)
+            let value = r
+                .read_view(x, y)
+                .or((x < w && y < h).then_some(DebugProbe::Background));
+            stats.probes.push(value.ok_or_else(outside)?);
+        }
         out.push((w, h, r.read_offscreen(), stats));
     }
     Ok(out)

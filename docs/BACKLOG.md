@@ -240,10 +240,8 @@ shipping a 3D game first**, then by cost:
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
   - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
-- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
-  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
-  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
-  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
+  cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
   leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
   warning out.
@@ -384,6 +382,16 @@ The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_
 sheet swapping and a doorway with two sheets (`xtask/tests/trim_*.rs`). Left: the shipped
 materials do not draw the normal map (the color has the relief); the doorway is not in the
 old street scene (#361).
+## Done — debug views and a material's preview at its real size (2027-01-01, GitHub #362, ADR 0119)
+
+| What | Where it is checked |
+|---|---|
+| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before; a wall with maps in `surface_maps.rs`, a liquid in `liquid.rs` |
+| `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
+| The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
+
+Left for the issues that bring them: `density` (#363), `steps` (#366), the
+dirt and index channels of `masks` (#367).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier

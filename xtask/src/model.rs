@@ -1663,7 +1663,7 @@ fn shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
             root,
             &scenes,
             family,
-            trino_render_wgpu::PostView::Game,
+            &crate::post::Look::default(),
             render_size,
             None,
             time,

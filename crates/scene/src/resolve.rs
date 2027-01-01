@@ -140,8 +140,22 @@ impl DrawItem {
         r: &mut dyn trino_core::Renderer,
         model: ModelId,
         matrix: &Mat34,
+        params: &ModelParams,
+        access: &trino_core::scene::NodeAccess,
+    ) {
+        let tag = self.lod_tag(trino_core::LodPick::Model(model));
+        self.draw_tagged(r, model, matrix, params, access, tag);
+    }
+
+    /// [`draw_with`](Self::draw_with) for who knows which level `model` is.
+    pub(crate) fn draw_tagged(
+        &self,
+        r: &mut dyn trino_core::Renderer,
+        model: ModelId,
+        matrix: &Mat34,
         given: &ModelParams,
         access: &trino_core::scene::NodeAccess,
+        tag: trino_core::LodTag,
     ) {
         let params = given;
         if access.high_contrast
@@ -163,6 +177,7 @@ impl DrawItem {
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
+        r.set_draw_lod(tag);
         match &self.model {
             Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
                 let material = trino_core::Material::VertexLit;
@@ -174,6 +189,21 @@ impl DrawItem {
         }
         if self.alpha_cutoff.is_some() {
             r.set_alpha_cutoff(None);
+        }
+        r.set_draw_lod(trino_core::LodTag::BASE);
+    }
+
+    /// Which level `pick` is of this item, for the `lod` view: what
+    /// `SceneNode::lod_tag` says of the exported node.
+    pub fn lod_tag(&self, pick: trino_core::LodPick) -> trino_core::LodTag {
+        let own = self.model.as_ref().map(|(id, _)| *id);
+        if pick.model().is_some() && pick.model() == own {
+            return trino_core::LodTag::BASE;
+        }
+        let level = self.lod.iter().position(|l| l.draw.pick() == pick);
+        trino_core::LodTag {
+            level: level.map_or(0, |i| i as u8 + 1),
+            impostor: matches!(pick, trino_core::LodPick::Impostor(_)),
         }
     }
 

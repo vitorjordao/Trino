@@ -11,6 +11,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 
+use trino_core::debug_view::{DebugSample, DebugView, base_color, depth_of, sample_value};
 use trino_core::layers::Texel;
 use trino_core::liquid::LiquidVertex;
 use trino_core::lit::{
@@ -303,11 +304,9 @@ impl Case {
         r.read_offscreen()
     }
 
-    /// What the core says a pixel shows (0..=255), `visible` of the sun
-    /// reaching it.
-    /// `None` off the piece, and where its torn border passes too close to
-    /// call.
-    fn pixel(&self, m: &[u8], x: u32, y: u32, visible: f32) -> Option<[f32; 3]> {
+    /// The point of the piece that a pixel shows, its place along the sides
+    /// and its depth. `None` off the piece.
+    fn hit(&self, x: u32, y: u32) -> Option<(Vec3, f32, f32, f32)> {
         let cam = camera(&self.piece);
         let view = cam.view();
         let half = cam.fov_y * 0.5;
@@ -319,9 +318,60 @@ impl Case {
             + row(2);
         let (p, s, t) = self.piece.hit(cam.eye, d)?;
         // Off the edges, which the rasterizer rounds.
-        if s.min(t) < 0.01 || s.max(t) > 0.99 {
+        let inside = s.min(t) >= 0.01 && s.max(t) <= 0.99;
+        inside.then(|| (p, s, t, view.transform_point(p).z))
+    }
+
+    /// What a debug view (ADR 0119) finds at a pixel: `None` where
+    /// [`pixel`](Self::pixel) says none, `Some(None)` where the piece is
+    /// gone.
+    fn seen(&self, m: &[u8], x: u32, y: u32) -> Option<Option<DebugSample>> {
+        let (p, s, t, view_z) = self.hit(x, y)?;
+        let l = self.liquid.quantized();
+        let paint = self.piece.color(s, t);
+        let v = if l.painted {
+            LiquidVertex::of(paint)
+        } else {
+            LiquidVertex::PLAIN
+        };
+        let at = l.plane.at(Vec2::new(s, t), p);
+        let coords = l.coords(&l.clock(self.time), at, &v);
+        let mix = l.mix(&coords.map(|uv| sample(m, uv)), &v);
+        if mix.keep.abs() < 0.02 {
             return None;
+        } else if mix.keep < 0.0 {
+            return Some(None);
         }
+        let lit = self.shading != Shading::Unlit;
+        let linear = lit && self.linear.is_some();
+        let own = if l.painted { [1.0; 4] } else { paint };
+        let tint = [self.tint.r, self.tint.g, self.tint.b].map(|c| c as f32 / 255.0);
+        let mut color = l.color(&mix, linear);
+        if linear {
+            // (The tones met in linear light.)
+            color = color.map(trino_core::post::encode);
+        }
+        Some(Some(DebugSample {
+            base: base_color(&[tint, [own[0], own[1], own[2]], color], linear),
+            normal: if lit {
+                l.normal(self.piece.normal(), &mix)
+            } else {
+                Vec3::ZERO
+            },
+            view_z,
+            gloss: Liquid::gloss(self.gloss as f32 / 255.0, &mix),
+            masks: [paint[0], paint[1], paint[2]],
+            ..DebugSample::default()
+        }))
+    }
+
+    /// What the core says a pixel shows (0..=255), `visible` of the sun
+    /// reaching it.
+    /// `None` off the piece, and where its torn border passes too close to
+    /// call.
+    fn pixel(&self, m: &[u8], x: u32, y: u32, visible: f32) -> Option<[f32; 3]> {
+        let cam = camera(&self.piece);
+        let (p, s, t, z) = self.hit(x, y)?;
         let l = self.liquid.quantized();
         let paint = self.piece.color(s, t);
         let v = if l.painted {
@@ -348,7 +398,6 @@ impl Case {
         let nh = l.normal(n, &mix);
         let gloss = Liquid::gloss(self.gloss as f32 / 255.0, &mix);
         let e = l.emissive(self.tint, self.emissive);
-        let z = view.transform_point(p).z;
         if let Some(linear) = self.linear.as_ref().filter(|_| lit_draw) {
             let c = l.color(&mix, true);
             let c = Vec3::new(c[0], c[1], c[2]);
@@ -654,6 +703,74 @@ fn both_paths_draw_what_the_core_computes() {
             case.check(&img, if hw { "gpu" } else { "cpu" }, 2.0);
         }
     }
+}
+
+/// A debug view (ADR 0119) finds the liquid the light does: its tones and not
+/// its mask, its tilted normal, its foam without gloss, its border gone.
+#[test]
+fn every_view_of_a_liquid_is_what_the_core_computes() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let m = mask();
+    let views = [
+        (DebugView::Base, 2.0 / 255.0),
+        (DebugView::Normals, 0.012),
+        (DebugView::Gloss, 2.0 / 255.0),
+        (DebugView::Masks, 2.0 / 255.0),
+        (DebugView::Depth, 0.004),
+    ];
+    let mut failed = Vec::new();
+    for case in cases() {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for (view, most) in views {
+                assert!(r.set_debug_view(view));
+                case.draw(&mut r);
+                let values = r.read_view_values().unwrap();
+                let (mut n, mut gone, mut over, mut worst) = (0, 0, 0, 0.0f32);
+                for y in (0..H).step_by(3) {
+                    for x in (0..W).step_by(3) {
+                        let Some(want) = case.seen(&m, x, y) else {
+                            continue;
+                        };
+                        let got = values[(y * W + x) as usize];
+                        n += 1;
+                        let Some(want) = want else {
+                            gone += 1;
+                            over += (got[3] != 0.0) as usize;
+                            continue;
+                        };
+                        let want = sample_value(view, &want);
+                        let off = if got[3] != want[3] {
+                            1.0
+                        } else if view == DebugView::Depth {
+                            let z = |v: [f32; 4]| depth_of([v[0], v[1], v[2]]);
+                            (z(got) - z(want)).abs()
+                        } else {
+                            (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f))
+                        };
+                        over += (off > most) as usize;
+                        worst = worst.max(off);
+                    }
+                }
+                let what = format!(
+                    "{}, {}, gpu {hw}: {over} of {n}, worst {worst:.4}, {gone} gone",
+                    case.name,
+                    view.key()
+                );
+                println!("{what}");
+                assert!(n > 2_000, "{what}");
+                assert_eq!(gone > 20, case.name.contains("torn"), "{what}");
+                // (A torn border's pixels at the rasterizer's rounding.)
+                if over * 500 > n || worst > 3.0 * most && over * 2000 > n {
+                    failed.push(what);
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 fn px(img: &[u8], x: u32, y: u32) -> [i32; 3] {
@@ -1451,8 +1568,11 @@ fn swell_against_the_core(painted: bool) {
             fov_y: 50f32.to_radians(),
             ..Camera3::DEFAULT
         };
+        let view = std::cell::Cell::new(DebugView::Off);
+        r.set_debug_view_range(1.0, 5.0);
         let mut shot = |hw: bool, blob: &[u8], liquid: Liquid, at: &Mat34, copies: bool| {
             r.set_hw_tnl(hw);
+            r.set_debug_view(view.get());
             r.upload_mesh(PIECE, blob.to_vec());
             r.begin_frame(CLEAR);
             r.set_camera(&cam);
@@ -1478,6 +1598,18 @@ fn swell_against_the_core(painted: bool) {
             assert!(diff(&want, &rest).0 > 1.0, "the swell shows");
             let border = shot(hw, &border, still, &matrix, false);
             let on_border = |i: usize| px(&border, i as u32 % W, i as u32 / W) != clear;
+            // And a debug view sees it where it stands.
+            view.set(DebugView::Depth);
+            let lifted = shot(hw, &core, still, &Mat34::IDENTITY, false);
+            let low = shot(hw, &own, still, &matrix, false);
+            assert!(diff(&lifted, &low).0 > 0.3, "the swell shows in the depth");
+            for copies in [false, true] {
+                let got = shot(hw, &own, swelling, &matrix, copies);
+                let off = got.iter().zip(&lifted).filter(|(a, b)| a.abs_diff(**b) > 2);
+                let (off, all) = (off.count(), got.len());
+                assert!(off < all / 200, "gpu {hw}, {copies}: {off} of {all} off");
+            }
+            view.set(DebugView::Off);
             for copies in [false, true] {
                 let got = shot(hw, &own, swelling, &matrix, copies);
                 let off = got.iter().zip(&want).filter(|(a, b)| a.abs_diff(**b) > 6);

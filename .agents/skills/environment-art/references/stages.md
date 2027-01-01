@@ -222,7 +222,7 @@ textures = { stone = "sprites/stone", plaster = "sprites/plaster", timber = "spr
 `textures` maps the **Blender material's name** to a sprite. Color goes in the texture and in the vertices
 (`TINT`), and then every tool and target shows the same. `materials: [..]` on the entity gives each part a
 surface instead (tint, gloss, emissive), in the order `model inspect --submeshes` prints: a part
-without an entry isn't drawn, and `scene shot` ignores the list.
+without an entry isn't drawn.
 
 - **Outline first.** Check `silhouette.png` before any small thing: black on white, is it a
   house, is it *this* house?

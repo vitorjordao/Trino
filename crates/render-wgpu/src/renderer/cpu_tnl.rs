@@ -24,6 +24,7 @@ use trino_core::{
 use super::affine::{Placed, Pose};
 use super::batch::TexKey;
 use super::cut::Cut;
+use super::debug_view::{self, Traced, ViewNote, ViewTri};
 use super::joints::Poses;
 use super::{LinearTri, NO_SURFACE, SurfTri};
 
@@ -95,6 +96,21 @@ pub struct CpuJob {
     /// (`Renderer::set_alpha_cutoff`, ADR 0085), or to the other level of a
     /// change of detail (ADR 0132).
     pub cutoff: Option<Cut>,
+    /// A debug view is on, and asks for the surfaces too ([`ChunkOut::view`]).
+    pub view: Option<ViewNote>,
+}
+
+impl CpuJob {
+    /// The draw's own tint (a linear draw's goes to the shader apart).
+    fn tint(&self) -> Color {
+        let p = self.params.tint;
+        match &self.kind {
+            JobKind::Lit {
+                linear: Some(l), ..
+            } => Color::rgba(l.tint.r, l.tint.g, l.tint.b, p.a),
+            _ => p,
+        }
+    }
 }
 
 /// What the emissive of a triangle's draw adds to each corner's color when
@@ -149,6 +165,9 @@ pub struct ChunkOut {
     /// Per triangle, the layer weights at its corners (RGB; parallel to
     /// `tris`, only as long as the last painted job needs).
     pub paint: Vec<TriPaint>,
+    /// Per triangle, what a debug view reads of it (parallel to `tris`;
+    /// empty without one).
+    pub view: Vec<ViewTri>,
     pub per_job: Vec<(u32, TnlStats)>,
     /// Each job's T&L time, ns (the draw report's `cpu_us`; a clock read
     /// per job, tens of nanoseconds).
@@ -302,6 +321,9 @@ fn run_job(
     if let JobKind::Ready(tris) = job.kind {
         out.tris.extend_from_slice(&tris);
         out.surf.extend([None, None]);
+        if let Some(note) = job.view {
+            out.view.extend(tris.map(|t| ViewTri::card(&t, note)));
+        }
         return TnlStats::default();
     }
     let Some((blob, layout)) = meshes.get(&job.model) else {
@@ -312,7 +334,8 @@ fn run_job(
     if let JobKind::HullOutline { outline, linear } = job.kind {
         let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
         let joints = &scratch.skin[..joints];
-        return tessellate_hull_outline(
+        let first = out.tris.len();
+        let stats = tessellate_hull_outline(
             &ctxs[job.ctx as usize],
             &mesh,
             &job.matrix,
@@ -321,6 +344,10 @@ fn run_job(
             linear,
             out,
         );
+        if job.view.is_some() {
+            out.view.extend(out.tris[first..].iter().map(ViewTri::hull));
+        }
+        return stats;
     }
     // Stretched or mirrored: from here on a still mesh in the world.
     let mut job = *job;
@@ -358,6 +385,7 @@ fn run_job(
     // (the alpha does, and it is kept), so the two passes give the same
     // triangles; `tessellate_with` and `tessellate_surface` do too.
     let mut params = job.params;
+    let unpainted = mesh;
     let mesh = if job.painted {
         params.palette = None;
         out.paint.resize(out.tris.len(), NO_PAINT);
@@ -575,6 +603,52 @@ fn run_job(
                 c.a = (c.a as f32 * (1.0 - f) + 0.5) as u8;
             }
         }
+    }
+    if let Some(note) = job.view {
+        let mesh = if job.whole {
+            // (As the draw was: its alpha is no opacity.)
+            scratch.white.clear();
+            scratch.white.extend((0..unpainted.vertex_count).map(|i| {
+                let c = unpainted.color(i);
+                [c.r, c.g, c.b, 255]
+            }));
+            let colors = &scratch.white;
+            unpainted.with_opaque_colors(colors).unwrap_or(unpainted)
+        } else {
+            unpainted
+        };
+        let traced = Traced {
+            mesh: &mesh,
+            matrix: &job.matrix,
+            params: &ModelParams {
+                tint: job.tint(),
+                ..job.params
+            },
+            painted: job.painted,
+            water: match job.kind {
+                JobKind::Water { set, .. } => Some(set),
+                _ => None,
+            },
+            vertex_water: matches!(
+                job.kind,
+                JobKind::Water {
+                    per_pixel: false,
+                    ..
+                }
+            ),
+            linear,
+            note,
+        };
+        let traced_from = out.view.len();
+        debug_view::trace(ctx, &mut scratch.surf, &traced, &mut out.view);
+        if job.whole {
+            // The border is in the weights' alpha, which the mesh above lost.
+            let paint = out.paint.iter().skip(first);
+            for (t, paint) in out.view[traced_from..].iter_mut().zip(paint) {
+                t.painted(paint);
+            }
+        }
+        debug_assert_eq!(out.view.len(), out.tris.len(), "a surface per triangle");
     }
     stats
 }
@@ -940,6 +1014,7 @@ mod tests {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    view: None,
                 }
             })
             .collect();
@@ -987,6 +1062,7 @@ mod tests {
             offset: [0, 0],
             back_faces: false,
             cutoff: None,
+            view: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]
             .into_iter()

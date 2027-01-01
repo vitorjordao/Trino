@@ -2931,6 +2931,14 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     );
     app.wanted.want(Picture::Material(logical.to_string()));
     big_thumb(ui, thumb.as_ref(), icon::PALETTE);
+    theme::component(
+        ui,
+        "c-mat-size",
+        icon::RULER,
+        c::MATERIAL,
+        "At its real size",
+        |ui| crate::material_preview::in_inspector(app, ui, logical),
+    );
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
         let sheets = trim_swap::Sheets {

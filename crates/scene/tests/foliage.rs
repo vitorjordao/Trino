@@ -426,3 +426,20 @@ fn the_blob_holds_what_was_scattered() {
     let none = encode(&r, &[]);
     assert_eq!(Foliage::parse(&none).unwrap().patch_count(), 0);
 }
+
+#[test]
+fn the_foli_chunk_round_trips_and_refuses_a_wrong_size() {
+    use trino_core::foliage::foli_ids;
+    use trino_scene::foliage::foli_chunk;
+    for ids in [vec![], vec![7u32], vec![0x1234_5678, 1, u32::MAX]] {
+        let chunk = foli_chunk(&ids);
+        assert_eq!(chunk.len(), 4 + ids.len() * 4);
+        assert_eq!(foli_ids(&chunk).expect("parses").collect::<Vec<_>>(), ids);
+        // A byte short or over is not a chunk.
+        assert!(foli_ids(&chunk[..chunk.len() - 1]).is_none());
+        let mut long = chunk.clone();
+        long.push(0);
+        assert!(foli_ids(&long).is_none());
+    }
+    assert!(foli_ids(&[]).is_none());
+}

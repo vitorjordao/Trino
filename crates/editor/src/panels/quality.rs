@@ -88,6 +88,7 @@ enum Row {
     Post,
     LodBias,
     Particles,
+    Plants,
     Filter,
     Anisotropy,
     Sharpen,
@@ -95,7 +96,7 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 14] = [
+    const ALL: [Row; 15] = [
         Row::RenderScale,
         Row::DynRes,
         Row::DynMin,
@@ -106,6 +107,7 @@ impl Row {
         Row::Post,
         Row::LodBias,
         Row::Particles,
+        Row::Plants,
         Row::Filter,
         Row::Anisotropy,
         Row::Sharpen,
@@ -125,6 +127,7 @@ impl Row {
             Row::Post => "post",
             Row::LodBias => "lod bias",
             Row::Particles => "particles",
+            Row::Plants => "plants",
             Row::Filter => "texture filter",
             Row::Anisotropy => "anisotropy",
             Row::Sharpen => "sharpen",
@@ -143,6 +146,7 @@ impl Row {
             Row::Post => "Post-processing quality (read by the post stack of issue #64)",
             Row::LodBias => "Multiplies every LOD distance (above 1: detail further away)",
             Row::Particles => "Multiplies every particle effect's cap",
+            Row::Plants => "The share of a scene's foliage drawn near the camera",
             Row::Filter => "The textures' filter where a game leaves the default",
             Row::Anisotropy => "Anisotropic filtering of 3D textures",
             Row::Sharpen => "Contrast-adaptive sharpening of an upscaled 3D",
@@ -291,6 +295,7 @@ fn cell(ui: &mut egui::Ui, row: Row, q: &mut QualitySettings, name: &str) -> boo
         }
         Row::LodBias => drag(ui, &mut q.lod_bias, 0.1..=4.0),
         Row::Particles => drag(ui, &mut q.particle_scale, 0.1..=4.0),
+        Row::Plants => drag(ui, &mut q.foliage_density, 0.0..=1.0),
         Row::Filter => combo(
             ui,
             name,

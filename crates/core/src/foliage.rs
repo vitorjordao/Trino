@@ -22,8 +22,8 @@
 //! ```
 
 use crate::math::Color;
-use crate::math3d::{Quat, to_i32};
-use crate::render::ModelId;
+use crate::math3d::{self, Quat, to_i32};
+use crate::render::{Instance, ModelId, ModelParams, Renderer};
 use crate::{Mat34, Vec3};
 
 pub const TFOL_MAGIC: &[u8; 4] = b"TFOL";
@@ -112,11 +112,211 @@ impl Plant {
     /// Its model matrix: turned about Y, then tipped to `up`, scaled, at
     /// `pos`.
     pub fn matrix(&self) -> Mat34 {
+        self.matrix_sized(1.0, 1.0)
+    }
+
+    /// [`matrix`](Self::matrix) with the scale multiplied by `tall`, and by
+    /// `wide` too across its own X and Z.
+    pub fn matrix_sized(&self, wide: f32, tall: f32) -> Mat34 {
         let turn = self.yaw as f32 / 65536.0 * core::f32::consts::TAU;
         let q = Quat::from_to(Vec3::new(0.0, 1.0, 0.0), self.up)
             * Quat::angle_axis(turn, Vec3::new(0.0, 1.0, 0.0));
-        Mat34::from_trs(self.pos, q, Vec3::new(self.scale, self.scale, self.scale))
+        let s = self.scale * tall;
+        Mat34::from_trs(self.pos, q, Vec3::new(s * wide, s, s * wide))
     }
+}
+
+/// Side of the band of ranks over which a plant shrinks away, out of 256.
+const RANK_BAND: f32 = 16.0;
+/// Most a thinned plant widens.
+const MAX_WIDEN: f32 = 2.0;
+/// Plants sent in one instanced draw.
+const BATCH: usize = 64;
+
+/// How many of a blob's plants one view draws.
+///
+/// Up to `near` metres from the eye a share `density` of them; from there the
+/// share falls, linearly, to `density * thin` at `far`, and the ones left
+/// widen to keep the ground covered. Past `far` there is nothing. Every step
+/// is continuous: a plant shrinks away as its rank leaves the share, so
+/// walking back shows no line.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct FoliageView {
+    pub eye: Vec3,
+    pub density: f32,
+    pub near: f32,
+    pub far: f32,
+    pub thin: f32,
+}
+
+impl FoliageView {
+    /// Full density to 12 m, a quarter of it at 60 m.
+    pub fn new(eye: Vec3) -> Self {
+        FoliageView {
+            eye,
+            density: 1.0,
+            near: 12.0,
+            far: 60.0,
+            thin: 0.25,
+        }
+    }
+
+    /// [`new`](Self::new) with a quality preset's plant density and LOD bias.
+    pub fn with_quality(eye: Vec3, q: &crate::quality::QualitySettings) -> Self {
+        let v = Self::new(eye);
+        FoliageView {
+            density: q.foliage_density,
+            near: q.lod_distance(v.near),
+            far: q.lod_distance(v.far),
+            ..v
+        }
+    }
+
+    /// The share of the near density left `d` metres away.
+    fn falloff(&self, d: f32) -> f32 {
+        let t = ((d - self.near) / (self.far - self.near).max(1e-3)).clamp(0.0, 1.0);
+        1.0 + (self.thin - 1.0) * t
+    }
+
+    /// How a plant of rank `rank` (`0..=255`) `d` metres away is drawn: its
+    /// factors `(wide, tall)` on its own scale, or `None` when it is not.
+    pub fn plant(&self, d: f32, rank: u8) -> Option<(f32, f32)> {
+        if d >= self.far {
+            return None;
+        }
+        let falloff = self.falloff(d);
+        let keep = (self.density * falloff).clamp(0.0, 1.0);
+        // (At a share of 1 the highest rank is still whole.)
+        let presence = (keep * (256.0 + RANK_BAND) - rank as f32) / RANK_BAND;
+        // The last sixth of the way shrinks everything to nothing.
+        let end = (self.far - d) / (self.far * (1.0 / 6.0)).max(1e-3);
+        let size = presence.min(1.0) * end.min(1.0);
+        if size <= 0.0 {
+            return None;
+        }
+        let widen = if falloff >= 1.0 {
+            1.0
+        } else if falloff < 1.0 / (MAX_WIDEN * MAX_WIDEN) {
+            MAX_WIDEN
+        } else {
+            1.0 / math3d::sqrt(falloff)
+        };
+        Some((widen, size))
+    }
+
+    /// The least rank no plant at least `d` metres away is drawn with.
+    fn rank_limit(&self, d: f32) -> f32 {
+        (self.density * self.falloff(d)).clamp(0.0, 1.0) * (256.0 + RANK_BAND)
+    }
+}
+
+/// From `eye` to the nearest point of the box `min..max`.
+fn distance_to_box(eye: Vec3, min: Vec3, max: Vec3) -> f32 {
+    let at = |v: f32, lo: f32, hi: f32| v - v.clamp(lo.min(hi), hi.max(lo));
+    let d = Vec3::new(
+        at(eye.x, min.x, max.x),
+        at(eye.y, min.y, max.y),
+        at(eye.z, min.z, max.z),
+    );
+    math3d::sqrt(d.dot(d))
+}
+
+impl Foliage<'_> {
+    /// The models its species are, which must be loaded to draw it.
+    pub fn models(&self) -> impl Iterator<Item = ModelId> + '_ {
+        (0..self.species_count()).filter_map(|i| self.species(i).map(|s| s.model))
+    }
+
+    /// Each instance `view` draws, patch by patch and species by species:
+    /// `f(species, instance)`.
+    pub fn visit(&self, view: &FoliageView, mut f: impl FnMut(u16, Instance)) {
+        for patch in self.patches() {
+            let nearest = distance_to_box(view.eye, patch.min, patch.max);
+            if nearest >= view.far {
+                continue;
+            }
+            let limit = view.rank_limit(nearest);
+            for run in patch.runs() {
+                for plant in run.plants() {
+                    // (A run is by rank: nothing after this one shows.)
+                    if plant.rank as f32 >= limit {
+                        break;
+                    }
+                    let to = plant.pos - view.eye;
+                    let d = math3d::sqrt(to.dot(to));
+                    if let Some((wide, tall)) = view.plant(d, plant.rank) {
+                        let mut instance = Instance::new(plant.matrix_sized(wide, tall));
+                        instance.tint = plant.tint;
+                        f(run.species, instance);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw what `view` sees with instanced draws of [`PLANT_PARAMS`], each
+    /// species swaying by its wind share (see [`Renderer::set_sway`]; left at
+    /// 0). Returns the plants drawn.
+    pub fn draw<R: Renderer + ?Sized>(&self, renderer: &mut R, view: &FoliageView) -> u32 {
+        self.draw_under(renderer, view, None)
+    }
+
+    /// [`draw`](Self::draw) with every plant placed under `world`, for a
+    /// view that shows the scene moved or scaled.
+    pub fn draw_under<R: Renderer + ?Sized>(
+        &self,
+        renderer: &mut R,
+        view: &FoliageView,
+        world: Option<&Mat34>,
+    ) -> u32 {
+        let mut batch = [Instance::new(Mat34::IDENTITY); BATCH];
+        let mut len = 0;
+        let mut current = None;
+        let mut drawn = 0;
+        let flush = |renderer: &mut R, species: Option<u16>, batch: &[Instance]| {
+            let Some(s) = species.and_then(|i| self.species(i.into())) else {
+                return;
+            };
+            if !batch.is_empty() {
+                renderer.set_sway(f32::from(s.wind) / 255.0);
+                renderer.draw_model_instances(s.model, batch, &PLANT_PARAMS);
+            }
+        };
+        self.visit(view, |species, mut instance| {
+            if let Some(world) = world {
+                instance.matrix = world.mul(&instance.matrix);
+            }
+            if current != Some(species) || len == BATCH {
+                flush(renderer, current, &batch[..len]);
+                len = 0;
+                current = Some(species);
+            }
+            batch[len] = instance;
+            len += 1;
+            drawn += 1;
+        });
+        flush(renderer, current, &batch[..len]);
+        renderer.set_sway(0.0);
+        drawn
+    }
+}
+
+/// How a plant is drawn: both faces of its blades.
+pub const PLANT_PARAMS: ModelParams = ModelParams {
+    double_sided: true,
+    ..ModelParams::DEFAULT
+};
+
+/// The tag of the TSCN chunk that names a scene's foliage blobs.
+pub const FOLI_TAG: [u8; 4] = *b"FOLI";
+
+/// The blob ids a `FOLI` chunk names: `u32 count`, then that many `u32`.
+/// `None` when its size and count disagree.
+pub fn foli_ids(chunk: &[u8]) -> Option<impl Iterator<Item = u32> + '_> {
+    let (count, ids) = chunk.split_first_chunk::<4>()?;
+    let count = u32::from_le_bytes(*count) as usize;
+    let (ids, rest) = ids.as_chunks::<4>();
+    (ids.len() == count && rest.is_empty()).then(|| ids.iter().map(|b| u32::from_le_bytes(*b)))
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 {

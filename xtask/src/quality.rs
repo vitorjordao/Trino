@@ -77,6 +77,7 @@ pub fn preset_json(q: &QualitySettings) -> serde_json::Value {
         "post": q.post.key(),
         "lod_bias": n(q.lod_bias),
         "particle_scale": n(q.particle_scale),
+        "foliage_density": n(q.foliage_density),
         "texture_filter": trino_core::quality::filter_key(q.texture_filter),
         "anisotropy": q.anisotropy,
         "sharpen": n(q.sharpen),
@@ -108,7 +109,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
         }
     );
     println!(
-        "  {:<7} {:>5} {:<13} {:>4} {:<6} {:<7} {:<7} {:>4} {:>5} {:>5} {:>5} {:<8}",
+        "  {:<7} {:>5} {:<13} {:>4} {:<6} {:<7} {:<7} {:>4} {:>5} {:>6} {:>5} {:>5} {:<8}",
         "preset",
         "scale",
         "dynres",
@@ -118,6 +119,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
         "post",
         "lod",
         "parts",
+        "plants",
         "aniso",
         "sharp",
         "limit"
@@ -128,7 +130,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
             format!("{:.2}-{:.2}", d.min_scale, d.max_scale)
         });
         println!(
-            "  {:<7} {:>5.2} {:<13} {:>4} {:<6} {:<7} {:<7} {:>4.2} {:>5.2} {:>5} {:>5.2} {:<8}{}",
+            "  {:<7} {:>5.2} {:<13} {:>4} {:<6} {:<7} {:<7} {:>4.2} {:>5.2} {:>6.2} {:>5} {:>5.2} {:<8}{}",
             p.preset.key(),
             p.render_scale,
             dynres,
@@ -138,6 +140,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
             p.post.key(),
             p.lod_bias,
             p.particle_scale,
+            p.foliage_density,
             p.anisotropy,
             p.sharpen,
             frame_limit_key(p.frame_limit),
@@ -201,8 +204,8 @@ fn set(root: &Path, preset: &str, changes: &[&str], say: bool) -> Result<(), Str
         if k.trim() == "preset" || !s.set_field(k, v) {
             return Err(format!(
                 "xtask: `{c}`: keys are render_scale, dynamic_resolution (off|on|<target_us>,<min>,<max>), \
-                 msaa, ao, shadows, post, lod_bias, particle_scale, texture_filter, anisotropy, \
-                 sharpen, frame_limit (vsync|unlimited|<fps>)"
+                 msaa, ao, shadows, post, lod_bias, particle_scale, foliage_density, texture_filter, \
+                 anisotropy, sharpen, frame_limit (vsync|unlimited|<fps>)"
             ));
         }
     }

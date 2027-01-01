@@ -120,3 +120,72 @@ fn up_vectors_survive_their_two_bytes() {
     // No direction is straight up, not a NaN.
     assert_eq!(unpack_up(pack_up(Vec3::ZERO)), Vec3::new(0.0, 1.0, 0.0));
 }
+
+#[test]
+fn a_plant_shrinks_and_widens_without_a_step_as_the_eye_walks_back() {
+    use trino_core::foliage::FoliageView;
+    let view = FoliageView::new(Vec3::new(0.0, 0.0, 0.0));
+    for rank in [0u8, 64, 128, 200, 255] {
+        let mut last = view.plant(0.0, rank).expect("whole near the eye");
+        assert_eq!(last, (1.0, 1.0), "rank {rank}");
+        // 5 cm steps out to past the end: neither factor jumps or grows back.
+        let mut size = 1.0;
+        for i in 1..1_300 {
+            let d = i as f32 * 0.05;
+            match view.plant(d, rank) {
+                Some((wide, tall)) => {
+                    assert!(d < view.far, "drawn at {d}");
+                    assert!(tall <= size + 1e-6, "rank {rank} grew back at {d}");
+                    assert!(
+                        size - tall < 0.03,
+                        "rank {rank} jumped at {d}: {size} to {tall}"
+                    );
+                    assert!(wide >= last.0 - 1e-6 && wide - last.0 < 0.01, "at {d}");
+                    assert!(wide <= 2.0);
+                    (last, size) = ((wide, tall), tall);
+                }
+                None => {
+                    assert!(size < 0.03, "rank {rank} vanished at {d} from {size}");
+                    size = 0.0;
+                }
+            }
+        }
+    }
+    // A lower preset keeps the low ranks and drops the high ones.
+    let half = FoliageView {
+        density: 0.5,
+        ..view
+    };
+    assert_eq!(half.plant(1.0, 0), Some((1.0, 1.0)));
+    assert!(half.plant(1.0, 200).is_none());
+    let none = FoliageView {
+        density: 0.0,
+        ..view
+    };
+    assert!(none.plant(1.0, 16).is_none());
+}
+
+#[test]
+fn a_view_visits_the_plants_it_draws() {
+    use trino_core::foliage::FoliageView;
+    let bytes = blob();
+    let f = Foliage::parse(&bytes).unwrap();
+    let seen = |eye: Vec3| {
+        let mut out = Vec::new();
+        f.visit(&FoliageView::new(eye), |species, instance| {
+            out.push((species, instance.tint));
+        });
+        out
+    };
+    // Beside them: both, with their tints.
+    assert_eq!(
+        seen(Vec3::new(2.0, 1.0, 10.0)),
+        [
+            (0, Color::rgba(255, 128, 0, 255)),
+            (0, Color::rgba(10, 20, 30, 255))
+        ]
+    );
+    // Half way out only the low rank is left, and past the end nothing.
+    assert_eq!(seen(Vec3::new(2.0, 1.0, 50.0)).len(), 1);
+    assert!(seen(Vec3::new(2.0, 1.0, 100.0)).is_empty());
+}

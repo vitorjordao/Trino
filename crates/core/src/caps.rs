@@ -321,6 +321,10 @@ pub struct Caps {
     /// [`crate::wind`], [`crate::Renderer::set_sway`]): PC native and the
     /// Web. Elsewhere plants stand still.
     pub wind_sway: bool,
+    /// Most triangles a scene's foliage may bake into its merged patches
+    /// (issue #374): the consoles have no instancing. 0: no foliage on this
+    /// target; `u32::MAX`: drawn instanced, no bake ceiling.
+    pub max_foliage_tris: u32,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -494,6 +498,7 @@ impl Caps {
         draw_order: false,
         draw_modes: false,
         wind_sway: false,
+        max_foliage_tris: 0,
         sprite_filter: false,
         cursor_control: false,
         toon: false,
@@ -512,6 +517,7 @@ impl Caps {
             layers: 2,
             clips: 6,
         },
+        max_foliage_tris: 1_000,
         ..Caps::N64
     };
 
@@ -577,6 +583,7 @@ impl Caps {
         draw_order: false,
         draw_modes: false,
         wind_sway: false,
+        max_foliage_tris: 3_000,
         sprite_filter: false,
         cursor_control: false,
         toon: false,
@@ -596,6 +603,7 @@ impl Caps {
         particle_percent: 200,
         anim_layers: crate::anim::AnimLayers::MAX,
         max_spring_chains: 4,
+        max_foliage_tris: 6_000,
         ..Caps::N3DS
     };
 
@@ -660,6 +668,7 @@ impl Caps {
         draw_order: true,
         draw_modes: true,
         wind_sway: true,
+        max_foliage_tris: u32::MAX,
         sprite_filter: true,
         cursor_control: true,
         toon: true,
@@ -732,6 +741,7 @@ impl Caps {
         draw_order: true,
         draw_modes: true,
         wind_sway: true,
+        max_foliage_tris: u32::MAX,
         sprite_filter: true,
         cursor_control: true,
         toon: true,

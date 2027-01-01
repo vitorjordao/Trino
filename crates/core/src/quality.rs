@@ -288,6 +288,9 @@ pub struct QualitySettings {
     pub lod_bias: f32,
     /// Multiplies particle caps ([`crate::ParticleSystem::limit`]).
     pub particle_scale: f32,
+    /// The share of a scene's plants drawn near the eye
+    /// ([`crate::foliage::FoliageView`]), 0..=1.
+    pub foliage_density: f32,
     /// What `TexFilter::Default` means for 3D textures on the PC's own
     /// picture (`Default` = the target's: nearest on the PC).
     pub texture_filter: TexFilter,
@@ -313,6 +316,7 @@ impl QualitySettings {
         post: PostSetting::Low,
         lod_bias: 0.6,
         particle_scale: 0.5,
+        foliage_density: 0.4,
         texture_filter: TexFilter::Default,
         anisotropy: 1,
         sharpen: 0.0,
@@ -331,6 +335,7 @@ impl QualitySettings {
         post: PostSetting::Medium,
         lod_bias: 0.8,
         particle_scale: 0.75,
+        foliage_density: 0.7,
         texture_filter: TexFilter::Default,
         anisotropy: 4,
         sharpen: 0.2,
@@ -347,6 +352,7 @@ impl QualitySettings {
         post: PostSetting::High,
         lod_bias: 1.0,
         particle_scale: 1.0,
+        foliage_density: 1.0,
         texture_filter: TexFilter::Default,
         anisotropy: 8,
         sharpen: 0.4,
@@ -363,6 +369,7 @@ impl QualitySettings {
         post: PostSetting::High,
         lod_bias: 1.5,
         particle_scale: 1.0,
+        foliage_density: 1.0,
         texture_filter: TexFilter::Default,
         anisotropy: 16,
         sharpen: 0.5,
@@ -396,6 +403,7 @@ impl QualitySettings {
             post: PostSetting::Off,
             lod_bias: 1.0,
             particle_scale: 1.0,
+            foliage_density: 1.0,
             texture_filter: TexFilter::Default,
             anisotropy: 1,
             sharpen: 0.0,
@@ -443,6 +451,7 @@ impl QualitySettings {
             msaa: if self.msaa >= 2 { 4 } else { 1 },
             lod_bias: fix(self.lod_bias, 0.1, 4.0, h.lod_bias),
             particle_scale: fix(self.particle_scale, 0.1, 4.0, h.particle_scale),
+            foliage_density: fix(self.foliage_density, 0.0, 1.0, h.foliage_density),
             anisotropy: match self.anisotropy {
                 0 | 1 => 1,
                 2..=3 => 2,
@@ -496,6 +505,7 @@ impl QualitySettings {
         writeln!(out, "post={}", self.post.key())?;
         writeln!(out, "lod_bias={:.2}", self.lod_bias)?;
         writeln!(out, "particle_scale={:.2}", self.particle_scale)?;
+        writeln!(out, "foliage_density={:.2}", self.foliage_density)?;
         writeln!(out, "texture_filter={}", filter_key(self.texture_filter))?;
         writeln!(out, "anisotropy={}", self.anisotropy)?;
         writeln!(out, "sharpen={:.2}", self.sharpen)?;
@@ -547,6 +557,7 @@ impl QualitySettings {
             "post" => PostSetting::parse(v).map(|l| self.post = l).is_some(),
             "lod_bias" => num(v).map(|x| self.lod_bias = x).is_some(),
             "particle_scale" => num(v).map(|x| self.particle_scale = x).is_some(),
+            "foliage_density" => num(v).map(|x| self.foliage_density = x).is_some(),
             "texture_filter" => parse_filter(v).map(|f| self.texture_filter = f).is_some(),
             "anisotropy" => v.parse().map(|n| self.anisotropy = n).is_ok(),
             "sharpen" => num(v).map(|x| self.sharpen = x).is_some(),
@@ -875,6 +886,7 @@ mod tests {
             post: PostSetting::Off,
             lod_bias: 1.5,
             particle_scale: 0.25,
+            foliage_density: 0.55,
             texture_filter: TexFilter::Bilinear,
             anisotropy: 16,
             sharpen: 0.35,

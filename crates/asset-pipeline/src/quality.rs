@@ -70,6 +70,8 @@ pub struct PresetDecl {
     pub lod_bias: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub particle_scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foliage_density: Option<f32>,
     /// `default` / `point` / `bilinear`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub texture_filter: Option<String>,
@@ -118,6 +120,7 @@ impl PresetDecl {
             post: Some(q.post.key().into()),
             lod_bias: Some(q.lod_bias),
             particle_scale: Some(q.particle_scale),
+            foliage_density: Some(q.foliage_density),
             texture_filter: Some(trino_core::quality::filter_key(q.texture_filter).into()),
             anisotropy: Some(q.anisotropy),
             sharpen: Some(q.sharpen),
@@ -142,6 +145,7 @@ impl PresetDecl {
             post: keep(&full.post, &b.post),
             lod_bias: keep(&full.lod_bias, &b.lod_bias),
             particle_scale: keep(&full.particle_scale, &b.particle_scale),
+            foliage_density: keep(&full.foliage_density, &b.foliage_density),
             texture_filter: keep(&full.texture_filter, &b.texture_filter),
             anisotropy: keep(&full.anisotropy, &b.anisotropy),
             sharpen: keep(&full.sharpen, &b.sharpen),
@@ -210,6 +214,9 @@ impl PresetDecl {
         }
         if let Some(v) = self.particle_scale {
             q.particle_scale = range("particle_scale", v, 0.1, 4.0)?;
+        }
+        if let Some(v) = self.foliage_density {
+            q.foliage_density = range("foliage_density", v, 0.0, 1.0)?;
         }
         if let Some(v) = &self.texture_filter {
             q.texture_filter = trino_core::quality::parse_filter(v)

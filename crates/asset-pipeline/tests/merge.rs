@@ -844,3 +844,34 @@ fn a_cluster_stays_on_the_rsp() {
     // (The clusters are near the limit the stage packs to.)
     assert!(most > 1_000, "{most}");
 }
+
+#[test]
+fn a_kits_sockets_do_not_keep_a_piece_apart() {
+    let marked = |name: &str| {
+        let mut m = MeshData::from_tmdl(&slab(2)).unwrap();
+        m.markers.push(trino_asset_pipeline::model::MarkerData {
+            name: name.into(),
+            joint: None,
+            local: [
+                [1.0, 0.0, 0.0, 0.5],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+        });
+        m.encode().unwrap()
+    };
+    let mut models = models();
+    models.insert("models/socket".into(), marked("snap.wall.side.001"));
+    models.insert("models/muzzle".into(), marked("muzzle"));
+    for (model, want) in [("socket", 2), ("muzzle", 0)] {
+        let entities = [
+            piece("p0", model, 0.0, "merge: Always"),
+            piece("p1", model, 1.0, "merge: Always"),
+        ]
+        .concat();
+        let scene = scene(&entities);
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+        let made = run(&resolved, Target::Pc, &models, &repo());
+        assert_eq!(taken(&made, &resolved).len(), want, "{model}");
+    }
+}

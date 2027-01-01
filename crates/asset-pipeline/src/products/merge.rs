@@ -25,6 +25,7 @@ use super::{
     groups_for, held_by, key,
 };
 use crate::model::MeshData;
+use crate::simplify::SOCKET;
 
 /// How far a cluster reaches, per target (design §7.5): small enough that
 /// culling still works, and on the N64 that the whole-mesh sphere still
@@ -480,7 +481,10 @@ fn parts_of(
     if one_of_many && item.params.shadow != ShadowCast::None {
         return Err("casts the shadow of submeshes it does not draw");
     }
-    if Mesh::from_tmdl(&source.bytes).is_ok_and(|m| m.marker_count() > 0) {
+    // (A kit's sockets say where two parts meet while a scene is authored; any
+    // other marker a game asks for by the node's model.)
+    let asked = |m: Mesh| m.markers().any(|k| !k.name.starts_with(SOCKET));
+    if Mesh::from_tmdl(&source.bytes).is_ok_and(asked) {
         return Err("has markers, which a game asks for by the node's model");
     }
     let drawn = drawn_subs(item, &source.data);

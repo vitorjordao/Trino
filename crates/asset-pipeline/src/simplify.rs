@@ -451,7 +451,7 @@ const PARTS_CROWD: f64 = 4.0;
 const PARTS_SHARE: f64 = 0.25;
 
 /// The markers that say where two parts of a kit meet (ADR 0126).
-const SOCKET: &str = "snap.";
+pub(crate) const SOCKET: &str = "snap.";
 
 /// How far off a socket's plane a point still lies on it, metres.
 const SOCKET_PLANE: f64 = 1e-3;

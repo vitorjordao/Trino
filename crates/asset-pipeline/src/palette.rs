@@ -10,22 +10,27 @@
 //!   mean color in the vertex colors and its tint group in `SLOT`
 //!   ([`PaletteBake::console`]).
 //!
-//! A layer is a blob to every loader, under `surfaces/<name>/color/<i>` or
-//! `surfaces/<name>/maps/<i>` (the dirt: `surfaces/<name>/dirt`): a `TBCS`
+//! A layer is a blob to every loader, under `surfaces/<name>/color/<index>` or
+//! `surfaces/<name>/maps/<index>`, by the surface's index (the dirt:
+//! `surfaces/<name>/dirt`): a `TBCS`
 //! file on the PC
 //! (`crate::texture::bc::BlockSprite`), a KTX2 file on the Web. A palette
 //! is in the `boot` group.
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Mutex;
 
 use trino_core::access::color::{to_linear, to_srgb};
 use trino_core::mip::MipAlpha;
 use trino_core::palette::{
-    ENTRY_BYTES, HEADER, MAX_TINTS, PALETTE_MAGIC, PALETTE_VERSION, array_layers, blob_len,
+    DIRT_PROJECT, ENTRY_BYTES, ENTRY_PROJECT, ENTRY_UNTILE, ENTRY_USED, HEADER, MAX_TINTS,
+    PALETTE_MAGIC, PALETTE_VERSION, array_layers, blob_len,
 };
 use trino_scene::palette::PaletteDef;
 
 use crate::manifest::{Manifest, ModelDecl, Platform};
+use crate::model::ModelOptions;
 use crate::record::chain;
 use crate::resolve::resolve_source;
 use crate::texture::bc::{BcFormat, BlockSprite, Traits};
@@ -122,6 +127,8 @@ pub(crate) fn sprite_files(assets_root: &Path, manifest: &Manifest, logical: &st
 pub struct Textures {
     pub width: u32,
     pub height: u32,
+    /// Each surface's index, ascending: the order of the two arrays.
+    pub indices: Vec<u8>,
     /// Opaque.
     pub color: Vec<Vec<u8>>,
     /// Normal x and y, roughness, height.
@@ -155,14 +162,16 @@ pub fn textures(
     let mut out = Textures {
         width: 0,
         height: 0,
+        indices: Vec::new(),
         color: Vec::new(),
         maps: Vec::new(),
         dirt: None,
     };
-    for (i, e) in def.entries.iter().enumerate() {
-        let what = |field: &str| format!("`{logical}`: entries[{i}] `{}` {field}", e.name);
+    for (layer, e) in def.by_index().into_iter().enumerate() {
+        let what = |field: &str| format!("`{logical}`: entry `{}` {field}", e.name);
         let (w, h, mut color) = read(&e.color, &what("color"))?;
-        if i == 0 {
+        out.indices.push(e.index);
+        if layer == 0 {
             if !trino_core::mip::chainable(w, h) || w > MAX_SIDE || h > MAX_SIDE {
                 return Err(format!(
                     "{}: `{}` is {w}×{h}: a palette's layers are powers of two from 4 to \
@@ -238,9 +247,10 @@ pub fn mean_color(rgba: &[u8]) -> [u8; 3] {
     sum.map(|s| to_srgb((s / n) as f32))
 }
 
-/// The logical path of layer `i` of an array (`color` or `maps`).
-pub fn layer_name(logical: &str, array: &str, i: usize) -> String {
-    format!("{logical}/{array}/{i}")
+/// The logical path of the layer of surface `index` in an array (`color` or
+/// `maps`).
+pub fn layer_name(logical: &str, array: &str, index: u8) -> String {
+    format!("{logical}/{array}/{index}")
 }
 
 /// The logical path of the dirt texture.
@@ -248,20 +258,25 @@ pub fn dirt_name(logical: &str) -> String {
     format!("{logical}/dirt")
 }
 
-/// The handles of an array's layers: one per entry, and the last again for
-/// the layer [`array_layers`] pads.
-fn layer_ids(logical: &str, array: &str, entries: usize) -> Vec<u32> {
-    (0..array_layers(entries))
-        .map(|i| trino_core::asset_id(&layer_name(logical, array, i.min(entries - 1))))
+/// The handles of an array's layers: one per surface in index order, and the
+/// last again for the layer [`array_layers`] pads.
+fn layer_ids(logical: &str, array: &str, indices: &[u8]) -> Vec<u32> {
+    (0..array_layers(indices.len()))
+        .map(|i| {
+            let index = indices[i.min(indices.len() - 1)];
+            trino_core::asset_id(&layer_name(logical, array, index))
+        })
         .collect()
 }
 
 /// The `TPAL` blob of a palette whose textures are `textures`.
 pub fn blob(logical: &str, def: &PaletteDef, textures: &Textures) -> Vec<u8> {
-    let n = def.entries.len();
-    let mut out = Vec::with_capacity(blob_len(n));
+    let entries = def.by_index();
+    let (slots, n) = (def.slots(), entries.len());
+    let mut out = Vec::with_capacity(blob_len(slots, n));
     out.extend_from_slice(&PALETTE_MAGIC);
-    out.extend_from_slice(&[PALETTE_VERSION, n as u8, array_layers(n) as u8, 0]);
+    let flags = if def.dirt_project { DIRT_PROJECT } else { 0 };
+    out.extend_from_slice(&[PALETTE_VERSION, slots as u8, array_layers(n) as u8, flags]);
     out.extend_from_slice(&(textures.width as u16).to_le_bytes());
     out.extend_from_slice(&(textures.height as u16).to_le_bytes());
     for v in [
@@ -284,29 +299,45 @@ pub fn blob(logical: &str, def: &PaletteDef, textures: &Textures) -> Vec<u8> {
         out.extend_from_slice(&[t.r, t.g, t.b, t.a]);
     }
     debug_assert_eq!(out.len(), HEADER);
-    for (e, color) in def.entries.iter().zip(&textures.color) {
+    let mut surfaces = entries.iter().zip(&textures.color).enumerate().peekable();
+    for index in 0..slots {
         let start = out.len();
-        out.extend_from_slice(&mean_color(color));
-        out.push(e.tint.as_deref().map_or(0, |t| def.tint_group(t)));
-        out.extend_from_slice(&e.uv_scale.to_le_bytes());
-        out.extend_from_slice(&e.gloss.to_le_bytes());
-        out.extend_from_slice(&[0; 4]);
+        match surfaces.next_if(|(_, (e, _))| e.index as usize == index) {
+            Some((layer, (e, color))) => {
+                out.extend_from_slice(&mean_color(color));
+                out.push(e.tint.as_deref().map_or(0, |t| def.tint_group(t)));
+                out.extend_from_slice(&e.uv_scale.to_le_bytes());
+                out.extend_from_slice(&e.gloss.to_le_bytes());
+                let mut flags = ENTRY_USED;
+                if e.untile {
+                    flags |= ENTRY_UNTILE;
+                }
+                if e.project {
+                    flags |= ENTRY_PROJECT;
+                }
+                out.extend_from_slice(&[flags, layer as u8, 0, 0]);
+            }
+            None => out.resize(start + ENTRY_BYTES, 0),
+        }
         debug_assert_eq!(out.len() - start, ENTRY_BYTES);
     }
     for array in ["color", "maps"] {
-        for id in layer_ids(logical, array, n) {
+        for id in layer_ids(logical, array, &textures.indices) {
             out.extend_from_slice(&id.to_le_bytes());
         }
     }
-    debug_assert_eq!(out.len(), blob_len(n));
+    debug_assert_eq!(out.len(), blob_len(slots, n));
     out
 }
 
 /// One texture to encode: a layer of an array, or the dirt.
 pub struct Layer<'a> {
     pub logical: String,
-    /// The maps array (always `BC7`).
+    /// The maps array: its mips average numbers.
     pub maps: bool,
+    /// May be stored as `BC1`: the color array only. The maps are numbers and
+    /// the dirt's alpha is a threshold ramp.
+    pub bc1: bool,
     pub width: u32,
     pub height: u32,
     pub rgba: &'a [u8],
@@ -320,6 +351,7 @@ pub fn layers<'a>(logical: &str, textures: &'a Textures) -> Vec<Layer<'a>> {
     let dirt = textures.dirt.as_ref().map(|(width, height, rgba)| Layer {
         logical: dirt_name(logical),
         maps: false,
+        bc1: false,
         width: *width,
         height: *height,
         rgba,
@@ -328,8 +360,9 @@ pub fn layers<'a>(logical: &str, textures: &'a Textures) -> Vec<Layer<'a>> {
         .into_iter()
         .flat_map(|(array, images)| {
             images.iter().enumerate().map(move |(i, rgba)| Layer {
-                logical: layer_name(logical, array, i),
+                logical: layer_name(logical, array, textures.indices[i]),
                 maps: array == "maps",
+                bc1: array == "color",
                 width,
                 height,
                 rgba,
@@ -346,7 +379,7 @@ pub fn encode_layer(
     layer: &Layer<'_>,
 ) -> Result<(Vec<u8>, &'static str), String> {
     let (width, height) = (layer.width, layer.height);
-    let small = !layer.maps && def.color_format == "BC1";
+    let small = layer.bc1 && def.color_format == "BC1";
     let mip = if layer.maps {
         maps_mip()
     } else {
@@ -385,7 +418,7 @@ pub fn texture_bytes(
     logical: &str,
 ) -> Result<u64, String> {
     let (def, _) = load_def(assets_root, manifest, logical)?;
-    let (w, h, _) = master(assets_root, manifest, platform, &def.entries[0].color)
+    let (w, h, _) = master(assets_root, manifest, platform, &def.by_index()[0].color)
         .map_err(|e| format!("`{logical}`: {e}"))?;
     let color = if def.color_format == "BC1" {
         BcFormat::Bc1
@@ -398,7 +431,7 @@ pub fn texture_bytes(
         Some(sprite) => {
             let (w, h, _) = master(assets_root, manifest, platform, sprite)
                 .map_err(|e| format!("`{logical}`: dirt: {e}"))?;
-            color.chain_bytes(w, h)
+            BcFormat::Bc7.chain_bytes(w, h)
         }
         None => 0,
     };
@@ -408,8 +441,10 @@ pub fn texture_bytes(
 /// What a model's bake needs of the palette it names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaletteBake {
-    /// Surfaces the palette has: a vertex naming another fails the bake.
-    pub entries: u8,
+    /// `surfaces/<name>`: the id `SURF` carries.
+    pub logical: String,
+    /// The surfaces, by index: a vertex naming another fails the bake.
+    pub surfaces: Vec<(u8, String)>,
     /// Read the glTF's second color set (`surf = "color1"`) when a
     /// primitive has no surface attribute.
     pub color1: bool,
@@ -417,10 +452,17 @@ pub struct PaletteBake {
     pub console: Option<Box<ConsoleColors>>,
 }
 
+impl PaletteBake {
+    pub fn has(&self, index: u8) -> bool {
+        self.surfaces.iter().any(|s| s.0 == index)
+    }
+}
+
 /// The colors a console's vertices take from a palette.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConsoleColors {
-    /// Per surface: its mean color and its tint group (0..=4).
+    /// By surface index: its mean color and its tint group (0..=4). An index
+    /// without a surface is never looked up.
     pub entries: Vec<([u8; 3], u8)>,
     /// Per vertex dirt value, what multiplies the color (255: nothing).
     pub dirt: [[u8; 3]; 256],
@@ -441,17 +483,18 @@ impl ConsoleColors {
     }
 }
 
-/// For each vertex dirt value, the mean over the dirt texture of what the
-/// PC multiplies by: the texel's color where its alpha lets it through.
+/// For each vertex dirt value, the mean over the dirt texture of what the PC
+/// multiplies by: the texel's color where its alpha lets it through. Averaged
+/// in linear light, as the mean colors are, and encoded back.
 fn dirt_factors(rgba: &[u8]) -> [[u8; 3]; 256] {
-    // The texels by alpha: how many, and the sum of each color.
+    // The texels by alpha: how many, and the sum of each linear color.
     let mut count = [0u64; 256];
-    let mut sum = [[0u64; 3]; 256];
+    let mut sum = [[0.0f64; 3]; 256];
     for p in rgba.as_chunks::<4>().0 {
         let a = p[3] as usize;
         count[a] += 1;
         for c in 0..3 {
-            sum[a][c] += p[c] as u64;
+            sum[a][c] += to_linear(p[c]) as f64;
         }
     }
     let texels = (rgba.len() / 4).max(1) as f64;
@@ -464,13 +507,18 @@ fn dirt_factors(rgba: &[u8]) -> [[u8; 3]; 256] {
             // `clamp((dirt - (1 - alpha)) * 4, 0, 1)`, the shade's rule.
             let through = ((v as f64 + a as f64 - 255.0) / 255.0 * 4.0).clamp(0.0, 1.0);
             for c in 0..3 {
-                let plain = count[a] as f64 * 255.0;
-                total[c] += plain + (sum[a][c] as f64 - plain) * through;
+                let plain = count[a] as f64;
+                total[c] += plain + (sum[a][c] - plain) * through;
             }
         }
-        total.map(|t| (t / texels + 0.5) as u8)
+        total.map(|t| to_srgb((t / texels) as f32))
     })
 }
+
+/// The palettes one bake has read for its models: each is decoded once per
+/// platform, however many models name it.
+#[derive(Default)]
+pub struct PaletteMemo(Mutex<BTreeMap<(u8, String), PaletteBake>>);
 
 impl Manifest {
     /// What `decl`'s bake for `platform` needs of its palette; `None` for a
@@ -480,20 +528,60 @@ impl Manifest {
         assets_root: &Path,
         platform: Platform,
         decl: &ModelDecl,
+        memo: &PaletteMemo,
     ) -> Result<Option<PaletteBake>, String> {
         let Some(logical) = &decl.palette else {
             return Ok(None);
         };
+        // Held while reading, so models baked side by side wait for one read.
+        let mut known = memo.0.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (platform as u8, logical.clone());
+        let mut bake = match known.get(&key) {
+            Some(b) => b.clone(),
+            None => {
+                let b = self.read_palette(assets_root, platform, logical)?;
+                known.insert(key, b.clone());
+                b
+            }
+        };
+        bake.color1 = decl.surf.is_some();
+        Ok(Some(bake))
+    }
+
+    /// Model `name`'s options for `platform`, its palette included: what
+    /// every bake of a model outside the bake itself passes. The console
+    /// grading stays the caller's ([`Manifest::console_grading`]).
+    pub fn model_options(
+        &self,
+        assets_root: &Path,
+        platform: Platform,
+        name: &str,
+        decl: &ModelDecl,
+        memo: &PaletteMemo,
+    ) -> Result<ModelOptions, String> {
+        let mut opts = decl.options_for(platform, name);
+        opts.palette = self
+            .palette_bake(assets_root, platform, decl, memo)
+            .map_err(|e| format!("`models/{name}`: {e}"))?;
+        Ok(opts)
+    }
+
+    fn read_palette(
+        &self,
+        assets_root: &Path,
+        platform: Platform,
+        logical: &str,
+    ) -> Result<PaletteBake, String> {
         let (def, _) = load_def(assets_root, self, logical)?;
         let console = if matches!(platform, Platform::Pc | Platform::Web) {
             None
         } else {
-            let mut entries = Vec::with_capacity(def.entries.len());
-            for (i, e) in def.entries.iter().enumerate() {
+            let mut entries = vec![([255; 3], 0); def.slots()];
+            for e in def.by_index() {
                 let (_, _, rgba) = master(assets_root, self, platform, &e.color)
-                    .map_err(|m| format!("`{logical}`: entries[{i}] `{}` color: {m}", e.name))?;
+                    .map_err(|m| format!("`{logical}`: entry `{}` color: {m}", e.name))?;
                 let tint = e.tint.as_deref().map_or(0, |t| def.tint_group(t));
-                entries.push((mean_color(&rgba), tint));
+                entries[e.index as usize] = (mean_color(&rgba), tint);
             }
             let dirt = match &def.dirt {
                 Some(sprite) => {
@@ -505,11 +593,16 @@ impl Manifest {
             };
             Some(Box::new(ConsoleColors { entries, dirt }))
         };
-        Ok(Some(PaletteBake {
-            entries: def.entries.len() as u8,
-            color1: decl.surf.is_some(),
+        Ok(PaletteBake {
+            logical: logical.to_string(),
+            surfaces: def
+                .by_index()
+                .iter()
+                .map(|e| (e.index, e.name.clone()))
+                .collect(),
+            color1: false,
             console,
-        }))
+        })
     }
 }
 
@@ -523,7 +616,8 @@ mod tests {
         // black dirt that comes through last (alpha 64).
         let table = dirt_factors(&[0, 0, 0, 255, 0, 0, 0, 64]);
         assert_eq!(table[0], [255; 3], "no dirt");
-        assert_eq!(table[64], [128; 3], "only the first texel shows");
+        // Half the light: 188 encoded, not the 128 of the encoded mean.
+        assert_eq!(table[64], [188; 3], "only the first texel shows");
         assert_eq!(table[255], [0; 3], "both show");
     }
 

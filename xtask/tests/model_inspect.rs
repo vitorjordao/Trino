@@ -764,8 +764,8 @@ fn a_palette_model_lists_its_surfaces() {
     write("assets/shared/sprites/stone.png", &png_bytes);
     write(
         "assets/surfaces/town.palette.ron",
-        b"(version: 1, entries: [(name: \"plaster\", color: \"sprites/stone\"),\
-          (name: \"brick\", color: \"sprites/stone\")])",
+        b"(version: 1, entries: [(index: 0, name: \"plaster\", color: \"sprites/stone\"),\
+          (index: 2, name: \"brick\", color: \"sprites/stone\")])",
     );
     write(
         "assets/shared/models/sheet.prim.ron",
@@ -794,6 +794,7 @@ fn a_palette_model_lists_its_surfaces() {
     assert_eq!(surf["palette"], "surfaces/town", "{v}");
     let vertices = &v["vertices"];
     assert_eq!(surf["entries"][0]["name"], "plaster", "{v}");
+    assert_eq!(surf["entries"][1]["entry"], 2, "{v}");
     assert_eq!(surf["entries"][1]["vertices"], 0, "{v}");
     // A fake object has no surface values: all of it is entry 0.
     assert_eq!(&surf["entries"][0]["vertices"], vertices, "{v}");

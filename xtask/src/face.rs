@@ -533,9 +533,9 @@ fn shot(
         };
         let draw_logical = format!("models/{draw_short}");
         let src = resolve_source(&assets, model_plat, &decl.file)?;
-        let mut opts = decl.options_for(model_plat, &draw_short);
+        let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+        let mut opts = manifest.model_options(&assets, model_plat, &draw_short, decl, &palettes)?;
         opts.grading = manifest.console_grading(&assets, model_plat, decl.grading.as_deref())?;
-        opts.palette = manifest.palette_bake(&assets, model_plat, decl)?;
         let tmdl = bake_model(&src, &opts)?;
         let mesh = Mesh::from_tmdl(&tmdl).map_err(|e| format!("baked model invalid: {e:?}"))?;
         let head_name = def.head.as_deref().unwrap_or("head");
@@ -614,10 +614,9 @@ fn shot(
                 return Ok(None);
             };
             let psrc = resolve_source(&assets, platform, &pdecl.file)?;
-            let mut popts = pdecl.options_for(platform, &pname);
+            let mut popts = manifest.model_options(&assets, platform, &pname, pdecl, &palettes)?;
             popts.grading =
                 manifest.console_grading(&assets, platform, pdecl.grading.as_deref())?;
-            popts.palette = manifest.palette_bake(&assets, platform, pdecl)?;
             let ptmdl = bake_model(&psrc, &popts)?;
             Ok(Some((
                 ModelId::from_path(&format!("models/{pname}")),

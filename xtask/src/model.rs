@@ -198,7 +198,7 @@ struct Declared {
 /// The surface palette a model names: its logical path and entry names.
 struct DeclaredPalette {
     logical: String,
-    entries: Vec<String>,
+    entries: Vec<(u8, String)>,
 }
 
 /// `models/<name>` → its master (PC source), manifest bake options and
@@ -227,7 +227,9 @@ fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
     )?;
     let cfg = decl.topology.config(short)?;
     let mut opts = decl.options();
-    opts.palette = manifest.palette_bake(&assets, trino_asset_pipeline::Platform::Pc, decl)?;
+    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+    opts.palette =
+        manifest.palette_bake(&assets, trino_asset_pipeline::Platform::Pc, decl, &palettes)?;
     let palette = decl
         .palette
         .as_ref()
@@ -235,7 +237,11 @@ fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
             let (def, _) = trino_asset_pipeline::palette::load_def(&assets, &manifest, logical)?;
             Ok::<_, String>(DeclaredPalette {
                 logical: logical.clone(),
-                entries: def.entries.into_iter().map(|e| e.name).collect(),
+                entries: def
+                    .by_index()
+                    .iter()
+                    .map(|e| (e.index, e.name.clone()))
+                    .collect(),
             })
         })
         .transpose()?;
@@ -250,8 +256,8 @@ fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
 /// A palette model's surface values (`SURF`).
 pub struct SurfReport {
     pub palette: String,
-    /// Each entry of the palette and the vertices that are it.
-    pub entries: Vec<(String, usize)>,
+    /// Each surface of the palette, by index, and the vertices that are it.
+    pub entries: Vec<(u8, String, usize)>,
     /// Least and most dirt, and the vertices with any (bytes).
     pub dirt: (u8, u8, usize),
     /// Least and most occlusion (255: none).
@@ -266,8 +272,7 @@ impl SurfReport {
         let entries: Vec<String> = self
             .entries
             .iter()
-            .enumerate()
-            .map(|(i, (name, n))| {
+            .map(|(i, name, n)| {
                 format!(
                     "{{\"entry\":{i},\"name\":{},\"vertices\":{n}}}",
                     quote(name)
@@ -293,7 +298,7 @@ impl SurfReport {
 
     fn text(&self) -> String {
         let mut s = format!("  surfaces of `{}`:\n", self.palette);
-        for (i, (name, n)) in self.entries.iter().enumerate() {
+        for (i, name, n) in &self.entries {
             s += &format!("    {i} `{name}`: {n} vertices\n");
         }
         s += &format!(
@@ -452,14 +457,18 @@ impl Report {
         };
         let mut out = SurfReport {
             palette: palette.logical.clone(),
-            entries: palette.entries.iter().map(|n| (n.clone(), 0)).collect(),
+            entries: palette
+                .entries
+                .iter()
+                .map(|(i, n)| (*i, n.clone(), 0))
+                .collect(),
             dirt: (u8::MAX, 0, 0),
             occlusion: (u8::MAX, 0),
             free: 0,
             facts,
         };
         for [entry, dirt, occlusion, free] in (0..mesh.vertex_count).filter_map(|i| mesh.surf(i)) {
-            if let Some((_, n)) = out.entries.get_mut(entry as usize) {
+            if let Some((.., n)) = out.entries.iter_mut().find(|e| e.0 == entry) {
                 *n += 1;
             }
             out.dirt = (
@@ -1401,9 +1410,9 @@ fn shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
                 ));
             }
             let src = trino_asset_pipeline::resolve_source(&assets, platform, &decl.file)?;
-            let mut opts = decl.options_for(platform, short);
+            let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+            let mut opts = m.model_options(&assets, platform, short, decl, &palettes)?;
             opts.grading = m.console_grading(&assets, platform, decl.grading.as_deref())?;
-            opts.palette = m.palette_bake(&assets, platform, decl)?;
             let blob = bake_model(&src, &opts)?;
             (file.clone(), src, blob, Vec::new())
         } else {

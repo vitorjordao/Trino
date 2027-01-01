@@ -392,6 +392,7 @@ pub fn plan_of_the_rest(
     }
     let mut bounds = BTreeMap::new();
     let mut submeshes = BTreeMap::new();
+    let palettes = crate::palette::PaletteMemo::default();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
         // Not in this build, or only on the other tier.
@@ -401,10 +402,7 @@ pub fn plan_of_the_rest(
             Some(_) => {}
         }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let mut opts = decl.options_for(platform, name);
-        opts.palette = manifest
-            .palette_bake(assets_root, platform, decl)
-            .map_err(|e| format!("`{logical}`: {e}"))?;
+        let opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
         let blob = crate::bake_model(&source, &opts).map_err(|e| format!("`{logical}`: {e}"))?;
         if let Some(b) = crate::model::tmdl_bounds(&blob) {
             bounds.insert(logical.clone(), b);

@@ -166,13 +166,15 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
     {
         use trino_asset_pipeline::palette;
         const PALETTE: &str = r##"(version: 1, entries: [
-            (name: "plaster", color: "sprites/plaster", tint: "walls"),
-            (name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh"),
-        ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt")"##;
+            (index: 0, name: "plaster", color: "sprites/plaster", tint: "walls"),
+            (index: 2, name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh",
+             untile: true, project: true),
+        ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt", dirt_project: true)"##;
         let def = trino_scene::palette::PaletteDef::from_ron(PALETTE).expect("a palette");
         let textures = palette::Textures {
             width: 4,
             height: 4,
+            indices: vec![0, 2],
             color: vec![vec![200; 64]; 2],
             maps: vec![vec![128; 64]; 2],
             dirt: Some((4, 4, vec![90; 64])),

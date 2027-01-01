@@ -636,7 +636,16 @@ fn model_tmdl(assets_root: &Path, model: &str, platform: Platform) -> Result<Vec
         .get(name)
         .ok_or_else(|| format!("model `{model}` is not in the manifest"))?;
     let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-    crate::bake_model(&source, &decl.options_for(platform, name))
+    let mut opts = decl.options_for(platform, name);
+    // The software renderer that draws the atlases has no surface shader:
+    // both platforms' pictures take the console's mean colors (issue #367).
+    opts.palette = manifest.palette_bake(
+        assets_root,
+        Platform::N64,
+        decl,
+        &crate::palette::PaletteMemo::default(),
+    )?;
+    crate::bake_model(&source, &opts)
 }
 
 /// Bake impostor `name` from its settings file: render both atlases, write

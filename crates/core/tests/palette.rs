@@ -1,14 +1,17 @@
 //! `TPAL`, the table of a surface palette (issue #367, ADR 0123).
 
 use trino_core::Color;
-use trino_core::palette::{PaletteError, PaletteId, SurfacePalette, array_layers, blob_len};
+use trino_core::palette::{
+    DIRT_PROJECT, ENTRY_PROJECT, ENTRY_UNTILE, ENTRY_USED, PaletteError, PaletteId, SurfacePalette,
+    array_layers, blob_len,
+};
 use trino_core::render::SpriteId;
 
 /// A palette of `n` surfaces the way the bake writes it.
 fn blob(n: usize) -> Vec<u8> {
     let layers = array_layers(n);
     let mut out = b"TPAL".to_vec();
-    out.extend_from_slice(&[1, n as u8, layers as u8, 0]);
+    out.extend_from_slice(&[1, n as u8, layers as u8, DIRT_PROJECT]);
     out.extend_from_slice(&64u16.to_le_bytes());
     out.extend_from_slice(&32u16.to_le_bytes());
     for v in [2.0f32, 0.2, 0.25, 6.0, 0.08, 0.03] {
@@ -22,7 +25,11 @@ fn blob(n: usize) -> Vec<u8> {
         out.extend_from_slice(&[i as u8, 100, 200, (i % 5) as u8]);
         out.extend_from_slice(&1.5f32.to_le_bytes());
         out.extend_from_slice(&1.0f32.to_le_bytes());
-        out.extend_from_slice(&[0; 4]);
+        let mut flags = ENTRY_USED;
+        if i % 2 == 1 {
+            flags |= ENTRY_UNTILE | ENTRY_PROJECT;
+        }
+        out.extend_from_slice(&[flags, i as u8, 0, 0]);
     }
     for array in [1000u32, 2000] {
         for i in 0..layers {
@@ -45,7 +52,7 @@ fn layer_counts_never_read_as_a_cube_or_a_plain_texture() {
 #[test]
 fn a_palette_reads_back() {
     let bytes = blob(6);
-    assert_eq!(bytes.len(), blob_len(6));
+    assert_eq!(bytes.len(), blob_len(6, 6));
     let p = SurfacePalette::parse(&bytes).unwrap();
     assert_eq!((p.len(), p.layers(), p.size()), (6, 7, (64, 32)));
     assert_eq!((p.span_m(), p.blend(), p.dirt_scale()), (2.0, 0.2, 0.25));
@@ -55,6 +62,10 @@ fn a_palette_reads_back() {
     let e = p.entry(5).unwrap();
     assert_eq!(e.mean, Color::rgb(5, 100, 200));
     assert_eq!((e.tint, e.uv_scale, e.gloss), (0, 1.5, 1.0));
+    assert_eq!((e.layer, e.untile, e.project), (5, true, true));
+    let first = p.entry(0).unwrap();
+    assert_eq!((first.untile, first.project), (false, false));
+    assert!(p.dirt_projected());
     assert!(p.entry(6).is_none());
     // The padded layer is the last surface's again.
     assert_eq!(p.color_layer(6), Some(SpriteId(1005)));
@@ -80,11 +91,48 @@ fn a_damaged_palette_is_refused() {
     // span_m's exponent byte raised: past its range.
     assert_eq!(with(15, 0x7f), Some(PaletteError::Value("span_m")));
     assert_eq!(with(59, 5), Some(PaletteError::Tint { entry: 0, tint: 5 }));
+    // A header flag, an entry flag, a layer out of order, a reserved byte.
+    assert_eq!(with(7, 2), Some(PaletteError::Flags(2)));
+    assert_eq!(with(68, ENTRY_USED | 8), Some(PaletteError::Flags(9)));
+    assert_eq!(with(69, 1), Some(PaletteError::Slot(0)));
+    assert_eq!(with(70, 1), Some(PaletteError::Slot(0)));
+    // An index without a surface holds only zeros, and is never the last.
+    assert_eq!(with(68, 0), Some(PaletteError::Slot(0)));
     assert!(matches!(
         SurfacePalette::parse(&good[..good.len() - 1]),
         Err(PaletteError::Length { .. })
     ));
     assert_eq!(SurfacePalette::parse(&[]).err(), Some(PaletteError::Magic));
+}
+
+#[test]
+fn an_unused_index_takes_no_layer() {
+    // Surfaces 0 and 2: index 1 is free.
+    let mut bytes = blob(3);
+    let (entries, layers) = (56 + 3 * 16, 3);
+    bytes[56 + 16..56 + 32].fill(0);
+    bytes[56 + 32 + 13] = 1;
+    bytes[6] = array_layers(2) as u8;
+    bytes.truncate(entries);
+    for array in [1000u32, 2000] {
+        for i in [0, 2] {
+            bytes.extend_from_slice(&(array + i).to_le_bytes());
+        }
+    }
+    assert_eq!(bytes.len(), blob_len(3, 2));
+    assert_ne!(layers, array_layers(2));
+    let p = SurfacePalette::parse(&bytes).unwrap();
+    assert_eq!((p.slots(), p.len(), p.layers()), (3, 2, 2));
+    assert!(p.entry(1).is_none());
+    assert_eq!(p.entry(2).unwrap().layer, 1);
+    assert_eq!(p.color_layer(1), Some(SpriteId(1002)));
+
+    // A last slot without a surface is refused.
+    bytes[56 + 32..56 + 48].fill(0);
+    assert_eq!(
+        SurfacePalette::parse(&bytes).err(),
+        Some(PaletteError::Entries(3))
+    );
 }
 
 #[test]
@@ -112,8 +160,9 @@ fn triangle(flags: u32, surf: &[[u8; 4]]) -> Vec<u8> {
     }
     if !surf.is_empty() {
         out.extend_from_slice(b"SURF");
-        out.extend_from_slice(&(4 + 4 * surf.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(8 + 4 * surf.len() as u32).to_le_bytes());
         out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&0xC0FFEEu32.to_le_bytes());
         out.extend_from_slice(surf.as_flattened());
     }
     out
@@ -126,12 +175,14 @@ fn surf_sections_parse_validate_and_survive_the_layout() {
     let mesh = Mesh::from_tmdl(&plain).unwrap();
     assert!(!mesh.has_surf());
     assert_eq!(mesh.surf(0), None);
+    assert_eq!(mesh.surf_palette(), None);
 
     let values = [[0, 0, 255, 0], [15, 200, 10, 7], [3, 255, 0, 255]];
     let blob = triangle(0, &values);
     let m = Mesh::from_tmdl(&blob).unwrap();
     let back = Mesh::from_layout(&blob, &m.layout(&blob));
     assert!(back.has_surf());
+    assert_eq!(back.surf_palette(), Some(PaletteId(0xC0FFEE)));
     assert!((0..3).all(|i| back.surf(i) == Some(values[i])));
 
     // Too short, unknown flags, or an entry no palette has.

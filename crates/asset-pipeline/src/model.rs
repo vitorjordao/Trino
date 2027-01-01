@@ -439,6 +439,8 @@ pub struct MeshData {
     pub surf: Vec<[u8; 4]>,
     /// Where `surf` was read from (`model inspect`).
     pub surf_facts: SurfFacts,
+    /// The id of the palette `surf` indexes (0: none).
+    pub surf_palette: u32,
 }
 
 /// Where a palette model's surface values came from, in vertices.
@@ -452,6 +454,9 @@ pub struct SurfFacts {
     pub none: usize,
     /// `COLOR_1` green values between two entries; the fraction is dropped.
     pub fractions: usize,
+    /// `_ENTRY` or `_SURF` entries that are not whole numbers: the bake
+    /// refuses them.
+    pub between: usize,
 }
 
 /// One submesh of a [`MeshData`]: the triangles of one material.
@@ -1189,8 +1194,9 @@ impl MeshData {
                     self.surf.len()
                 ));
             }
-            let mut body = Vec::with_capacity(4 + v * 4);
+            let mut body = Vec::with_capacity(8 + v * 4);
             body.extend_from_slice(&0u32.to_le_bytes());
+            body.extend_from_slice(&self.surf_palette.to_le_bytes());
             body.extend_from_slice(self.surf.as_flattened());
             section(&mut blob, b"SURF", &body);
         }
@@ -1749,22 +1755,45 @@ fn apply_palette(data: &mut MeshData, palette: &crate::palette::PaletteBake) -> 
             data.surf.len()
         ));
     }
+    // The palette's tint groups are the color slots, and toon shading needs
+    // the vertex stream the surfaces take (ADR 0123).
+    if data.slots.iter().any(|&s| s != 0) {
+        return Err(
+            "a palette model has painted color slots (`_SLOT`): the palette's tint groups are its slots"
+                .into(),
+        );
+    }
+    if data.toon_attrs.iter().any(|&a| a != [128, 255]) {
+        return Err("a palette model has toon attributes (`_RAMP`, `_LINE`)".into());
+    }
+    if data.surf_facts.between > 0 {
+        return Err(format!(
+            "{} vertices have an entry between two surfaces (`_ENTRY` or `_SURF` is not a whole \
+             number): an entry is set per face, after any subdivision, never interpolated",
+            data.surf_facts.between
+        ));
+    }
     let mut missing = std::collections::BTreeMap::new();
     for s in &data.surf {
-        if s[0] >= palette.entries {
+        if !palette.has(s[0]) {
             *missing.entry(s[0]).or_insert(0usize) += 1;
         }
     }
     if !missing.is_empty() {
         let list: Vec<String> = missing
             .iter()
-            .map(|(e, n)| format!("{e} ({n} vertices)"))
+            .map(|(e, n)| format!("index {e} ({n} vertices)"))
+            .collect();
+        let has: Vec<String> = palette
+            .surfaces
+            .iter()
+            .map(|(i, name)| format!("{i} `{name}`"))
             .collect();
         return Err(format!(
-            "vertices name surfaces the palette does not have: {}; it has {} (0 to {})",
+            "vertices name surfaces `{}` does not have: {}; it has {}",
+            palette.logical,
             list.join(", "),
-            palette.entries,
-            palette.entries - 1
+            has.join(", ")
         ));
     }
     if let Some(console) = &palette.console {
@@ -1776,6 +1805,8 @@ fn apply_palette(data: &mut MeshData, palette: &crate::palette::PaletteBake) -> 
             data.slots.push(slot);
         }
         data.surf.clear();
+    } else {
+        data.surf_palette = trino_core::asset_id(&palette.logical);
     }
     Ok(())
 }
@@ -2368,10 +2399,17 @@ fn entry_number(v: f64, from: &str) -> Result<u8, String> {
 
 /// `_SURF` as a four-component attribute: entry (a whole number), then
 /// dirt, occlusion and the free value in 0..=1 (floats) or 0..=255 (bytes).
+/// An attribute's entry that is a blend of two (a subdivided or decimated
+/// mesh interpolates it), past what a float's rounding explains.
+fn is_between(v: f64) -> bool {
+    (v - v.round()).abs() > 0.01
+}
+
 fn read_surf_vector<'s>(
     primitive: &gltf::Primitive,
     buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
     count: usize,
+    between: &mut usize,
 ) -> Result<Option<Vec<[u8; 4]>>, String> {
     use gltf::accessor::{DataType, Dimensions, Iter};
     let Some(acc) = primitive.get(&gltf::Semantic::Extras("SURF".into())) else {
@@ -2385,8 +2423,11 @@ fn read_surf_vector<'s>(
     let unit = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     let out: Option<Vec<Result<[u8; 4], String>>> = match acc.data_type() {
         DataType::F32 => Iter::<[f32; 4]>::new(acc, buf).map(|it| {
-            it.map(|[e, d, o, w]| Ok([entry_number(e as f64, "_SURF")?, unit(d), unit(o), unit(w)]))
-                .collect()
+            it.map(|[e, d, o, w]| {
+                *between += usize::from(is_between(e as f64));
+                Ok([entry_number(e as f64, "_SURF")?, unit(d), unit(o), unit(w)])
+            })
+            .collect()
         }),
         DataType::U8 => Iter::<[u8; 4]>::new(acc, buf).map(|it| {
             it.map(|[e, d, o, w]| Ok([entry_number(e as f64, "_SURF")?, d, o, w]))
@@ -2413,13 +2454,14 @@ fn read_surf<'s>(
         let occlusion = read_toon_scalar(primitive, "OCCL", 255, buf.clone(), count)?;
         let free = read_toon_scalar(primitive, "WET", 0, buf, count)?;
         facts.attributes += count;
+        facts.between += entries.iter().filter(|&&e| is_between(e)).count();
         return entries
             .iter()
             .enumerate()
             .map(|(i, &e)| Ok([entry_number(e, "_ENTRY")?, dirt[i], occlusion[i], free[i]]))
             .collect();
     }
-    if let Some(surf) = read_surf_vector(primitive, buf, count)? {
+    if let Some(surf) = read_surf_vector(primitive, buf, count, &mut facts.between)? {
         facts.attributes += count;
         return Ok(surf);
     }

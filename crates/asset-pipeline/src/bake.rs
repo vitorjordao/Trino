@@ -671,6 +671,8 @@ fn bake_in(
         }
         models.push((logical, id, decl));
     }
+    // One read of each surface palette, however many models name it.
+    let palettes = crate::palette::PaletteMemo::default();
     let baked = crate::par::map_ordered(threads, &models, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
         let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
@@ -701,12 +703,10 @@ fn bake_in(
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
             let short = logical.strip_prefix("models/").unwrap_or(&logical);
-            let mut model_opts = decl.options_for(platform, short);
+            let mut model_opts =
+                manifest.model_options(assets_root, platform, short, decl, &palettes)?;
             model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
-            model_opts.palette = manifest
-                .palette_bake(assets_root, platform, decl)
-                .map_err(|e| format!("`{logical}`: {e}"))?;
             let blob = crate::model::bake_model(&source, &model_opts)?;
             let bounds = crate::model::tmdl_bounds(&blob);
             let submeshes = crate::model::tmdl_submeshes(&blob);
@@ -723,7 +723,7 @@ fn bake_in(
                     .map(|g| manifest.lut_blob(assets_root, Platform::N64, g))
                     .transpose()?;
                 graded_opts.palette = manifest
-                    .palette_bake(assets_root, Platform::N64, decl)
+                    .palette_bake(assets_root, Platform::N64, decl, &palettes)
                     .map_err(|e| format!("`{logical}`: {e}"))?;
                 let blob = crate::model::bake_model(&source, &graded_opts)?;
                 let file = format!("{id:08x}.graded.model");
@@ -1417,10 +1417,11 @@ fn bake_palette(
         palette::sprite_files(assets_root, manifest, logical),
     );
     let (def, _) = palette::load_def(assets_root, manifest, logical)?;
-    let n = def.entries.len();
-    let layers = ["color", "maps"]
-        .into_iter()
-        .flat_map(|a| (0..n).map(move |i| palette::layer_name(logical, a, i)));
+    let indices: Vec<u8> = def.by_index().into_iter().map(|e| e.index).collect();
+    let layers = ["color", "maps"].into_iter().flat_map(|a| {
+        let indices = indices.iter();
+        indices.map(move |&i| palette::layer_name(logical, a, i))
+    });
     let dirt = def.dirt.as_ref().map(|_| palette::dirt_name(logical));
     for name in std::iter::once(logical.to_string())
         .chain(layers)

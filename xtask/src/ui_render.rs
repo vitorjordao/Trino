@@ -102,6 +102,7 @@ pub fn upload(
         let (w, h, rgba) = trino_asset_pipeline::decode_png(&source)?;
         r.upload_sprite(SpriteId::from_path(&logical), w, h, &rgba);
     }
+    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
     for logical in models {
         let Some(decl) = logical
             .strip_prefix("models/")
@@ -111,7 +112,8 @@ pub fn upload(
         };
         let source = resolve_source(&assets, platform, &decl.file)?;
         let short = logical.strip_prefix("models/").unwrap_or(&logical);
-        let tmdl = trino_asset_pipeline::bake_model(&source, &decl.options_for(platform, short))?;
+        let opts = manifest.model_options(&assets, platform, short, decl, &palettes)?;
+        let tmdl = trino_asset_pipeline::bake_model(&source, &opts)?;
         r.upload_mesh(ModelId::from_path(&logical), tmdl);
     }
     Ok(())

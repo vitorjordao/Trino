@@ -349,6 +349,8 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
             None => index.push_str(&line),
         }
     }
+    // One read of each surface palette, however many models name it.
+    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
     for (name, decl) in &manifest.models {
         // A model only the expanded tier names is in the image too, loaded
         // on that hardware only (issue #54).
@@ -360,8 +362,8 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         let source = resolve_source(&root.join("assets"), Platform::N3ds, &decl.file)?;
         // TMDL is portable: same blob on every platform, no container tool;
         // a `grading` LUT is baked into its colors here (issue #64).
-        let mut opts = decl.options_for(Platform::N3ds, name);
-        opts.palette = manifest.palette_bake(&root.join("assets"), Platform::N3ds, decl)?;
+        let assets = root.join("assets");
+        let mut opts = manifest.model_options(&assets, Platform::N3ds, name, decl, &palettes)?;
         opts.grading = manifest.console_grading(
             &root.join("assets"),
             Platform::N3ds,

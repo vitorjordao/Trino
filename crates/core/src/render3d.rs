@@ -142,9 +142,9 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   count`, then per entry `u8 joint, min f32*3, max f32*3`
 ///   ([`Mesh::joint_bounds`]). Not read by the T&L.
 /// - `SURF` (issue #367, ADR 0123; PC and Web only): what each vertex of a
-///   model with a surface palette is. `u32 flags` (0), then 4 bytes per
-///   vertex: entry (0..=15), dirt, occlusion (255: none), free
-///   ([`Mesh::surf`]). The consoles' bake puts the entries' mean colors in
+///   model with a surface palette is. `u32 flags` (0), `u32` the palette's
+///   id ([`Mesh::surf_palette`]), then 4 bytes per vertex: entry index
+///   (0..=15), dirt, occlusion (255: none), free ([`Mesh::surf`]). The consoles' bake puts the entries' mean colors in
 ///   the vertex colors instead.
 /// - `HLPR` (issue #396, ADR 0114, after `SKEL`): helper joint rules
 ///   (twist and bend correctives) evaluated after clips, layers and foot IK.
@@ -307,6 +307,9 @@ pub struct Mesh<'a> {
     /// only).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     surf: Option<&'a [[u8; 4]]>,
+    /// The id of the palette the surface values were baked against.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf_palette: u32,
     /// `SPRG` (issue #399): spring joint chains and body colliders (empty:
     /// none baked), checked once at parse. Compiled out of N64.
     #[cfg(not(target_os = "none"))]
@@ -385,6 +388,8 @@ pub struct MeshLayout {
     toon_normals: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     surf: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf_palette: u32,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -434,6 +439,8 @@ impl MeshLayout {
             toon_normals: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: 0,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -726,6 +733,8 @@ impl<'a> Mesh<'a> {
             toon_normals: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: 0,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: true,
@@ -939,12 +948,12 @@ impl<'a> Mesh<'a> {
                     {
                         let end = v
                             .checked_mul(4)
-                            .and_then(|b| b.checked_add(4))
+                            .and_then(|b| b.checked_add(8))
                             .ok_or(MeshError::BadSection)?;
                         if len < end || rd_u32(body, 0) != 0 {
                             return Err(MeshError::BadSection);
                         }
-                        let surf: &[[u8; 4]] = body[4..end].as_chunks().0;
+                        let surf: &[[u8; 4]] = body[8..end].as_chunks().0;
                         // A shader indexes the palette with it.
                         if surf
                             .iter()
@@ -953,6 +962,7 @@ impl<'a> Mesh<'a> {
                             return Err(MeshError::BadSection);
                         }
                         mesh.surf = Some(surf);
+                        mesh.surf_palette = rd_u32(body, 4);
                     }
                 }
                 b"HLPR" => {
@@ -1023,6 +1033,8 @@ impl<'a> Mesh<'a> {
             toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf: self.surf.map(|s| span(s.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: self.surf_palette,
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -1081,6 +1093,8 @@ impl<'a> Mesh<'a> {
             toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf: l.surf.map(|s| s.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: l.surf_palette,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: l.opaque,
@@ -1574,6 +1588,21 @@ impl<'a> Mesh<'a> {
         #[cfg(any(target_os = "none", target_os = "horizon"))]
         {
             false
+        }
+    }
+
+    /// The palette the surface values index ([`crate::PaletteId`] of its
+    /// logical path), which a material's palette must be; `None` without
+    /// `SURF`.
+    pub fn surf_palette(&self) -> Option<crate::palette::PaletteId> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf
+                .map(|_| crate::palette::PaletteId(self.surf_palette))
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            None
         }
     }
 

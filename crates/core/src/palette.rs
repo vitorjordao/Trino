@@ -12,16 +12,25 @@
 //!
 //! ```text
 //!  0  "TPAL"
-//!  4  u8 version (1), u8 entries (1..=16), u8 layers, u8 zero
+//!  4  u8 version (1), u8 slots (1..=16: the highest index + 1), u8 layers,
+//!     u8 flags ([`DIRT_PROJECT`])
 //!  8  u16 width, u16 height          of every layer
 //! 12  f32 span_m, blend, dirt_scale, vary_scale_m, vary_brightness, vary_hue
 //! 36  u32 dirt texture (0: none)
 //! 40  4 tint colors, RGBA
-//! 56  entries × 16: mean RGB, u8 tint group (0 none, 1..=4),
-//!                   f32 uv_scale, f32 gloss, u32 zero
+//! 56  slots × 16: mean RGB, u8 tint group (0 none, 1..=4),
+//!                 f32 uv_scale, f32 gloss,
+//!                 u8 flags ([`ENTRY_USED`], [`ENTRY_UNTILE`],
+//!                 [`ENTRY_PROJECT`]), u8 layer, u16 zero
+//!                 (an index without a surface is all zero)
 //!  .. layers × u32 color layer
 //!  .. layers × u32 maps layer
 //! ```
+//!
+//! A surface is named by its index, which the palette file gives: an index
+//! may be left unused. The arrays hold one layer per surface, in index
+//! order. Unknown flags and non-zero reserved bytes are refused, so a later
+//! meaning is never ignored.
 
 use crate::Color;
 use crate::asset::asset_id;
@@ -40,6 +49,17 @@ pub const MAX_TINTS: usize = 4;
 pub const HEADER: usize = 56;
 /// Bytes of one entry.
 pub const ENTRY_BYTES: usize = 16;
+
+/// Header flag: the dirt is read on the world plane the normal is nearest,
+/// one repeat per `1 / dirt_scale` meters, not by the model's UVs.
+pub const DIRT_PROJECT: u8 = 1;
+/// Entry flag: the index has a surface.
+pub const ENTRY_USED: u8 = 1;
+/// Entry flag: tiles are offset by a hash so the repeat doesn't show.
+pub const ENTRY_UNTILE: u8 = 2;
+/// Entry flag: sampled on the world plane the normal is nearest (one repeat
+/// per `span_m / uv_scale` meters), not by the model's UVs.
+pub const ENTRY_PROJECT: u8 = 4;
 
 /// The identity of a palette: the FNV-1a of its logical path
 /// (`surfaces/<name>`), like every asset handle.
@@ -66,9 +86,10 @@ pub const fn array_layers(entries: usize) -> usize {
     }
 }
 
-/// Bytes of the blob of a palette of `entries` surfaces.
-pub const fn blob_len(entries: usize) -> usize {
-    HEADER + entries * ENTRY_BYTES + array_layers(entries) * 8
+/// Bytes of the blob of a palette of `surfaces` surfaces whose highest index
+/// is `slots - 1`.
+pub const fn blob_len(slots: usize, surfaces: usize) -> usize {
+    HEADER + slots * ENTRY_BYTES + array_layers(surfaces) * 8
 }
 
 /// Why a `TPAL` blob doesn't parse.
@@ -76,7 +97,13 @@ pub const fn blob_len(entries: usize) -> usize {
 pub enum PaletteError {
     Magic,
     Version(u8),
+    /// No surface, more than [`MAX_ENTRIES`] slots, or a last slot unused.
     Entries(u8),
+    /// A header or entry flag this version does not know.
+    Flags(u8),
+    /// A reserved byte, an unused index's, or a layer number that is not the
+    /// surface's place in index order.
+    Slot(u8),
     Layers {
         want: usize,
         got: u8,
@@ -106,6 +133,12 @@ pub struct PaletteEntry {
     pub uv_scale: f32,
     /// Multiplies the gloss the surface's maps give.
     pub gloss: f32,
+    /// Its layer in both arrays.
+    pub layer: u8,
+    /// Tiles are offset by a hash ([`ENTRY_UNTILE`]).
+    pub untile: bool,
+    /// Sampled on a world plane, not by UVs ([`ENTRY_PROJECT`]).
+    pub project: bool,
 }
 
 /// How the surfaces vary over the world, so a long wall doesn't repeat.
@@ -168,20 +201,51 @@ impl<'a> SurfacePalette<'a> {
         if bytes[4] != PALETTE_VERSION {
             return Err(PaletteError::Version(bytes[4]));
         }
-        let entries = bytes[5];
-        if entries == 0 || entries as usize > MAX_ENTRIES {
-            return Err(PaletteError::Entries(entries));
+        let slots = bytes[5];
+        if slots == 0 || slots as usize > MAX_ENTRIES {
+            return Err(PaletteError::Entries(slots));
         }
-        let n = entries as usize;
-        if bytes[6] as usize != array_layers(n) {
+        let n = slots as usize;
+        if bytes[7] & !DIRT_PROJECT != 0 {
+            return Err(PaletteError::Flags(bytes[7]));
+        }
+        if bytes.len() < HEADER + n * ENTRY_BYTES {
+            return Err(PaletteError::Length {
+                want: HEADER + n * ENTRY_BYTES,
+                got: bytes.len(),
+            });
+        }
+        let mut surfaces = 0;
+        for i in 0..n {
+            let e = &bytes[HEADER + i * ENTRY_BYTES..HEADER + (i + 1) * ENTRY_BYTES];
+            let flags = e[12];
+            if flags & !(ENTRY_USED | ENTRY_UNTILE | ENTRY_PROJECT) != 0 {
+                return Err(PaletteError::Flags(flags));
+            }
+            let used = flags & ENTRY_USED != 0;
+            let clean = if used {
+                e[13] == surfaces as u8 && e[14] == 0 && e[15] == 0
+            } else {
+                e.iter().all(|&b| b == 0)
+            };
+            if !clean {
+                return Err(PaletteError::Slot(i as u8));
+            }
+            surfaces += used as usize;
+        }
+        // The last slot is a surface: one way to write a palette.
+        if bytes[HEADER + (n - 1) * ENTRY_BYTES + 12] & ENTRY_USED == 0 {
+            return Err(PaletteError::Entries(slots));
+        }
+        if bytes[6] as usize != array_layers(surfaces) {
             return Err(PaletteError::Layers {
-                want: array_layers(n),
+                want: array_layers(surfaces),
                 got: bytes[6],
             });
         }
-        if bytes.len() != blob_len(n) {
+        if bytes.len() != blob_len(n, surfaces) {
             return Err(PaletteError::Length {
-                want: blob_len(n),
+                want: blob_len(n, surfaces),
                 got: bytes.len(),
             });
         }
@@ -199,7 +263,9 @@ impl<'a> SurfacePalette<'a> {
         within(v.brightness, SHARE.0, SHARE.1, "vary.brightness")?;
         within(v.hue, SHARE.0, SHARE.1, "vary.hue")?;
         for i in 0..n {
-            let e = p.entry_at(i);
+            let Some(e) = p.entry(i) else {
+                continue;
+            };
             if e.tint as usize > MAX_TINTS {
                 return Err(PaletteError::Tint {
                     entry: i as u8,
@@ -212,14 +278,27 @@ impl<'a> SurfacePalette<'a> {
         Ok(p)
     }
 
+    /// The indices a vertex may name: the highest surface index + 1. Some
+    /// below it may be unused ([`SurfacePalette::entry`]).
+    pub fn slots(&self) -> usize {
+        self.bytes[5] as usize
+    }
+
     /// Surfaces in the palette.
     pub fn len(&self) -> usize {
-        self.bytes[5] as usize
+        (0..self.slots())
+            .filter(|&i| self.entry(i).is_some())
+            .count()
     }
 
     /// A parsed palette has at least one surface.
     pub fn is_empty(&self) -> bool {
         false
+    }
+
+    /// Is the dirt read on a world plane ([`DIRT_PROJECT`])?
+    pub fn dirt_projected(&self) -> bool {
+        self.bytes[7] & DIRT_PROJECT != 0
     }
 
     /// Layers of each of the two arrays ([`array_layers`]).
@@ -271,25 +350,27 @@ impl<'a> SurfacePalette<'a> {
         })
     }
 
-    fn entry_at(&self, i: usize) -> PaletteEntry {
+    /// The surface of index `i`; `None` when no surface has it.
+    pub fn entry(&self, i: usize) -> Option<PaletteEntry> {
+        if i >= self.slots() {
+            return None;
+        }
         let b = &self.bytes[HEADER + i * ENTRY_BYTES..HEADER + (i + 1) * ENTRY_BYTES];
-        PaletteEntry {
+        (b[12] & ENTRY_USED != 0).then(|| PaletteEntry {
             mean: Color::rgb(b[0], b[1], b[2]),
             tint: b[3],
             uv_scale: f32_at(b, 4),
             gloss: f32_at(b, 8),
-        }
-    }
-
-    /// Surface `i`; `None` past the last.
-    pub fn entry(&self, i: usize) -> Option<PaletteEntry> {
-        (i < self.len()).then(|| self.entry_at(i))
+            layer: b[13],
+            untile: b[12] & ENTRY_UNTILE != 0,
+            project: b[12] & ENTRY_PROJECT != 0,
+        })
     }
 
     fn layer_at(&self, array: usize, i: usize) -> Option<SpriteId> {
         let n = self.layers();
         (i < n).then(|| {
-            let at = HEADER + self.len() * ENTRY_BYTES + (array * n + i) * 4;
+            let at = HEADER + self.slots() * ENTRY_BYTES + (array * n + i) * 4;
             SpriteId(u32_at(self.bytes, at))
         })
     }

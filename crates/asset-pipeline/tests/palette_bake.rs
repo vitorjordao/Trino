@@ -14,7 +14,7 @@ use trino_asset_pipeline::texture::ktx2;
 use trino_asset_pipeline::{
     LoadedAssets, ModelOptions, Platform, bake_all, bake_model, bake_recorded, load_dir,
 };
-use trino_core::palette::SurfacePalette;
+use trino_core::palette::{PaletteId, SurfacePalette};
 use trino_core::{Color, Mesh, asset_id};
 
 const SIDE: u32 = 16;
@@ -32,8 +32,18 @@ fn write_wall(path: &Path, attributes: bool, color1: bool) {
     write_wall_uv(path, attributes, color1, true);
 }
 
+/// With `_ENTRY` values of its own.
+fn write_wall_entries(path: &Path, entries: [f32; 6]) {
+    write_wall_of(path, Some(entries), false, true);
+}
+
 /// The same, with or without `TEXCOORD_0`.
 fn write_wall_uv(path: &Path, attributes: bool, color1: bool, uvs: bool) {
+    let entries = attributes.then(|| ENTRIES.map(|e| e as f32));
+    write_wall_of(path, entries, color1, uvs);
+}
+
+fn write_wall_of(path: &Path, entries: Option<[f32; 6]>, color1: bool, uvs: bool) {
     let mut g = Gltf::new();
     let positions: Vec<f32> = (0..6)
         .flat_map(|k| [k as f32, (k % 2) as f32, 0.0])
@@ -47,8 +57,8 @@ fn write_wall_uv(path: &Path, attributes: bool, color1: bool, uvs: bool) {
         let uv: Vec<f32> = (0..6).flat_map(|k| [k as f32, (k % 2) as f32]).collect();
         extra += &format!(r#", "TEXCOORD_0": {}"#, g.f32s("VEC2", &uv));
     }
-    if attributes {
-        let e = g.f32s("SCALAR", &ENTRIES.map(|e| e as f32));
+    if let Some(entries) = entries {
+        let e = g.f32s("SCALAR", &entries);
         let d = g.f32s("SCALAR", &DIRT);
         let o = g.f32s("SCALAR", &OCCLUSION);
         extra += &format!(r#", "_ENTRY": {e}, "_DIRT": {d}, "_OCCL": {o}"#);
@@ -77,12 +87,14 @@ const PALETTE: &str = r##"(
     version: 1,
     span_m: 1.5,
     entries: [
-        (name: "plaster", color: "sprites/plaster", tint: "walls",
+        (index: 0, name: "plaster", color: "sprites/plaster", tint: "walls",
          normal: "sprites/flat_n", orm: "sprites/orm", height: "sprites/h"),
-        (name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh", gloss: 0.5),
+        (index: 1, name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh",
+         gloss: 0.5, untile: true, project: true),
     ],
     tints: [(name: "walls", color: "#e8d9b0")],
     dirt: "sprites/dirt",
+    dirt_project: true,
     vary: (brightness: 0.1),
 )"##;
 
@@ -192,6 +204,18 @@ fn the_pc_bake_writes_the_table_and_every_layer() {
     assert_eq!((plaster.tint, plaster.gloss), (1, 1.0));
     assert_eq!(palette.entry(1).unwrap().tint, 0);
     assert_eq!(palette.entry(1).unwrap().gloss, 0.5);
+    let brick = palette.entry(1).unwrap();
+    assert!(brick.untile && brick.project && !plaster.untile && !plaster.project);
+    assert!(palette.dirt_projected());
+    // The model says which palette its surfaces index.
+    for name in ["wall", "witcher"] {
+        let mesh = Mesh::from_tmdl(&model(&loaded, name).tmdl).unwrap();
+        assert_eq!(
+            mesh.surf_palette(),
+            Some(PaletteId::from_name("surfaces/town")),
+            "{name}"
+        );
+    }
 
     // Normal x and y, roughness from the ORM's green, height.
     for (layer, texel) in [(0, [120u8, 130, 90, 60]), (1, [100, 150, 200, 250])] {
@@ -228,7 +252,7 @@ fn a_one_surface_palette_has_two_layers() {
     let root = project(dir.path());
     std::fs::write(
         root.join("surfaces/town.palette.ron"),
-        r##"(version: 1, entries: [(name: "plaster", color: "sprites/plaster")],
+        r##"(version: 1, entries: [(index: 0, name: "plaster", color: "sprites/plaster")],
              color_format: "BC1")"##,
     )
     .unwrap();
@@ -393,11 +417,12 @@ fn the_messages_name_what_is_wrong() {
     };
 
     // A vertex names a surface the palette does not have.
-    palette(r##"(version: 1, entries: [(name: "plaster", color: "sprites/plaster")])"##);
+    palette(r##"(version: 1, entries: [(index: 0, name: "plaster", color: "sprites/plaster")])"##);
     let e = error(&root, dir.path());
     assert!(e.contains("models/wall"), "{e}");
-    assert!(e.contains("1 (3 vertices)"), "{e}");
-    assert!(e.contains("it has 1 (0 to 0)"), "{e}");
+    assert!(e.contains("index 1 (3 vertices)"), "{e}");
+    assert!(e.contains("`surfaces/town` does not have"), "{e}");
+    assert!(e.contains("it has 0 `plaster`"), "{e}");
 
     // No UVs to sample the surfaces by.
     palette(PALETTE);
@@ -416,11 +441,11 @@ fn the_messages_name_what_is_wrong() {
         BRICK,
     );
     let e = error(&root, dir.path());
-    assert!(e.contains("entries[1] `brick` color"), "{e}");
+    assert!(e.contains("entry `brick` color"), "{e}");
     assert!(e.contains("32×32") && e.contains("16×16"), "{e}");
 
     // The file's own values.
-    palette(r##"(version: 1, entries: [(name: "a", color: "plaster", tint: "roof")])"##);
+    palette(r##"(version: 1, entries: [(index: 0, name: "a", color: "plaster", tint: "roof")])"##);
     let e = error(&root, dir.path());
     assert!(e.contains("entries[0].color is `plaster`"), "{e}");
     assert!(e.contains("entries[0].tint `roof`"), "{e}");
@@ -445,4 +470,82 @@ fn the_messages_name_what_is_wrong() {
         let e = error(&root, dir.path());
         assert!(e.contains(said), "{said}: {e}");
     }
+}
+
+/// Every byte the bake writes under `dir`, by file name.
+fn written(root: &Path, dir: &Path, platform: Platform) -> Vec<(String, Vec<u8>)> {
+    let loaded = bake(root, dir, platform);
+    let mut out: Vec<(String, Vec<u8>)> = loaded
+        .blobs
+        .iter()
+        .map(|b| (b.logical.clone(), b.bytes.clone()))
+        .collect();
+    for name in ["wall", "witcher"] {
+        out.push((name.into(), model(&loaded, name).tmdl.clone()));
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn the_index_names_a_surface_not_its_place_or_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let file = root.join("surfaces/town.palette.ron");
+    let entry = |index: u8, name: &str, color: &str| {
+        format!(r#"(index: {index}, name: "{name}", color: "sprites/{color}")"#)
+    };
+    let palette = |entries: &[String]| {
+        let text = format!("(version: 1, entries: [{}])", entries.join(","));
+        std::fs::write(&file, text).unwrap();
+    };
+    palette(&[entry(0, "plaster", "plaster"), entry(1, "brick", "brick")]);
+    let first = written(&root, dir.path(), Platform::Pc);
+    let console = written(&root, dir.path(), Platform::N64);
+
+    // Reordered and renamed: not one byte moves.
+    palette(&[entry(1, "old brick", "brick"), entry(0, "lime", "plaster")]);
+    assert_eq!(written(&root, dir.path(), Platform::Pc), first);
+    assert_eq!(written(&root, dir.path(), Platform::N64), console);
+
+    // An entry added in a gap: the walls are as they were.
+    palette(&[
+        entry(0, "plaster", "plaster"),
+        entry(5, "stone", "plaster"),
+        entry(1, "brick", "brick"),
+    ]);
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let read = SurfacePalette::parse(blob(&loaded, "surfaces/town")).unwrap();
+    assert_eq!((read.slots(), read.len(), read.layers()), (6, 3, 3));
+    assert!(read.entry(2).is_none());
+    assert_eq!(read.entry(5).unwrap().layer, 2);
+    assert_eq!(
+        read.color_layer(2).unwrap().0,
+        asset_id("surfaces/town/color/5")
+    );
+    let walls = written(&root, dir.path(), Platform::Pc);
+    for name in ["wall", "witcher"] {
+        let of =
+            |files: &[(String, Vec<u8>)]| files.iter().find(|f| f.0 == name).unwrap().1.clone();
+        assert_eq!(of(&walls), of(&first), "{name}");
+    }
+
+    // An entry the walls use, removed: named with the model and what is left.
+    palette(&[entry(0, "plaster", "plaster"), entry(5, "stone", "plaster")]);
+    let e = error(&root, dir.path());
+    assert!(e.contains("models/wall"), "{e}");
+    assert!(e.contains("index 1 (3 vertices)"), "{e}");
+    assert!(e.contains("5 `stone`"), "{e}");
+}
+
+#[test]
+fn an_entry_between_two_surfaces_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    write_wall_entries(
+        &root.join("shared/models/wall.gltf"),
+        [0.0, 0.5, 1.0, 0.75, 0.0, 1.004],
+    );
+    let e = error(&root, dir.path());
+    assert!(e.contains("2 vertices have an entry between"), "{e}");
 }

@@ -6807,6 +6807,7 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
     let Ok(manifest) = pipeline::Manifest::load(&assets.join("manifest.toml")) else {
         return out;
     };
+    let palettes = pipeline::palette::PaletteMemo::default();
     for t in [
         Target::N64,
         Target::N3ds,
@@ -6831,7 +6832,10 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             // Its own source there, or a model the PC doesn't bake at all
             // (a console's or a tier's only: the editor has no bake of it).
             if own.is_some() && (own != pc || !d.bakes_for(Target::Pc)) {
-                let blob = own.and_then(|src| pipeline::bake_model(&src, &d.options()).ok());
+                let blob = own.and_then(|src| {
+                    let opts = manifest.model_options(assets, p, name, d, &palettes).ok()?;
+                    pipeline::bake_model(&src, &opts).ok()
+                });
                 out.insert((t, id), blob);
             }
         }

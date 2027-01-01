@@ -280,14 +280,17 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         let platform = trino_asset_pipeline::Platform::of(target);
         // Each platform's own models (console overrides included; a tier
         // has its console's and its own).
+        let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
         let meshes: std::collections::HashMap<u32, Vec<u8>> = manifest
             .models
             .iter()
             .filter(|(_, d)| d.bakes_for(target))
             .filter_map(|(name, d)| {
                 let src = trino_asset_pipeline::resolve_source(&assets, platform, &d.file).ok()?;
-                let blob =
-                    trino_asset_pipeline::bake_model(&src, &d.options_for(platform, name)).ok()?;
+                let opts = manifest
+                    .model_options(&assets, platform, name, d, &palettes)
+                    .ok()?;
+                let blob = trino_asset_pipeline::bake_model(&src, &opts).ok()?;
                 Some((trino_core::asset_id(&format!("models/{name}")), blob))
             })
             .collect();

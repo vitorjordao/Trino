@@ -9,20 +9,25 @@
 //!     span_m: 2.0,        // world meters one repeat covers under a projection
 //!     blend: 0.2,         // how wide the height blend between two surfaces is
 //!     entries: [
-//!         (name: "plaster", color: "sprites/plaster", maps: "sprites/plaster_nrh", tint: "walls"),
-//!         (name: "timber", color: "sprites/timber", normal: "sprites/timber_n",
-//!          orm: "sprites/timber_orm", height: "sprites/timber_h", uv_scale: 2.0),
+//!         (index: 0, name: "plaster", color: "sprites/plaster", maps: "sprites/plaster_nrh",
+//!          tint: "walls"),
+//!         (index: 1, name: "timber", color: "sprites/timber", normal: "sprites/timber_n",
+//!          orm: "sprites/timber_orm", height: "sprites/timber_h", uv_scale: 2.0,
+//!          untile: true),
 //!     ],
 //!     tints: [(name: "walls", color: "#e8d9b0")],
 //!     dirt: "sprites/dirt",
 //!     dirt_scale: 0.25,
 //!     vary: (scale_m: 6.0, brightness: 0.08, hue: 0.03),
+//!     dirt_project: true,
 //! )
 //! ```
 //!
-//! Every surface's textures have the size of the first one's color (a power
-//! of two, 4 or more). A vertex names its surface by the entry's position in
-//! this list, from 0.
+//! Every surface's textures have the size of the lowest index's color (a
+//! power of two, 4 or more). A vertex names its surface by its `index`
+//! (0..=15), which the file gives each one: reordering or renaming entries
+//! changes nothing, and an index may be left unused. Removing an entry that a
+//! model's vertex names fails that model's bake.
 
 use serde::{Deserialize, Serialize};
 use trino_core::Color;
@@ -70,7 +75,7 @@ pub struct PaletteDef {
     pub span_m: f32,
     #[serde(default = "default_blend")]
     pub blend: f32,
-    /// The surfaces, in the order the vertices name them.
+    /// The surfaces. The vertices name them by `index`, not by place.
     pub entries: Vec<PaletteEntryDef>,
     /// Named tint colors; an instance may give its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -81,6 +86,10 @@ pub struct PaletteDef {
     pub dirt: Option<String>,
     #[serde(default = "default_dirt_scale")]
     pub dirt_scale: f32,
+    /// Read the dirt on the world plane the normal is nearest, not by the
+    /// model's UVs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dirt_project: bool,
     #[serde(default)]
     pub vary: VaryDef,
     /// `BC7` (default) or `BC1`: half the memory, no smooth gradients. On
@@ -96,6 +105,8 @@ pub struct PaletteDef {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PaletteEntryDef {
+    /// What a vertex names the surface by, 0..=15; one surface each.
+    pub index: u8,
     pub name: String,
     /// `sprites/<name>`.
     pub color: String,
@@ -122,6 +133,13 @@ pub struct PaletteEntryDef {
     /// Multiplies the gloss the maps give.
     #[serde(default = "one")]
     pub gloss: f32,
+    /// Offset the tiles by a hash, so the repeat doesn't show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untile: bool,
+    /// Sample on the world plane the normal is nearest, one repeat per
+    /// `span_m / uv_scale` meters, not by the model's UVs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -194,6 +212,24 @@ impl PaletteDef {
                 "entries has {} surfaces: 1 to {MAX_ENTRIES}",
                 self.entries.len()
             ));
+        }
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.index as usize >= MAX_ENTRIES {
+                out.push(format!(
+                    "entries[{i}] `{}` index is {}: 0 to {}",
+                    e.name,
+                    e.index,
+                    MAX_ENTRIES - 1
+                ));
+            } else if let Some(o) = self.entries[..i].iter().find(|o| o.index == e.index) {
+                out.push(format!(
+                    "index {} is used by `{}` and `{}`: one surface each",
+                    e.index, o.name, e.name
+                ));
+            }
+        }
+        if self.dirt_project && self.dirt.is_none() {
+            out.push("dirt_project without dirt".into());
         }
         if self.tints.len() > MAX_TINTS {
             out.push(format!(
@@ -271,6 +307,23 @@ impl PaletteDef {
         out
     }
 
+    /// The surfaces in index order: what every bake walks, so that the file's
+    /// order changes no byte.
+    pub fn by_index(&self) -> Vec<&PaletteEntryDef> {
+        let mut out: Vec<&PaletteEntryDef> = self.entries.iter().collect();
+        out.sort_by_key(|e| e.index);
+        out
+    }
+
+    /// The highest index + 1.
+    pub fn slots(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|e| e.index as usize + 1)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The color slot (1..=4) of a tint group; 0 when there is none of that
     /// name.
     pub fn tint_group(&self, name: &str) -> u8 {
@@ -312,8 +365,8 @@ mod tests {
     fn defaults_and_both_forms_of_an_optional_field() {
         let def = PaletteDef::from_ron(
             r##"(version: 1, entries: [
-                (name: "plaster", color: "sprites/a", tint: "walls"),
-                (name: "brick", color: "sprites/b", maps: Some("sprites/c")),
+                (index: 3, name: "plaster", color: "sprites/a", tint: "walls"),
+                (index: 1, name: "brick", color: "sprites/b", maps: Some("sprites/c"), untile: true),
             ], tints: [(name: "walls", color: "#102030")])"##,
         )
         .unwrap();
@@ -321,6 +374,9 @@ mod tests {
         assert_eq!(def.color_format, "BC7");
         assert_eq!((def.entries[0].uv_scale, def.entries[0].gloss), (1.0, 1.0));
         assert_eq!(def.entries[1].maps.as_deref(), Some("sprites/c"));
+        assert_eq!(def.slots(), 4);
+        assert_eq!(def.by_index()[0].name, "brick");
+        assert!(def.entries[1].untile && !def.entries[1].project);
         assert_eq!((def.tint_group("walls"), def.tint_group("roof")), (1, 0));
         let tints = def.default_tints();
         assert_eq!(tints[0], Color::rgb(0x10, 0x20, 0x30));
@@ -330,10 +386,11 @@ mod tests {
     #[test]
     fn every_problem_names_its_field() {
         let error = PaletteDef::from_ron(
-            r##"(version: 1, span_m: 0.0, blend: 2.0, color_format: "RGBA8",
+            r##"(version: 1, span_m: 0.0, blend: 2.0, color_format: "RGBA8", dirt_project: true,
                 entries: [
-                    (name: "a", color: "a", tint: "roof"),
-                    (name: "a", color: "sprites/a", maps: "sprites/m", orm: "sprites/o"),
+                    (index: 2, name: "a", color: "a", tint: "roof"),
+                    (index: 2, name: "a", color: "sprites/a", maps: "sprites/m", orm: "sprites/o"),
+                    (index: 16, name: "b", color: "sprites/a"),
                 ],
                 tints: [(name: "t", color: "red")])"##,
         )
@@ -344,6 +401,9 @@ mod tests {
             "color_format is `RGBA8`",
             "entries[0].color is `a`",
             "entries[0].tint `roof`",
+            "index 2 is used by `a` and `a`",
+            "index is 16",
+            "dirt_project without dirt",
             "entries[1].name `a` is used twice",
             "entries[1] `a` has `maps`",
             "tints[0].color",
@@ -354,6 +414,10 @@ mod tests {
         assert!(error.contains("version 2"), "{error}");
         let error = PaletteDef::from_ron("(version: 1, entries: [])").unwrap_err();
         assert!(error.contains("0 surfaces"), "{error}");
+        let error =
+            PaletteDef::from_ron(r##"(version: 1, entries: [(name: "a", color: "sprites/a")])"##)
+                .unwrap_err();
+        assert!(error.contains("index"), "{error}");
         let error = PaletteDef::from_ron("(version: 1, entries: [], span: 1.0)").unwrap_err();
         assert!(error.contains("span"), "{error}");
     }

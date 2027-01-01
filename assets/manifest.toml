@@ -1087,3 +1087,62 @@ groups = ["lamplighter"]
 file = "sprites/lamplighter/mouth_o.png"
 formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]
+
+# ---- trim sheets (issue #369, ADR 0125): assets/trims/doorway.trim.ron ----
+# One doorway, two sheets of the same layout: dressed stone and oak. The
+# consoles take their own sheets of the same proportions (assets/n64/trims/
+# 64x64, assets/3ds/trims/ 256x256), so the model's UVs are the same
+# everywhere. The normal maps are read by the layout by name and wait for the
+# materials that sample them (issue #365).
+[groups.trim-doorway]
+[groups.trim-maps]
+
+[sprites.trim_stone]
+file = "trims/stone.png"
+formats = { n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["trim-doorway"]
+
+[sprites.trim_stone.origin]
+kind = "original"
+source = "painted by tools/blender/trim_doorway.py"
+
+[sprites.trim_stone_n]
+file = "trims/stone_n.png"
+formats = { n64 = "CI4", 3ds = "RGB565" }
+mipmaps = true
+groups = ["trim-maps"]
+
+[sprites.trim_stone_n.origin]
+kind = "original"
+source = "painted by tools/blender/trim_doorway.py"
+
+[sprites.trim_wood]
+file = "trims/wood.png"
+formats = { n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+groups = ["trim-doorway"]
+
+[sprites.trim_wood.origin]
+kind = "original"
+source = "painted by tools/blender/trim_doorway.py"
+
+[sprites.trim_wood_n]
+file = "trims/wood_n.png"
+formats = { n64 = "CI4", 3ds = "RGB565" }
+mipmaps = true
+groups = ["trim-maps"]
+
+[sprites.trim_wood_n.origin]
+kind = "original"
+source = "painted by tools/blender/trim_doorway.py"
+
+[models.trim_doorway]
+file = "models/trim_doorway.glb"
+texture = "sprites/trim_stone"
+groups = ["trim-doorway"]
+topology = { allow = ["open-borders", "islands"], reason = "a doorway against a wall: no backs or undersides nobody sees; jambs, lintel, cornice and step are pieces of their own" }
+
+[models.trim_doorway.origin]
+kind = "original"
+source = "built by tools/blender/trim_doorway.py"

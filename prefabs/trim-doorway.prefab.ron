@@ -1,0 +1,14 @@
+// A stone doorway mapped onto the `doorway` trim layout (issue #369). An
+// instance swaps its sheet with `overrides: [(target: "", material:
+// Some("materials/trim-wood"))]`: the same mesh and UVs, another sheet of the
+// layout (the Inspector's "Trim sheet" does this).
+(
+    version: 14,
+    root: (
+        name: "doorway",
+        model: Some((
+            path: "models/trim_doorway",
+            material: Some("materials/trim-stone"),
+        )),
+    ),
+)

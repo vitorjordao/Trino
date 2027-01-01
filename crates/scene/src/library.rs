@@ -59,6 +59,10 @@ pub struct Library {
     /// models; with no bounds known the check that an entity's `materials` has one
     /// entry per submesh is skipped.
     pub model_submeshes: BTreeMap<String, usize>,
+    /// `foliage/<name>` -> the models its rules file plants
+    /// (`assets/foliage/<name>.foliage.ron`, issue #374). A file that does not
+    /// parse is not in it: the bake says why.
+    pub foliage_species: BTreeMap<String, Vec<String>>,
     /// `models/<name>` -> the levels of detail the bake made of it, nearest
     /// first (issue #376). Filled with `model_bounds`; with no bounds known an
     /// `Auto` chain is not checked and has no level.
@@ -160,6 +164,7 @@ impl Library {
                 Err(e) => lib.errors.push(e),
             }
         }
+        lib.load_foliage(root);
         lib.derive_variants();
         for (name, path) in crate::kit::kit_files(root) {
             match crate::kit::Kit::load(&path) {
@@ -171,6 +176,22 @@ impl Library {
             }
         }
         lib
+    }
+
+    /// Read [`Library::foliage_species`] again from the project's rules files.
+    pub fn load_foliage(&mut self, root: &Path) {
+        use crate::foliage::{FOLIAGE_DIR, FOLIAGE_SUFFIX, FoliageRules};
+        self.foliage_species = scan(&root.join(FOLIAGE_DIR), FOLIAGE_SUFFIX, "foliage")
+            .into_iter()
+            .filter_map(|(logical, path)| {
+                let text = std::fs::read_to_string(path).ok()?;
+                let rules = FoliageRules::from_ron(&text).ok()?;
+                Some((
+                    logical,
+                    rules.species.into_iter().map(|s| s.model).collect(),
+                ))
+            })
+            .collect();
     }
 
     /// File backing a material logical path (`materials/wood`).

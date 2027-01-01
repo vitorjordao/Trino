@@ -20,6 +20,7 @@ mod deck;
 mod emulators;
 mod face;
 mod fbgolden;
+mod foliage;
 mod font_assets;
 mod fuzz;
 mod hardware;
@@ -60,6 +61,7 @@ mod scene_path;
 mod services;
 mod showcase_assets;
 mod standalone;
+mod story;
 mod texture;
 mod threads;
 mod trace;
@@ -258,6 +260,14 @@ commands:
                        render a screen headless as the target shows it
   ui export <screen> <out.rs> [--platform ..] [--json]
                        a screen as no_std Rust (static UiScreen) for games
+  story check [name..] [--platform n64|3ds|pc|web] [--json]
+                       stories/*.story.ron: missing images, voices and
+                       strings by panel, captions at 200 %, texture memory
+  story shot <name> [--platform p] [--lang <l>] [--panel n] [--at s]
+      [--captions] [--reduce-motion] [--out <file.png>] [--json]
+                       a contact sheet of the panels as the target shows them
+  story play <name> [--lang <l>] [--headless] [--json]
+                       play it in a window, or print its timeline
   ui list [--json]     the screens and the string tables
   access check [dir] [--platform n64|3ds|pc|web] [--json]
                        accessibility: semantic palettes apart and readable
@@ -311,6 +321,9 @@ commands:
   impostor bake <name>.. | --all
                        pre-render a model from N yaws into a billboard atlas
                        (PC/3DS RGBA + N64 CI4 within TMEM) + its TIMP table
+  foliage check [file.foliage.ron ..] [--json]
+                       scatter rules (assets/foliage/): parse, ranges and the
+                       models the manifest declares
   particles new <name> --sprite sprites/x | check
   particles inspect <name> [--seconds S] [--seed N] [--json]
                        particle effects as text: validate, and simulate each
@@ -850,6 +863,10 @@ fn main() -> ExitCode {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             paint::run(&project.root, &rest)
         }
+        (Some("foliage"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            foliage::run(&project.root, &rest)
+        }
         (Some("physics"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             physics::run(&project.root, &rest)
@@ -896,6 +913,15 @@ fn main() -> ExitCode {
             }
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             ui::run(&project, &rest)
+        }
+        (Some("story"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above.
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            story::run(&project, &rest)
         }
         (Some("access"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

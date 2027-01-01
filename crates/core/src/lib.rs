@@ -38,6 +38,7 @@ pub mod door;
 pub mod dynamic_mesh;
 pub mod entity;
 pub mod fixed_step;
+pub mod foliage;
 pub mod frame_time;
 pub mod game;
 pub mod gradient;
@@ -92,6 +93,7 @@ pub mod sky_table;
 pub mod snapshot;
 pub mod sprite_alpha;
 pub mod stereo;
+pub mod story;
 pub mod surface;
 pub mod surface_set;
 pub mod target;
@@ -111,6 +113,7 @@ pub mod vis;
 pub mod voices;
 pub mod vorbis;
 pub mod water;
+pub mod wind;
 
 pub use access::{
     AccessBlob, AccessData, AccessSettings, CameraFx, CaptionMode, CaptionPlace, CaptionStyle,

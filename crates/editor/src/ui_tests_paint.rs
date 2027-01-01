@@ -114,6 +114,10 @@ fn the_view_draws_a_painted_instance_from_the_products() {
         let s = &mut h.state_mut().scene_view.brush.settings;
         (s.radius, s.falloff) = (4.0, 0.0);
     }
+    // (A new selection glows for 0.6 s: a picture with it never comes back.)
+    wait_up_to(&mut h, 30, "the selection's glow to end", |app| {
+        !app.scene_view.flashing()
+    });
     let bare = h.state().scene_view.pixels();
     let p = proj(&h);
     let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
@@ -128,9 +132,24 @@ fn the_view_draws_a_painted_instance_from_the_products() {
     assert!(painted != bare, "the view draws the products' mask");
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
     // (The products are made again: slow on a loaded machine.)
-    wait_up_to(&mut h, 120, "the bare crate again", |app| {
-        app.scene_view.pixels() == bare
-    });
+    let start = std::time::Instant::now();
+    loop {
+        let view = &h.state().scene_view;
+        let now = view.pixels();
+        if now == bare {
+            break;
+        }
+        assert!(
+            start.elapsed().as_secs() < 120,
+            "the bare crate never came back: {} of {} bytes differ, glowing {}, previewing {}",
+            now.iter().zip(&bare).filter(|(a, b)| a != b).count(),
+            bare.len(),
+            view.flashing(),
+            view.brush.previewing(),
+        );
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
     leave_temp_project(&repo);
 }
 

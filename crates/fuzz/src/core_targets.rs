@@ -624,8 +624,20 @@ pub fn tscn(data: &[u8]) {
                 keep(node.outline());
             }
             // v22's chunks (issue #377): each by its tag.
+            keep(scene.validate_vis().is_ok());
+            for door in scene.doors().take(4096) {
+                keep(door);
+            }
+            for cell in 0..64 {
+                keep(scene.cell_env(cell));
+            }
             for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
                 keep(scene.chunk(tag));
+            }
+            // v26's plants (issue #374).
+            let plants = scene.chunk(trino_core::foliage::FOLI_TAG);
+            if let Some(ids) = plants.and_then(trino_core::foliage::foli_ids) {
+                keep(ids.take(4096).count());
             }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.
@@ -859,6 +871,63 @@ pub fn tuil(data: &[u8]) {
     let env = UiEnv::of_caps(&Caps::N64);
     ui.draw(&mut r, &screen, &env);
     keep(ui.stats());
+}
+
+/// TSTO: every panel, layer, key and voice, then the player driven to the
+/// end with buttons and drawn on the N64's and 3DS's caps.
+pub fn tsto(data: &[u8]) {
+    use trino_core::story::{Story, StoryButtons, StoryEnv, StoryPlayer, camera_at, layer_rect};
+    let Ok(story) = Story::parse(data) else {
+        return;
+    };
+    let lang = trino_core::LangId::new("pt-BR");
+    for i in 0..story.panels as usize {
+        let p = story.panel(i);
+        keep((p.seconds, p.fade, p.text, p.group, story.voice(&p, lang)));
+        for j in 0..p.layers as usize {
+            let l = story.layer(&p, j);
+            let camera = camera_at(&story, &p, p.seconds * 0.5, false);
+            keep(layer_rect(trino_core::Vec2::new(320.0, 240.0), &l, camera));
+        }
+    }
+    struct Devices;
+    impl trino_core::Platform for Devices {
+        fn now_micros(&self) -> u64 {
+            0
+        }
+        fn log(&self, _: &str) {}
+    }
+    struct Mute;
+    impl trino_core::Audio for Mute {
+        fn play_sound(&mut self, _: trino_core::SoundId) {}
+        fn play_music(&mut self, _: trino_core::MusicId, _: bool) {}
+        fn stop_music(&mut self) {}
+        fn set_master_volume(&mut self, _: f32) {}
+    }
+    struct Keys;
+    impl trino_core::ui::UiStrings for Keys {
+        fn get(&self, _: &str) -> Option<&str> {
+            Some("a caption of a few words, to wrap on a narrow screen")
+        }
+    }
+    let access = trino_core::AccessSettings::default();
+    let env = StoryEnv::new(&Keys, lang, access);
+    let mut player = StoryPlayer::new();
+    player.start(None);
+    let mut r = Null::default();
+    for frame in 0..200u32 {
+        let buttons = StoryButtons {
+            advance: frame % 5 == 4,
+            pause: frame % 31 == 30,
+            skip_pressed: frame == 190,
+            skip_held: frame > 190,
+        };
+        player.update(&story, &mut Devices, &mut Mute, buttons, &env, 0.1);
+        if frame % 7 == 0 {
+            player.draw(&mut r, &story, &env);
+        }
+    }
+    keep((player.panel(), player.time(), player.state()));
 }
 
 /// TSTR: every entry, the locale, font remaps and plural forms, and the
@@ -1184,6 +1253,34 @@ pub fn tcol(data: &[u8]) {
         &Aabb::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
         &mut out,
     ));
+}
+
+/// TFOL: a scene's foliage patches.
+pub fn tfol(data: &[u8]) {
+    let Ok(f) = trino_core::foliage::Foliage::parse(data) else {
+        return;
+    };
+    for i in 0..=f.species_count() {
+        keep(f.species(i).map(|s| s.model.0));
+    }
+    // No plant is two runs', nor a run two patches': the walk is the file's.
+    let mut walked = 0usize;
+    for patch in f.patches() {
+        for run in patch.runs() {
+            assert!((run.species as usize) < f.species_count());
+            keep(run.plant(run.len()).is_none());
+            walked += run.len();
+        }
+    }
+    assert!(walked <= f.plant_count());
+    // What a game does each frame.
+    let eye = trino_core::Vec3::new(0.0, 2.0, 0.0);
+    f.visit(
+        &trino_core::foliage::FoliageView::new(eye),
+        |i, instance| {
+            keep((i, instance.matrix));
+        },
+    );
 }
 
 /// TPHY: the layer matrix.

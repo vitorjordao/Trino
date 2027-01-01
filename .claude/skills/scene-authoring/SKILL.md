@@ -341,8 +341,9 @@ rules in mind:
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
-- **Portal visibility:** a camera outside every cell sees everything. Nodes outside
-  all cells (`NO_CELL`: walls, sky, exterior) always draw.
+- **Portal visibility:** without an exterior cell, a camera outside every cell sees
+  everything and nodes outside all cells (`NO_CELL`: walls, sky) always draw. With one, it
+  sees what open portals show (below).
 - **Up to 64 cells** per scene. A cell's `groups` stream with it (see Asset groups above; up to 64
   distinct groups).
 
@@ -353,6 +354,56 @@ rules in mind:
   write a longer end of the path (`"east/hall"`).
 
 See `scenes/interior.scene.ron` for a working portal example.
+
+### A house with an interior (scene v18, ADR 0133)
+
+`scenes/door.scene.ron` is the whole recipe. Steps, in order:
+
+1. **The exterior is a cell.** One `vis: Some(Cell(size: (1, 1, 1), exterior: true))` in
+   the scene itself (never in a prefab). Every node in no other cell belongs to it, and so
+   is drawn from indoors only through an open door or a window.
+2. **One cell per house** (`Cell(size: ..)` around the inner faces), the room's content as
+   its children. A house turned about Y turns its cell with it; any other tilt is said by
+   `scene check`. More than 64 cells in a scene: give a house that is placed often one cell.
+3. **Two sides of a wall are two things.** The inner faces are the room's children, the
+   outer faces (the shell) are the street's. A house is closed from both sides: the room
+   has its own floor, every wall, its ceiling and the door leaf's inner face, or indoors
+   with the door shut they are not there. Make the shell at least 10 cm thick and overlap
+   it so no light or shadow shows through a crack. The engine moves no leaf: the game
+   swings or hides both faces as its `Door` opens. Tag each face `leaf:<the portal's
+   name>` (`tags: ["leaf:front-door"]`): the scene player and the editor's preview hide
+   them while the door is open, and a game can find them by the tag.
+4. **Boxes leave no gap.** Two rooms a doorway joins meet inside the wall between them,
+   and a room's box reaches the outer face of its walls to the street: a point in no box is
+   the street's, so an eye (an orbit camera) in a gap beside a doorway sees neither room.
+   `scene check` refuses rooms that do not meet and a doorway that stops short of a room,
+   and warns of a room whose box stops short of the outer face of its doorway to the
+   street, of a doorway under 10 cm and of a street model inside a room by more than the
+   wall's thickness.
+5. **The front door is a portal** that starts shut: `Portal(size: (1.2, 2.2, 0.4),
+   a: "inside", b: "street", open: false, preload: 4.0, limit: 2.0, stand_in: true)`.
+   `size` spans the whole thickness of the wall (a portal also covers the gap between two
+   boxes). `preload` (default 8 m) is how near the eye loads the room behind the shut door,
+   `limit` (2 s) how long an opening waits for it, `stand_in: true` with a `model` on the
+   entity is the black plane the game draws while the door is `covered`. `draw_nodes` never
+   draws it and an `EntityStore` spawns it hidden: set its `visible` to `door.covered()`.
+6. **Per-room environment:** `Cell(.., environment: Some((ambient: 0.25,
+   ambient_color: (255, 236, 200), exposure: -0.5)))`; what is left out is the
+   scene's, but `fog`: a room has the fog it says, or none. The game blends it across an open doorway with
+   `vis::blend_env(a, b, t)` from `Cells::crossing(eye, metres)`.
+7. **Game code, once a frame:** `door.update(..)` (or `step(..)` when the door is
+   simulated), `cells.visible(..)`, `groups.stream_at(..)`, then draw with the mask. A
+   simulated door (its collider follows the leaf, or it is in `state_hash`) uses `step`,
+   which never reads the asset groups, and `cover` for what to draw; `update` follows
+   this machine's loading and is presentation only. A level with an exterior streams with
+   `stream_at`, never `stream` (the street would load every room with an open door).
+8. **What the engine leaves to the game** (ADR 0133): a `Door` shuts through a body
+   standing in it (ask the physics first), sounds ignore cells, a drawn room's lamps
+   light through its walls, and `CellWorld` needs `cells_under` of every body, street
+   characters too.
+9. **The budget** (`cargo xtask assets check`) is the street's groups plus one house's
+   at a time; give each house's own assets a group of their own and name it in its
+   cells.
 
 ### Lights (scene v10, prefab v8; issue #176, ADR 0088)
 
@@ -606,6 +657,49 @@ props: Some((
   `world.set_loaded(groups.ready_cells(platform, cells) | world.cells_under(&body))`,
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
+
+## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
+
+Which plants grow, how many per m² and what they keep off. Validate with
+`cargo xtask foliage check [--json]`.
+
+```ron
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 6.0, scale: (0.7, 1.2), slope: (0.0, 35.0),
+            align: 0.3, wind: 1.0, tint: ((255, 255, 255), (225, 240, 180))),
+    ],
+    keep_off: ["wall", "road", "door"], margin: 0.15, seed: 7,
+)
+```
+
+- `per_m2` is before the area's density; raising either only adds plants.
+- `align`: 0 stands upright, 1 lies on the surface (ivy on a wall: `slope: (0.0, 120.0)`).
+- `shadow: true` on a species casts its shape: into the shadow map on the PC and the Web
+  (swaying), flat on receivers on the planar tier (one draw a plant: a few bushes, not a
+  lawn), nothing on the N64's blob tier or from the consoles' merged patches. Off by default.
+- The same rules and seed give the same plants on every host. A painted density map or a
+  changed wall moves only what it touches.
+
+An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
+
+```ron
+(name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
+    platforms: (n3ds: Some((foliage: Some(0.2))), n64: Some((foliage: Some(0.0))))),
+```
+
+- `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),
+  `Mesh("models/x")` (on its surface, but not where another surface is within a metre above
+  it: a house's floor over the lawn), `Map(file: "lawn.png", size: (x, z))` (red channel of
+  a PNG in `assets/foliage/`, white is full).
+- The ground and `keep_off` come from the scene's solid items: tags or collider layers.
+- PC and Web draw every plant instanced; consoles draw merged patches and count their
+  triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
+  PC and Web only, so they don't grow on consoles: name models baked for them (the manifest's
+  `platforms`) in a console game's rules.
+- `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
+  `scene check` fails past the ceiling.
 
 ## Prefab
 

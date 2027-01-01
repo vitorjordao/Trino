@@ -68,6 +68,7 @@ const FULL: [&str; 2] = [
         anim_graph: Some((graph: "anim/a", state: "s", params: {"p": 1.0}, root_motion: false)),
         props: Some((kind: "k", enabled: false, fields: [(key: "n", value: I32(1)),
             (key: "l", value: F32s([1.0, 2.0]))])),
+        foliage: Some((rules: "foliage/a", area: Box((1.0, 2.0, 3.0)), density: 0.5, seed: Some(4))),
         platforms: (n64: Some((scale: Some((0.5, 0.5, 0.5))))))"#,
     r#"(name: "b", transform: (pos: (0.0, 1.0, 1.0), rot: (1.0, 1.0, 1.0), scale: (2.0, 2.0, 2.0)),
         visible: true, tags: ["z"],
@@ -91,6 +92,7 @@ const FULL: [&str; 2] = [
         anim_graph: Some((graph: "anim/b", params: {"p": 2.0}, root_motion: true)),
         props: Some((kind: "k", enabled: true, fields: [(key: "n", value: I32(2)),
             (key: "l", value: F32s([3.0, 4.0]))])),
+        foliage: Some((rules: "foliage/b", area: Box((4.0, 5.0, 6.0)), density: 0.7, seed: Some(9))),
         platforms: (n64: Some((scale: Some((0.6, 0.6, 0.6))))))"#,
 ];
 
@@ -538,6 +540,13 @@ fn a_reset_is_offered_where_it_does_something() {
         r#"(name: "k", collider: Some((shape: Capsule(radius: 3.0, height: 4.0))))"#,
         r#"(name: "k", collider: Some((shape: Ramp(size: (3.0, 3.0, 3.0), dir: NegZ))))"#,
         r#"(name: "k", collider: Some((shape: Mesh("models/a"))))"#,
+        r#"(name: "k", foliage: Some((rules: "foliage/a", area: Mesh("models/a"))))"#,
+        r#"(name: "k", foliage: Some((rules: "foliage/a",
+            area: Map(file: "a.png", size: (3.0, 4.0)))))"#,
+        r#"(name: "k", vis: Some(Cell(size: (1.0, 2.0, 3.0), exterior: true,
+            environment: Some((ambient: 0.5)))))"#,
+        r#"(name: "k", vis: Some(Portal(size: (1.0, 2.0, 3.0), a: "x", b: "y", open: false,
+            preload: 1.0, limit: 1.0, stand_in: true)))"#,
     ];
     kinds.extend(more.iter().map(|e| entity(e)));
     let mut wrong = Vec::new();
@@ -1836,9 +1845,28 @@ fn every_row_of_the_inspector_is_a_field() {
         ),
         (r#"Mesh("models/a")"#, "Cell(size: (1.0, 2.0, 3.0))"),
         (r#"Mesh("models/b")"#, "Cell(size: (1.0, 2.0, 3.0))"),
+        (
+            "Sphere(radius: 1.0)",
+            r#"Cell(size: (1.0, 2.0, 3.0), exterior: true, environment: Some((ambient: 0.5)))"#,
+        ),
+        (
+            "Sphere(radius: 1.0)",
+            r#"Portal(size: (1.0, 2.0, 3.0), a: "x", b: "y", open: false, preload: 1.0,
+                limit: 1.0, stand_in: true)"#,
+        ),
     ] {
         kinds.push(entity(&format!(
             r#"(name: "k", collider: Some((shape: {shape})), vis: Some({vis}))"#
+        )));
+    }
+    for area in [
+        r#"Mesh("models/a")"#,
+        r#"Mesh("models/b")"#,
+        r#"Map(file: "a.png", size: (3.0, 4.0))"#,
+        r#"Map(file: "b.png", size: (5.0, 6.0))"#,
+    ] {
+        kinds.push(entity(&format!(
+            r#"(name: "k", foliage: Some((rules: "foliage/a", area: {area})))"#
         )));
     }
     for a in kinds.iter().chain([&bare]) {

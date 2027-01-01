@@ -54,6 +54,17 @@ struct MeshCtx {
     rim: vec4<f32>,
     // xyz: the camera in world space.
     eye: vec4<f32>,
+    // xyz: the world's x and z axes in view space, beside `view_up`.
+    view_x: vec4<f32>,
+    view_z: vec4<f32>,
+    // The wind (`trino_core::wind::WindFrame::rows`): xy direction, z
+    // strength, w gust.
+    wind: vec4<f32>,
+    // xy: how far the gusts have travelled, in cells; z: cells per metre; w:
+    // flutter.
+    gusts: vec4<f32>,
+    // x: the flutter's clock, turns.
+    wind_clock: vec4<f32>,
 };
 
 @group(2) @binding(0) var<uniform> ctx: MeshCtx;
@@ -120,12 +131,19 @@ const FLAG_WHOLE: u32 = 1073741824u;
 const FLAG_SWELL: u32 = 2147483648u;
 // The draw lies on another surface: `surface::decal_z` for this target.
 const FLAG_DECAL: u32 = 128u;
-// Of `GpuInstance::misc.w`: the matrix scales unevenly or shears
-// (`xform_normal`), the triangles are wound the other way, and the fog
-// takes the draw's alpha (`Blend::Multiply`).
+// `GpuInstance::misc.w`, laid out as `gpu_tnl.rs` says: 0..15 the scroll's
+// u; the matrix scales unevenly or shears (`xform_normal`), the triangles are
+// wound the other way, the fog takes the draw's alpha (`Blend::Multiply`);
+// the share of a change of level in four bits and the sign; the detail
+// layer's UV scale; how much the copy moves with the wind.
 const FLAG_SKEWED: u32 = 65536u;
 const FLAG_REWOUND: u32 = 131072u;
 const FLAG_MULTIPLY: u32 = 262144u;
+const SHARE_SHIFT: u32 = 19u;
+const SHARE_HIGH_SHIFT: u32 = 31u;
+const DETAIL_SHIFT: u32 = 23u;
+const SWAY_SHIFT: u32 = 27u;
+const FOUR_BITS: u32 = 15u;
 // `Caps::depth_step` of the PC and the Web.
 const DEPTH_STEP: f32 = 1.0 / 4194304.0;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
@@ -155,7 +173,8 @@ fn unpack(c: u32) -> vec4<u32> {
 
 // What `cut_out` takes of a copy.
 fn mesh_cut(inst: InstIn) -> u32 {
-    let share = ((inst.misc.w >> 19u) & 15u) | ((inst.misc.w >> 31u) << 4u);
+    let share = ((inst.misc.w >> SHARE_SHIFT) & FOUR_BITS)
+        | ((inst.misc.w >> SHARE_HIGH_SHIFT) << 4u);
     return (inst.palette.w >> 24u) | (share << 8u);
 }
 
@@ -217,6 +236,56 @@ fn posed(j: u32, inst: InstIn, pos: vec3<f32>, n: vec3<f32>) -> Posed {
         out.normal = xform_dir(w0, w1, w2, n);
     }
     return out;
+}
+
+// The wind's sway (issue #374): `trino_core::wind::WindFrame`, the CPU
+// reference, names each of these.
+
+// `lattice`: a value 0..1 per point of the gust field.
+fn sway_lattice(i: vec2<i32>) -> f32 {
+    var h = (bitcast<u32>(i.x) * 0x8DA6B343u) ^ (bitcast<u32>(i.y) * 0xD8163841u);
+    h = (h ^ (h >> 13u)) * 0x5BD1E995u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0xFFFFu) / 65535.0;
+}
+
+// `WindFrame::gust_at`.
+fn sway_gust(at: vec2<f32>) -> f32 {
+    let q = at * ctx.gusts.z - ctx.gusts.xy;
+    let cell = floor(q);
+    let i = vec2<i32>(cell);
+    let t = q - cell;
+    let s = t * t * (3.0 - 2.0 * t);
+    let a = sway_lattice(i);
+    let b = sway_lattice(i + vec2<i32>(1, 0));
+    let c = sway_lattice(i + vec2<i32>(0, 1));
+    let d = sway_lattice(i + vec2<i32>(1, 1));
+    let near = a + (b - a) * s.x;
+    let far = c + (d - c) * s.x;
+    return 1.0 + ctx.wind.w * (2.0 * (near + (far - near) * s.y) - 1.0);
+}
+
+// `water::sin_turns`.
+fn sway_sin(t: f32) -> f32 {
+    let u = 2.0 * fract(t + 0.5) - 1.0;
+    let y = 4.0 * u * (1.0 - abs(u));
+    return 0.225 * (y * abs(y) - y) + y;
+}
+
+// `WindFrame::sway`: how far the world point `p` of a plant rooted at `root`
+// moves, by a response of 0..1.
+fn sway_offset(root: vec3<f32>, p: vec3<f32>, r: f32) -> vec3<f32> {
+    let h = max(p.y - root.y, 0.0);
+    let lean = ctx.wind.z * sway_gust(root.xz) * r * (h * h / (h + 0.5));
+    let mask = min(h / 0.25, 1.0);
+    let shake = ctx.gusts.w * mask * r
+        * sway_sin(ctx.wind_clock.x + p.x * 1.7 + p.y * 0.9 + p.z * 1.3);
+    let d = ctx.wind.xy * lean;
+    var drop = 0.0;
+    if h > 0.0 {
+        drop = min(dot(d, d) / (2.0 * h), h * 0.5);
+    }
+    return vec3<f32>(d.x - ctx.wind.y * shake, shake * 0.5 - drop, d.y + ctx.wind.x * shake);
 }
 
 // What both vertex stages compute: the plain stage's output and, for the
@@ -288,6 +357,13 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
             let h = liquid_lift(world, normalize(n), foam);
             world.y += h;
             p += h * ctx.view_up.xyz;
+        }
+        let sway = (inst.misc.w >> SWAY_SHIFT) & FOUR_BITS;
+        if sway != 0u {
+            let root = vec3<f32>(inst.m0.w, inst.m1.w, inst.m2.w);
+            let d = sway_offset(root, world, f32(sway) / f32(FOUR_BITS));
+            world += d;
+            p += d.x * ctx.view_x.xyz + d.y * ctx.view_up.xyz + d.z * ctx.view_z.xyz;
         }
     }
     if shading == SHADING_FLAT {
@@ -416,7 +492,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     out.view_z = p.z;
     out.params = vec3<f32>(
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
-        bitcast<f32>(inst.misc.w & 0x7F800000u),
+        f32((1u << ((inst.misc.w >> DETAIL_SHIFT) & FOUR_BITS)) >> 1u),
         f32(mesh_cut(inst)),
     );
     out.weights = weights;

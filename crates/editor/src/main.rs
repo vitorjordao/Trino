@@ -61,6 +61,7 @@ mod game_process;
 mod gizmo;
 mod groups;
 mod index;
+mod interior;
 mod kept;
 mod kit;
 #[cfg(test)]
@@ -98,6 +99,7 @@ mod recent;
 mod scenes;
 mod selection;
 mod shipping;
+mod story_view;
 mod texel;
 mod textures;
 mod theme;

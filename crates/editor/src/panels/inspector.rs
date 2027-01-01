@@ -126,6 +126,28 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
+    // Why the scene's camera draws this cell, or does not (issue #377). Asked
+    // only of a cell: the answer reads every item.
+    let is_cell = matches!(
+        app.doc.scene.get(path).and_then(|e| e.vis.as_ref()),
+        Some(VisComponent::Cell { .. })
+    );
+    let why_cell = is_cell.then(|| {
+        crate::interior::why_cell(
+            &app.resolved,
+            &app.doors.cells(&app.resolved),
+            path,
+            &app.doc.scene.environment.core_camera(),
+            trino_core::Vec2::new(320.0, 240.0),
+        )
+    });
+    let why_cell = why_cell.flatten();
+    // The door this portal is, shown open in the views or not (issue #377).
+    let door = app.resolved.doors.iter().find_map(|d| {
+        let item = &app.resolved.items[d.item as usize];
+        (item.owner == path && !item.from_prefab).then(|| item.name.clone())
+    });
+    let mut previewed = door.as_ref().map(|d| app.doors.some.contains(d));
     let impostor_names: Vec<String> = app.lib.impostors.keys().cloned().collect();
     // Collision (issue #66): the models with a `collision` mesh and the
     // project's layers.
@@ -997,6 +1019,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.glow = None;
     }
 
+    // Foliage (issue #374).
+    let mut remove_foliage = false;
+    if let Some(f) = &mut e.foliage {
+        theme::component(ui, "c-foliage", icon::PLANT, c::TRIGGER, "Foliage", |ui| {
+            remove_foliage = foliage_component(ui, f, &app.project.root, &model_names, &marks)
+        });
+    }
+    if remove_foliage {
+        e.foliage = None;
+    }
+
     // Light (issue #176).
     let mut remove_light = false;
     if let Some(l) = &mut e.light {
@@ -1108,8 +1141,18 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 this.who_has(ui);
                 this.field("is", "vis.is").note(ui, "Is");
                 match vis {
-                    VisComponent::Cell { size, groups } => {
+                    VisComponent::Cell {
+                        size,
+                        groups,
+                        exterior,
+                        environment,
+                    } => {
                         size_row.vec3(ui, "Size", size, 0.1, "");
+                        marks.row("vis.exterior").prop(ui, "Exterior", |ui| {
+                            ui.checkbox(exterior, "The street").on_hover_text(
+                                "The cell of every point in no other cell. One per scene.",
+                            );
+                        });
                         marks.row("vis.groups").prop(ui, "Groups", |ui| {
                             // `boot` is always loaded: never a cell's.
                             let names: Vec<String> = group_names
@@ -1138,8 +1181,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             .size(11.5)
                             .color(c::TEXT_FAINT),
                         );
+                        marks.row("vis.environment").prop(ui, "Environment", |ui| {
+                            let mut own = environment.is_some();
+                            if ui.checkbox(&mut own, "Its own").changed() {
+                                *environment = own.then(|| trino_scene::CellEnvDef {
+                                    ambient: Some(0.3),
+                                    ..Default::default()
+                                });
+                            }
+                        });
+                        if let Some(env) = environment {
+                            cell_environment(ui, env);
+                        }
+                        if let Some(why) = &why_cell {
+                            ui.label(RichText::new(why).size(11.5).color(c::TEXT_WEAK));
+                        }
                     }
-                    VisComponent::Portal { size, a, b } => {
+                    VisComponent::Portal {
+                        size,
+                        a,
+                        b,
+                        open,
+                        preload,
+                        limit,
+                        stand_in,
+                    } => {
                         size_row.vec3(ui, "Size", size, 0.05, "");
                         for (label, value, at) in [("Cell A", a, "vis.a"), ("Cell B", b, "vis.b")] {
                             marks.row(at).prop(ui, label, |ui| {
@@ -1152,6 +1218,44 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 }
                             });
                         }
+                        marks.row("vis.open").prop(ui, "Open", |ui| {
+                            ui.checkbox(open, "Starts open");
+                        });
+                        marks.row("vis.preload").prop(ui, "Preload", |ui| {
+                            let r = ui.add(
+                                theme::drag(preload)
+                                    .speed(0.1)
+                                    .range(0.0..=63.75)
+                                    .suffix(" m"),
+                            );
+                            r.on_hover_text(
+                                "How near the camera loads the room behind the shut door.",
+                            );
+                        });
+                        marks.row("vis.limit").prop(ui, "Limit", |ui| {
+                            let r = ui.add(
+                                theme::drag(limit)
+                                    .speed(0.05)
+                                    .range(0.0..=25.5)
+                                    .suffix(" s"),
+                            );
+                            r.on_hover_text(
+                                "How long an opening waits for the room before it opens anyway.",
+                            );
+                        });
+                        marks.row("vis.stand_in").prop(ui, "Stand-in", |ui| {
+                            ui.checkbox(stand_in, "This model covers the doorway")
+                                .on_hover_text(
+                                    "Not drawn with the scene: the game draws it while the \
+                                     door is covered.",
+                                );
+                        });
+                        if let Some(on) = &mut previewed {
+                            ui.checkbox(on, "Preview open").on_hover_text(
+                                "Show this door open in the views: the room through it, and \
+                                 no leaf. The scene is not changed.",
+                            );
+                        }
                     }
                 }
                 remove_vis = marks.row("vis").foot(ui, "Remove");
@@ -1160,6 +1264,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
     if remove_vis {
         e.vis = None;
+    }
+    match (door, previewed) {
+        (Some(d), Some(true)) => {
+            app.doors.some.insert(d);
+        }
+        (Some(d), Some(false)) => {
+            app.doors.some.remove(&d);
+        }
+        _ => {}
     }
 
     // Per-platform variants (PC / N64 / 3DS / Web columns, and the
@@ -1287,6 +1400,20 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()
                 {
                     e.glow = Some(trino_scene::GlowComponent::default());
+                }
+                if !fixed
+                    && e.foliage.is_none()
+                    && ui
+                        .button(format!("{}  Foliage", icon::PLANT))
+                        .on_hover_text("Plants scattered over an area, from a rules file")
+                        .clicked()
+                {
+                    e.foliage = Some(trino_scene::art::FoliageDef {
+                        rules: "foliage/lawn".into(),
+                        area: trino_scene::art::FoliageArea::Box(crate::multi::FOLIAGE_BOX),
+                        density: 1.0,
+                        seed: None,
+                    });
                 }
                 if e.light.is_none()
                     && ui
@@ -2164,6 +2291,7 @@ pub(crate) fn material_editor_on(
     }
     changed |= super::surface::maps_editor(ui, def, textures);
     changed |= super::surface::layers_editor(ui, &mut def.layers, textures);
+    changed |= super::surface::parallax_editor(ui, def);
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);
@@ -4861,6 +4989,116 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent, marks: 
     marks.row("glow").foot(ui, "Remove")
 }
 
+/// An entity's foliage (issue #374): the rules file, the area the plants grow
+/// on, their density and seed. Returns true to remove it.
+fn foliage_component(
+    ui: &mut egui::Ui,
+    f: &mut trino_scene::art::FoliageDef,
+    root: &std::path::Path,
+    models: &[(String, bool)],
+    marks: &Marks,
+) -> bool {
+    use trino_scene::art::FoliageArea;
+    use trino_scene::foliage::{FOLIAGE_DIR, FOLIAGE_SUFFIX};
+    marks.row("foliage").who_has(ui);
+    marks.row("foliage.rules").prop(ui, "Rules", |ui| {
+        egui::ComboBox::from_id_salt("foliage-rules")
+            .selected_text(theme::several::shown(f.rules.as_str()))
+            .show_ui(ui, |ui| {
+                // (The folder is read while the list is open.)
+                let mut names: Vec<String> = std::fs::read_dir(root.join(FOLIAGE_DIR))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .filter_map(|n| Some(format!("foliage/{}", n.strip_suffix(FOLIAGE_SUFFIX)?)))
+                    .collect();
+                names.sort();
+                for name in names {
+                    if theme::option(ui, f.rules == name, &name) {
+                        f.rules = name;
+                    }
+                }
+            })
+            .response
+            .on_hover_text("assets/foliage/<name>.foliage.ron: the plants and where they may grow");
+    });
+    let kind = match f.area {
+        FoliageArea::Box(_) => "Box",
+        FoliageArea::Mesh(_) => "Mesh",
+        FoliageArea::Map { .. } => "Density map",
+    };
+    marks.row("foliage.area").prop(ui, "Area", |ui| {
+        egui::ComboBox::from_id_salt("foliage-area")
+            .selected_text(theme::several::shown(kind))
+            .show_ui(ui, |ui| {
+                if theme::option(ui, kind == "Box", "Box") && kind != "Box" {
+                    f.area = FoliageArea::Box(crate::multi::FOLIAGE_BOX);
+                }
+                if theme::option(ui, kind == "Mesh", "Mesh") && kind != "Mesh" {
+                    let first = models.first().map(|(n, _)| n.clone());
+                    f.area = FoliageArea::Mesh(first.unwrap_or_default());
+                }
+                if theme::option(ui, kind == "Density map", "Density map") && kind != "Density map"
+                {
+                    f.area = FoliageArea::Map {
+                        file: "density.png".into(),
+                        size: crate::multi::FOLIAGE_MAP,
+                    };
+                }
+            });
+    });
+    let metres = |ui: &mut egui::Ui, v: &mut f32| {
+        ui.add(theme::drag(v).speed(0.05).range(0.1..=1000.0).suffix(" m"));
+    };
+    match &mut f.area {
+        FoliageArea::Box(size) => {
+            marks.row("foliage.area.size").prop(ui, "Size", |ui| {
+                for v in size.iter_mut() {
+                    metres(ui, v);
+                }
+            });
+        }
+        FoliageArea::Mesh(model) => {
+            marks.row("foliage.area.mesh").prop(ui, "Surface", |ui| {
+                egui::ComboBox::from_id_salt("foliage-mesh")
+                    .selected_text(theme::several::shown(model.as_str()))
+                    .show_ui(ui, |ui| {
+                        for (name, _) in models {
+                            if theme::option(ui, model == name, name) {
+                                model.clone_from(name);
+                            }
+                        }
+                    });
+            });
+        }
+        FoliageArea::Map { file, size } => {
+            marks.row("foliage.area.file").prop(ui, "Map", |ui| {
+                ui.add(egui::TextEdit::singleline(file).desired_width(140.0))
+                    .on_hover_text("An 8-bit PNG under assets/foliage/: white is full density");
+            });
+            marks.row("foliage.area.size").prop(ui, "Size", |ui| {
+                for v in size.iter_mut() {
+                    metres(ui, v);
+                }
+            });
+        }
+    }
+    marks.row("foliage.density").prop(ui, "Density", |ui| {
+        ui.add(theme::drag(&mut f.density).speed(0.01).range(0.0..=8.0))
+            .on_hover_text("Multiplies every species' plants per square metre");
+    });
+    marks.row("foliage.seed").prop(ui, "Own seed", |ui| {
+        let mut own = f.seed.is_some();
+        if ui.checkbox(&mut own, "").changed() {
+            f.seed = own.then_some(0);
+        }
+        if let Some(seed) = &mut f.seed {
+            ui.add(theme::drag(seed));
+        }
+    });
+    marks.row("foliage").foot(ui, "Remove")
+}
+
 /// An entity's Light component (issue #176). Returns true to remove it.
 fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent, marks: &Marks) -> bool {
     use trino_scene::LightKindDef;
@@ -5582,4 +5820,66 @@ fn budget_section(
         });
     }
     picked
+}
+
+/// A cell's own environment: each value it says, over the scene's.
+fn cell_environment(ui: &mut egui::Ui, env: &mut trino_scene::CellEnvDef) {
+    fn said<T: Copy>(
+        ui: &mut egui::Ui,
+        name: &str,
+        value: &mut Option<T>,
+        start: T,
+        edit: impl FnOnce(&mut egui::Ui, &mut T),
+    ) {
+        theme::prop(ui, name, |ui| {
+            let mut on = value.is_some();
+            if ui.checkbox(&mut on, "").changed() {
+                *value = on.then_some(start);
+            }
+            match value {
+                Some(v) => edit(ui, v),
+                None => {
+                    ui.label(RichText::new("the scene's").color(c::TEXT_FAINT));
+                }
+            }
+        });
+    }
+    said(ui, "Ambient", &mut env.ambient, 0.3, |ui, v| {
+        ui.add(theme::drag(v).speed(0.01).range(0.0..=1.0));
+    });
+    said(ui, "Color", &mut env.ambient_color, [255; 3], |ui, v| {
+        theme::color_rgb(ui, v);
+    });
+    said(ui, "Exposure", &mut env.exposure, 0.0, |ui, v| {
+        ui.add(theme::drag(v).speed(0.05).range(-8.0..=8.0));
+    });
+    theme::prop(ui, "Fog", |ui| {
+        let mut on = env.fog.is_some();
+        if ui.checkbox(&mut on, "In this room").changed() {
+            env.fog = on.then_some(trino_scene::FogDef {
+                color: [128; 3],
+                near: 4.0,
+                far: 12.0,
+            });
+        }
+    });
+    if let Some(f) = &mut env.fog {
+        theme::prop(ui, "Fog color", |ui| theme::color_rgb(ui, &mut f.color));
+        theme::prop(ui, "Start", |ui| {
+            if ui
+                .add(theme::drag(&mut f.near).speed(0.2).suffix(" m"))
+                .changed()
+            {
+                clamp_fog_near(f);
+            }
+        });
+        theme::prop(ui, "Full", |ui| {
+            if ui
+                .add(theme::drag(&mut f.far).speed(0.2).suffix(" m"))
+                .changed()
+            {
+                clamp_fog_far(f);
+            }
+        });
+    }
 }

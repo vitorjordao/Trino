@@ -44,6 +44,8 @@ fn interior() -> Scene {
     hall.vis = Some(VisComponent::Cell {
         size: [4.0, 3.0, 4.0],
         groups: vec!["hall".into()],
+        exterior: false,
+        environment: None,
     });
     hall.children
         .push(Entity::new("lamp").with_model(ModelComponent::new("models/lamp")));
@@ -52,6 +54,8 @@ fn interior() -> Scene {
     kitchen.vis = Some(VisComponent::Cell {
         size: [4.0, 3.0, 4.0],
         groups: vec!["kitchen".into(), "hall".into()],
+        exterior: false,
+        environment: None,
     });
     let mut pot = Entity::new("pot").with_model(ModelComponent::new("models/pot"));
     pot.sound = Some(SoundComponent::new("sounds/boil"));
@@ -62,6 +66,8 @@ fn interior() -> Scene {
     yard.vis = Some(VisComponent::Cell {
         size: [4.0, 3.0, 4.0],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     let mut sign = Entity::new("sign");
     sign.sprite = Some(SpriteComponent::new("sprites/sign"));

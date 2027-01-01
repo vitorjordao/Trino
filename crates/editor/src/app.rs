@@ -83,6 +83,8 @@ pub enum Tab {
     /// The project's PC saves decoded read-only (issue #68): slots,
     /// sequence numbers, checks, the version tag.
     Saves,
+    /// Illustrated story scenes (issue #380).
+    Story,
     /// The parts of a modular kit (`kits/*.kit.ron`, issue #370), picked and
     /// snapped into the scene.
     Kit,
@@ -98,7 +100,7 @@ impl Tab {
     }
 
     /// Every tab, in the Window menu's order.
-    pub const ALL: [Tab; 20] = [
+    pub const ALL: [Tab; 21] = [
         Tab::Scene,
         Tab::Game,
         Tab::Hierarchy,
@@ -117,6 +119,7 @@ impl Tab {
         Tab::Localization,
         Tab::Net,
         Tab::Saves,
+        Tab::Story,
         Tab::Kit,
         Tab::Level,
     ];
@@ -142,6 +145,7 @@ impl Tab {
             Tab::Profiler => (icon::PULSE, "Profiler"),
             Tab::Net => (icon::WIFI_HIGH, "Net"),
             Tab::Saves => (icon::FLOPPY_DISK, "Saves"),
+            Tab::Story => (icon::FILM_STRIP, "Story"),
             Tab::Kit => (icon::PUZZLE_PIECE, "Kit"),
         };
         format!("{glyph}  {name}")
@@ -171,6 +175,9 @@ pub enum Cmd {
     },
     Delete(Vec<usize>),
     Duplicate(Vec<usize>),
+    /// GameObject › Wrap Selection in a Cell: a room around the selected
+    /// entities, its children (issue #377).
+    WrapInCell,
     Reparent {
         from: Vec<usize>,
         to: Option<Vec<usize>>,
@@ -884,6 +891,19 @@ fn named_by(
 /// what the editor wrote since (`None`: no file).
 type Unsaved = (Option<Vec<u8>>, Option<Vec<u8>>);
 
+/// What the Story tab's check reads besides `stories/`, and whether with
+/// its subfolders.
+const STORY_SOURCES: [(&str, bool); 3] = [
+    ("assets", false),
+    ("assets/n64", true),
+    ("assets/3ds", true),
+];
+
+/// Asks the text files' watcher to follow one more folder (a scene opened
+/// from outside `scenes/`), with its subfolders when `true`. It owns the
+/// watcher.
+pub(crate) type WatchFolder = Box<dyn FnMut(&Path, bool) -> bool>;
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -1051,9 +1071,8 @@ pub struct App {
     pub(crate) asset_events: Receiver<pipeline::watch::Changed>,
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
-    /// The text files' watcher, asked to follow one more folder (a scene
-    /// opened from outside `scenes/`). It owns the watcher.
-    watch_folder: Box<dyn FnMut(&Path) -> bool>,
+    /// The text files' watcher.
+    pub(crate) watch_folder: WatchFolder,
     /// What the file watcher follows: what `App::new` registered, and the
     /// folders [`App::watch_folder`] added since.
     watched: crate::scenes::Watched,
@@ -1090,6 +1109,9 @@ pub struct App {
     /// The cells whose physics the Scene view treats as loaded (issue #115,
     /// bits; `TRINO_EDITOR_PHYSICS_CELLS=0b011`).
     pub physics_cells: u64,
+    /// The doors the views show open (issue #377; View › Preview doors open,
+    /// a portal's Preview open, `TRINO_EDITOR_DOORS=open`).
+    pub doors: crate::interior::DoorPreview,
     /// Dev hook `TRINO_EDITOR_PLAY=here`: start Play here on the first frame.
     play_here_on_start: bool,
     /// The scene entities' animation graphs (posed in place) and the clock
@@ -1146,6 +1168,7 @@ pub struct App {
     pub access: crate::access::AccessState,
     /// The UI tab: the screens (`ui/*.ui.ron`), the open one, its preview.
     pub ui_screens: crate::ui_screens::UiScreens,
+    pub story: Box<crate::story_view::StoryView>,
     /// The Localization tab: the string tables, the preview language.
     pub localization: crate::localization::Localization,
     /// The Project tab (issue #61): achievements and packaging.
@@ -1494,6 +1517,7 @@ impl App {
             "scenes",
             "prefabs",
             "ui",
+            "stories",
             "assets/materials",
             "assets/impostors",
             "assets/shared/particles",
@@ -1505,7 +1529,9 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if (dir.starts_with("examples/") || dir == "assets/trims") && !Path::new(dir).is_dir() {
+            if (dir.starts_with("examples/") || dir == "stories" || dir == "assets/trims")
+                && !Path::new(dir).is_dir()
+            {
                 continue;
             }
             let _ = std::fs::create_dir_all(dir);
@@ -1513,6 +1539,23 @@ impl App {
                 log.warn(format!("cannot watch {dir}: {e}"));
             }
             watched.trees.push(PathBuf::from(dir));
+        }
+        // The Story tab's check reads the manifest and the consoles' own
+        // masters, whose edits change no PC byte (so no rebake tells).
+        if Path::new("stories").is_dir() {
+            for (dir, deep) in STORY_SOURCES {
+                let dir = Path::new(dir);
+                let mode = if deep {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                if dir.is_dir()
+                    && let Err(e) = file_watcher.watch(dir, mode)
+                {
+                    log.warn(format!("cannot watch {}: {e}", dir.display()));
+                }
+            }
         }
         // What the scene's products read beside these (issue #381), where the
         // project has it.
@@ -1635,14 +1678,19 @@ impl App {
             asset_events,
             _asset_watcher: Box::new(watcher),
             file_events,
-            watch_folder: Box::new(move |dir: &Path| {
+            watch_folder: Box::new(move |dir: &Path, deep: bool| {
                 // (The project's root is the working directory.)
                 let dir = if dir.as_os_str().is_empty() {
                     Path::new(".")
                 } else {
                     dir
                 };
-                file_watcher.watch(dir, RecursiveMode::NonRecursive).is_ok()
+                let mode = if deep {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                file_watcher.watch(dir, mode).is_ok()
             }),
             watched,
             written: Default::default(),
@@ -1676,6 +1724,7 @@ impl App {
                 Ok("profiler") => Some(Tab::Profiler),
                 Ok("net") => Some(Tab::Net),
                 Ok("saves") => Some(Tab::Saves),
+                Ok("story") => Some(Tab::Story),
                 Ok("kit") => Some(Tab::Kit),
                 _ if std::env::var_os("TRINO_EDITOR_UI").is_some() => Some(Tab::Ui),
                 _ if std::env::var_os("TRINO_EDITOR_TRACE").is_some() => Some(Tab::Profiler),
@@ -1692,6 +1741,10 @@ impl App {
                 Ok("here" | "record")
             ) || std::env::var_os("TRINO_EDITOR_REPLAY").is_some(),
             simulate_controller: std::env::var("TRINO_EDITOR_PHYSICS").as_deref() == Ok("sim"),
+            doors: crate::interior::DoorPreview {
+                all: std::env::var("TRINO_EDITOR_DOORS").is_ok_and(|v| v == "open"),
+                ..Default::default()
+            },
             physics_cells: std::env::var("TRINO_EDITOR_PHYSICS_CELLS")
                 .ok()
                 .and_then(|v| match v.strip_prefix("0b") {
@@ -1778,6 +1831,12 @@ impl App {
             shipping_preview: None,
             // Dev hook: TRINO_EDITOR_UI=<screen>[,<platform>[,<lang>[,<node
             // id>]]] opens the UI tab on that screen.
+            story: {
+                let mut s = crate::story_view::StoryView::load(&root);
+                // TRINO_EDITOR_LANG: the editor-wide preview language.
+                s.lang = localization.preview.clone().unwrap_or_default();
+                Box::new(s)
+            },
             ui_screens: {
                 let mut s = crate::ui_screens::UiScreens::from_env(&root);
                 // TRINO_EDITOR_LANG: the editor-wide preview language.
@@ -1811,6 +1870,7 @@ impl App {
             rev: self.rev,
             scene_rev: self.scene_rev,
             content: self.kept.content(),
+            doors: &self.doors,
             animate: self.animate,
             lod_preview: self.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
             budgets: self.budgets.as_ref().map(|b| &b.1),
@@ -2736,7 +2796,7 @@ impl App {
         if self.watched.folders.contains(&folder) {
             return;
         }
-        if !(self.watch_folder)(&folder) {
+        if !(self.watch_folder)(&folder, false) {
             self.log.warn(format!("cannot watch {}", folder.display()));
         }
         self.watched.folders.push(folder);
@@ -2762,6 +2822,26 @@ impl App {
             .collect();
         for folder in folders {
             self.watch_dir(folder);
+        }
+        // A project's first story: there was no `stories/` to watch at the
+        // start (a game project gets no stray folder).
+        let stories = Path::new("stories");
+        if !self.watched.trees.iter().any(|t| t == stories)
+            && !self.watched.folders.iter().any(|f| f == stories)
+            && stories.is_dir()
+        {
+            if !(self.watch_folder)(stories, false) {
+                self.log.warn("cannot watch stories".to_string());
+            }
+            for (dir, deep) in STORY_SOURCES {
+                let dir = Path::new(dir);
+                if dir.is_dir() && !(self.watch_folder)(dir, deep) {
+                    self.log.warn(format!("cannot watch {}", dir.display()));
+                }
+            }
+            self.watched.folders.push(stories.to_path_buf());
+            let root = self.project.root.clone();
+            self.story.files_changed(&root);
         }
         // Assets (rebaked by the pipeline watcher).
         let mut changed_ids: Vec<u32> = Vec::new();
@@ -2898,7 +2978,7 @@ impl App {
                         self.watched.trees.retain(|f| f != &p);
                     } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
                     {
-                        if !(self.watch_folder)(&p) {
+                        if !(self.watch_folder)(&p, false) {
                             self.log.warn(format!("cannot watch {}", p.display()));
                         }
                         self.watched.folders.push(p.clone());
@@ -3005,6 +3085,10 @@ impl App {
             {
                 // A painted mask, a kit, the foliage rules: what the
                 // products are made from is new.
+                if s.starts_with("assets/foliage/") {
+                    let root = self.project.root.clone();
+                    self.lib.load_foliage(&root);
+                }
                 self.project.generation += 1;
                 self.log.toast(
                     Level::Ok,
@@ -3021,9 +3105,24 @@ impl App {
                     Some(Err(e)) => self.log.toast(Level::Error, e),
                     None => {}
                 }
+            } else if s.starts_with("stories/") && s.ends_with(".story.ron") {
+                // A story edited outside: the Story tab follows.
+                let root = self.project.root.clone();
+                self.story.files_changed(&root);
+                self.log.toast(
+                    Level::Ok,
+                    format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                );
+            } else if s == "assets/manifest.toml"
+                || s.starts_with("assets/n64/")
+                || s.starts_with("assets/3ds/")
+            {
+                let root = self.project.root.clone();
+                self.story.files_changed(&root);
             } else if s.starts_with("assets/i18n/") && s.ends_with(".ron") {
                 // The string tables: the UI tab and the Localization tab.
                 let root = self.project.root.clone();
+                self.story.files_changed(&root);
                 self.ui_screens.reload_langs(&root);
                 self.localization.reload(&root);
                 match &self.ui_screens.langs_error {
@@ -3498,6 +3597,7 @@ impl App {
                 self.log.info(format!("deleted {}", e.name));
             }
             Cmd::Duplicate(path) => self.duplicate(vec![path], 1.0)?,
+            Cmd::WrapInCell => self.wrap_in_cell(ctx)?,
             Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
             Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MoveInFile { paths, at, whose } => {
@@ -4687,7 +4787,7 @@ impl App {
     }
 
     /// Take entities to a place among the children of `to`.
-    fn move_to(
+    pub(crate) fn move_to(
         &mut self,
         paths: Vec<Vec<usize>>,
         to: Option<Vec<usize>>,
@@ -5138,6 +5238,15 @@ impl App {
                 ui.menu_button(format!("{}  Create", icon::PLUS), |ui| {
                     crate::panels::hierarchy::create_menu(self, ui, None);
                 });
+                if item(
+                    ui,
+                    sel.is_some(),
+                    icon::CUBE_TRANSPARENT,
+                    "Wrap Selection in a Cell",
+                    "",
+                ) {
+                    self.cmds.push(Cmd::WrapInCell);
+                }
                 ui.separator();
                 if item(
                     ui,
@@ -5209,6 +5318,7 @@ impl App {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
                 ui.checkbox(&mut self.scene_view.choice.level_lights, "Level lights (L)");
+                ui.checkbox(&mut self.doors.all, "Preview doors open");
                 ui.checkbox(
                     &mut self.scene_view.choice.pins,
                     "Pins of empty entities (I)",
@@ -5698,6 +5808,7 @@ impl App {
                     .resolved
                     .warnings
                     .iter()
+                    .chain(&self.resolved.notes)
                     .chain(away)
                     .map(String::as_str)
                     .collect();
@@ -8085,6 +8196,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             | Tab::Profiler
             | Tab::Net
             | Tab::Saves
+            | Tab::Story
             | Tab::Kit => [false, false],
             _ => [false, true],
         }
@@ -8161,6 +8273,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Profiler => crate::panels::profiler::ui(app, ui),
             Tab::Net => crate::panels::net::ui(app, ui),
             Tab::Saves => crate::panels::saves::ui(app, ui),
+            Tab::Story => crate::panels::story::ui(app, ui),
             Tab::Kit => crate::panels::kit::ui(app, ui),
         }
     }
@@ -8210,6 +8323,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         rev: app.rev,
         scene_rev: app.scene_rev,
         content: kept.content(),
+        doors: &app.doors,
         animate: app.animate,
         lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
         budgets: app.budgets.as_ref().map(|b| &b.1),

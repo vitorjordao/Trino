@@ -19,7 +19,7 @@
 pub(crate) mod bake;
 mod console;
 mod decals;
-mod foliage;
+pub(crate) mod foliage;
 mod key;
 pub mod masks;
 mod merge;

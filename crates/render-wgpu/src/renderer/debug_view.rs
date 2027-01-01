@@ -23,7 +23,9 @@ use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 use super::batch::{Segment, TexKey, TriKind};
 use super::cut::{self, Cut, Share};
 use super::gpu_tnl::{self, Faces};
-use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface};
+use super::{
+    OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface, writes_depth,
+};
 
 const VALUES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -529,6 +531,8 @@ struct PipeKey {
     /// Its surface has maps (`TexKey::has_maps`): a larger group of textures
     /// and a module that reads them.
     maps: bool,
+    /// An opaque draw of a surface that writes the depth of what it shows.
+    deep: bool,
     faces: Faces,
     role: Role,
 }
@@ -840,6 +844,12 @@ impl ViewGpu {
             ),
             Role::Holes => ("fs_view", None, wgpu::ColorWrites::empty(), true),
         };
+        // (Those of `debug_view_maps.wgsl`, which have the march.)
+        let entry = match (key.deep, entry) {
+            (true, "fs_view") => "fs_view_deep",
+            (true, _) => "fs_view_count_deep",
+            (false, _) => entry,
+        };
         let describe = |buffers: &[wgpu::VertexBufferLayout<'_>]| {
             pipes::render(
                 device,
@@ -1078,11 +1088,14 @@ impl PcRenderer {
                     }
                     let card = texture.is_some_and(|t| t.wrap == TexWrap::Cutout);
                     let opaque = kind_is_opaque(*kind);
+                    let deep =
+                        opaque && texture.is_some_and(|t| writes_depth(&self.surfaces, t.layers));
                     for &role in roles(view, opaque, card && opaque || kind_is_cut(*kind)) {
                         let key = PipeKey {
                             view,
                             mesh: false,
                             maps: texture.is_some_and(|t| t.has_maps()),
+                            deep,
                             faces: Faces::Both,
                             role,
                         };
@@ -1099,11 +1112,13 @@ impl PcRenderer {
                         let Some(b) = g.view_call(batch, &mut number) else {
                             continue;
                         };
+                        let deep = b.opaque && writes_depth(&self.surfaces, b.layers);
                         for &role in roles(view, b.opaque, b.cutout) {
                             let key = PipeKey {
                                 view,
                                 mesh: true,
                                 maps: b.maps,
+                                deep,
                                 faces: b.faces,
                                 role,
                             };

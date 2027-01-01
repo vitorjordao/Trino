@@ -108,7 +108,9 @@ impl Entity {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             mask: node.mask,
             cell: node.cell,
-            visible: true,
+            // (A doorway's stand-in spawns hidden: show it while
+            // `Door::covered`.)
+            visible: !node.is_stand_in(),
             user: 0,
         }
     }

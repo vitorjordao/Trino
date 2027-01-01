@@ -266,6 +266,7 @@ TRINO_EDITOR_SCREENSHOT=target/launcher.png TRINO_EDITOR_SCREENSHOT_FRAME=10 car
 | `TRINO_EDITOR_PERF=<file>` / `TRINO_EDITOR_PERF_B=<file>` | the Reports view's report A / B (relative to the project, e.g. `target/perf/n64-hub.json`); without it A is the first file of `target/perf/` |
 | `TRINO_EDITOR_AB=<file>` | the A/B view's report (default the first of `target/perf-ab/` and `target/perf/`) |
 | `TRINO_EDITOR_PROJECT_PAGE=packaging` | the Project tab opens on Packaging (default Achievements); `=physics` on the collision layers and their matrix (issue #66) |
+| `TRINO_EDITOR_DOORS=open` | Every door shown open in the views, its `leaf:` models hidden (issue #377; View, Preview doors open) |
 | `TRINO_EDITOR_PHYSICS_CELLS=0b011` | The cells whose physics is loaded (issue #115; Play ▸ Physics cells): the Scene view grays the other cells' colliders and labels each cell with its physics |
 | `TRINO_EDITOR_PHYSICS=sim` | Play here walks the `player` on the engine's `CharacterController` (Play ▸ Simulate controller) and the Game view draws its debug overlay: body, ground normal, step probe, status line |
 | `TRINO_EDITOR_LANG=<tag>` | the editor-wide preview language (issue #59): the Localization tab's, the UI tab's (unless `TRINO_EDITOR_UI` names one) and Play's `TRINO_LANG` |
@@ -751,6 +752,7 @@ are in a game, on the command line and here:
 | `batches` | there are too many draw calls: one color is one call |
 | `overdraw` | the GPU is the slow part (the `profiling` skill) |
 | `wire` | triangles are wasted, or too few for a curve |
+| `steps` | a parallax (ADR 0122) costs more than you expect: where its march runs, and how far |
 
 - **In a game's window on the PC:** `TRINO_VIEW=normals`, `TRINO_VIEW=depth:0,20`, with `TRINO_SIM=native`
   for `apps/pc`, which starts in the N64's look. A headless run doesn't read it. In a page: `?view=depth:0,20`.
@@ -1124,6 +1126,9 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   when the manifest bakes the scene with `bake_grading`, grades its environment
   (`Viewport::console_grading`).
 - Add component › Glow; glows draw in both views where the profile has no bloom.
+- Add component › Foliage (rules, area, density, seed; issue #374). The products stage
+  makes the plants off the UI thread; the Scene view draws all of them, the Game view
+  thins them by distance as the preset does. They are drawn still (a scene has no wind).
 - The Accessibility tab's Daltonize sets `preview.cvd_filter`, copied to both views'
   `cvd_filter` each frame (`TRINO_EDITOR_ACCESS=cvd=deuteranopia,cvd_filter=on`).
 - Kittest: `post_section_view_modes_glow_and_the_correction_preview`.

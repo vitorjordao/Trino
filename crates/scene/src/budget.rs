@@ -776,7 +776,7 @@ pub fn estimate_painted<'m>(
         }
     };
     for (index, item) in resolved.items.iter().enumerate() {
-        if !trino_core::vis::in_view(item.cell, visible) {
+        if !trino_core::vis::in_view(item.cell, visible) || item.stand_in() {
             continue;
         }
         let pick = item.lod_in(camera.eye, scales);

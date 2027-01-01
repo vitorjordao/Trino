@@ -34,6 +34,8 @@ pub struct Overlay {
     pub extra_masks: Vec<Option<u32>>,
     /// The masks' blobs, to upload.
     pub mask_blobs: Vec<(u32, Vec<u8>)>,
+    /// The `TFOL` blobs of the scene's plants, which no item draws.
+    pub foliage: Vec<Vec<u8>>,
     /// What the bake would refuse.
     pub problems: Vec<String>,
 }
@@ -94,6 +96,12 @@ impl Overlay {
             masks,
             extra_masks,
             mask_blobs,
+            foliage: made
+                .blobs
+                .into_iter()
+                .filter(|b| b.format == "TFOL")
+                .map(|b| b.bytes)
+                .collect(),
             problems: made.problems.into_iter().map(|p| p.message).collect(),
         }
     }

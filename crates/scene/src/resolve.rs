@@ -6,10 +6,12 @@ use std::collections::HashSet;
 
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
-    AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
-    SpriteId, Vec3, VisVolume,
+    AnimRef, ClipId, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane, SpriteId, Vec3,
+    VisVolume,
 };
 
+use crate::art::{ArtItem, DecalOn, LodChain, MergeDef};
+use crate::lod::{LodDraw, LodItem, auto_levels};
 use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
@@ -78,7 +80,8 @@ pub struct DrawItem {
     pub more_props: Vec<crate::PropsComponent>,
     /// One surface per submesh of its model (`materials`, issue #177): empty
     /// for the usual single-surface model. Only the model's own draw uses
-    /// them (a LOD level draws with `params`).
+    /// them, and that of a level the bake made of it (another model as a LOD
+    /// level draws with `params`).
     pub surfaces: Vec<trino_core::SubmeshSurface>,
     /// The stylized liquid its model is (a material's `liquid`, ADR 0073),
     /// on the platforms that draw liquids; `params` is its plain form. Then
@@ -87,9 +90,19 @@ pub struct DrawItem {
     /// The stylized toon surface its model carries (a material's `ramp` and/or
     /// `outline`, ADR 0115), on PC and Web; `None` on consoles.
     pub toon: Option<trino_core::ToonSurface>,
+    /// The maps and layers its whole model is drawn with (a material's `maps`
+    /// and `layers`, ADR 0121), on the PC and the Web. With one material per
+    /// submesh they are in [`sets`](Self::sets).
+    pub surface: Option<trino_core::Surface>,
+    /// The same of each of [`surfaces`](Self::surfaces), by place; empty when
+    /// none has any. The detail layer stays in `surfaces`.
+    pub sets: Vec<Option<trino_core::Surface>>,
     /// Whole-model alpha cutoff (`0..=255`, ADR 0085 §6), on the PC and the
     /// Web (`Caps::draw_modes`); `None` on the consoles and when unset.
     pub alpha_cutoff: Option<u8>,
+    /// What it says about how it is built (issue #381): `None` for an entity
+    /// with none of those fields, its own or inherited.
+    pub art: Option<Box<crate::art::ArtItem>>,
 }
 
 impl DrawItem {
@@ -127,9 +140,10 @@ impl DrawItem {
         r: &mut dyn trino_core::Renderer,
         model: ModelId,
         matrix: &Mat34,
-        params: &ModelParams,
+        given: &ModelParams,
         access: &trino_core::scene::NodeAccess,
     ) {
+        let params = given;
         if access.high_contrast
             && let (Some(camera), Some(o)) = (access.camera, &self.outline)
         {
@@ -143,23 +157,42 @@ impl DrawItem {
         } else {
             None
         };
-        let params = liquid.as_ref().or(toon.as_ref()).unwrap_or(params);
+        let maps = self.surface.map(|s| s.over(r, params));
+        let params = liquid.as_ref().or(toon.as_ref()).or(maps.as_ref());
+        let params = params.unwrap_or(given);
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
         match &self.model {
-            Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
-                model,
-                matrix,
-                trino_core::Material::VertexLit,
-                params,
-                &self.surfaces,
-            ),
+            Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
+                let material = trino_core::Material::VertexLit;
+                let named = self.named_surfaces(r);
+                let surfaces = named.as_ref().unwrap_or(&self.surfaces);
+                r.draw_model_submeshes(model, matrix, material, params, surfaces);
+            }
             _ => r.draw_model_matrix(model, matrix, trino_core::Material::VertexLit, params),
         }
         if self.alpha_cutoff.is_some() {
             r.set_alpha_cutoff(None);
         }
+    }
+
+    /// [`surfaces`](Self::surfaces) with the ids `r` gives their maps and
+    /// layers, `None` when none has any.
+    fn named_surfaces(
+        &self,
+        r: &mut dyn trino_core::Renderer,
+    ) -> Option<Vec<trino_core::SubmeshSurface>> {
+        if self.sets.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut out = self.surfaces.clone();
+        for (s, set) in out.iter_mut().zip(&self.sets) {
+            if let Some(set) = set {
+                s.layers = r.surface(set);
+            }
+        }
+        Some(out)
     }
 
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
@@ -173,85 +206,6 @@ impl DrawItem {
             || self.particles.is_some()
             || self.camera.is_some()
             || self.props.is_some()
-    }
-
-    /// Model to draw for a camera at `eye` (LOD applied; `None` for an
-    /// impostor level too — see [`lod_from`](Self::lod_from)).
-    pub fn model_from(&self, eye: trino_core::Vec3) -> Option<ModelId> {
-        self.lod_from(eye).model()
-    }
-
-    /// What to draw for a camera at `eye`: what the game's
-    /// `SceneNode::lod_from` picks for the same node.
-    pub fn lod_from(&self, eye: trino_core::Vec3) -> LodPick {
-        self.lod_from_biased(eye, 1.0)
-    }
-
-    /// [`lod_from`](Self::lod_from) with the LOD starts multiplied by `bias`
-    /// (`SceneNode::lod_from_biased`; the quality preset's `lod_bias`).
-    pub fn lod_from_biased(&self, eye: trino_core::Vec3, bias: f32) -> LodPick {
-        let p = self.matrix.transform_point(trino_core::Vec3::ZERO);
-        let d = p - eye;
-        self.pick_sq(d.dot(d), bias)
-    }
-
-    /// What to draw at `distance` from the camera (the editor's LOD
-    /// preview slider).
-    pub fn lod_at(&self, distance: f32) -> LodPick {
-        self.pick_sq(distance * distance, 1.0)
-    }
-
-    /// Index of the level drawn at `distance` (`None` = the base model).
-    pub fn level_at(&self, distance: f32) -> Option<usize> {
-        let d2 = distance * distance;
-        self.lod
-            .iter()
-            .take_while(|l| d2 >= l.distance * l.distance)
-            .count()
-            .checked_sub(1)
-    }
-
-    fn pick_sq(&self, dist_sq: f32, bias: f32) -> LodPick {
-        let mut pick = self
-            .model
-            .as_ref()
-            .map_or(LodPick::None, |(id, _)| LodPick::Model(*id));
-        for l in &self.lod {
-            let start = l.distance * bias;
-            if dist_sq >= start * start {
-                pick = l.draw.pick();
-            } else {
-                break;
-            }
-        }
-        pick
-    }
-}
-
-/// One resolved LOD level.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LodItem {
-    /// Where it starts on the resolved platform.
-    pub distance: f32,
-    pub draw: LodDraw,
-}
-
-/// What a resolved LOD level draws.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LodDraw {
-    Model(ModelId, String),
-    /// `impostors/<name>` and its baked descriptor for the platform.
-    Impostor(String, trino_core::Impostor),
-    Cull,
-}
-
-impl LodDraw {
-    pub fn pick(&self) -> LodPick {
-        match self {
-            LodDraw::Model(id, _) => LodPick::Model(*id),
-            LodDraw::Impostor(_, imp) => LodPick::Impostor(*imp),
-            LodDraw::Cull => LodPick::None,
-        }
     }
 }
 
@@ -274,6 +228,12 @@ pub struct Resolved {
     pub items: Vec<DrawItem>,
     /// Missing prefabs/materials, cycles, stale overrides — never fatal.
     pub warnings: Vec<String>,
+    /// Said and refusing nothing: the file does something, maybe not what was
+    /// meant (a portal's cell name that fits two cells). `scene check` and the
+    /// editor show them as warnings; no bake stops at one.
+    pub notes: Vec<String>,
+    /// Whose each of [`notes`](Self::notes) is, as [`Resolved::noted`] gives it.
+    noted: Vec<Vec<usize>>,
     /// Whose each of [`warnings`](Self::warnings) is, in the same order: the
     /// entity's index path (a prefab part's is its instance's), empty for
     /// one that is the scene's. Ask with [`Resolved::warned`].
@@ -320,6 +280,14 @@ impl Resolved {
             .filter(|p| !p.is_empty())
     }
 
+    /// The entity note `i` is about: its index path.
+    pub fn noted(&self, i: usize) -> Option<&[usize]> {
+        self.noted
+            .get(i)
+            .map(Vec::as_slice)
+            .filter(|p| !p.is_empty())
+    }
+
     /// The warnings nobody has yet are `path`'s.
     fn warn_of(&mut self, path: &[usize]) {
         if self.warned.len() < self.warnings.len() {
@@ -335,6 +303,8 @@ impl Resolved {
             items: Vec::new(),
             warnings: self.warnings.clone(),
             warned: self.warned.clone(),
+            notes: self.notes.clone(),
+            noted: self.noted.clone(),
             stages: self.stages,
             cell_groups: self.cell_groups.clone(),
             shadows: self.shadows,
@@ -354,6 +324,8 @@ impl Resolved {
             items: _,
             warnings: _,
             warned: _,
+            notes: _,
+            noted: _,
             stages: _,
             cell_groups: _,
             shadows,
@@ -437,6 +409,24 @@ impl Resolved {
     }
 }
 
+/// A cell met on the way through the scene.
+struct CellAt {
+    /// Its name path.
+    name: String,
+    /// The prefab instances it is in ([`Ctx::within`]).
+    within: Vec<u32>,
+}
+
+/// A portal waiting for its cells.
+struct PortalAt {
+    /// Its item.
+    item: usize,
+    /// The names of the cells it joins.
+    ends: [String; 2],
+    /// The prefab instances it is in ([`Ctx::within`]).
+    within: Vec<u32>,
+}
+
 struct Ctx<'a> {
     lib: &'a Library,
     target: Target,
@@ -446,10 +436,19 @@ struct Ctx<'a> {
     around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
-    /// Name paths of the cells so far, in index order.
-    cells: Vec<String>,
-    /// Portals waiting for cell names: (item index, a, b).
-    portals: Vec<(usize, String, String)>,
+    /// What the entities being visited inherit (issue #381).
+    art: Inherited,
+    /// Where `out.items` begins in the scene's list ([`resolve_part`]).
+    base: usize,
+    /// The cells so far, in index order.
+    cells: Vec<CellAt>,
+    /// Portals waiting for cell names.
+    portals: Vec<PortalAt>,
+    /// The prefab instances the entities being visited are in, outermost
+    /// first: one number for each instance of the scene, whatever its name.
+    within: Vec<u32>,
+    /// How many instances were entered.
+    instances: u32,
     /// Name path of the prefab instance's root the entities being visited
     /// belong to (what `./x` in a prop reference is relative to).
     scope: Option<String>,
@@ -482,13 +481,105 @@ impl<'a> Ctx<'a> {
             out: Resolved::default(),
             around: Around::default(),
             cell: NO_CELL,
+            art: Inherited::default(),
+            base: 0,
             cells: Vec::new(),
             portals: Vec::new(),
+            within: Vec::new(),
+            instances: 0,
             scope: None,
             away: Vec::new(),
             said: HashSet::new(),
         }
     }
+}
+
+/// What an entity hands down to what is under it.
+#[derive(Clone, Copy, Default)]
+struct Inherited {
+    /// `static`.
+    fixed: bool,
+    merge: MergeDef,
+    /// Item index of the proxy's root above.
+    proxy_root: Option<u32>,
+}
+
+impl Inherited {
+    /// With what `e`, drawn with `variant`, says of it.
+    fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
+        self.fixed = e.fixed.unwrap_or(self.fixed);
+        self.merge = variant
+            .and_then(|v| v.merge)
+            .or(e.merge)
+            .unwrap_or(self.merge);
+        self
+    }
+}
+
+/// The item's [`ArtItem`], and what is wrong with the entity's fields, said
+/// where it stands. `ctx.art` already holds what the entity hands down.
+fn art_of(
+    ctx: &mut Ctx,
+    e: &Entity,
+    name: &str,
+    variant: Option<&Variant>,
+    above: Inherited,
+) -> Option<Box<ArtItem>> {
+    let mut problems = crate::art::problems_at(e, ctx.lib, name);
+    let Inherited { fixed, merge, .. } = ctx.art;
+    // (Its own `static: true` is checked with its other fields.)
+    if fixed && e.fixed.is_none() {
+        let moving = crate::art::moving(e).into_iter();
+        problems.extend(moving.map(|what| format!("{name}: `static` (inherited) with {what}")));
+    }
+    if e.proxy.is_some() {
+        if !fixed && e.fixed.is_none() {
+            problems.push(format!("{name}: `proxy` on an entity that is not `static`"));
+        }
+        if above.proxy_root.is_some() {
+            problems.push(format!("{name}: `proxy` inside another proxy"));
+        }
+    }
+    if e.foliage.is_some() && ctx.cell != NO_CELL {
+        problems.push(format!("{name}: `foliage` under an interior cell"));
+    }
+    ctx.out.warnings.extend(problems);
+
+    let proxy = e
+        .proxy
+        .clone()
+        .filter(|_| variant.and_then(|v| v.proxy) != Some(false));
+    if proxy.is_some() && above.proxy_root.is_none() {
+        ctx.art.proxy_root = Some((ctx.base + ctx.out.items.len()) as u32);
+    }
+    let decal = e
+        .decal
+        .clone()
+        .filter(|_| variant.and_then(|v| v.decal) != Some(DecalOn::Off));
+    let masks = variant.and_then(|v| v.masks) != Some(false);
+    let density = variant.and_then(|v| v.foliage).unwrap_or(1.0);
+    let foliage = e.foliage.clone().filter(|_| density > 0.0).map(|mut f| {
+        f.density *= density;
+        f
+    });
+    let art = ArtItem {
+        fixed,
+        merge,
+        burn: decal.is_some() && variant.and_then(|v| v.decal) == Some(DecalOn::Burn),
+        decal,
+        paint: e.paint.clone().filter(|_| masks),
+        auto_masks: if masks {
+            e.auto_masks.clone()
+        } else {
+            Vec::new()
+        },
+        foliage,
+        proxy,
+        proxy_root: ctx.art.proxy_root,
+        run: None,
+        kit: e.kit.clone(),
+    };
+    (art != ArtItem::default()).then(|| Box::new(art))
 }
 
 #[derive(Clone, Copy)]
@@ -626,10 +717,12 @@ pub fn resolve_part(
     let (&at, above) = path.split_last()?;
     let mut list = &scene.entities;
     let (mut parent, mut p2, mut name) = (Mat34::IDENTITY, Parent2D::ROOT, String::new());
+    let mut art = Inherited::default();
     for &i in above {
         let e = list.get(i)?;
         parent = parent.mul(&e.transform.matrix());
         p2 = p2.place(&e.transform);
+        art = art.with(e, e.platforms.get(target));
         if !name.is_empty() {
             name.push('/');
         }
@@ -638,6 +731,10 @@ pub fn resolve_part(
     }
     let mut ctx = Ctx::new(lib, time, target);
     ctx.cell = first.cell;
+    // (A proxy's root above is left unknown: its items then differ, and all
+    // is resolved again.)
+    ctx.art = art;
+    ctx.base = range.start;
     ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
     if !out.warns_the_same(path, &ctx) {
@@ -707,6 +804,7 @@ impl DrawItem {
             from_prefab,
             props,
             more_props,
+            art,
             tags: _,
             matrix: _,
             model: _,
@@ -729,6 +827,8 @@ impl DrawItem {
             surfaces: _,
             liquid: _,
             toon: _,
+            surface: _,
+            sets: _,
             alpha_cutoff: _,
         } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
@@ -737,6 +837,8 @@ impl DrawItem {
         // others.)
         (owner, name, cell, from_prefab) == (&new.owner, &new.name, &new.cell, &new.from_prefab)
             && (props, more_props) == (&new.props, &new.more_props)
+            // (`static`, `merge` and a proxy are inherited.)
+            && art == &new.art
             && (vis, &new.vis) == (&None, &None)
             && self.exported() == new.exported()
             && self.casts() == new.casts()
@@ -761,32 +863,87 @@ pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
 }
 
+/// The cells that `name` fits for a portal in the prefab instances `within`:
+/// those of the innermost of its instances that has one, or else of the whole
+/// scene, in the order of the tree (issue #360, ADR 0133). A portal takes the
+/// first.
+fn cells_named(cells: &[CellAt], within: &[u32], name: &str) -> Vec<usize> {
+    let fits = |depth: usize| {
+        let inside = &within[..depth];
+        let all = cells.iter().enumerate();
+        all.filter(|(_, c)| c.within.starts_with(inside) && name_matches(&c.name, name))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>()
+    };
+    let levels = (0..=within.len()).rev().map(fits);
+    levels
+        .into_iter()
+        .find(|f| !f.is_empty())
+        .unwrap_or_default()
+}
+
 /// Resolve portal cell names to indices (cells may come after portals).
 fn link_portals(ctx: &mut Ctx) {
     let portals = std::mem::take(&mut ctx.portals);
-    for (at, a, b) in portals {
-        let find = |n: &str| ctx.cells.iter().position(|c| name_matches(c, n));
-        let item = &mut ctx.out.items[at];
-        match (find(&a), find(&b)) {
-            (Some(ia), Some(ib)) => {
-                if let Some(VisVolume::Portal { a, b, .. }) = &mut item.vis {
-                    (*a, *b) = (ia as u8, ib as u8);
-                }
+    for portal in portals {
+        let found = portal
+            .ends
+            .each_ref()
+            .map(|n| cells_named(&ctx.cells, &portal.within, n));
+        let item = &mut ctx.out.items[portal.item];
+        let [Some(&ia), Some(&ib)] = found.each_ref().map(|f| f.first()) else {
+            let missing = &portal.ends[usize::from(!found[0].is_empty())];
+            item.vis = None;
+            // (It may be in what is away.)
+            if !ctx.away.is_empty() {
+                continue;
             }
-            (fa, _) => {
-                let missing = if fa.is_none() { a } else { b };
-                item.vis = None;
-                // (It may be in what is away.)
-                if !ctx.away.is_empty() {
-                    continue;
-                }
-                ctx.out.warnings.push(format!(
-                    "{}: portal names unknown cell `{missing}` — portal ignored",
-                    item.name
-                ));
-                let owner = item.owner.clone();
-                ctx.out.warn_of(&owner);
+            ctx.out.warnings.push(format!(
+                "{}: portal names unknown cell `{missing}` — portal ignored",
+                item.name
+            ));
+            let owner = item.owner.clone();
+            ctx.out.warn_of(&owner);
+            continue;
+        };
+        if let Some(VisVolume::Portal { a, b, .. } | VisVolume::Opening { a, b, .. }) =
+            &mut item.vis
+        {
+            (*a, *b) = (ia as u8, ib as u8);
+        }
+        for (name, found) in portal.ends.iter().zip(&found) {
+            let joined = &ctx.cells[found[0]];
+            // The whole path was written: there is no longer end of it.
+            if joined.name == *name {
+                continue;
             }
+            let note = if found.len() > 1 {
+                let all: Vec<String> = found
+                    .iter()
+                    .map(|&i| format!("`{}`", ctx.cells[i].name))
+                    .collect();
+                format!(
+                    "{}: portal name `{name}` fits the cells {} — it joins `{}`; name one by a \
+                     longer end of its path",
+                    item.name,
+                    all.join(", "),
+                    joined.name
+                )
+            } else if !name.contains('/')
+                && !portal.within.is_empty()
+                && joined.within.iter().any(|w| !portal.within.contains(w))
+            {
+                // (Its own may have been taken out of this instance.)
+                format!(
+                    "{}: portal name `{name}` fits no cell of its own prefab instance — it \
+                     joins `{}`, inside another one; name it by its path if that is meant",
+                    item.name, joined.name
+                )
+            } else {
+                continue;
+            };
+            ctx.out.notes.push(note);
+            ctx.out.noted.push(item.owner.clone());
         }
     }
 }
@@ -1039,17 +1196,18 @@ fn visit(
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let mut liquid = None;
     let mut toon = None;
+    let mut surface = None;
+    let mut sets: Vec<Option<trino_core::Surface>> = Vec::new();
     let mut own_liquid = false;
     let mut alpha_cutoff = None;
+    // The consoles' is `params` alone: their scenes store no liquid, toon
+    // surface, maps or alpha cutoff (`Caps::draw_modes` is false).
+    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
                 Some(def) => {
                     own_liquid = def.liquid.is_some();
-                    // The consoles' is `params` alone: their scenes store no
-                    // liquid, toon surface or alpha cutoff (`Caps::draw_modes`
-                    // is false).
-                    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
                     if draws {
                         if m.materials.is_empty() {
                             liquid = def.liquid_surface(m.tint);
@@ -1057,6 +1215,7 @@ fn visit(
                                 toon = def.toon_surface();
                             }
                         }
+                        surface = def.surface();
                         alpha_cutoff = def.alpha_cutoff_byte();
                     }
                     def.params(m.tint)
@@ -1071,6 +1230,21 @@ fn visit(
             None => crate::MaterialDef::default().params(m.tint),
         };
         material = m.material.clone();
+        // No material: the model's own maps, a submesh each.
+        let own: &[Option<trino_core::Surface>] = match ctx.lib.model_maps.get(&m.path) {
+            Some(own) if draws && m.material.is_none() => own,
+            _ => &[],
+        };
+        if m.materials.is_empty() {
+            match own {
+                [] => {}
+                [one] => surface = *one,
+                all => {
+                    surfaces.resize(all.len(), trino_core::SubmeshSurface::of(&params));
+                    sets.extend_from_slice(all);
+                }
+            }
+        }
         // One surface per submesh: entry `i`'s material, or the model's own.
         if m.materials.len() > trino_core::MAX_SUBMESHES {
             ctx.out.warnings.push(format!(
@@ -1079,9 +1253,15 @@ fn visit(
                 trino_core::MAX_SUBMESHES
             ));
         }
-        for path in m.materials.iter().take(trino_core::MAX_SUBMESHES) {
+        for (i, path) in m
+            .materials
+            .iter()
+            .take(trino_core::MAX_SUBMESHES)
+            .enumerate()
+        {
             if path.is_empty() {
                 surfaces.push(trino_core::SubmeshSurface::of(&params));
+                sets.push(surface.or_else(|| own.get(i).copied().flatten()));
                 continue;
             }
             let def = match ctx.lib.materials.get(path) {
@@ -1091,6 +1271,7 @@ fn visit(
                         .warnings
                         .push(format!("{name}: unknown material `{path}`"));
                     surfaces.push(trino_core::SubmeshSurface::of(&params));
+                    sets.push(surface);
                     continue;
                 }
             };
@@ -1125,6 +1306,13 @@ fn visit(
                 ));
             }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
+            sets.push(def.surface().filter(|_| draws));
+        }
+        if !m.materials.is_empty() {
+            surface = None;
+        }
+        if sets.iter().all(Option::is_none) {
+            sets.clear();
         }
         // (A liquid in the list has said so itself.)
         let listed = m.materials.iter().take(trino_core::MAX_SUBMESHES);
@@ -1256,7 +1444,7 @@ fn visit(
         flip_y: s.flip_y,
     });
     let mut lod: Vec<LodItem> = Vec::new();
-    for l in model_c.map(|m| m.lod.as_slice()).unwrap_or_default() {
+    for l in model_c.into_iter().flat_map(|m| m.lod.iter()) {
         let Some(distance) = l.distance_on(ctx.target) else {
             continue;
         };
@@ -1280,9 +1468,18 @@ fn visit(
             (None, Some(p)) => LodDraw::Model(ModelId(trino_core::asset_id(p)), p.clone()),
             (None, None) => LodDraw::Cull,
         };
-        lod.push(LodItem { distance, draw });
+        lod.push(LodItem::at(distance, draw));
     }
     lod.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    // (`auto_levels` gives its own in order: those of the bake before what a
+    // person wrote, whose distance is of another kind.)
+    if let Some(m) = model_c
+        && let LodChain::Auto(auto) = &m.lod
+    {
+        let warnings = &mut ctx.out.warnings;
+        let say = |w| warnings.push(format!("{name}: {w}"));
+        lod = auto_levels(ctx.lib, ctx.target, &m.path, &matrix, auto, say);
+    }
     // Variants are a look, not gameplay: the collider stays the PC one
     // (the base model's bounds, the base scale), so a game's simulation is
     // the same on every target. Only `disabled` removes it.
@@ -1322,7 +1519,10 @@ fn visit(
         Some(crate::VisComponent::Cell { size, groups }) => {
             if ctx.cells.len() < MAX_CELLS {
                 ctx.cell = ctx.cells.len() as u8;
-                ctx.cells.push(name.clone());
+                ctx.cells.push(CellAt {
+                    name: name.clone(),
+                    within: ctx.within.clone(),
+                });
                 ctx.out.cell_groups.push(groups.clone());
                 Some(VisVolume::Cell {
                     half: world_half(&base_matrix, *size),
@@ -1335,8 +1535,11 @@ fn visit(
             }
         }
         Some(crate::VisComponent::Portal { size, a, b }) => {
-            ctx.portals
-                .push((ctx.out.items.len(), a.clone(), b.clone()));
+            ctx.portals.push(PortalAt {
+                item: ctx.out.items.len(),
+                ends: [a.clone(), b.clone()],
+                within: ctx.within.clone(),
+            });
             Some(VisVolume::Portal {
                 half: world_half(&base_matrix, *size),
                 a: 0,
@@ -1380,6 +1583,9 @@ fn visit(
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
     ctx.out.warnings.extend(crate::carried_problems(e, &name));
+    let outer_art = ctx.art;
+    ctx.art = outer_art.with(e, variant);
+    let art = art_of(ctx, e, &name, variant, outer_art);
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -1414,7 +1620,10 @@ fn visit(
         surfaces,
         liquid,
         toon,
+        surface,
+        sets,
         alpha_cutoff,
+        art,
     });
 
     if let Some(inst) = &e.prefab {
@@ -1460,7 +1669,10 @@ fn visit(
                     // The instanced prefab is the object itself: it takes the
                     // variant's scale like a model would.
                     ctx.out.warn_of(owner);
+                    ctx.within.push(ctx.instances);
+                    ctx.instances += 1;
                     visit(ctx, &root, owner, &matrix, own, &name, true);
+                    ctx.within.pop();
                     ctx.scope = outer_scope;
                     ctx.around.leave(added);
                 }
@@ -1493,6 +1705,7 @@ fn visit(
         ctx.around.back(out);
     }
     ctx.cell = outer_cell;
+    ctx.art = outer_art;
 }
 
 /// Undo a variant's scale on a collider: `ratio` is base scale / variant

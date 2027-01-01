@@ -95,7 +95,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 AssetTab::Models,
                 icon::CUBE,
                 "Models",
-                app.project.models.len(),
+                app.project.own_models().count(),
             ),
             (
                 AssetTab::Prefabs,
@@ -287,7 +287,7 @@ fn list(app: &App) -> Vec<Tile> {
     let mut tiles: Vec<Tile> = Vec::new();
     match app.assets_tab {
         AssetTab::Models => {
-            for m in app.project.models.values() {
+            for m in app.project.own_models() {
                 tiles.push(Tile {
                     logical: Some(m.logical.clone()),
                     sel: Some(AssetSel::Model(m.logical.clone())),

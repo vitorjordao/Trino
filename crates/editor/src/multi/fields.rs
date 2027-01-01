@@ -16,6 +16,10 @@
 use std::collections::BTreeMap;
 use std::mem::discriminant;
 
+use trino_scene::art::{
+    AutoMask, DecalDef, DecalOn, FoliageArea, FoliageDef, KitRef, LodChain, LoosenDef, MergeDef,
+    ProxyDef, RunDef, RunGround,
+};
 use trino_scene::curve::KeyDef;
 use trino_scene::{
     AnimComponent, AnimGraphComponent, BlockOverride, BlockRef, CameraComponent,
@@ -125,7 +129,10 @@ macro_rules! whole {
 }
 
 whole! {
-    bool, u8, i32, String, [u8; 3], [u8; 4], BlockRef,
+    bool, u8, i8, u32, i32, String, [u8; 3], [u8; 4], BlockRef,
+    // (The environment fields written whole: a choice, or a mask of a list.)
+    Option<MergeDef>, Option<ProxyDef>, Option<DecalOn>, Option<KitRef>, Option<u32>,
+    AutoMask, FoliageArea, RunGround,
     // (A choice of one, or of none.)
     Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>, Option<f32>,
     GlowModeDef, RampDirDef, ShadowCastDef,
@@ -190,7 +197,11 @@ fields! {
     ColliderComponent { shape, offset, trigger, layer, one_way }
     LodDef { distance, path, impostor, platforms }
     LodPlatforms { pc, n64, n3ds, web, n64_expanded, n3ds_new }
-    Variant { model, material, scale, visible, disabled }
+    Variant { model, material, scale, visible, disabled, decal, masks, merge, proxy, foliage }
+    DecalDef { material, size, angle, fade, order, on }
+    RunDef { kit, name, points, seed, ground }
+    LoosenDef { seed, turn, offset, scale }
+    FoliageDef { rules, area, density, seed }
     CurveProp { pre, post, keys }
     KeyDef { time, value, in_tangent, out }
 }
@@ -237,6 +248,10 @@ impl Part for ModelComponent {}
 impl Part for VisComponent {}
 impl Part for AnimGraphComponent {}
 impl Part for PrefabInstance {}
+impl Part for DecalDef {}
+impl Part for RunDef {}
+impl Part for LoosenDef {}
+impl Part for FoliageDef {}
 impl Part for [f32; 3] {}
 
 impl<T: Part> Fields for Option<T> {
@@ -703,6 +718,32 @@ impl Fields for Option<AnimComponent> {
     }
 }
 
+/// Levels written by hand are a list, edited one by one; `Auto` is a choice.
+impl Fields for LodChain {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        if let (LodChain::Levels(was), LodChain::Levels(now), LodChain::Levels(to)) =
+            (was, now, &mut *to)
+        {
+            return Fields::write(was, now, to, at, said);
+        }
+        if was != now || said.contains(&at) {
+            to.clone_from(now);
+        }
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        match (a, b) {
+            (LodChain::Levels(a), LodChain::Levels(b)) => Fields::differ(a, b, at, out),
+            _ => {
+                let differ = a != b;
+                if differ {
+                    out(at);
+                }
+                differ
+            }
+        }
+    }
+}
+
 /// What a model has for its own parts (its clip, its lighter meshes, a
 /// material per submesh) goes to the entities with the same model.
 impl Fields for ModelComponent {
@@ -951,42 +992,62 @@ impl Fields for Transform {
     }
 }
 
-/// A platform's column starts from what the entity has there already (its
+/// A target's variant is compared and written as what the target shows (its
 /// own variant, or the one it follows), as the panel's does. One with nothing
 /// in it left is none: that it went is no change by itself, the field that
-/// emptied it is. (To follow another again is `multi::Edit::each`.)
+/// emptied it is. Having one of its own is a field ([`At::has`]) only where
+/// both show the same: one that says what its fallback says keeps the target
+/// as it is when the fallback changes. (To follow another again is
+/// `multi::Edit::each`.)
 impl Fields for PlatformVariants {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
         if said.contains(&at) {
             return to.clone_from(now);
         }
-        let mut any = false;
+        let shown = |v: &PlatformVariants, t| v.get(t).cloned().unwrap_or_default();
+        let before = to.clone();
         for t in Target::EVERY {
             let here = at.field(t.key());
-            let of = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
+            let own = [was, now, &before].map(|v| v.own(t).is_some());
             // (One that follows another's change is written by that one.)
-            let n = of(now);
+            let n = shown(now, t);
             let w = match was.own(t) == now.own(t) {
                 true => n.clone(),
-                false => of(was),
+                false => shown(was, t),
             };
-            let mut v = of(to);
+            let mut v = shown(&before, t);
             let had = v.clone();
             Variant::write(&w, &n, &mut v, here, said);
-            if !equal(&v, &had) {
-                *to.get_mut(t) = Some(v);
-                any = true;
-            }
+            let given = said.contains(&here.has());
+            *to.get_mut(t) = if given && !own[1] {
+                None
+            } else if given || !own[0] && own[1] {
+                Some(v)
+            } else if own[0] && !own[1] || said.contains(&here) && !own[1] {
+                // It follows its fallback again where that shows the same.
+                *to.get_mut(t) = None;
+                (!equal(&shown(to, t), &v)).then_some(v)
+            } else if own[2] || !equal(&v, &had) {
+                Some(v)
+            } else {
+                None
+            };
         }
-        if any {
+        if *to != before {
             to.prune();
         }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let mut any = false;
         for t in Target::EVERY {
-            let of = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
-            any |= Variant::differ(&of(a), &of(b), at.field(t.key()), out);
+            let shown = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
+            let here = at.field(t.key());
+            if Variant::differ(&shown(a), &shown(b), here, out) {
+                any = true;
+            } else if a.own(t).is_some() != b.own(t).is_some() {
+                out(here.has());
+                any = true;
+            }
         }
         if any {
             out(at);
@@ -1087,9 +1148,17 @@ impl Fields for Override {
             collider,
             model,
             light,
+            fixed,
+            merge,
+            decal,
+            paint,
             removed,
             added,
         } = now;
+        Fields::write(&was.fixed, fixed, &mut to.fixed, at.field("static"), said);
+        Fields::write(&was.merge, merge, &mut to.merge, at.field("merge"), said);
+        Fields::write(&was.decal, decal, &mut to.decal, at.field("decal"), said);
+        Fields::write(&was.paint, paint, &mut to.paint, at.field("paint"), said);
         Fields::write(
             &was.material,
             material,
@@ -1158,10 +1227,18 @@ impl Fields for Override {
             collider,
             model,
             light,
+            fixed,
+            merge,
+            decal,
+            paint,
             removed,
             added,
         } = a;
         let any = Fields::differ(material, &b.material, at.field("material"), out)
+            | Fields::differ(fixed, &b.fixed, at.field("static"), out)
+            | Fields::differ(merge, &b.merge, at.field("merge"), out)
+            | Fields::differ(decal, &b.decal, at.field("decal"), out)
+            | Fields::differ(paint, &b.paint, at.field("paint"), out)
             | Fields::differ(tint, &b.tint, at.field("tint"), out)
             | Fields::differ(visible, &b.visible, at.field("visible"), out)
             | Fields::differ(props, &b.props, at.field("props"), out)

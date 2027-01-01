@@ -4,9 +4,10 @@
 //! gets from the library, and the TSCN and codegen exports.
 
 use trino_core::{BakedScene, Impostor, LodPick, SpriteId, Vec3};
+use trino_scene::art::{AutoLod, LodChain};
 use trino_scene::{
-    Entity, LodAt, LodDef, LodDraw, LodPlatforms, ModelComponent, Scene, Target, bake, codegen,
-    resolve_for,
+    Entity, LodAt, LodDef, LodDraw, LodPlatforms, ModelComponent, ModelLod, Scene, Target, bake,
+    codegen, resolve_for,
 };
 
 fn imp(tile: u16) -> Impostor {
@@ -32,8 +33,8 @@ fn library() -> trino_scene::Library {
 
 fn scene() -> Scene {
     let mut s = Scene::new("forest");
-    s.entities
-        .push(Entity::new("tree").with_model(ModelComponent {
+    s.entities.push(
+        Entity::new("tree").with_model(ModelComponent {
             lod: vec![
                 LodDef {
                     distance: 60.0,
@@ -54,9 +55,11 @@ fn scene() -> Scene {
                     },
                     ..LodDef::default()
                 },
-            ],
+            ]
+            .into(),
             ..ModelComponent::new("models/tree")
-        }));
+        }),
+    );
     s
 }
 
@@ -189,4 +192,108 @@ fn a_tier_starts_a_level_at_its_own_distance_or_its_consoles() {
     let text = ron::to_string(&at).unwrap();
     assert!(text.contains("n64_expanded:Some(At(20.0))"), "{text}");
     assert_eq!(ron::from_str::<LodPlatforms>(&text).unwrap(), at);
+}
+
+/// What the bake made of the tree: two levels, in a model of two metres.
+fn library_with_levels() -> trino_scene::Library {
+    let mut lib = library();
+    let bounds = ([-1.0, 0.0, -1.0], [1.0, 2.0, 1.0]);
+    for model in ["models/tree", "models/bare"] {
+        lib.model_bounds.insert(model.into(), bounds);
+    }
+    let level = |k: usize, error: f32, tris: usize| ModelLod {
+        path: format!("models/tree.lod{k}"),
+        error,
+        tris,
+    };
+    let levels = vec![level(1, 0.01, 300), level(2, 0.04, 80)];
+    lib.model_lods.insert("models/tree".into(), levels);
+    lib
+}
+
+/// `lod: Auto` (issue #376, ADR 0132): each platform's levels are the ones the
+/// bake made of the model it draws, twice as far on an object twice as large,
+/// and the baked scene and the exported code pick what the editor draws.
+#[test]
+fn auto_is_worked_out_where_the_entity_stands() {
+    let text = r#"(version: 18, name: "x", entities: [
+        (name: "small", model: Some((path: "models/tree", lod: Auto))),
+        (name: "large", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 2.0, 2.0)), model: Some((
+            path: "models/tree",
+            lod: Auto(pixels: 2.0, cull: Some(200.0), impostor: Some("impostors/tree")),
+        ))),
+    ])"#;
+    let (s, lib) = (Scene::from_ron(text).unwrap(), library_with_levels());
+    let r = resolve_for(&s, &lib, 0.0, Target::Pc);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let (small, large) = (&r.items[0].lod, &r.items[1].lod);
+    let drawn = |l: &trino_scene::LodItem| match &l.draw {
+        LodDraw::Model(_, path) => path.clone(),
+        LodDraw::Impostor(name, _) => name.clone(),
+        LodDraw::Cull => "nothing".into(),
+    };
+    let of = |lod: &[_]| lod.iter().map(drawn).collect::<Vec<_>>();
+    assert_eq!(of(small), ["models/tree.lod1", "models/tree.lod2"]);
+    let all = [
+        "models/tree.lod1",
+        "models/tree.lod2",
+        "impostors/tree",
+        "nothing",
+    ];
+    assert_eq!(of(large), all);
+    // One centimetre is a pixel of 1080 lines at 9.35 m, and the object
+    // reaches the corner of its box.
+    let start = small[0].start((1.0, 1.0));
+    assert!((start - 9.353 - 6.0f32.sqrt()).abs() < 1e-2, "{start}");
+    // Twice the size and two pixels allowed: the same metres, twice the reach.
+    let big = large[0].start((1.0, 1.0));
+    assert!((big - 9.353 - 2.0 * 6.0f32.sqrt()).abs() < 1e-2, "{big}");
+
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let baked = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(baked.version(), trino_core::scene::TSCN_LODS_VERSION);
+    let mut picks = std::collections::BTreeSet::new();
+    for (i, item) in r.items.iter().enumerate() {
+        for d in 0..260 {
+            let eye = Vec3::new(0.0, 0.0, d as f32);
+            let node = baked.node(i).lod_from(eye);
+            assert_eq!(node, item.lod_from(eye), "node {i} at {d} m");
+            picks.insert(format!("{node:?}"));
+        }
+    }
+    assert_eq!(
+        picks.len(),
+        5,
+        "the mesh, two levels, the impostor, nothing"
+    );
+    let (code, _) = codegen::to_rust_for(&s, &lib, Target::Pc);
+    assert!(
+        code.contains("lod: Lods::Auto(&[(LodLevel { distance: "),
+        "{code}"
+    );
+}
+
+/// A variant's model brings its own levels; one without any is said, and is
+/// drawn whole. A list written by hand keeps the scene's version.
+#[test]
+fn auto_follows_the_platforms_model_and_says_what_is_missing() {
+    let mut s = scene();
+    let (lib, auto) = (library_with_levels(), LodChain::Auto(AutoLod::default()));
+    let (by_hand, _) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(u16::from_le_bytes([by_hand[4], by_hand[5]]) < trino_core::scene::TSCN_LODS_VERSION);
+    s.entities[0].model.as_mut().unwrap().lod = auto;
+    s.entities[0].platforms.n64 = Some(trino_scene::Variant {
+        model: Some("models/bare".into()),
+        ..Default::default()
+    });
+    let pc = resolve_for(&s, &lib, 0.0, Target::Pc);
+    assert_eq!((pc.items[0].lod.len(), pc.warnings.len()), (2, 0));
+    let n64 = resolve_for(&s, &lib, 0.0, Target::N64);
+    assert!(n64.items[0].lod.is_empty());
+    let said = &n64.warnings;
+    assert!(
+        said.len() == 1 && said[0].starts_with("tree: ") && said[0].contains("`models/bare`"),
+        "{said:?}"
+    );
 }

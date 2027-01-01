@@ -67,8 +67,9 @@ pub const MAX_LAYERS: usize = 3;
 
 /// A draw's surface layers ([`crate::ModelParams::layers`]): a set the
 /// renderer interned ([`crate::Renderer::surface_layers`]), a stylized liquid
-/// it interned ([`crate::Renderer::liquid`], ADR 0073), or
-/// [`LayersId::NONE`]. Valid for the renderer that handed it out, as long
+/// it interned ([`crate::Renderer::liquid`], ADR 0073), a toon surface
+/// ([`crate::Renderer::toon`]), a surface with maps
+/// ([`crate::Renderer::surface`], ADR 0121), or [`LayersId::NONE`]. Valid for the renderer that handed it out, as long
 /// as it lives (a renderer never forgets a set): asking every frame is
 /// cheap, and keeping it is fine.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -78,16 +79,26 @@ impl LayersId {
     /// No layers: the draw shows its texture alone.
     pub const NONE: LayersId = LayersId(0);
 
+    /// The id of a surface its scene's table was not there to name: what
+    /// [`crate::scene::draw_nodes`] and [`crate::Entity::from_node`] give a
+    /// node whose material has maps. It draws as [`NONE`](Self::NONE), and a
+    /// renderer that could have drawn the maps says so once.
+    pub const UNNAMED: LayersId = LayersId(0xFFFF);
+
     /// The bit that tells a toon surface's id from a set of layers'.
     const TOON: u16 = 0x4000;
 
     /// The bit that tells a liquid's id from a set of layers'.
     const LIQUID: u16 = 0x8000;
 
+    /// The two bits that tell a surface with maps' id from the others'.
+    const SURFACE: u16 = 0xC000;
+
     /// Tag mask (top two bits).
     const TAG: u16 = 0xC000;
 
-    /// How many sets of layers, liquids, or toon surfaces a renderer can name.
+    /// How many sets of layers, liquids, toon surfaces or surfaces with maps a
+    /// renderer can name.
     pub const MAX: usize = 0x3FFF;
 
     /// The id of the liquid in place `i` of a renderer's table
@@ -126,8 +137,26 @@ impl LayersId {
         }
     }
 
+    /// The id of the surface with maps ([`crate::Surface`]) in place `i` of a
+    /// renderer's table ([`NONE`](Self::NONE) from [`MAX`](Self::MAX) on).
+    pub const fn of_surface(i: usize) -> LayersId {
+        if i >= Self::MAX {
+            return Self::NONE;
+        }
+        LayersId(Self::SURFACE | i as u16)
+    }
+
+    /// The place [`of_surface`](Self::of_surface) took; `None` for the others.
+    pub const fn surface(self) -> Option<usize> {
+        if self.0 & Self::TAG != Self::SURFACE {
+            None
+        } else {
+            Some((self.0 & !Self::TAG) as usize)
+        }
+    }
+
     /// The 0-based place of a surface-layers set; `None` for [`NONE`](Self::NONE),
-    /// liquids, and toon surfaces.
+    /// liquids, toon surfaces and surfaces with maps.
     pub const fn layer(self) -> Option<usize> {
         if self.0 == 0 || self.0 & Self::TAG != 0 {
             None

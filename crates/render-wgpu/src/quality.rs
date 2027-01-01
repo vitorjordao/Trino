@@ -53,7 +53,10 @@ pub fn to_text(q: &QualitySettings) -> String {
 
 /// Parse [`to_text`]: its `preset=` line picks the base values from
 /// `table` (High without one), the other lines override them; broken
-/// lines are ignored and every value is clamped into its range.
+/// lines are ignored and every value is clamped into its range. A custom
+/// file from before surfaces had maps says nothing of them: they follow the
+/// preset whose ambient occlusion and post level it has, or the occlusion's
+/// alone, so that a file made from Low stays as light as it was.
 pub fn from_text(text: &str, table: &PresetTable) -> QualitySettings {
     let preset = text
         .lines()
@@ -61,7 +64,22 @@ pub fn from_text(text: &str, table: &PresetTable) -> QualitySettings {
         .find(|(k, _)| k.trim() == "preset")
         .and_then(|(_, v)| QualityPreset::parse(v))
         .unwrap_or(QualityPreset::High);
-    QualitySettings::parse_text(table.get(preset), text)
+    let mut q = QualitySettings::parse_text(table.get(preset), text);
+    let says = |key: &str| {
+        let mut lines = text.lines().filter_map(|l| l.split_once('='));
+        lines.any(|(k, _)| k.trim() == key)
+    };
+    if preset == QualityPreset::Custom && !says("surface") {
+        let named = QualityPreset::NAMED.map(|p| table.get(p));
+        let like = |post: bool| {
+            let mut named = named.iter();
+            named.find(|p| p.ao == q.ao && (!post || p.post == q.post))
+        };
+        if let Some(p) = like(true).or_else(|| like(false)) {
+            q.surface = p.surface;
+        }
+    }
+    q
 }
 
 /// The baked `quality/presets` blob (`trino-asset-pipeline`'s
@@ -302,6 +320,25 @@ mod tests {
             ..QualitySettings::MEDIUM
         };
         assert_eq!(from_text(&to_text(&custom), &t), custom);
+        // One from before `surface=`: as the preset it came from.
+        for p in [
+            QualitySettings::LOW,
+            QualitySettings::MEDIUM,
+            QualitySettings::HIGH,
+        ] {
+            let text = to_text(&QualitySettings {
+                preset: QualityPreset::Custom,
+                render_scale: 0.9,
+                ..p
+            });
+            let old: String = (text.lines().filter(|l| !l.starts_with("surface")))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            assert_ne!(old, text);
+            assert_eq!(from_text(&old, &t).surface, p.surface, "{:?}", p.preset);
+        }
+        let old = "preset=custom\nao=off\npost=high\n";
+        assert_eq!(from_text(old, &t).surface, QualitySettings::LOW.surface);
         // A hand-edited file: unknown keys, broken values, out of range.
         let q = from_text(
             "preset=low\nmsaa=banana\nrender_scale=9\nwhat=ever\nao=high\n",

@@ -57,8 +57,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     ui.data_mut(|d| d.insert_temp(egui::Id::new(SHOWN), shown));
     let model_names: Vec<(String, bool)> = app
         .project
-        .models
-        .values()
+        .own_models()
         .map(|m| (m.logical.clone(), m.is_proxy()))
         .collect();
     let model_infos: Vec<crate::panels::platforms::ModelInfo> = app
@@ -72,6 +71,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         })
         .collect();
     let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
+    // The ones that are maps, by what they are (the others are colors).
+    let sprites = app.project.sprites.values();
+    let maps = sprites.filter(|s| s.kind.is_data());
+    let map_kinds: std::collections::BTreeMap<String, _> =
+        maps.map(|s| (s.logical.clone(), s.kind)).collect();
     let sound_names: Vec<String> = app.project.sounds.clone();
     let material_names: Vec<String> = app.lib.materials.keys().cloned().collect();
     let prefab_names: Vec<String> = app.lib.prefabs.keys().cloned().collect();
@@ -89,6 +93,32 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ]
         },
     );
+    // The entity's texel density per platform (issue #363), when the
+    // project declares a target.
+    let texel_rows = {
+        let small = app.resolved.items.len() <= crate::later::IN_FRAME;
+        let content = app.content();
+        let (consoles, project) = (&app.console_models.1, &app.project);
+        let assets = project.assets_dir();
+        let asked = crate::texel::Asked {
+            assets: &assets,
+            generation: project.generation,
+            document: app.doc.id(),
+            content,
+            path,
+            small,
+            scene: &app.doc.scene,
+            lib: &app.lib,
+        };
+        app.texel.reading(ui.ctx(), asked, || crate::texel::Meshes {
+            consoles: consoles.clone(),
+            models: project
+                .models
+                .values()
+                .map(|m| (m.id, m.tmdl.clone()))
+                .collect(),
+        })
+    };
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
@@ -138,8 +168,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let shown = crate::tools::knobs::items_of(&app.resolved.items, path);
     let place = shown.iter().find(|i| i.name == draw_name);
     // (It has nothing of a hidden one.)
+    let drawn = place.map_or(Vec::new(), |i| i.lod.clone());
     let place = place.map(|i| i.matrix);
     let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
+    // The levels the bake made of its model, and how large it is there.
+    let base = app.doc.scene.get(path).and_then(|e| e.model.as_ref());
+    let made = base.map(|m| crate::panels::levels::made(&app.project, &m.path));
+    let made = made.unwrap_or_default();
+    let scale = place.map_or(1.0, |m| m.max_scale());
     let prop_choices = props::Choices {
         place,
         scene: &app.resolved,
@@ -474,6 +510,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             if let Some(name) = m.material.clone()
                 && let Some(mut def) = lib.materials.get(&name).cloned()
             {
+                let kind_of = |path: &str| {
+                    let known = sprite_names.iter().any(|n| n == path);
+                    known.then(|| map_kinds.get(path).copied().unwrap_or_default())
+                };
                 ui.indent("mat-inline", |ui| {
                     egui::CollapsingHeader::new(
                         RichText::new(format!("{}  Edit {name}", icon::PALETTE)).color(c::MATERIAL),
@@ -491,6 +531,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
+                        super::surface::kind_fixes(ui, &def, &kind_of, cmds);
                         if def.water.is_some()
                             && ui
                                 .button(format!("{}  Drop a ripple", icon::DROP))
@@ -557,11 +598,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 }
             }
             // Distance LOD: lighter meshes, an impostor, or nothing, far away.
-            let open = !m.lod.is_empty() || focus.as_deref() == Some("lod");
+            let open = !m.lod.is_default() || focus.as_deref() == Some("lod");
             let lod_top = ui.cursor().min;
+            let levels = match &m.lod {
+                trino_scene::art::LodChain::Auto(_) => "Auto".to_string(),
+                chain => chain.len().to_string(),
+            };
             egui::CollapsingHeader::new(
-                RichText::new(format!("{}  LOD ({})", icon::STACK, m.lod.len()))
-                    .color(c::TEXT_WEAK),
+                RichText::new(format!("{}  LOD ({levels})", icon::STACK)).color(c::TEXT_WEAK),
             )
             .id_salt("model-lod")
             .default_open(open)
@@ -572,16 +616,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .as_ref()
                     .filter(|(p, _)| p.as_slice() == path)
                     .map(|(_, d)| *d);
-                crate::panels::lod::ui(
-                    ui,
-                    &mut m.lod,
-                    &crate::panels::lod::Choices {
-                        models: &model_infos,
-                        impostors: &impostor_names,
-                        base,
-                    },
-                    &mut preview,
-                );
+                let choices = crate::panels::lod::Choices {
+                    models: &model_infos,
+                    impostors: &impostor_names,
+                    base,
+                    made: &made,
+                    scale,
+                    drawn: &drawn,
+                };
+                crate::panels::lod::chain(ui, &mut m.lod, &choices, &mut preview);
                 *lod_preview = preview.map(|d| (path.to_vec(), d));
             });
             if focus.as_deref() == Some("lod") {
@@ -1104,6 +1147,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             egui::Rect::from_min_size(top, Vec2::new(1.0, ui.clip_rect().height() - 8.0)),
             Some(egui::Align::TOP),
         );
+    }
+
+    // (Its own card: a prefab instance has no Model card.)
+    if !texel_rows.is_empty() {
+        card().show(ui, |ui| texel_density_rows(ui, &texel_rows));
     }
 
     // Add component.
@@ -2004,6 +2052,8 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
                 .changed();
         });
     }
+    changed |= super::surface::maps_editor(ui, def, textures);
+    changed |= super::surface::layers_editor(ui, &mut def.layers, textures);
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);
@@ -2452,6 +2502,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     ];
     let mut proxy = m.proxy.clone();
     let baked_ao = m.ao.clone();
+    let level = m.lod.clone();
     let grading = m.grading.clone();
 
     card().show(ui, |ui| {
@@ -2513,7 +2564,23 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         }
     });
     ui.add_space(8.0);
+    // A level the bake made has no entry of its own to edit.
+    if let Some((of, error)) = level {
+        card().show(ui, |ui| {
+            let says = format!(
+                "A level of detail the bake made of `{of}`, {} from it",
+                crate::panels::levels::metres(error)
+            );
+            ui.label(RichText::new(says).color(c::TEXT_WEAK));
+            if ui.button(format!("{}  Show {of}", icon::CUBE)).clicked() {
+                app.asset_sel = Some(AssetSel::Model(of));
+                app.inspect_focus = Some("lods".into());
+            }
+        });
+        return;
+    }
     crate::panels::impostor::section(app, ui, logical, tris, verts);
+    crate::panels::levels::section(app, ui, &name);
     baked_ao_section(app, ui, &name, baked_ao.as_ref());
 
     if let Some(p) = &mut proxy {
@@ -2761,11 +2828,13 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
         changed = material_editor(ui, &mut def, &sprite_names);
+        let kind_of = |path: &str| Some(app.project.sprites.get(path)?.kind);
+        super::surface::kind_fixes(ui, &def, &kind_of, &mut app.cmds);
     });
     card().show(ui, |ui| {
         ui.label(RichText::new(format!("Used by {users} entit{} in this scene", if users == 1 { "y" } else { "ies" })).color(c::TEXT_WEAK));
         ui.label(RichText::new(format!("assets/materials/{}.material.ron", logical.trim_start_matches("materials/"))).monospace().size(11.5).color(c::TEXT_FAINT));
-        ui.label(RichText::new("Everything here is evaluated by the engine's software T&L: identical on PC, N64 and 3DS.").size(11.5).color(c::TEXT_FAINT));
+        ui.label(RichText::new("Tint, shading, emissive, sides and texture are the same on every target. Maps, layers, gloss and metal are the PC's and the Web's.").size(11.5).color(c::TEXT_FAINT));
     });
     if changed {
         app.lib.materials.insert(logical.to_string(), def);
@@ -3200,9 +3269,9 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     asset_groups(app, ui);
-    if !app.resolved.warnings.is_empty() {
+    if !app.resolved.warnings.is_empty() || !app.resolved.notes.is_empty() {
         theme::component(ui, "env-warn", icon::WARNING, c::WARN, "Issues", |ui| {
-            for w in &app.resolved.warnings {
+            for w in app.resolved.warnings.iter().chain(&app.resolved.notes) {
                 ui.label(RichText::new(w).color(c::WARN).size(12.0));
             }
         });
@@ -3650,6 +3719,28 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
             egui::Rect::from_min_size(top, Vec2::new(1.0, 1.0)),
             Some(egui::Align::TOP),
         );
+    }
+}
+
+/// The selection's texel density (issue #363): a line per platform the
+/// project targets, the surface furthest from it; every surface and the
+/// resizing help on hover. Nothing without `[art] texel_density`.
+fn texel_density_rows(ui: &mut egui::Ui, rows: &[crate::texel::Row]) {
+    use trino_core::texel_density::Verdict;
+    ui.set_width(ui.available_width());
+    ui.label(
+        RichText::new("Texel density")
+            .size(11.5)
+            .color(c::TEXT_FAINT),
+    );
+    for row in rows {
+        let color = match row.verdict {
+            Some(Verdict::Ok) => c::OK,
+            Some(_) => c::WARN,
+            None => c::TEXT_FAINT,
+        };
+        ui.add(egui::Label::new(RichText::new(&row.text).size(11.5).color(color)).truncate())
+            .on_hover_text(&row.detail);
     }
 }
 

@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use trino_asset_pipeline::texel::ModelSurface;
 use trino_asset_pipeline::topology::{
     Profile as TopoProfile, Severity as TopoSeverity, TopologyConfig, TopologyOptions,
     TopologyReport, analyze as analyze_topology,
@@ -152,18 +153,24 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     if let Some(p) = cli_profile {
         topo_cfg.profile = Some(p);
     }
-    match inspect_with_topology(&path, &opts, &topo_cfg, show_topology, strict).map(|mut r| {
-        if anim {
-            r.add_anim_metrics(&path, &opts);
-        }
-        if compressed {
-            r.add_compression(&path, &opts);
-        }
-        if let Some(p) = &palette {
-            r.add_surf(&path, &opts, p);
-        }
-        r
-    }) {
+    match inspect_with_topology(&path, &opts, &topo_cfg, show_topology, strict)
+        .map(|mut r| {
+            if anim {
+                r.add_anim_metrics(&path, &opts);
+            }
+            if compressed {
+                r.add_compression(&path, &opts);
+            }
+            if let Some(p) = &palette {
+                r.add_surf(&path, &opts, p);
+            }
+            r.add_levels(root, file);
+            r
+        })
+        .and_then(|mut r| {
+            r.texel = texel_of(root, file)?;
+            Ok(r)
+        }) {
         Ok(report) => {
             if json {
                 println!("{}", report.json());
@@ -185,6 +192,76 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The texel density of `models/<name>` on each platform (issue #363), when
+/// the project declares `[art] texel_density`.
+fn texel_of(root: &Path, file: &str) -> Result<Option<Vec<ModelSurface>>, String> {
+    let Some(name) = file.strip_prefix("models/") else {
+        return Ok(None);
+    };
+    let assets = root.join("assets");
+    let manifest_path = assets.join("manifest.toml");
+    if Path::new(file).exists() || !manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = trino_asset_pipeline::Manifest::load(&manifest_path)?;
+    if !manifest.judges_texel_density() || !manifest.models.contains_key(name) {
+        return Ok(None);
+    }
+    trino_asset_pipeline::texel::model(&assets, &manifest, name).map(Some)
+}
+
+/// The text lines of [`Report::texel`].
+fn texel_text(surfaces: &[ModelSurface]) -> String {
+    let mut s = String::from("  texel density, px/m (median, 5th to 95th percentile):\n");
+    if surfaces.is_empty() {
+        s += "    no textured surface\n";
+    }
+    for m in surfaces {
+        let verdict = match (m.target, m.verdict) {
+            (Some(t), Some(v)) => format!("  target {t:.0}: {}", v.label()),
+            _ => "  not judged".into(),
+        };
+        s += &format!(
+            "    {:<4} submesh {} {:<7} {} {}x{}: {:.1} ({:.1} to {:.1}), U/V stretch {:.2}{verdict}\n",
+            m.platform.key(),
+            m.submesh,
+            m.use_.label(),
+            m.texture,
+            m.size.0,
+            m.size.1,
+            m.spread.median,
+            m.spread.p5,
+            m.spread.p95,
+            m.spread.stretch,
+        );
+    }
+    s
+}
+
+fn texel_json(surfaces: &[ModelSurface]) -> String {
+    let list: Vec<serde_json::Value> = surfaces
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "platform": m.platform.key(),
+                "submesh": m.submesh,
+                "use": m.use_.label(),
+                "texture": m.texture,
+                "width": m.size.0,
+                "height": m.size.1,
+                "px_per_m": m.spread.median,
+                "p5": m.spread.p5,
+                "p95": m.spread.p95,
+                "stretch": m.spread.stretch,
+                "area_m2": m.spread.area,
+                "target": m.target,
+                "verdict": m.verdict.map(|v| v.label()),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
 
 /// A model the manifest declares, as `model inspect` bakes it.
@@ -349,16 +426,25 @@ pub struct Report {
     pub compression: Option<Vec<trino_asset_pipeline::anim_compress::ClipReport>>,
     /// The baked clips are `ANMC` (the manifest asks for it).
     pub anmc: bool,
+    /// Texel density per platform and submesh (issue #363); `None` without
+    /// `[art] texel_density` or for a file outside the manifest.
+    pub texel: Option<Vec<ModelSurface>>,
     /// The model's submeshes (TMDL `SUBM`, issue #177), in draw order: what
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
     pub submeshes: Vec<SubmeshReport>,
+    /// The data maps the glTF's own materials name, which no bake reads by
+    /// itself: what to make sprites of and give `[models.x] maps` (#365).
+    pub gltf_maps: Vec<(String, Vec<(&'static str, String)>)>,
     /// Baked-mesh topology analysis (issue #392).
     pub topology: TopologyReport,
     /// Print the full topology finding list in text output (`--topology`).
     pub show_topology: bool,
     /// Topology errors fail the gate (`--strict`).
     pub strict: bool,
+    /// The levels of detail the bake makes of it (the manifest's `lods`,
+    /// issue #376). Empty for a file, and for a model without any.
+    pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -434,6 +520,39 @@ fn pose(root: &Path, model: &str, rest: &[&str]) -> ExitCode {
 }
 
 impl Report {
+    /// The levels the manifest asks for of `models/<name>`.
+    pub fn add_levels(&mut self, root: &Path, file: &str) {
+        let Some(name) = file.strip_prefix("models/") else {
+            return;
+        };
+        if Path::new(file).exists() || !root.join("assets/manifest.toml").exists() {
+            return;
+        }
+        match trino_asset_pipeline::lods::report(&root.join("assets"), name) {
+            Ok(levels) => self.levels = levels,
+            Err(e) => self.errors.push(format!("lods: {e}")),
+        }
+        let loose = trino_asset_pipeline::lods::loose_sockets(&root.join("assets"), name);
+        for (socket, off) in loose.unwrap_or_default() {
+            let why = match off.is_finite() {
+                true => format!("the mesh ends {:.1} mm from it", off * 1000.0),
+                false => "it faces nowhere".to_string(),
+            };
+            self.warnings.push(format!(
+                "socket `{socket}` holds nothing of the mesh: {why}, and only what is within \
+                 1 mm of its plane stays in every level (two parts with different levels will \
+                 show a gap)"
+            ));
+        }
+        for l in self.levels.iter().filter(|l| !l.drawn) {
+            self.warnings.push(format!(
+                "{} is never drawn: another level has no more triangles and is no farther \
+                 from the model (give it a larger error, or ask for fewer levels)",
+                l.path
+            ));
+        }
+    }
+
     /// `--compressed`: every clip as `ANMC` would be (bytes, keys, worst error).
     pub fn add_compression(&mut self, path: &Path, opts: &ModelOptions) {
         let bounds = opts.anim_compression.unwrap_or_default();
@@ -561,6 +680,25 @@ impl Report {
                 )
             })
             .collect();
+        let levels: Vec<String> = self
+            .levels
+            .iter()
+            .map(|l| {
+                let starts = l.starts.iter().map(|(t, d)| format!("\"{}\":{d}", t.key()));
+                format!(
+                    "{{\"path\":{},\"triangles\":{},\"vertices\":{},\"bytes\":{},\"error_m\":{},\"allowed_m\":{},\"drawn\":{},\"starts_m\":{{{}}}}}",
+                    quote(&l.path),
+                    l.tris,
+                    l.verts,
+                    l.bytes,
+                    l.error,
+                    l.allowed,
+                    l.drawn,
+                    starts.collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
+        let levels = levels.join(",");
         let boxes: Vec<String> = self
             .joint_bounds
             .iter()
@@ -708,8 +846,11 @@ impl Report {
             .surf
             .as_ref()
             .map_or(String::new(), |s| format!(",\"surf\":{}", s.json()));
+        let texel = self.texel.as_ref().map_or(String::new(), |t| {
+            format!("\"texel_density\":{},", texel_json(t))
+        });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid}{surf},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid}{surf},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -743,6 +884,14 @@ impl Report {
                 ))
                 .collect::<Vec<_>>()
                 .join(","),
+            self.gltf_maps
+                .iter()
+                .map(|(material, maps)| {
+                    let maps = maps.iter().map(|(field, of)| format!(",\"{field}\":{}", quote(of)));
+                    format!("{{\"material\":{}{}}}", quote(material), maps.collect::<String>())
+                })
+                .collect::<Vec<_>>()
+                .join(","),
             n64_draw_us(self.verts, self.tris),
             n64_draw_us(self.verts, self.tris) as f32 / FRAME_30FPS_US as f32 * 100.0,
             list(&self.warnings),
@@ -769,6 +918,9 @@ impl Report {
             us as f32 / 1000.0,
             us as f32 / FRAME_30FPS_US as f32 * 100.0
         );
+        if let Some(t) = &self.texel {
+            s += &texel_text(t);
+        }
         s += &format!(
             "  topology: {}\n",
             self.topology.summary_line(!self.show_topology)
@@ -795,6 +947,40 @@ impl Report {
                     "warning"
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
+        if !self.levels.is_empty() {
+            s += "  levels of detail (`lod: Auto` in a scene; from where, at the model's own \
+                  size and 60 degrees of view):\n";
+        }
+        for l in &self.levels {
+            let from = l
+                .starts
+                .iter()
+                .map(|(t, d)| format!("{} {d:.1} m", t.label()));
+            s += &format!(
+                "    {}: {} triangles ({:.0}%), {} vertices, {:.1} KB, {:.1} mm off of the {:.1} \
+                 allowed; {}\n",
+                l.path,
+                l.tris,
+                100.0 * l.tris as f32 / self.tris.max(1) as f32,
+                l.verts,
+                l.bytes as f32 / 1024.0,
+                l.error * 1000.0,
+                l.allowed * 1000.0,
+                match l.drawn {
+                    true => from.collect::<Vec<_>>().join(", "),
+                    false => "never drawn".to_string(),
+                }
+            );
+        }
+        if !self.gltf_maps.is_empty() {
+            s += "  data maps its materials name (not baked by themselves: make them sprites \
+                  with a `kind`, then `maps` on the model):\n";
+            for (material, maps) in &self.gltf_maps {
+                let maps = maps.iter().map(|(field, of)| format!("{field} `{of}`"));
+                let maps: Vec<String> = maps.collect();
+                s += &format!("    `{material}`: {}\n", maps.join(", "));
             }
         }
         if !self.submeshes.is_empty() {
@@ -1110,9 +1296,12 @@ pub fn inspect_with_topology(
         compression: None,
         anmc: mesh.compressed_clips(),
         submeshes,
+        texel: None,
+        gltf_maps: trino_asset_pipeline::gltf_map_names(path),
         topology,
         show_topology,
         strict,
+        levels: Vec::new(),
     })
 }
 

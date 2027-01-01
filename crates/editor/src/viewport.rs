@@ -128,6 +128,8 @@ impl AssetPayload {
 pub struct ViewInput<'a> {
     pub scene: &'a Scene,
     pub resolved: &'a Resolved,
+    /// The scene's products (issue #381), drawn over `resolved`.
+    pub products: Option<&'a crate::products::Overlay>,
     pub project: &'a Project,
     pub selected: Option<&'a [usize]>,
     /// What there is to look up in `resolved`, and what is selected of it.
@@ -375,6 +377,8 @@ pub struct Viewport {
     /// The lines the last frame drew (the wireframe view).
     pub wire_lines: usize,
     uploaded_gen: u64,
+    /// The key of the products whose meshes the renderer holds.
+    uploaded_products: u64,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
     /// Why the last frame was drawn, for a test that expected none.
@@ -436,8 +440,9 @@ pub fn target_of(profile: SimProfile) -> trino_scene::Target {
 struct Sight {
     /// Where its LOD levels are measured from.
     eye: Vec3,
-    /// The quality preset's LOD bias (#55; 1 on the consoles).
-    bias: f32,
+    /// What moves the LOD starts: the quality preset's bias (#55; 1 on the
+    /// consoles), and for `lod: Auto` the picture's lines and lens (ADR 0132).
+    scales: (f32, f32),
     /// The interior cells in view.
     cells: u64,
     /// The item of the scene's camera it looks through: what lies past its
@@ -461,7 +466,7 @@ impl Sight {
         }
         Some(match input.lod_preview {
             Some((owner, d)) if item.owner == owner && !item.from_prefab => item.lod_at(d),
-            _ => item.lod_from_biased(self.eye, self.bias),
+            _ => item.lod_in(self.eye, self.scales),
         })
     }
 }
@@ -488,6 +493,8 @@ struct RenderKey {
     /// The glow of a new selection: as it ends, one picture without it.
     flashing: bool,
     lod_preview: Option<(Vec<usize>, f32)>,
+    /// The key of the products drawn (issue #381).
+    products: u64,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -638,6 +645,7 @@ impl Viewport {
             wire: None,
             wire_lines: 0,
             uploaded_gen: u64::MAX,
+            uploaded_products: 0,
             rendered: None,
             flash: None,
             #[cfg(test)]
@@ -705,6 +713,7 @@ impl Viewport {
             project.upload_all(&mut self.renderer);
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));
             self.uploaded_gen = project.generation;
+            self.uploaded_products = 0;
             self.profile = profile;
             self.quality_applied = None;
             self.reregister();
@@ -909,20 +918,24 @@ impl Viewport {
     /// away, LOD still measures from the orbit eye.
     fn sight(&self, input: &ViewInput) -> Sight {
         let through = self.through.as_ref();
+        let camera = self.camera(input);
+        let size = self.renderer.internal_size();
         let (eye, cells) = match (self.kind, through) {
             (ViewKind::Scene, None) => (self.cam.eye(), u64::MAX),
-            _ => {
-                let camera = self.camera(input);
-                let size = self.renderer.internal_size();
-                (camera.eye, cells_in_view(input, &camera, size))
-            }
+            _ => (camera.eye, cells_in_view(input, &camera, size)),
         };
         Sight {
             eye,
-            bias: trino_core::Renderer::lod_bias(&*self.renderer),
+            scales: self.lod_scales(size.1, camera.fov_y),
             cells,
             through: through.map(|t| t.item),
         }
+    }
+
+    /// What moves the LOD starts in a picture of `lines` lines.
+    fn lod_scales(&self, lines: u32, fov_y: f32) -> (f32, f32) {
+        let bias = trino_core::Renderer::lod_bias(&*self.renderer);
+        (bias, trino_core::scene::lod_view(lines as f32, fov_y))
     }
 
     /// The camera this view shows the scene from.
@@ -1239,6 +1252,14 @@ impl Viewport {
         let Shot {
             rc, sight, look, ..
         } = shot;
+        if let Some(o) = input.products
+            && self.uploaded_products != o.key
+        {
+            for m in &o.models {
+                self.renderer.upload_mesh(m.id, m.tmdl.clone());
+            }
+            self.uploaded_products = o.key;
+        }
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
         let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
@@ -1263,7 +1284,12 @@ impl Viewport {
             ..Drew::default()
         };
         let lod = &mut drew.lod;
-        let shown = input.resolved.items.iter();
+        let overlay = input.products;
+        let shown = input.resolved.items.iter().enumerate();
+        let shown = shown
+            .filter(|(i, _)| !overlay.is_some_and(|o| o.hidden.contains(i)))
+            .map(|(_, item)| item)
+            .chain(overlay.into_iter().flat_map(|o| &o.extra));
         for item in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
@@ -1376,7 +1402,7 @@ impl Viewport {
         }
         let sight = Sight {
             eye: camera.eye,
-            bias: trino_core::Renderer::lod_bias(&*self.renderer),
+            scales: self.lod_scales(size.1, camera.fov_y),
             cells: cells_in_view(input, &camera, size),
             through: Some(item),
         };
@@ -1606,6 +1632,7 @@ impl Viewport {
             plain: self.plain_light(),
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
+            products: input.products.map_or(0, |o| o.key),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
@@ -4254,12 +4281,11 @@ fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
     let physics = input.index.cell_physics();
     for item in &input.resolved.items {
-        let (half, color) = match item.vis {
-            Some(trino_core::VisVolume::Cell { half }) => (half, c::CELL),
-            Some(trino_core::VisVolume::Portal { half, .. }) => (half, c::PORTAL),
-            None => continue,
+        let Some(volume) = item.vis else {
+            continue;
         };
-        let is_cell = matches!(item.vis, Some(trino_core::VisVolume::Cell { .. }));
+        let (half, is_cell) = (volume.half(), volume.is_cell());
+        let color = if is_cell { c::CELL } else { c::PORTAL };
         let loaded = !is_cell || cell_loaded(input.physics_cells, item.cell);
         let p = gizmo::translation(&item.matrix);
         let color = if loaded { color } else { c::UNLOADED };

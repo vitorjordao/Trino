@@ -29,6 +29,7 @@ pub mod audio;
 pub mod bake;
 pub mod bend;
 pub mod collision;
+pub mod console_models;
 pub mod editor_config;
 pub mod face;
 pub mod font;
@@ -39,6 +40,7 @@ pub mod i18n;
 pub mod impostor;
 pub mod intake;
 pub mod loader;
+pub mod lods;
 pub mod lut;
 pub mod lz4;
 pub mod manifest;
@@ -50,6 +52,7 @@ pub mod palette;
 pub mod par;
 pub mod particles;
 pub mod primitive;
+pub mod products;
 pub mod profile;
 pub mod quality;
 pub mod record;
@@ -59,8 +62,10 @@ pub mod saves;
 pub mod scene_check;
 pub mod services;
 pub mod ship;
+pub mod simplify;
 pub mod springs;
 pub mod stamp;
+pub mod texel;
 pub mod texture;
 pub mod tier;
 pub mod topology;
@@ -79,14 +84,15 @@ pub use font::{BakedFont, FontDecl, bake_font};
 pub use groups::{BundleBuilder, Compression, GroupDecl};
 pub use loader::{
     AssetError, BundleLoad, CompressedSprite, LoadedAssets, LoadedBlob, LoadedFont, LoadedModel,
-    LoadedSound, LoadedSprite, load_boot, load_boot_report, load_dir, load_dir_report, parse_baked,
-    texture_formats,
+    LoadedSound, LoadedSprite, generated_lods, load_boot, load_boot_report, load_dir,
+    load_dir_report, parse_baked, texture_formats,
 };
 pub use manifest::{Manifest, Platform};
 pub use model::{
-    MeshData, ModelOptions, SkinBudget, SurfFacts, bake_model, bake_model_tmdl, bake_scene,
-    bake_scene_for, clip_names, compression_report, gltf_buffers, joint_names, joints,
-    manifest_model_bounds, manifest_model_facts, material_names, surf_facts,
+    MeshData, ModelMapsMap, ModelOptions, SkinBudget, SurfFacts, bake_model, bake_model_tmdl,
+    bake_scene, bake_scene_for, clip_names, compression_report, gltf_buffers, gltf_map_names,
+    joint_names, joints, manifest_model_bounds, manifest_model_facts, maps_by_submesh,
+    material_names, platform_model_facts, surf_facts,
 };
 pub use primitive::{Pivot, Primitive, Shape};
 pub use record::BakeMode;

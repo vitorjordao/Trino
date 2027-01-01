@@ -1220,7 +1220,7 @@ impl<'s, 'a> Build<'s, 'a> {
             if let Some(target) = trino_scene::prefab::find_by_name_path(&mut wrapper, &path0)
                 && let Some(m) = target.model.as_mut()
             {
-                m.lod = defs;
+                m.lod = defs.into();
                 self.sh.report.info(
                     "lod",
                     &self.scope,

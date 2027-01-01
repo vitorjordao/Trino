@@ -16,8 +16,11 @@
 //! manifest: [sprites.impostor-<name>] (n64 = "CI4") and [blobs.impostor-<name>]
 //! ```
 //!
-//! Each `TIMP` records a hash of the model it was rendered from, so
-//! [`check`] spots an impostor that a model edit made stale.
+//! A model is drawn under the textures baked into it (its own and its
+//! submeshes'), their holes cut out (issue #376).
+//!
+//! Each `TIMP` records a hash of the model and of those textures, so
+//! [`check`] spots an impostor that an edit of either made stale.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -240,6 +243,94 @@ pub fn model_hash(tmdl: &[u8]) -> u32 {
     h
 }
 
+/// The textures a model is baked with, for [`render_with`].
+#[derive(Clone, Debug, Default)]
+pub struct Textures(BTreeMap<u32, Vec<Level>>);
+
+/// A texture at one of its sizes.
+#[derive(Clone, Debug)]
+struct Level {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+impl Level {
+    /// The texel at `uv`, which repeats.
+    fn at(&self, uv: Vec2) -> [u8; 4] {
+        let on = |v: f32, n: u32| ((v - v.floor()) * n as f32).min(n as f32 - 1.0) as u32;
+        let i = ((on(uv.y, self.h) * self.w + on(uv.x, self.w)) * 4) as usize;
+        [0, 1, 2, 3].map(|c| self.rgba[i + c])
+    }
+}
+
+impl Textures {
+    /// Add the sprite of handle `id` (RGBA8), and it at half its size and on:
+    /// a tile has far fewer texels than a model's texture.
+    pub fn add(&mut self, id: SpriteId, w: u32, h: u32, rgba: Vec<u8>) {
+        let mut levels = vec![Level { w, h, rgba }];
+        while let Some(l) = levels.last().filter(|l| {
+            let even = l.w.is_multiple_of(2) && l.h.is_multiple_of(2);
+            even && l.w > 2 && l.h > 2
+        }) {
+            let (w, h) = (l.w / 2, l.h / 2);
+            let mut half = vec![0; (w * h * 4) as usize];
+            trino_core::mip::downsample_rgba8(&l.rgba, l.w, l.h, &mut half);
+            levels.push(Level { w, h, rgba: half });
+        }
+        self.0.insert(id.0, levels);
+    }
+
+    /// The textures `mesh` is baked with, from `manifest`'s sprites as
+    /// `platform` has them.
+    fn of(
+        mesh: &Mesh,
+        manifest: &crate::Manifest,
+        assets_root: &Path,
+        platform: Platform,
+    ) -> Result<Textures, String> {
+        let mut out = Textures::default();
+        if !mesh.has_uvs() {
+            return Ok(out);
+        }
+        let of_parts = (0..mesh.submesh_count()).filter_map(|i| mesh.submesh(i)?.texture);
+        let used: Vec<SpriteId> = mesh.default_texture().into_iter().chain(of_parts).collect();
+        for (name, decl) in &manifest.sprites {
+            let id = SpriteId::from_path(&format!("sprites/{name}"));
+            if used.contains(&id) {
+                let source = crate::resolve_source(assets_root, platform, &decl.file)?;
+                let (w, h, rgba) = crate::bake::decode_png(&source)?;
+                out.add(id, w, h, rgba);
+            }
+        }
+        Ok(out)
+    }
+
+    /// `id` at the size whose texels are nearest to a sample each, where
+    /// `texels` of the full size fall on one sample.
+    fn level(&self, id: Option<SpriteId>, mut texels: f32) -> Option<&Level> {
+        let levels = self.0.get(&id?.0)?;
+        let mut k = 0;
+        while texels > 2.0 && k + 1 < levels.len() {
+            texels *= 0.25;
+            k += 1;
+        }
+        levels.get(k)
+    }
+
+    /// The model's identity with its textures': [`model_hash`] itself
+    /// for one without any.
+    fn hash(&self, tmdl: &[u8]) -> u32 {
+        let mut h = model_hash(tmdl);
+        for levels in self.0.values() {
+            for b in &levels[0].rgba {
+                h = (h ^ u32::from(*b)).wrapping_mul(0x0100_0193);
+            }
+        }
+        h
+    }
+}
+
 /// A rendered atlas: RGBA texels (alpha 0 or 255) and its descriptor.
 #[derive(Clone, Debug)]
 pub struct Atlas {
@@ -279,9 +370,20 @@ impl Atlas {
 }
 
 /// Render `tmdl` per `def` with `tile`-texel tiles into an atlas whose
-/// sprite is `sprite`.
+/// sprite is `sprite`, in its vertex colors alone.
 pub fn render(
     tmdl: &[u8],
+    def: &ImpostorDef,
+    tile: u16,
+    sprite: SpriteId,
+) -> Result<Atlas, String> {
+    render_with(tmdl, &Textures::default(), def, tile, sprite)
+}
+
+/// [`render`] under the textures the model is baked with.
+pub fn render_with(
+    tmdl: &[u8],
+    textures: &Textures,
     def: &ImpostorDef,
     tile: u16,
     sprite: SpriteId,
@@ -329,15 +431,27 @@ pub fn render(
         };
         color.fill([0; 4]);
         depth.fill(f32::INFINITY);
-        tessellate(
-            &mesh,
-            &Mat34::IDENTITY,
-            &camera,
-            &light,
-            &params,
-            screen,
-            &mut |tri| raster(&tri, n, &mut color, &mut depth),
-        );
+        // (Each part under its own texture; a model without parts is one.)
+        for part in 0..mesh.submesh_count().max(1) {
+            let sel = if mesh.submesh_count() > 0 {
+                part as u8 + 1
+            } else {
+                0
+            };
+            let mesh = Mesh::from_tmdl(tmdl)
+                .map_err(|e| format!("model: {e:?}"))?
+                .with_submesh(sel);
+            let texture = mesh.texture_for(&params);
+            tessellate(
+                &mesh,
+                &Mat34::IDENTITY,
+                &camera,
+                &light,
+                &params,
+                screen,
+                &mut |tri| raster(&tri, n, textures, texture, &mut color, &mut depth),
+            );
+        }
         let r = Impostor {
             sprite,
             views: def.views,
@@ -373,13 +487,26 @@ pub fn render(
     })
 }
 
-/// Fill one screen triangle into the sample buffers (z-tested, Gouraud).
-fn raster(tri: &ScreenTri, n: u32, color: &mut [[u8; 4]], depth: &mut [f32]) {
+/// Fill one screen triangle into the sample buffers (z-tested, Gouraud, times
+/// its texture, whose holes are left out).
+fn raster(
+    tri: &ScreenTri,
+    n: u32,
+    textures: &Textures,
+    texture: Option<SpriteId>,
+    color: &mut [[u8; 4]],
+    depth: &mut [f32],
+) {
     let [a, b, c] = tri.pts;
     let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if area.abs() < 1e-12 {
         return;
     }
+    // Texels of its texture on a sample.
+    let [ta, tb, tc] = tri.uv;
+    let turns = (tb.x - ta.x) * (tc.y - ta.y) - (tb.y - ta.y) * (tc.x - ta.x);
+    let size = textures.level(texture, 0.0).map_or(0, |l| l.w * l.h);
+    let level = textures.level(texture, (turns * size as f32 / area).abs());
     let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as u32;
     let max_x = (a.x.max(b.x).max(c.x).ceil() as i64).clamp(0, n as i64) as u32;
     let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as u32;
@@ -398,14 +525,28 @@ fn raster(tri: &ScreenTri, n: u32, color: &mut [[u8; 4]], depth: &mut [f32]) {
             if z >= depth[i] {
                 continue;
             }
+            let mut texel = [255; 4];
+            if let Some(level) = level {
+                // (Straight in the picture is not straight on the surface.)
+                let [i0, i1, i2] = [w0 / tri.w[0], w1 / tri.w[1], w2 / tri.w[2]];
+                let uv = (ta * i0 + tb * i1 + tc * i2) * (1.0 / (i0 + i1 + i2));
+                texel = level.at(uv);
+                if texel[3] < 128 {
+                    continue;
+                }
+            }
             depth[i] = z;
-            let ch = |k: fn(Color) -> u8| {
+            let ch = |k: fn(Color) -> u8, t: u8| {
                 let [c0, c1, c2] = tri.colors;
-                (w0 * k(c0) as f32 + w1 * k(c1) as f32 + w2 * k(c2) as f32)
-                    .round()
-                    .clamp(0.0, 255.0) as u8
+                let lit = w0 * k(c0) as f32 + w1 * k(c1) as f32 + w2 * k(c2) as f32;
+                (lit * (f32::from(t) / 255.0)).round().clamp(0.0, 255.0) as u8
             };
-            color[i] = [ch(|c| c.r), ch(|c| c.g), ch(|c| c.b), 255];
+            color[i] = [
+                ch(|c| c.r, texel[0]),
+                ch(|c| c.g, texel[1]),
+                ch(|c| c.b, texel[2]),
+                255,
+            ];
         }
     }
 }
@@ -627,8 +768,13 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The model's TMDL as `platform` bakes it (its override master if any).
-fn model_tmdl(assets_root: &Path, model: &str, platform: Platform) -> Result<Vec<u8>, String> {
+/// The model's TMDL as `platform` bakes it (its override master if any), and
+/// the textures it is baked with.
+fn model_of(
+    assets_root: &Path,
+    model: &str,
+    platform: Platform,
+) -> Result<(Vec<u8>, Textures), String> {
     let manifest = crate::Manifest::load(&assets_root.join("manifest.toml"))?;
     let name = model.strip_prefix("models/").unwrap_or(model);
     let decl = manifest
@@ -645,7 +791,10 @@ fn model_tmdl(assets_root: &Path, model: &str, platform: Platform) -> Result<Vec
         decl,
         &crate::palette::PaletteMemo::default(),
     )?;
-    crate::bake_model(&source, &opts)
+    let tmdl = crate::bake_model(&source, &opts)?;
+    let mesh = Mesh::from_tmdl(&tmdl).map_err(|e| format!("model `{model}`: {e:?}"))?;
+    let textures = Textures::of(&mesh, &manifest, assets_root, platform)?;
+    Ok((tmdl, textures))
 }
 
 /// Bake impostor `name` from its settings file: render both atlases, write
@@ -660,13 +809,13 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
     }
     let def = load_def(assets_root, name)?;
     let sprite = SpriteId::from_path(&sprite_logical(name));
-    let pc_tmdl = model_tmdl(assets_root, &def.model, Platform::Pc)?;
-    let n64_tmdl = model_tmdl(assets_root, &def.model, Platform::N64)?;
-    let pc = render(&pc_tmdl, &def, def.tile, sprite)?;
+    let (pc_tmdl, pc_textures) = model_of(assets_root, &def.model, Platform::Pc)?;
+    let (n64_tmdl, n64_textures) = model_of(assets_root, &def.model, Platform::N64)?;
+    let pc = render_with(&pc_tmdl, &pc_textures, &def, def.tile, sprite)?;
     let n64_t = def
         .n64_tile
         .unwrap_or_else(|| n64_tile(def.views, def.tile));
-    let n64 = render(&n64_tmdl, &def, n64_t, sprite)?;
+    let n64 = render_with(&n64_tmdl, &n64_textures, &def, n64_t, sprite)?;
     let (cw, ch) = (n64.width, n64.height);
     if cw * ch > N64_CI4_TEXELS {
         return Err(format!(
@@ -679,12 +828,12 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
         (rel("shared", "png"), rgba_png(&pc)),
         (
             rel("shared", "timp"),
-            timp(&pc, model_hash(&pc_tmdl), def.pitch),
+            timp(&pc, pc_textures.hash(&pc_tmdl), def.pitch),
         ),
         (rel("n64", "png"), ci4_png(&n64).0),
         (
             rel("n64", "timp"),
-            timp(&n64, model_hash(&n64_tmdl), def.pitch),
+            timp(&n64, n64_textures.hash(&n64_tmdl), def.pitch),
         ),
     ];
     let mut written = Vec::new();
@@ -733,14 +882,14 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
 pub fn check(assets_root: &Path, name: &str) -> Result<(), String> {
     let def = load_def(assets_root, name)?;
     for platform in [Platform::Pc, Platform::N64] {
-        let tmdl = model_tmdl(assets_root, &def.model, platform)?;
+        let (tmdl, textures) = model_of(assets_root, &def.model, platform)?;
         let file = format!("impostors/{name}.timp");
         let path = crate::resolve_source(assets_root, platform, &file).map_err(|_| {
             format!("impostor `{name}` is not baked: cargo xtask impostor bake {name}")
         })?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Impostor::parse(&bytes).map_err(|e| format!("{}: {e:?}", path.display()))?;
-        if Impostor::model_hash(&bytes) != model_hash(&tmdl) {
+        if Impostor::model_hash(&bytes) != textures.hash(&tmdl) {
             return Err(format!(
                 "impostor `{name}` is stale for {}: `{}` changed since the bake \
                  (cargo xtask impostor bake {name})",
@@ -791,6 +940,90 @@ mod tests {
             assert!(c.is_power_of_two() && r.is_power_of_two());
             assert!(c as u32 * r as u32 >= v as u32, "{v}");
         }
+    }
+
+    /// A model keeps its texture, its parts each their own, and what the
+    /// texture has as holes are holes of the impostor too.
+    #[test]
+    fn a_texture_is_in_the_picture_and_its_holes_are_not() {
+        use crate::model::{MeshData, SubmeshData};
+        // Two squares side by side facing -Z: the left under a texture red on
+        // its left half and blue on its right, the right one under one
+        // with a hole in its lower half.
+        let (halves, holed) = (SpriteId(5), SpriteId(6));
+        let mut m = MeshData {
+            texture: Some(halves.0),
+            ..MeshData::default()
+        };
+        for x0 in [-1.0f32, 0.0] {
+            let at = m.positions.len() as u32;
+            for (u, v) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                m.positions.push([x0 + u, 1.0 - v, 0.0]);
+                m.normals.push([0.0, 0.0, -1.0]);
+                m.colors.push([255, 255, 255, 255]);
+                m.uvs.push([u, v]);
+            }
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| at + i));
+        }
+        let part = |first: u32, texture: Option<SpriteId>| SubmeshData {
+            first_index: first,
+            index_count: 6,
+            texture: texture.map(|t| t.0),
+            material: 0,
+            name: None,
+        };
+        m.submeshes = vec![part(0, None), part(6, Some(holed))];
+        let tmdl = m.encode().unwrap();
+        let mut textures = Textures::default();
+        // (128 texels across: a tile has a tenth of them.)
+        let image = |f: fn(u32, u32) -> [u8; 4]| {
+            let at = (0..128 * 128u32).flat_map(|i| f(i % 128, i / 128));
+            at.collect::<Vec<u8>>()
+        };
+        let red_blue = |x, _| {
+            if x < 64 {
+                [250, 10, 10, 255]
+            } else {
+                [10, 10, 250, 255]
+            }
+        };
+        textures.add(halves, 128, 128, image(red_blue));
+        let hole = |_, y| [10, 250, 10, if y < 64 { 255 } else { 0 }];
+        textures.add(holed, 128, 128, image(hole));
+        let def = ImpostorDef {
+            views: 4,
+            pitch: 0.0,
+            light: Some(BakeLight {
+                dir: [0.0, 0.0, 1.0],
+                ambient: 1.0,
+            }),
+            ..ImpostorDef::new("models/x")
+        };
+        let a = render_with(&tmdl, &textures, &def, 32, SpriteId(1)).unwrap();
+        // The view from -Z (half a turn) sees the faces.
+        let r = a.impostor.region(2);
+        let px = |x: f32, y: f32| {
+            // Metres to texels: the tile's middle is the model's. (The world
+            // is left-handed: from -Z, +X is on the right.)
+            let t = 32.0 / a.impostor.size;
+            let c = a.impostor.center;
+            let (u, v) = (16.0 + (x - c.x) * t, 16.0 - (y - c.y) * t);
+            a.texel(r.pos.x as u32 + u as u32, r.pos.y as u32 + v as u32)
+        };
+        let name = |p: [u8; 4]| match p {
+            [_, _, _, 0] => "hole",
+            [r, g, b, _] if r > g.max(b) => "red",
+            [r, g, b, _] if b > r.max(g) => "blue",
+            _ => "green",
+        };
+        let seen = [(-0.75, 0.5), (-0.25, 0.5), (0.5, 0.75), (0.5, 0.25)];
+        let seen = seen.map(|(x, y)| name(px(x, y)));
+        assert_eq!(seen, ["red", "blue", "green", "hole"]);
+        // Without them it is the vertex colors' picture, and another hash.
+        let plain = render(&tmdl, &def, 32, SpriteId(1)).unwrap();
+        assert_ne!(plain.rgba, a.rgba);
+        assert_eq!(Textures::default().hash(&tmdl), model_hash(&tmdl));
+        assert_ne!(textures.hash(&tmdl), model_hash(&tmdl));
     }
 
     #[test]

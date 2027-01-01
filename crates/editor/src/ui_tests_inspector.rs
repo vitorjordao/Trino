@@ -509,7 +509,7 @@ fn a_material_made_from_the_inspector_goes_on_the_entity() {
     assert!(h.state().doc.scene.get(&empty).unwrap().model.is_none());
     h.state_mut().cmds.push(Cmd::NewMaterial(
         "no-model".into(),
-        trino_scene::MaterialDef::default(),
+        Box::default(),
         Some(empty),
     ));
     h.run_steps(3);
@@ -583,6 +583,78 @@ fn inspector_rows_fit_the_window_with_every_card_open() {
         h.state_mut().cmds.push(Cmd::Select(Some(path)));
         h.run_steps(4);
         check(&mut h, "an entity with a missing material");
+        leave_temp_project(&repo);
+    }
+}
+
+/// The texel density reading (issue #363): a line per platform the project
+/// targets for the selected entity, a prefab instance with its parts
+/// included, and nothing in a project without `[art] texel_density`.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_inspector_reads_the_selections_texel_density() {
+    use crate::app::Cmd;
+    let art = |declared: bool| {
+        move |_: &std::path::Path, project: &std::path::Path| {
+            std::fs::write(
+                project.join("prefabs/stack.prefab.ron"),
+                "(version: 13, root: (name: \"stack\", children: [\
+                 (name: \"low\", model: Some((path: \"models/crate\"))),\
+                 (name: \"high\", transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                 scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/crate\")))]))",
+            )
+            .unwrap();
+            let path = project.join("scenes/showcase.scene.ron");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let text = text.replacen(
+                "entities: [",
+                "entities: [(name: \"stacked\", prefab: Some((path: \"prefabs/stack\"))),",
+                1,
+            );
+            std::fs::write(&path, text).unwrap();
+            if !declared {
+                return;
+            }
+            let path = project.join("assets/manifest.toml");
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            // 32² bricks over meter-wide faces: on target for the N64, far
+            // under the PC's.
+            text.push_str("\n[art]\ntexel_density = { pc = 512, n64 = 32 }\n");
+            std::fs::write(&path, text).unwrap();
+        }
+    };
+    for declared in [false, true] {
+        let size = egui::vec2(1600.0, 940.0);
+        let Some((mut h, _tmp, repo)) = temp_project_app_with(size, art(declared)) else {
+            return;
+        };
+        let pillar = find(&h.state().doc.scene, "pillar-1");
+        h.state_mut().cmds.push(Cmd::Select(Some(pillar)));
+        h.run_steps(6);
+        assert_eq!(
+            h.query_all_by_label_contains("Texel density").count(),
+            usize::from(declared)
+        );
+        if declared {
+            // The PC, and the Web which follows it; then the N64. The 3DS
+            // has no target in this project, so it has no line.
+            let lines = |text: &str| h.query_all_by_label_contains(text).count();
+            assert_eq!(lines("px/m, target 512: under"), 2);
+            assert_eq!(lines("px/m, target"), 3);
+        }
+        // A prefab instance reads its parts: four surfaces on the PC.
+        let stacked = find(&h.state().doc.scene, "stacked");
+        h.state_mut().cmds.push(Cmd::Select(Some(stacked)));
+        h.run_steps(6);
+        assert_eq!(
+            h.query_all_by_label_contains("px/m, target").count(),
+            if declared { 3 } else { 0 }
+        );
+        if declared {
+            // Both crates are off on the PC and the Web; on the N64 they are
+            // on target, so nothing more is counted there.
+            assert_eq!(h.query_all_by_label_contains("(+1 more)").count(), 2);
+        }
         leave_temp_project(&repo);
     }
 }

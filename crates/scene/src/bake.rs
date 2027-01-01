@@ -5,16 +5,19 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION,
-    TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES,
-    TSCN_ENV_TABLES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC,
-    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
-    has_material, node_cutoff, node_liquid, node_surfaces, node_surfaces_with_cutoff, node_toon,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION,
+    TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES,
+    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC,
+    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
+    TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid, node_surface,
+    node_surfaces, node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
-use crate::{Library, Scene, Target, resolve_for};
+use crate::{Library, Resolved, Scene, Target, resolve_for};
+use std::collections::BTreeMap;
 
 fn f32s(out: &mut Vec<u8>, v: &[f32]) {
     for x in v {
@@ -32,10 +35,72 @@ pub fn to_tscn(scene: &Scene, lib: &Library) -> (Vec<u8>, Vec<String>) {
     to_tscn_for(scene, lib, Target::Pc)
 }
 
+/// The tables of a v22 blob, by tag ([`trino_core::scene::BakedScene::chunk`]).
+/// The bake of a scene adds its own; another stage of a bake hands its ones to
+/// [`to_tscn_of`].
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Chunks(BTreeMap<[u8; 4], Vec<u8>>);
+
+impl Chunks {
+    /// Add (or replace) the chunk `tag`. An empty one is no chunk.
+    pub fn insert(&mut self, tag: [u8; 4], bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            self.0.remove(&tag);
+        } else {
+            self.0.insert(tag, bytes);
+        }
+    }
+
+    pub fn get(&self, tag: [u8; 4]) -> Option<&[u8]> {
+        self.0.get(&tag).map(Vec::as_slice)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every chunk, by tag.
+    pub fn iter(&self) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+        self.0.iter().map(|(tag, bytes)| (*tag, bytes.as_slice()))
+    }
+
+    /// Append the chunks and then their directory to the data table; returns
+    /// the directory's (offset, length).
+    fn write(&self, data: &mut Vec<u8>) -> (u32, u32) {
+        let mut directory = (self.0.len() as u32).to_le_bytes().to_vec();
+        for (tag, bytes) in &self.0 {
+            directory.extend_from_slice(tag);
+            directory.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            directory.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
+        let at = (data.len() as u32, directory.len() as u32);
+        data.extend_from_slice(&directory);
+        at
+    }
+}
+
+impl FromIterator<([u8; 4], Vec<u8>)> for Chunks {
+    fn from_iter<I: IntoIterator<Item = ([u8; 4], Vec<u8>)>>(all: I) -> Self {
+        let mut chunks = Chunks::default();
+        for (tag, bytes) in all {
+            chunks.insert(tag, bytes);
+        }
+        chunks
+    }
+}
+
 /// [`to_tscn`] with `target`'s platform variants applied — what the asset
 /// bake of each platform writes.
 pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Vec<String>) {
     let resolved = resolve_for(scene, lib, 0.0, target);
+    to_tscn_of(scene, &resolved, &Chunks::default())
+}
+
+/// The blob of a scene already resolved (`resolve_for`, at time 0, and changed
+/// by its products, issue #381), with `chunks` beside the scene's own. Without
+/// any the blob is the one it always was; with one it is a v22 blob.
+pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u8>, Vec<String>) {
     let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
 
     // The props section (v11, issue #174): written only for a scene that
@@ -63,7 +128,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     // The surfaces section (v12, issue #177, ADR 0059): one surface per
     // submesh for the nodes that draw a model under `materials`. Written
     // only when some node has them, which makes the blob a v12 one.
-    let surfaces = surfaces_section(&items);
+    // The surfaces with maps those name are a table of their own (v23, issue
+    // #365, ADR 0121).
+    let set_table = surface_table(&items);
+    let surfaces = surfaces_section(&items, &set_table);
+    let sets = table_section(&set_table, trino_core::Surface::pack);
 
     // An emissive strength or a metal (v13, issue #186, ADR 0065) sits in
     // bytes an older reader takes for something else: the version keeps it
@@ -97,8 +166,14 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     let cutoff = items.iter().any(|it| has_cutoff(it));
     let liquid = items.iter().any(|it| has_liquid(it));
     let toon = items.iter().any(|it| has_toon(it));
+    // The levels of `lod: Auto` (v27, issue #376, ADR 0132) are in the LOD
+    // records: the version alone says they are read another way.
+    let lods = items.iter().flat_map(|it| &it.lod).any(|l| l.reach > 0.0);
+    // A chunk (v22) sits behind every pointer the layouts before it have.
+    let chunked = !chunks.is_empty();
     // The last two sit in v12's layout, and v16's holds it.
-    let v12 = surfaces.is_some()
+    let v12 = chunked
+        || surfaces.is_some()
         || material
         || texture
         || lights.is_some()
@@ -106,7 +181,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         || types
         || tables
         || cutoff
-        || toon;
+        || toon
+        || sets.is_some()
+        || lods;
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -162,12 +239,25 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
     let lights_at = out.len();
-    if lights.is_some() || blocks || types || tables || cutoff || toon {
+    // (v27 has v23's pointers, at length 0 without a set; v23 has v22's, at
+    // length 0 without a chunk.)
+    let v23 = sets.is_some() || lods;
+    let v22 = chunked || v23;
+    let v19 = tables || cutoff || toon || v22;
+    if lights.is_some() || blocks || types || v19 {
         out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
     }
     let tables_at = out.len();
-    if tables || cutoff || toon {
+    if v19 {
         out.extend_from_slice(&[0; TSCN_ENV_TABLES_BYTES]);
+    }
+    let chunks_at = out.len();
+    if v22 {
+        out.extend_from_slice(&[0; TSCN_ENV_CHUNKS_BYTES]);
+    }
+    let sets_at = out.len();
+    if v23 {
+        out.extend_from_slice(&[0; TSCN_ENV_SETS_BYTES]);
     }
 
     let mut strings = Vec::new();
@@ -266,7 +356,10 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         // required: readers decode bytes, never cast).
         let lod_at = strings.len() as u32;
         for l in &item.lod {
-            strings.extend_from_slice(&l.distance.to_le_bytes());
+            // (The sign says that `lod: Auto` worked it out: `Lods::reach`.)
+            let auto = l.reach > 0.0;
+            let distance = if auto { -l.distance } else { l.distance };
+            strings.extend_from_slice(&distance.to_le_bytes());
             let (model, imp) = match &l.draw {
                 crate::LodDraw::Model(id, _) => (id.0, None),
                 crate::LodDraw::Impostor(_, imp) => (0, Some(*imp)),
@@ -280,7 +373,13 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
                     strings.extend_from_slice(&i.tile.to_le_bytes());
                     f32s(&mut strings, &[i.size, i.center.x, i.center.y, i.center.z]);
                 }
-                None => strings.extend_from_slice(&[0; trino_core::scene::LOD_RECORD_BYTES - 8]),
+                None => {
+                    let mut rest = [0; trino_core::scene::LOD_RECORD_BYTES - 8];
+                    if auto {
+                        rest[8..12].copy_from_slice(&l.reach.to_le_bytes());
+                    }
+                    strings.extend_from_slice(&rest);
+                }
             }
         }
         out.extend_from_slice(&lod_at.to_le_bytes());
@@ -292,8 +391,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             &[snd.map_or(0.0, |s| s.radius), snd.map_or(0.0, |s| s.volume)],
         );
         let (kind, a, b, half) = match item.vis {
-            Some(trino_core::VisVolume::Cell { half }) => (1u8, 0, 0, half),
-            Some(trino_core::VisVolume::Portal { half, a, b }) => (2, a, b, half),
+            Some(v) => {
+                let (a, b) = v.ends().unwrap_or((0, 0));
+                let kind = if v.is_cell() { 1u8 } else { 2 };
+                (kind | v.flags().0 << 4, a, b, v.half())
+            }
             None => (0, 0, 0, trino_core::Vec3::ZERO),
         };
         out.extend_from_slice(&[item.cell, kind, a, b]);
@@ -478,6 +580,22 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if toon {
         version = TSCN_TOON_VERSION;
     }
+    if chunked {
+        version = TSCN_CHUNKS_VERSION;
+        let (at, len) = chunks.write(&mut strings);
+        out[chunks_at..chunks_at + 4].copy_from_slice(&at.to_le_bytes());
+        out[chunks_at + 4..chunks_at + 8].copy_from_slice(&len.to_le_bytes());
+    }
+    if let Some(section) = &sets {
+        version = TSCN_SURFACE_VERSION;
+        let at = strings.len() as u32;
+        strings.extend_from_slice(section);
+        out[sets_at..sets_at + 4].copy_from_slice(&at.to_le_bytes());
+        out[sets_at + 4..sets_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    if lods {
+        version = TSCN_LODS_VERSION;
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
@@ -502,6 +620,53 @@ fn has_toon(it: &crate::DrawItem) -> bool {
 /// Whether the node carries a material alpha cutoff (ADR 0085 §6).
 fn has_cutoff(it: &crate::DrawItem) -> bool {
     it.model.is_some() && it.alpha_cutoff.is_some() && it.liquid.is_none()
+}
+
+/// The surfaces with maps the exported `items` are drawn with (issue #365, ADR
+/// 0121), each once, in the order they are first named: by node, then by
+/// submesh. A submesh's holds its detail layer too: its record has room for one
+/// of the two.
+pub(crate) fn surface_table(items: &[&crate::DrawItem]) -> Vec<trino_core::Surface> {
+    let mut out = Vec::new();
+    for it in items.iter().filter(|it| it.model.is_some()) {
+        let each = (0..it.sets.len()).filter_map(|i| submesh_set(it, i));
+        for s in it.surface.into_iter().chain(each) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// Submesh `i`'s surface with maps as the table holds it.
+fn submesh_set(it: &crate::DrawItem, i: usize) -> Option<trino_core::Surface> {
+    Some(trino_core::Surface {
+        detail: it.surfaces.get(i)?.detail,
+        ..it.sets.get(i).copied()??
+    })
+}
+
+/// 1 + the place of a surface in `table`, 0 for none.
+fn name_of(table: &[trino_core::Surface], set: Option<trino_core::Surface>) -> u16 {
+    let place = set.and_then(|s| table.iter().position(|t| *t == s));
+    place.map_or(0, |i| u16::try_from(i + 1).unwrap_or(0))
+}
+
+/// What the node's submeshes name in `table`, `None` when it names nothing.
+pub(crate) fn submesh_names(
+    it: &crate::DrawItem,
+    table: &[trino_core::Surface],
+) -> Option<Vec<u16>> {
+    let names: Vec<u16> = (0..it.surfaces.len())
+        .map(|i| name_of(table, submesh_set(it, i)))
+        .collect();
+    names.iter().any(|n| *n != 0).then_some(names)
+}
+
+/// What the node's whole model names in `table`.
+pub(crate) fn whole_name(it: &crate::DrawItem, table: &[trino_core::Surface]) -> Option<u16> {
+    Some(name_of(table, it.surface)).filter(|n| *n != 0)
 }
 
 /// The lights of the exported `items`, each with its node.
@@ -562,7 +727,7 @@ fn lights_section(lights: &[trino_core::SceneLight]) -> Option<Vec<u8>> {
 
 /// The surfaces section of the exported `items` (`u32 count`, the nodes'
 /// indices, then a block per node), or `None` when no node has surfaces.
-fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
+fn surfaces_section(items: &[&crate::DrawItem], table: &[trino_core::Surface]) -> Option<Vec<u8>> {
     let with: Vec<(usize, &crate::DrawItem)> = items
         .iter()
         .enumerate()
@@ -570,6 +735,7 @@ fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
             has_liquid(it)
                 || has_toon(it)
                 || has_cutoff(it)
+                || (it.model.is_some() && it.surface.is_some())
                 || (it.model.is_some() && !it.surfaces.is_empty())
         })
         .map(|(i, it)| (i, *it))
@@ -583,17 +749,37 @@ fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
         out.extend_from_slice(&(*i as u32).to_le_bytes());
     }
     for (_, it) in &with {
-        out.extend_from_slice(&match (&it.liquid, &it.toon, it.alpha_cutoff) {
-            (Some(l), ..) => node_liquid(l),
-            (None, Some(t), cutoff) => node_toon(t, cutoff),
-            (None, None, Some(c)) if !it.surfaces.is_empty() => {
-                node_surfaces_with_cutoff(&it.surfaces, c)
-            }
-            (None, None, Some(c)) => node_cutoff(c),
-            (None, None, None) => node_surfaces(&it.surfaces),
-        });
+        out.extend_from_slice(&node_block(it, table));
     }
     Some(out)
+}
+
+/// The block of a node that has one.
+pub(crate) fn node_block(
+    it: &crate::DrawItem,
+    table: &[trino_core::Surface],
+) -> [u8; NODE_SURFACES_BYTES] {
+    match (&it.liquid, &it.toon, it.alpha_cutoff) {
+        (Some(l), ..) => return node_liquid(l),
+        (None, Some(t), cutoff) => return node_toon(t, cutoff),
+        _ => {}
+    }
+    if let Some(name) = whole_name(it, table) {
+        return node_surface(name, it.alpha_cutoff);
+    }
+    let plain = match it.alpha_cutoff {
+        Some(c) if it.surfaces.is_empty() => return node_cutoff(c),
+        Some(c) => node_surfaces_with_cutoff(&it.surfaces, c),
+        None => node_surfaces(&it.surfaces),
+    };
+    match submesh_names(it, table) {
+        Some(names) => {
+            let mut b = node_surfaces_with_sets(&it.surfaces, &names);
+            b[..4].copy_from_slice(&plain[..4]);
+            b
+        }
+        None => plain,
+    }
 }
 
 /// The physics section of the nodes (per node: its cell, collider and
@@ -651,9 +837,8 @@ mod tests {
     #[test]
     fn lod_levels_bake_sorted_and_select_by_distance() {
         let mut scene = Scene::new("t");
-        scene
-            .entities
-            .push(Entity::new("tree").with_model(ModelComponent {
+        scene.entities.push(
+            Entity::new("tree").with_model(ModelComponent {
                 lod: vec![
                     crate::LodDef {
                         distance: 40.0,
@@ -665,9 +850,11 @@ mod tests {
                         path: Some("models/tree-far".into()),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
                 ..ModelComponent::new("models/tree")
-            }));
+            }),
+        );
         let (blob, _) = to_tscn(&scene, &Library::default());
         let blob: &'static [u8] = Box::leak(blob.into_boxed_slice());
         let n = BakedScene::parse(blob).unwrap().find("tree").unwrap();

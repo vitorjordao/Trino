@@ -612,11 +612,21 @@ pub fn tscn(data: &[u8]) {
                 for l in node.lod.iter() {
                     keep(l);
                 }
+                // v27: how far a level that `lod: Auto` worked out reaches.
+                keep(
+                    (0..node.lod.len().min(64))
+                        .map(|i| node.lod.reach(i))
+                        .sum::<f32>(),
+                );
                 keep(node.lod_from(Vec3::new(1.0, 2.0, 3.0)));
                 keep(node.lod_from_biased(Vec3::ZERO, 0.5));
                 // v8's accessibility block (issue #96).
                 keep(node.semantic());
                 keep(node.outline());
+            }
+            // v22's chunks (issue #377): each by its tag.
+            for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
+                keep(scene.chunk(tag));
             }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.
@@ -630,6 +640,21 @@ pub fn tscn(data: &[u8]) {
             keep(scene.validate_surfaces());
             for node in scene.nodes().take(64) {
                 keep(node.submesh_surfaces().map(|s| s.as_slice().len()));
+            }
+            // v23's surfaces with maps (issue #365): a whole table has every
+            // set a node names.
+            let whole = scene.validate_surface_sets().is_ok();
+            let sets = scene.surface_sets();
+            for s in sets.iter().take(4096) {
+                assert!(trino_core::Surface::unpack(&s.pack()) == s);
+            }
+            for node in scene.nodes().take(64) {
+                keep(node.surface(sets));
+                let named = node.submesh_surfaces();
+                let named = named.iter().flat_map(|s| (0..8).filter_map(|i| s.set(i)));
+                for i in named {
+                    assert!(!whole || sets.get(i).is_some());
+                }
             }
             props_section(&scene.props_section());
             for i in 0..scene.node_count().min(64) {

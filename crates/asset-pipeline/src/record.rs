@@ -170,6 +170,12 @@ struct Unit {
     /// A model's submeshes, when it has ranges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     submeshes: Option<usize>,
+    /// A generated level's measured error, as bits (issue #376).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lod_error: Option<u32>,
+    /// A model's triangles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tris: Option<usize>,
 }
 
 const MISSING: &str = "missing";
@@ -192,6 +198,10 @@ struct SavedEntry {
     ktx2: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graded: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follows: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<String>,
 }
 
 impl SavedEntry {
@@ -207,6 +217,8 @@ impl SavedEntry {
             compressed: e.compressed.clone(),
             ktx2: e.ktx2.clone(),
             graded: e.graded.clone(),
+            follows: e.follows.clone(),
+            of: e.of.clone(),
         }
     }
 
@@ -228,6 +240,8 @@ impl SavedEntry {
             graded: self.graded.clone(),
             changed: false,
             groups: Vec::new(),
+            follows: self.follows.clone(),
+            of: self.of.clone(),
         })
     }
 }
@@ -346,6 +360,26 @@ pub(crate) struct UnitBake {
     pub entries: Vec<BakedEntry>,
     pub bounds: Option<Bounds>,
     pub submeshes: usize,
+    /// How far a generated level is from the full mesh, metres.
+    pub lod_error: Option<f32>,
+    pub tris: usize,
+    /// Files it wrote that are no entry's (a scene's `.products`): kept and
+    /// swept with it.
+    pub extra: Vec<String>,
+}
+
+impl UnitBake {
+    /// What a scene's bake asks of the model `blob`.
+    pub fn of_model(blob: &[u8], lod_error: Option<f32>) -> UnitBake {
+        UnitBake {
+            entries: Vec::new(),
+            bounds: crate::model::tmdl_bounds(blob),
+            submeshes: crate::model::tmdl_submeshes(blob),
+            lod_error,
+            tris: crate::model::tmdl_tris(blob),
+            extra: Vec::new(),
+        }
+    }
 }
 
 pub(crate) type Bounds = ([f32; 3], [f32; 3]);
@@ -387,6 +421,11 @@ impl<'a> Session<'a> {
             units: Mutex::default(),
             ran: Mutex::default(),
         }
+    }
+
+    /// Whether a later bake can keep what this one makes.
+    pub(crate) fn recording(&self) -> bool {
+        self.on
     }
 
     pub fn open(
@@ -530,6 +569,9 @@ impl<'a> Session<'a> {
                     ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
                 }),
                 submeshes: unit.submeshes.unwrap_or(0),
+                lod_error: unit.lod_error.map(f32::from_bits),
+                tris: unit.tris.unwrap_or(0),
+                extra: Vec::new(),
             });
         }
         self.ran.lock().unwrap().insert(key.to_string());
@@ -547,6 +589,7 @@ impl<'a> Session<'a> {
                 .into_iter()
                 .flatten()
             });
+            let files = files.chain(&made.extra);
             let known = self.outputs.lock().unwrap();
             let outputs: Option<Vec<_>> = files
                 .map(|f| Some((f.clone(), known.get(f)?.clone())))
@@ -564,6 +607,8 @@ impl<'a> Session<'a> {
                             .bounds
                             .map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]].map(f32::to_bits)),
                         submeshes: (made.submeshes > 0).then_some(made.submeshes),
+                        lod_error: made.lod_error.map(f32::to_bits),
+                        tris: (made.tris > 0).then_some(made.tris),
                     },
                 );
             }
@@ -610,6 +655,8 @@ impl<'a> Session<'a> {
                     entries: Vec::new(),
                     bounds: None,
                     submeshes: None,
+                    lod_error: None,
+                    tris: None,
                 },
             );
         }
@@ -865,6 +912,8 @@ mod tests {
                     entries: Vec::new(),
                     bounds: Some([f32::NAN.to_bits(), 1, 2, 3, 4, u32::MAX]),
                     submeshes: Some(2),
+                    lod_error: Some(0.25f32.to_bits()),
+                    tris: Some(12),
                 },
             )]),
             files: BTreeMap::from([(
@@ -997,6 +1046,8 @@ mod tests {
                         graded: None,
                         changed: true,
                         groups: Vec::new(),
+                        follows: None,
+                        of: None,
                     }],
                     ..UnitBake::default()
                 })

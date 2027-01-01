@@ -22,7 +22,6 @@
 //! game = "256K"
 //! ```
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -340,8 +339,10 @@ pub fn plan_of_the_rest(
         )?;
         Ok(crate::texture::report(platform, choice, m.width, m.height).memory_bytes)
     };
-    // A `palette_only` sprite is not baked; its palette is counted below.
-    for (name, _) in manifest.sprites.iter().filter(|(_, d)| !d.palette_only) {
+    for (name, decl) in &manifest.sprites {
+        if !decl.bakes_on(platform) {
+            continue;
+        }
         let logical = format!("sprites/{name}");
         add(
             &logical,
@@ -390,28 +391,38 @@ pub fn plan_of_the_rest(
             add(&logical, kind, MemoryCategory::Audio, bytes);
         }
     }
-    let mut bounds = BTreeMap::new();
-    let mut submeshes = BTreeMap::new();
+    let mut facts = crate::model::ModelFacts::default();
+    // (A blob is not kept: a scene that makes products bakes what it reads.)
+    let mut sizes = Vec::new();
+    // Not in this build, or only on the other tier.
+    let here = |d: &crate::manifest::ModelDecl| {
+        crate::tier::model_tier(d, platform).is_some_and(|t| t.is_none_or(|t| t == tier))
+    };
+    let models: Vec<_> = manifest.models.iter().filter(|(_, d)| here(d)).collect();
+    let sources = crate::model::ModelSources::new(&manifest, models.iter().map(|(n, _)| &***n));
     let palettes = crate::palette::PaletteMemo::default();
-    for (name, decl) in &manifest.models {
+    for (name, decl) in models {
         let logical = format!("models/{name}");
-        // Not in this build, or only on the other tier.
-        match crate::tier::model_tier(decl, platform) {
-            None => continue,
-            Some(Some(t)) if t != tier => continue,
-            Some(_) => {}
-        }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
         let opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
-        let blob = crate::bake_model(&source, &opts).map_err(|e| format!("`{logical}`: {e}"))?;
-        if let Some(b) = crate::model::tmdl_bounds(&blob) {
-            bounds.insert(logical.clone(), b);
-        }
-        let ranges = crate::model::tmdl_submeshes(&blob);
-        if ranges > 0 {
-            submeshes.insert(logical.clone(), ranges);
-        }
-        add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
+        let (blob, lod_error) = sources
+            .bake(&manifest, name, &source, &opts)
+            .map_err(|e| format!("`{logical}`: {e}"))?;
+        sources.done(&manifest, name);
+        facts.add(
+            &logical,
+            decl,
+            &crate::record::UnitBake::of_model(&blob, lod_error),
+        );
+        sizes.push((logical, blob.len() as u64));
+    }
+    facts.settle();
+    // (A console's image leaves out the levels nothing draws.)
+    if matches!(platform, Platform::N64 | Platform::N3ds) {
+        sizes.retain(|(logical, _)| !facts.is_idle_level(logical));
+    }
+    for (logical, bytes) in &sizes {
+        add(logical, "model", MemoryCategory::Meshes, *bytes);
     }
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
@@ -435,16 +446,61 @@ pub fn plan_of_the_rest(
     if let Some(e) = library.iter().flat_map(|lib| &lib.errors).next() {
         return Err(format!("library error: {e}"));
     }
+    let mut generated = Vec::new();
+    // What the scenes' products are made from (issue #381): a model is baked
+    // again, and held, only when a scene that makes some asks for it.
+    let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
+    // (No console draws a surface with maps.)
+    facts.maps = match platform {
+        Platform::Pc | Platform::Web => {
+            use crate::products::MeshSource;
+            crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
+                Some(meshes.tmdl(&format!("models/{name}"))?.into_owned())
+            })
+        }
+        _ => Default::default(),
+    };
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
-        match crate::model::bake_scene_with_bounds(
-            assets_root,
-            &decl.file,
-            bounds.clone(),
-            submeshes.clone(),
-            target,
-        ) {
-            Ok(blob) => add(&logical, "blob", MemoryCategory::Data, blob.len() as u64),
+        let made =
+            crate::model::scene_library(assets_root, &decl.file, facts.clone()).and_then(|lib| {
+                let req = crate::products::Request {
+                    scene: name,
+                    target,
+                    lib: &lib,
+                    manifest: &manifest,
+                    meshes: &meshes,
+                    stages: crate::products::Stages::ALL,
+                    cancel: None,
+                };
+                crate::products::bake_scene(project, &decl.file, &req, None)
+            });
+        match made {
+            Ok((blob, products)) => {
+                if decl.blob {
+                    add(&logical, "blob", MemoryCategory::Data, blob.len() as u64);
+                }
+                let models = products.models.into_iter();
+                let models = models.map(|m| (m.name, "model", m.tmdl.len(), m.groups));
+                let blobs = products.blobs.into_iter();
+                let blobs = blobs.map(|b| (b.name, "blob", b.bytes.len(), b.groups));
+                for (logical, kind, bytes, mut groups) in models.chain(blobs) {
+                    if groups.is_empty() {
+                        groups.push(crate::groups::BOOT.to_string());
+                    }
+                    let category = match kind {
+                        "model" => MemoryCategory::Meshes,
+                        _ => MemoryCategory::Data,
+                    };
+                    generated.push(AssetMemory {
+                        logical,
+                        kind,
+                        category,
+                        groups,
+                        bytes: bytes as u64,
+                    });
+                }
+            }
             Err(why) => unbaked.push((decl.file.clone(), why)),
         }
     }
@@ -475,6 +531,7 @@ pub fn plan_of_the_rest(
             b.bytes.len() as u64,
         );
     }
+    assets.extend(generated);
     let plan = MemoryPlan {
         platform,
         tier,

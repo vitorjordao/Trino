@@ -8,6 +8,7 @@ mod access;
 mod agents;
 mod anim;
 mod anim_fit;
+mod arch_smoke;
 mod art;
 mod assets_cmd;
 mod audio;
@@ -357,6 +358,10 @@ commands:
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
                        when Blender is not installed
+  blender arch-smoke [--no-render] [--json]
+                       the building helpers (tools/blender/arch_tools.py) on a
+                       small house, twice: same bytes, model inspect, custom
+                       normals through the bake
   blender lamplighter [pc] [3ds] [n64] [--sheet | --shots [--out <dir>]]
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or
@@ -814,7 +819,12 @@ fn main() -> ExitCode {
             particles::run(&project.root, &rest)
         }
         (Some("texture"), _) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`pack-orm`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             texture::run(&project.root, &rest)
         }
         (Some("quality"), _) => {

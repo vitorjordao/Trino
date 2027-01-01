@@ -11,6 +11,10 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
+- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
+  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
+  named by materials so scenes can have them (#188), trim strip names (#369).
+
 ### P0 — blocks a real N64 release
 
 1. **N64 render throughput: grow the RSP path** (M). castle64 is CPU-light now.
@@ -227,8 +231,27 @@ shipping a 3D game first**, then by cost:
     vertex today; its GPU could do it per fragment with normals passed through the
     citro3d shim (the PC's lit pipeline needs the same data).
 
+- **Building helpers follow-ups (#371, ADR 0127)** (S each). `model inspect` lists the
+  masks once #367 adds TMDL `SURF`; `kit check` (#370) should hold `age`'s border rule on
+  real kit parts; the engine has no underground flag, so a density tool there (#363) needs
+  one or takes faces below `y = 0`; `bake_maps` is Python, too slow for 1024 px maps.
+
 ### P2 — when a game asks for it
 
+- **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
+  - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
+    `QualitySettings`, and the presets hold it.
+  - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
+  - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
+  - Toon, water and liquid draws take no maps.
+  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
+  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
+  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
+  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+  usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
+  leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
+  warning out.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC
   and the Web; the N64 and the 3DS take the trait's default (nothing) and
   `Caps::max_dynamic_vertices` is 0 there. The way in: the console renderers' CPU T&L over a
@@ -350,6 +373,20 @@ shipping a 3D game first**, then by cost:
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
 
 ---
+
+## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
+
+`lods` on a model bakes lighter meshes within an error in metres, by our own simplifier
+(`asset-pipeline/src/simplify.rs`); `lod: Auto` draws each from where its error is one pixel; a level
+once drawn starts 10 % nearer; the PC and the Web take a quarter of a second between two, the shadow
+maps too; impostors are drawn with their model's texture. What was left out is in the ADR.
+
+Follow-ups: a per-sample coverage mask for the change of level under MSAA (each pixel belongs to one
+level now, so an edge inside the change has one sample's worth of it); a material's own texture on an
+impostor; an impostor of a prefab; the editor's Model page and LOD section start a console's levels by
+the PC's mesh even where the console has a master of its own (`model inspect` and `scene budget` don't);
+`simplify` has no cancel, which a bake of large merged meshes will want (#378); a small open part may
+go whole even where its borders are locked.
 
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 
@@ -1769,7 +1806,7 @@ a core change already needs a restart.
 | Editor LOD panel (chain, per-platform starts, cost per level, preview slider), budget HUD LOD counts and impostor cost, N64 atlas in the N64 Game view | widget tests, the kittest flow, the layout audit at 960x600 and 1600x940 with both panels open |
 
 Deviation: the bake renders vertex colors only (textured models lose their texture in the
-atlas) and a model, not a prefab. Follow-ups: textured and prefab impostors; an N64
+atlas) and a model, not a prefab. Follow-ups: prefab impostors (textured ones came with #376); an N64
 impostor as an RDP rectangle with depth (cheaper than CPU-submitted triangles).
 
 ## Done — platform variants in scenes and a layout-safe editor (2026-10-15, branch `editor/platform-variants`, ADR 0009)

@@ -276,7 +276,9 @@ fn a_level_in_parts_is_graded_as_one_file() {
         let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
         let decl = &manifest.scenes["level"];
         [Platform::N64, Platform::N3ds].map(|p| {
-            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p).unwrap()
+            let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p, &facts)
+                .unwrap()
         })
     };
     let (own, part) = (r#"(name: "own"),"#, r#"(name: "gate", tags: ["door"])"#);

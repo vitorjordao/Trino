@@ -30,6 +30,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `animation` | animation graphs (`assets/anim/*.anim.ron`: states, blend spaces, transitions), clip events and root motion, keyframe compression (`ANMC`), foot IK by tier; `anim check/simulate`, the Animation tab's Graph mode |
 | `blender-asset` | modeling / coloring / rigging / animating a model in Blender for Trino's real limits; export + `model inspect` gate |
 | `character-art` | making a character, creature or any model with a face or a bending limb: stages with gates and a person's approval (`cargo xtask art`), the base body (`tools/blender/body_tools.py`), planned edge loops per body part, topology checks (`topo_check`, `model inspect --topology`), measures instead of coordinates read off pictures |
+| `environment-art` | making a place — a house, a street, a room, a village on a slope: stages with gates from study and drawing to kit, grey blockout, models, assembly, dirt, light and measured cost; when to model, texture or paint a detail; how to judge your own pictures; what the engine can't do yet and the issue that will (#381); a runnable example house (`references/cottage.py`) |
 | `scene-authoring` | writing scenes, prefabs, materials as text; `scene check`; exporting scenes to console code |
 | `gameplay-state` | how a game holds what it simulates: the game struct, fixed arrays per kind, `EntityStore<N>`, columns for crowds, services over slices, `state_hash`/snapshots/hot reload; why there is no dynamic ECS (ADR 0049, `docs/ENTITIES.md`) |
 | `accessibility` | color vision through semantic palettes (`assets/palettes.ron`) and icons, captions, text scale and high contrast, motion/flash/hold helpers; `access check/shot`, the editor's Accessibility tab |
@@ -1766,6 +1767,17 @@ since #122.
     (`TRINO_SE_HASH`), and the template is checked against a frame budget and
     goldens in CI. `TRINO_GAME=solid-eleven cargo run -p trino-app-pc` plays it.
 
+- **Texel density and the texture budget (2027-01-01, ADR 0120, GitHub #363, `add-asset`
+  skill):** `[art]` in the manifest (`texel_density` px/m per platform, `tolerance`,
+  `max_texture`, `texture_budget_mb`; `texel_density` on a model overrides). Without it no
+  tool says anything about density.
+  - **Measure:** `trino_core::texel_density` (one triangle, the verdict, the CPU colors for
+    #362's `density` view) and `trino_asset_pipeline::texel` (submeshes, detail, layers,
+    scene scale, screen area from the scene's cameras, resizing help).
+  - **Read:** `model inspect`, `scene check` (warnings), `scene budget`, `texture report`
+    (mip chains, totals per scene and group; fails over budget), Inspector on a selection.
+  - **Cost:** spreads once per mesh, surface and linear matrix, cameras culled by bounding
+    sphere; the editor reads a scene of more than 200 draws on a thread.
 - **Animation 2.0 (2026-10-24, ADR 0034, GitHub #65, the `animation` skill):** character
   logic as data, every target, no backend code (a graph's pose is an `AnimRef`).
   - **Clip metadata (manifest):** `events.<clip>` (TMDL `AEVT`; `sfx:x` carries
@@ -2224,6 +2236,50 @@ since #122.
   - **Not done:** the importer (#173), incremental export, a run on a Unity version other
     than 6000.3.24f1.
 
+- **Levels of detail made by the bake (2027-01-01, ADR 0132, GitHub #376):** `lods = { levels = 3, error =
+  [0.004, 0.012, 0.04], lock = "borders" }` on a `[models.*]` entry.
+  - `asset-pipeline/src/simplify.rs` is our own quadric collapse (no libm, no hash order: the same bytes on
+    the three systems): points only move onto neighbors, the error is measured in metres, shading
+    included, and `_LOD` (0..1) is the artist's mask. `Manifest::parse` adds the levels as ordinary models
+    `models/x.lodN` (`ModelDecl::generated`), so groups, memory and live reload need nothing more.
+  - `Lods::Auto(&[(LodLevel, reach)])` (TSCN v27: a negative distance, the reach in the record's word 4)
+    starts where the error is a pixel of 1080 lines at 60°; `Renderer::lod_view` moves it with the picture's
+    lines and the camera's angle. `scene::lod_start` is the one rule; a level once drawn starts 10 %
+    nearer (`LodState`, in `NodeOpts::lod` or for `EntityStore::draw_in_opts`, one set a view: presentation, never
+    hashed).
+  - A model and its levels read their master once (`model::ModelSources`); a console's image bakes each model
+    once and gives its scenes the facts (`console_models::bake`): never ask `platform_model_facts` in a
+    loop over scenes, it bakes every model. Levels nothing would draw are not in the image.
+  - `Renderer::set_lod_fade(Some(LodFade))` answers true on the PC native profile and the Web: both levels
+    are drawn 0.25 s, each pixel of one of them (`renderer/cut.rs`, `cut.wgsl`), the maps of the sun and
+    of the lamps too; what blends fades by its opacity. Consoles change at once.
+  - `model inspect` lists the levels; the editor: `panels/levels.rs`. Impostors are drawn with their
+    model's baked texture.
+  - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
+    `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
+- **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
+  roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
+  their profiles draw the base texture.
+  - **Pipeline:** `kind = "normal" | "orm" | "height" | "mask" | "nrh"` on `[sprites.*]`
+    (`texture/kind.rs`); without it a sprite keeps its bytes. Levels by kind (`MipAlpha::{Linear, Normal}`),
+    BC4 and BC5 (own encoder), BC7 with modes 4 and 5 (`texture/bc7_planes.rs`, data maps alone), linear
+    KTX2 UASTC. `SpriteDecl::bakes_on`: no console bakes one; `bake_light` puts their shade in the color there.
+    `flip_green`, `max_angle`; `cargo xtask texture normal-from-height | pack-orm`.
+  - **API:** `Renderer::surface(&Surface { maps, layers, detail, .. }) -> LayersId` (tag `0xC000`) into
+    `ModelParams::layers` or `SubmeshSurface::layers`. The reference is `trino_core::surface_set`.
+  - **Renderer:** `renderer/surface.rs` copies the base and the linear modules and replaces pieces of their
+    fragment (`patched`, each asserted to be there once); `surface.wgsl` has the rest. Family chosen at record
+    time by `TexKey::has_maps`; pipelines at the first draw, or in the warm-up once a host
+    called `note_data_map` (`PrecompileRequest::with_surfaces`).
+  - **Files:** `maps:` and `layers:` in `material.ron` (`scene/src/surface.rs`), TSCN v23 (`surface_sets()`, a
+    table of 104-byte sets), `scene::draw_nodes_surfaced(renderer, nodes, &view, sets)`, `BakedScene::draw`,
+    `EntityStore::spawn_surfaced`; `draw_nodes` draws no maps (`LayersId::UNNAMED`, a warning). `scene_check::material_problems` asks the manifest for each picture's kind. `[models.x] maps`
+    (`ModelDecl::maps`) are for the entities without a material (`Library::model_maps`).
+  - `QualitySettings::surface` (`SurfaceSetting`, off in Low: the layers alone).
+  - Tests: `crates/platform-pc/tests/surface_maps.rs` (a whole frame against the reference,
+    `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
+    `crates/asset-pipeline/tests/data_textures.rs`.
+
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and
@@ -2297,6 +2353,17 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
+  (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
+  `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
+  `blender-asset` skill, `references/buildings.md`. `masks` writes #367's `_ENTRY`, `_DIRT`,
+  `_OCCL`, `_WET`. `cargo xtask blender arch-smoke [--json]` runs them on a small house
+  twice (same bytes), gates it with `model inspect` and checks the bake keeps the chamfers'
+  custom normals. After the review of PR #441 it also runs the whole chain on a house with
+  thick walls and a door: `foundation` lays a sill in such a doorway, `stitch_corner` solves
+  U over the whole run (bent walls match; one reveal edge keeps a break it names), `age`
+  holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
+  keys are refused.
 
 - **Surface palettes, the asset side (2027-01, ADR 0123, #367):** `assets/surfaces/
   <name>.palette.ron` (`[palettes.<name>]`) bakes a `TPAL` table and two arrays of layers on
@@ -2538,6 +2605,7 @@ cargo xtask test 3ds --bless                     # rewrite the Azahar golden fra
 TRINO_BLESS=1 cargo test -p xtask --test perf_budget   # rewrite the T&L work baseline (review the TOML!)
 cargo xtask build 3ds --selftest && cargo xtask test 3ds --no-build   # CI's build/boot split
 cargo xtask blender smoke                        # Blender toolkit end to end (needs Blender)
+cargo xtask blender arch-smoke [--no-render] [--json]  # the building helpers twice: same bytes (needs Blender)
 ```
 
 Run modes: `TRINO_SCENE=scenes/x.scene.ron cargo run -p trino-app-pc` plays a scene
@@ -2625,6 +2693,58 @@ cargo test --workspace
   colors old. Get a model's options from `Manifest::model_options` (one `PaletteMemo` per run), never
   `ModelDecl::options_for` alone, wherever a model is baked (xtask's N64
   and 3DS stagers, `model inspect`, `face`): a miss bakes a console model with no colors.
+- **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
+  under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
+- **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
+  `r.lod_view()` as well as `r.lod_bias()`, adds the reach after both, and never does it for a level written
+  by hand (`scene::lod_start`).
+- **A test that runs xtask in a folder of its own writes a `trino.toml` there**: without one the command works on
+  the engine's own scenes and assets, whatever the working directory.
+- **A new way to draw a mesh asks `Cut`** (ADR 0132 §5, `renderer/cut.rs`): one that doesn't shows both
+  levels of a change whole, for a quarter of a second, and a still test never sees it.
+  `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.
+- **What a model's record keeps of its settings leaves `lods` out** (`bake.rs`): it changes other models'
+  bytes, not its own. A new manifest field that makes *another* asset does the same.
+- **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
+  (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
+  per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone
+  (ADR 0127 §2).
+- **A chamfer strip must not weigh in its vertex normals** (ADR 0127 §4): area weights over
+  every face tilted a box's flat faces 5 degrees.
+- **`Mesh.from_pydata` makes every face flat** unless told `shade_flat=False` (Blender 5.2):
+  a tool that rebuilds a mesh must pass it, then restore `sharp_face`.
+- **A vertex group's names live on the mesh** (Blender 5.2): swap an object's mesh for a
+  rebuilt one and its groups are gone, so `if o.vertex_groups:` is false and nothing
+  fails. Save the names before; shape keys go the same way.
+- **`bmesh.ops.bevel` mixes the custom attributes of several vertices**: a source index
+  stored on each vertex names the wrong one once the mesh has loops. Take the source from
+  positions after the bevel.
+- **`bmesh.ops.bevel` is not bit-for-bit repeatable:** the UVs it interpolates differ in
+  their last bit between two Blender runs. A tool whose exports must repeat rounds them.
+- **numpy's dot products are not the same bytes twice** (BLAS picks its summation order by
+  where an array sits in memory): an iterative solver in a tool whose output must repeat
+  sums them with `math.fsum`.
+- **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
+  review found by running the helpers in the documented order on walls with a thickness,
+  aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
+- **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
+  Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
+  A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
+  and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
+- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
+  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
+  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
+  per-part materials there.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
+  makes a house, a street or a room with the tools there are. Stages with gates, decision tables
+  with what Trino does today and the issue of each gap, a review list, and a runnable house on a
+  slope (`references/cottage.py`: outside, room, light copy, from one drawing). For people:
+  `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
+  (#365–#377) updates the skill's "What Trino does today" table in the same PR.
+
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.
@@ -3955,6 +4075,9 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
+- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
+  any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
+  measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.
@@ -4084,6 +4207,20 @@ cargo test --workspace
   dropped the wait itself, and only the compiler's warning said so.
 - **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
   the width the lit side lost.
+- **A picture of numbers without its `kind` bakes as a color** (ADR 0121): its levels are averaged in linear
+  light, its KTX2 is read through sRGB and `auto` takes a format that bends normals. Nothing fails; the
+  light is wrong. `scene check` refuses it in a material, code that names it gets no warning.
+- **Whatever draws a resolved item calls `DrawItem::draw_with`**, never `draw_model_matrix(.., &item.params)`:
+  `scene shot` did the second, and maps, layers, toon and submeshes' materials were missing from the very
+  pictures people look at, with every test of the renderer green. Compare a shot with and without.
+- **A byte of a normal map is `(v - 128) / 127`** on every path: with `v / 255 * 2 - 1` no byte is flat, and a
+  flat map tilts the light by 0.2 degrees everywhere.
+- **Edit a fragment in `SCENE_WGSL`, `shaders_tnl_lit.wgsl` or `linear.wgsl` and `renderer/surface.rs` may have
+  to follow:** it replaces pieces of those by their text and panics at the first surface when one is
+  gone. `webgl2_translates_every_module_and_its_twin` finds it without a GPU.
+- **Two endpoints a block don't hold three channels that go their own ways:** BC7 mode 6 alone left an
+  occlusion / roughness / metalness map at 22 to 25 dB. A new packed format is measured on channels that
+  are not correlated.
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.

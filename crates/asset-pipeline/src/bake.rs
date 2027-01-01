@@ -49,6 +49,7 @@ use trino_core::mip::MipAlpha;
 use crate::manifest::{Manifest, Platform};
 use crate::record::{BakeMode, Session, UnitBake, chain, grading_lut, model_inputs};
 use crate::resolve::resolve_source;
+use crate::texture::TexKind;
 use crate::texture::bc::{BESIDE_MASTER, BlockSprite, Traits};
 
 #[derive(Debug)]
@@ -86,13 +87,19 @@ pub struct BakedEntry {
     /// A sprite's KTX2 file (Web bakes only, when its Web format is
     /// `KTX2-ETC1S` or `KTX2-UASTC`).
     pub ktx2: Option<String>,
-    /// A model's console-graded twin (PC bakes only, when it names a
+    /// A `bake_light` sprite's twin with the light of its maps painted in, as
+    /// the N64 draws it (PC bakes only), or a model's console-graded twin (when it names a
     /// `grading` LUT): what the PC's console profiles draw (issue #64).
     pub graded: Option<String>,
     /// True if this bake changed the output bytes on disk.
     pub changed: bool,
     /// The groups whose bundles hold it (issue #56); empty = `boot`.
     pub groups: Vec<String>,
+    /// A scene product (issue #381): its groups, which no manifest entry
+    /// says. `None`: the manifest's.
+    pub follows: Option<Vec<String>>,
+    /// The scene a product is of (`scenes/<name>`).
+    pub of: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -299,12 +306,10 @@ fn bake_in(
             errors.push(format!("hash collision between `{other}` and `{logical}`"));
             continue;
         }
-        // A surface palette's texture only (issue #367): its layers are
-        // baked with the palette.
-        if decl.palette_only {
-            continue;
+        // A data map shades a surface, which no console does.
+        if decl.bakes_on(platform) {
+            sprites.push((logical, id, decl));
         }
-        sprites.push((logical, id, decl));
     }
     let baked = crate::par::map_ordered(threads, &sprites, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
@@ -314,15 +319,28 @@ fn bake_in(
             if platform == Platform::Pc && opts.n64_format {
                 files.extend(chain(assets_root, Platform::N64, &decl.file)?);
             }
+            // The light the consoles' color carries comes from other maps.
+            for map in manifest.light_maps(decl) {
+                files.extend(chain(assets_root, Platform::Pc, &map.file)?);
+            }
             Some(files)
         };
-        one_entry(session, &logical.clone(), decl, inputs, || {
+        let settings = (decl, manifest.light_maps(decl).collect::<Vec<_>>());
+        one_entry(session, &logical.clone(), &settings, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
-            let (w, h, rgba) = decode_png(&source)?;
-            if decl.mipmaps && !trino_core::mip::chainable(w, h) {
+            let (w, h, mut rgba) = decl.decode(&source)?;
+            // (What a shot of a console's look draws: `xtask scene shot`.)
+            if matches!(platform, Platform::N64 | Platform::N3ds) {
+                manifest.paint_light(assets_root, decl, w, h, &mut rgba)?;
+            }
+            if decl.chain().is_some() && !trino_core::mip::chainable(w, h) {
                 return Err(format!(
-                    "sprite `{logical}`: mipmaps = true needs power-of-two sides of at least \
-                     {} texels ({w}x{h})",
+                    "sprite `{logical}`: {} needs power-of-two sides of at least {} texels \
+                     ({w}x{h})",
+                    match decl.tex_kind() {
+                        TexKind::Color => "mipmaps = true".to_string(),
+                        kind => format!("`kind = \"{}\"` has mipmaps, which", kind.name()),
+                    },
                     trino_core::mip::MIN_SIDE
                 ));
             }
@@ -333,16 +351,45 @@ fn bake_in(
             // convert: `xtask/src/{n64,n3ds}.rs`).
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
+            // (A data map has no format on a console, and no preview.)
+            let data = decl.tex_kind().is_data();
+            let opts = BakeOptions {
+                n64_format: opts.n64_format && !data,
+                preview_3ds: opts.preview_3ds && !data,
+                ..opts
+            };
             let n64 = match (platform, opts.n64_format) {
                 (Platform::Pc, true) => {
                     let n64 = resolve_source(assets_root, Platform::N64, &decl.file)?;
-                    if n64 == source {
+                    if n64 == source && decl.bake_light.is_none() {
                         None
                     } else {
-                        Some(decode_png(&n64)?)
+                        let (w, h, mut px) = decl.decode(&n64)?;
+                        manifest.paint_light(assets_root, decl, w, h, &mut px)?;
+                        Some((w, h, px))
                     }
                 }
                 _ => None,
+            };
+            // The 3DS's color, when the light of its maps is painted in.
+            let mut lit = None;
+            if platform == Platform::Pc && opts.preview_3ds && decl.bake_light.is_some() {
+                let mut px = rgba.clone();
+                manifest.paint_light(assets_root, decl, w, h, &mut px)?;
+                lit = Some(px);
+            }
+            // What the N64 draws, for the PC's N64 profile. (An N64 master of
+            // another size has no place in this one's.)
+            let painted = n64.as_ref().filter(|(nw, nh, _)| {
+                decl.bake_light.is_some() && opts.console_grading && (*nw, *nh) == (w, h)
+            });
+            let (graded, lit_changed) = match painted {
+                Some((w, h, px)) => {
+                    let file = format!("{id:08x}.graded.sprite");
+                    let changed = session.write(&file, &tspr_chain(*w, *h, px, None))?;
+                    (Some(file), changed)
+                }
+                None => (None, false),
             };
             let t = bake_texture(
                 session,
@@ -351,12 +398,11 @@ fn bake_in(
                 (platform, opts),
                 (crate::texture::Source::Sprite, decl.chain()),
                 &|p| decl.settings(p),
-                (
-                    w,
-                    h,
-                    &rgba,
-                    n64.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
-                ),
+                Masters {
+                    main: (w, h, &rgba),
+                    n64: n64.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
+                    n3ds: lit.as_deref(),
+                },
             )?;
             let (file, changed) = match t.blocks {
                 Some(blocks) => (blocks, false),
@@ -377,9 +423,11 @@ fn bake_in(
                 n64_format: t.n64_format,
                 compressed: t.compressed,
                 ktx2: t.ktx2,
-                graded: None,
-                changed: changed || t.changed,
+                graded,
+                changed: changed || lit_changed || t.changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })
     });
@@ -461,6 +509,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })
     });
@@ -500,6 +550,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })();
         match result {
@@ -538,6 +590,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             }))
         });
         match result {
@@ -570,6 +624,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             }),
             Err(e) => errors.push(e),
         }
@@ -604,6 +660,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             }))
         });
         match result {
@@ -645,6 +703,8 @@ fn bake_in(
                             graded: None,
                             changed,
                             groups: Vec::new(),
+                            follows: None,
+                            of: None,
                         }),
                         Err(e) => errors.push(e),
                     }
@@ -654,10 +714,9 @@ fn bake_in(
         }
     }
 
-    // Model bounds for baked scenes' `Auto` colliders, collected as models
-    // bake (no second bake per scene).
-    let mut model_bounds = BTreeMap::new();
-    let mut model_submeshes = BTreeMap::new();
+    // What baked scenes ask of the models (`Auto` colliders, levels of
+    // detail), collected as they bake (no second bake per scene).
+    let mut facts = crate::model::ModelFacts::default();
     let mut models = Vec::new();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
@@ -673,8 +732,11 @@ fn bake_in(
     }
     // One read of each surface palette, however many models name it.
     let palettes = crate::palette::PaletteMemo::default();
+    let names = models.iter().filter_map(|m| m.0.strip_prefix("models/"));
+    let sources = crate::model::ModelSources::new(&manifest, names);
     let baked = crate::par::map_ordered(threads, &models, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
+        let name = logical.strip_prefix("models/").unwrap_or(&logical);
         let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
         // The palette's textures: a console's colors are their means, and
         // so are the PC's console twin's (issue #367).
@@ -698,25 +760,27 @@ fn bake_in(
             Some(files)
         };
         let key = logical.clone();
-        session.unit(&key, &(decl, lut, sprites), inputs, || {
+        // (Other levels of it are not another mesh: each has its own entry.)
+        let settings = crate::manifest::ModelDecl {
+            lods: None,
+            ..(*decl).clone()
+        };
+        let made = session.unit(&key, &(settings, lut, sprites), inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
-            let short = logical.strip_prefix("models/").unwrap_or(&logical);
             let mut model_opts =
-                manifest.model_options(assets_root, platform, short, decl, &palettes)?;
+                manifest.model_options(assets_root, platform, name, decl, &palettes)?;
             model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
-            let blob = crate::model::bake_model(&source, &model_opts)?;
-            let bounds = crate::model::tmdl_bounds(&blob);
-            let submeshes = crate::model::tmdl_submeshes(&blob);
+            let (blob, lod_error) = sources.bake(&manifest, name, &source, &model_opts)?;
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // The consoles' vertex colors, for the PC's console profiles:
             // graded (issue #64) and with a palette's mean colors (issue
             // #367); the PC itself does both when it draws.
             let graded = if twin && (decl.grading.is_some() || decl.palette.is_some()) {
-                let mut graded_opts = decl.options_for(platform, short);
+                let mut graded_opts = decl.options_for(platform, name);
                 graded_opts.grading = decl
                     .grading
                     .as_deref()
@@ -725,9 +789,9 @@ fn bake_in(
                 graded_opts.palette = manifest
                     .palette_bake(assets_root, Platform::N64, decl, &palettes)
                     .map_err(|e| format!("`{logical}`: {e}"))?;
-                let blob = crate::model::bake_model(&source, &graded_opts)?;
+                let (mesh, _) = sources.bake(&manifest, name, &source, &graded_opts)?;
                 let file = format!("{id:08x}.graded.model");
-                changed |= session.write(&file, &blob)?;
+                changed |= session.write(&file, &mesh)?;
                 Some(file)
             } else {
                 None
@@ -745,23 +809,21 @@ fn bake_in(
                 graded,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             };
             Ok(UnitBake {
                 entries: vec![entry],
-                bounds,
-                submeshes,
+                ..UnitBake::of_model(&blob, lod_error)
             })
-        })
+        });
+        sources.done(&manifest, name);
+        made
     });
-    for ((logical, ..), result) in models.iter().zip(baked) {
+    for ((logical, _, decl), result) in models.iter().zip(baked) {
         match result {
             Ok(made) => {
-                if let Some(b) = made.bounds {
-                    model_bounds.insert(logical.clone(), b);
-                }
-                if made.submeshes > 0 {
-                    model_submeshes.insert(logical.clone(), made.submeshes);
-                }
+                facts.add(logical, decl, &made);
                 report.entries.extend(made.entries);
             }
             Err(e) => errors.push(e),
@@ -799,7 +861,11 @@ fn bake_in(
                 (platform, opts),
                 (crate::texture::Source::FontAtlas, None),
                 &|p| decl.settings(p),
-                (font.width, font.height, &font.rgba, None),
+                Masters {
+                    main: (font.width, font.height, &font.rgba),
+                    n64: None,
+                    n3ds: None,
+                },
             )?;
             let (sprite_file, sprite_changed) = match t.blocks {
                 Some(blocks) => (blocks, false),
@@ -824,6 +890,8 @@ fn bake_in(
                     graded: None,
                     changed: sprite_changed || t.changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 },
                 BakedEntry {
                     logical: logical.clone(),
@@ -838,6 +906,8 @@ fn bake_in(
                     graded: None,
                     changed: table_changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 },
             ];
             Ok(UnitBake {
@@ -879,6 +949,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         });
         match result {
@@ -915,6 +987,8 @@ fn bake_in(
                     graded: None,
                     changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 })
             });
             match result {
@@ -950,6 +1024,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })();
         match result {
@@ -987,6 +1063,8 @@ fn bake_in(
                     graded: None,
                     changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 })
             })();
             match result {
@@ -1026,38 +1104,48 @@ fn bake_in(
         }
         scenes.push((logical, id, decl));
     }
+    facts.settle();
+    // The models above, which the scenes' products are made from (#381).
+    let model_files: Vec<(String, String)> = report
+        .entries
+        .iter()
+        .filter(|e| e.kind == "model")
+        .map(|e| (e.logical.clone(), e.file.clone()))
+        .collect();
+    facts.maps = match scenes.is_empty() {
+        true => Default::default(),
+        false => crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
+            let logical = format!("models/{name}");
+            let (_, file) = model_files.iter().find(|(l, _)| *l == logical)?;
+            std::fs::read(out_dir.join(file)).ok()
+        }),
+    };
+    let scene_bake = crate::products::bake::SceneBake {
+        assets_root,
+        out_dir,
+        manifest: &manifest,
+        platform,
+        session,
+        facts: &facts,
+        models: &model_files,
+    };
     let baked = crate::par::map_ordered(threads, &scenes, |(logical, id, decl)| {
-        let (logical, id) = (logical.clone(), *id);
-        (|| -> Result<BakedEntry, String> {
-            let blob = crate::model::bake_scene_with_bounds(
-                assets_root,
-                &decl.file,
-                model_bounds.clone(),
-                model_submeshes.clone(),
-                platform,
-            )?;
-            let file = format!("{id:08x}.blob");
-            let changed = session.write(&file, &blob)?;
-            // A baked scene is a blob to every loader (`Platform::blob`).
-            Ok(BakedEntry {
-                logical: logical.clone(),
-                id,
-                kind: "blob",
-                file,
-                format: "TSCN".into(),
-                preview_3ds: None,
-                n64_format: None,
-                compressed: None,
-                ktx2: None,
-                graded: None,
-                changed,
-                groups: Vec::new(),
-            })
-        })()
+        scene_bake.bake(logical, *id, decl)
     });
     for result in baked {
         match result {
-            Ok(entry) => report.entries.push(entry),
+            Ok(entries) => {
+                // (A product's id is its name's, which no asset asked for.)
+                for e in entries.iter().filter(|e| e.of.is_some()) {
+                    if let Some(other) = by_id.insert(e.id, e.logical.clone()) {
+                        errors.push(format!(
+                            "hash collision between `{other}` and `{}`",
+                            e.logical
+                        ));
+                    }
+                }
+                report.entries.extend(entries);
+            }
             Err(e) => errors.push(e),
         }
     }
@@ -1067,7 +1155,10 @@ fn bake_in(
     }
 
     for e in &mut report.entries {
-        e.groups = manifest.bundles_of(&e.logical);
+        e.groups = match &e.follows {
+            Some(groups) => groups.clone(),
+            None => manifest.bundles_of(&e.logical),
+        };
     }
     write_bundles(&manifest, platform, out_dir, &report, session)
         .map_err(|e| BakeError(vec![e]))?;
@@ -1117,6 +1208,9 @@ fn bake_in(
             "\n[[asset]]\nlogical = \"{}\"\nid = {}\nkind = \"{}\"\nfile = \"{}\"\nformat = \"{}\"\n",
             e.logical, e.id, e.kind, e.file, e.format
         ));
+        if let Some(of) = &e.of {
+            index.push_str(&format!("of = \"{of}\"\n"));
+        }
         if let Some(p) = &e.preview_3ds {
             index.push_str(&format!("preview_3ds = \"{p}\"\n"));
         }
@@ -1135,6 +1229,9 @@ fn bake_in(
         }
         if let Some(f) = &e.n64_format {
             index.push_str(&format!("n64_format = \"{f}\"\n"));
+        }
+        if let Some((of, error)) = facts.level(&e.logical) {
+            index.push_str(&format!("lod_of = \"{of}\"\nlod_error = {error:?}\n"));
         }
     }
     session
@@ -1282,6 +1379,15 @@ struct BakedTexture {
 /// A master's width, height and RGBA8 pixels.
 type Pixels<'a> = (u32, u32, &'a [u8]);
 
+/// A texture's master, and the consoles' own where theirs differ.
+struct Masters<'a> {
+    main: Pixels<'a>,
+    /// The N64's, when it overrides the master or carries a painted light.
+    n64: Option<Pixels<'a>>,
+    /// The master with the 3DS's painted light (the same size).
+    n3ds: Option<&'a [u8]>,
+}
+
 fn bake_texture(
     session: &Session,
     id: u32,
@@ -1291,11 +1397,13 @@ fn bake_texture(
     // BCn file and the KTX2 then carry the chain (the consoles ignore it).
     (source, chain): (crate::texture::Source, Option<MipAlpha>),
     settings: &dyn Fn(Platform) -> crate::texture::TextureSettings,
-    // The master, and the N64's own master when it overrides it.
-    (w, h, rgba, n64): (u32, u32, &[u8], Option<Pixels<'_>>),
+    masters: Masters<'_>,
 ) -> Result<BakedTexture, String> {
-    let choose = |p: Platform| crate::texture::choose(p, logical, source, &settings(p), w, h, rgba);
-    let choice = choose(platform)?;
+    let (w, h, rgba) = masters.main;
+    let choose = |p: Platform, rgba: &[u8]| {
+        crate::texture::choose(p, logical, source, &settings(p), w, h, rgba)
+    };
+    let choice = choose(platform, rgba)?;
     let mut t = BakedTexture {
         format: choice.format,
         preview_3ds: None,
@@ -1326,7 +1434,7 @@ fn bake_texture(
     // checks TMEM by it. A texture the N64 can't take has none (strict
     // mode then assumes 16-bit texels, as before).
     if opts.n64_format {
-        let (nw, nh, npx) = n64.unwrap_or((w, h, rgba));
+        let (nw, nh, npx) = masters.n64.unwrap_or((w, h, rgba));
         t.n64_format = crate::texture::choose(
             Platform::N64,
             logical,
@@ -1373,9 +1481,10 @@ fn bake_texture(
     // The 3DS format is decided on the PC too, so a bad one fails here
     // before a console build, and the 3DS profile draws its result.
     if opts.preview_3ds {
-        let n3ds = crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format)
+        let rgba = masters.n3ds.unwrap_or(rgba);
+        let n3ds = crate::texture::N3dsFormat::parse(&choose(Platform::N3ds, rgba)?.format)
             .expect("a 3DS format");
-        if n3ds != crate::texture::N3dsFormat::Rgba8 {
+        if n3ds != crate::texture::N3dsFormat::Rgba8 || masters.n3ds.is_some() {
             let file = format!("{id:08x}.3ds.sprite");
             t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
             t.preview_3ds = Some(file);

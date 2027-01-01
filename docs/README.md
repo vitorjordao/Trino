@@ -25,6 +25,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The dependency rule, the `no_std` core, the N64 as the design ceiling, one frame from `update` to the hardware paths, how each platform runs each subsystem, the software T&L and the N64 RSP fast path, 2D in the 3D pipeline, gameplay state, authored content, hot reload |
 | [ASSETS.md](ASSETS.md) | The manifest, masters and per-platform overrides, glTF to TMDL, fake objects, Blender, materials, impostors, particles, baked scenes, UI screens and string tables, validation commands |
+| [ENVIRONMENT_ART.md](ENVIRONMENT_ART.md) | Making a place (a house, a street, a village): the stages from study to measured cost, what to model and what to leave to a texture, what looks wrong and why, what each target gets, what does not exist yet |
 | [PLATFORMS.md](PLATFORMS.md) | PC (console looks, strict mode, live reload), Web (wasm, WebGPU/WebGL2, the browser self-test), N64 (Docker toolchain, ares), 3DS (devkitPro, Azahar), external projects |
 | [PLAY_FROM_EDITOR.md](PLAY_FROM_EDITOR.md) | Running a project's own game from the editor on the open scene: the start point, live reload, Pause and Step, a command after each save; the contract for a game, and for a host of its own |
 | [HARDWARE.md](HARDWARE.md) | Deploying to a real N64 (SummerCart64, EverDrive 64) or 3DS (3dslink), the debug log in the terminal, Luma3DS gdb |
@@ -44,6 +45,7 @@ they read just as well for people. Each one is the most detailed source for its 
 |---|---|
 | [add-asset](../.agents/skills/add-asset/SKILL.md) | Every asset kind: manifest entries, formats, baking, live reload |
 | [blender-asset](../.agents/skills/blender-asset/SKILL.md) | Modeling, coloring, rigging and exporting within Trino's limits |
+| [environment-art](../.agents/skills/environment-art/SKILL.md) | Houses, streets and rooms in stages with gates: kit, grey blockout, models, assembly, dirt, light, measures |
 | [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) | Scenes, prefabs and materials as text; `scene check`, `scene export` |
 | [animation](../.agents/skills/animation/SKILL.md) | Animation graphs, blend spaces, layers with joint masks, clip events, root motion, foot IK, crowds; `anim check`, `anim simulate` |
 | [ui-authoring](../.agents/skills/ui-authoring/SKILL.md) | Menus, HUDs and dialogs as `ui/*.ui.ron` screens; `ui check`, `ui shot`, driving a screen from game code |
@@ -180,6 +182,8 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0115](adr/0115-toon-ramp-and-hull-outline.md) | Toon look: bands of light and hull outlines along smooth normals on PC and Web (TMDL `TOON`, TSCN v21), a baked shell on the consoles |
 | [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 | [0117](adr/0117-faces.md) | Faces: joints on PC and Web, eye and mouth cells on the consoles, one `Face` API (`TFAC`) |
+| [0121](adr/0121-surface-maps.md) | Surface maps on the PC and the Web: normal, occlusion / roughness / metalness and height textures as data (`kind`, BC4/BC5/BC7, linear KTX2), one interned `Surface` per draw or submesh with the layers in it, `maps` and `layers` in material files, TSCN v23, `bake_light` for the consoles |
+| [0132](adr/0132-levels-of-detail-made-by-the-bake.md) | Levels of detail made by the bake: our own simplifier, `lod: Auto` from an error in pixels, 10 % to come back, a dissolve on the PC and the Web |
 
 ## Plans and history
 

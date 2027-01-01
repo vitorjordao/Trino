@@ -10,10 +10,13 @@
 
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 
+use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
 use trino_core::{
-    Button, Camera3, Color, InputState, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
+    Button, Camera3, Color, InputState, ModelId, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
 };
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -25,6 +28,8 @@ pub struct ScenePlayer {
     files: Vec<PathBuf>,
     scene: Scene,
     lib: Library,
+    /// What the baked models told the library ([`load_library`]).
+    facts: ModelFacts,
     /// Whose platform variants to draw (the `TRINO_SIM` profile).
     platform: Target,
     time: f32,
@@ -42,6 +47,10 @@ pub struct ScenePlayer {
     pending: f32,
     /// Graph errors already printed (once each, not every frame).
     reported: Vec<String>,
+    /// The scene's products (issue #381), and their meshes the renderer
+    /// does not have yet.
+    products: Option<Products>,
+    uploads: Vec<(ModelId, Vec<u8>)>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -49,6 +58,8 @@ pub struct ScenePlayer {
     access_data: trino_core::access::AccessBlob,
     /// The scene's lights in the frame (issue #176).
     lamps: trino_core::LightPicker,
+    /// The level of detail each item drew last (ADR 0132).
+    levels: Vec<trino_core::LodState>,
     /// The entities' particle effects (issue #339), and the project's.
     effects: EffectPlayback,
     defs: std::collections::BTreeMap<String, ParticlesDef>,
@@ -74,7 +85,16 @@ fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     };
     let named = files.iter().chain(effects);
     let mut sum = named.fold(0, |sum: u128, f| sum.wrapping_add(mtime(f)));
-    for dir in ["prefabs", "assets/materials", "assets/anim"] {
+    // (And what the scene's products read, issue #381.)
+    let folders = [
+        "prefabs",
+        "assets/materials",
+        "assets/anim",
+        "assets/foliage",
+        "paint",
+        "kits",
+    ];
+    for dir in folders {
         let mut stack = vec![root.join(dir)];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
@@ -145,12 +165,16 @@ fn read_stamped(
     }
 }
 
-/// Materials + prefabs + baked model bounds (for `Auto` colliders) and
-/// submesh counts (for a model's `materials`).
-fn load_library(root: &Path) -> Library {
+/// Materials + prefabs + what the baked models tell a scene: their boxes (for
+/// `Auto` colliders), submesh counts (for a model's `materials`) and levels
+/// of detail (for `lod: Auto`), and the baked impostors.
+///
+/// `facts` are the player's for its whole run: they cost a bake of every model,
+/// and a model edited meanwhile needs a restart anyway.
+fn load_library(root: &Path, facts: &ModelFacts) -> Library {
     let mut lib = Library::load(root);
-    (lib.model_bounds, lib.model_submeshes) =
-        trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+    facts.clone().fill(&mut lib);
+    lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
 
@@ -170,7 +194,15 @@ impl ScenePlayer {
         let stamp = |files: &[PathBuf]| fingerprint(root, files, &effect_files);
         let (stamp, files, scene) = read_stamped(&path, &listed(&path), &stamp, read);
         let scene = scene?;
-        let lib = load_library(root);
+        let platform = match trino_runner_pc::profile_from_env() {
+            trino_platform_pc::SimProfile::Native => Target::Pc,
+            trino_platform_pc::SimProfile::N64 => Target::N64,
+            trino_platform_pc::SimProfile::N3ds => Target::N3ds,
+            trino_platform_pc::SimProfile::Web => Target::Web,
+        };
+        // (The meshes it draws are the PC's, a simulated console's too.)
+        let facts = trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+        let lib = load_library(root, &facts);
         for e in &lib.errors {
             eprintln!("library: {e}");
         }
@@ -181,7 +213,7 @@ impl ScenePlayer {
             c.eye[2] - c.target[2],
         );
         let dist = d.dot(d).sqrt().max(1.0);
-        let player = ScenePlayer {
+        let mut player = ScenePlayer {
             root: root.to_path_buf(),
             files,
             path,
@@ -196,21 +228,19 @@ impl ScenePlayer {
             lib,
             // The simulated console's variants (`TRINO_SIM`; `n64x` and
             // `3dsnew` its expanded tier's, issue #54).
-            platform: match trino_runner_pc::profile_from_env() {
-                trino_platform_pc::SimProfile::Native => Target::Pc,
-                trino_platform_pc::SimProfile::N64 => Target::N64,
-                trino_platform_pc::SimProfile::N3ds => Target::N3ds,
-                trino_platform_pc::SimProfile::Web => Target::Web,
-            }
-            .with_tier(trino_runner_pc::tier_from_env()),
+            platform: platform.with_tier(trino_runner_pc::tier_from_env()),
+            facts,
             time: 0.0,
             last_check: Instant::now(),
             graphs: trino_asset_pipeline::anim_graph::GraphPlayback::new(&root.join(".")),
             pending: 0.0,
             reported: Vec::new(),
+            products: None,
+            uploads: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
+            levels: Vec::new(),
             effects: EffectPlayback::default(),
             defs: particles::load_all(&root.join("assets")),
             through: None,
@@ -218,7 +248,48 @@ impl ScenePlayer {
             particle_scale: 1.0,
         };
         player.report();
+        player.make_products();
         Ok(player)
+    }
+
+    /// Make what the scene's environment fields ask for, from the PC bake.
+    fn make_products(&mut self) {
+        self.products = None;
+        let resolved = resolve_for(&self.scene, &self.lib, 0.0, self.platform);
+        if !products::wanted(&resolved) {
+            return;
+        }
+        let manifest = Manifest::load(&self.root.join("assets/manifest.toml"));
+        let meshes = DirMeshes::read(&self.root.join("target/assets/pc"), &self.root);
+        let (manifest, meshes) = match (manifest, meshes) {
+            (Ok(manifest), Ok(meshes)) => (manifest, meshes),
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("scene: products not made: {e}");
+                return;
+            }
+        };
+        let path = self.path.strip_prefix(&self.root).unwrap_or(&self.path);
+        let file = path.to_string_lossy();
+        let req = Request {
+            scene: products::scene_name(&manifest, &file),
+            target: self.platform,
+            lib: &self.lib,
+            manifest: &manifest,
+            meshes: &meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        let made = products::generate(&resolved, &req);
+        for p in &made.problems {
+            eprintln!("scene: {}", p.message);
+        }
+        self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        self.products = made.problems.is_empty().then_some(made);
+    }
+
+    /// The meshes the renderer is to register before the next frame.
+    pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
+        std::mem::take(&mut self.uploads)
     }
 
     pub fn title(&self) -> String {
@@ -253,15 +324,17 @@ impl ScenePlayer {
         match scene {
             Ok(scene) => {
                 self.scene = scene;
-                self.lib = load_library(&self.root);
+                self.lib = load_library(&self.root, &self.facts);
                 self.graphs.clear();
                 self.reported.clear();
                 self.effects.clear();
                 self.defs = particles::load_all(&self.root.join("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
+                self.levels.clear();
                 println!("scene reloaded ({})", self.path.display());
                 self.report();
+                self.make_products();
             }
             Err(e) => eprintln!("scene reload failed (keeping the old one): {e}"),
         }
@@ -287,6 +360,7 @@ impl ScenePlayer {
             self.through = Some(self.through.map_or(0, |i| i + 1));
             // (Another view: the lamps of the last one do not fade in it.)
             self.lamps.clear();
+            self.levels.clear();
         }
         self.select = select;
         self.yaw += d.x * 1.6 * dt;
@@ -328,6 +402,9 @@ impl ScenePlayer {
             ..Camera3::DEFAULT
         };
         let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
+        if let Some(made) = &self.products {
+            products::apply(&mut resolved, made);
+        }
         // Through one of the scene's own cameras (issue #339).
         if self
             .through
@@ -372,24 +449,26 @@ impl ScenePlayer {
         let sources = resolved.light_sources(visible);
         self.lamps.pick(&view, caps, dt, sources);
         self.lamps.apply(r);
-        for item in &resolved.items {
+        // The quality preset's LOD bias (#55) moves the LOD starts, and the
+        // picture's size and lens those of `lod: Auto` (ADR 0132).
+        let scales = (r.lod_bias(), r.lod_view());
+        let fades = r.set_lod_fade(None);
+        let fresh = trino_core::LodState::NEW;
+        self.levels.resize(resolved.items.len(), fresh);
+        for (item, level) in resolved.items.iter().zip(&mut self.levels) {
             if !trino_core::vis::in_view(item.cell, visible)
                 || through
                     .as_ref()
                     .is_some_and(|(from, view)| !item.shown_by(from, view, &self.lib.model_bounds))
             {
+                *level = fresh;
                 continue;
             }
-            // The quality preset's LOD bias (#55) moves the LOD starts.
-            if let Some(id) = item.lod_from_biased(camera.eye, r.lod_bias()).model() {
-                let access = trino_core::NodeAccess::new(
-                    self.access_data.data(),
-                    &self.access,
-                    Some(&camera),
-                );
-                let params = item.params_for(&access);
-                item.draw_with(r, id, &item.matrix, &params, &access);
-            }
+            let now = item.lod_step(Some((level, dt)), camera.eye, scales, fades);
+            let access =
+                trino_core::NodeAccess::new(self.access_data.data(), &self.access, Some(&camera));
+            let params = item.params_for(&access);
+            item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
             }
@@ -919,5 +998,22 @@ mod tests {
         save("five");
         p.look(&count);
         assert_eq!((name(&p).as_str(), reads.get()), ("five", 2));
+    }
+
+    #[test]
+    fn what_the_scenes_products_read_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = || fingerprint(dir.path(), &[], &[]);
+        for file in [
+            "paint/a.tpnt",
+            "kits/a.kit.ron",
+            "assets/foliage/a.foliage.ron",
+        ] {
+            let before = stamp();
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+            assert_ne!(stamp(), before, "{file}");
+        }
     }
 }

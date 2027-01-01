@@ -216,20 +216,41 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         let rgba: Vec<u8> = (0..16 * 16u32)
             .flat_map(|i| [(i * 3) as u8, i as u8, 90, if i % 4 < 2 { 0 } else { 255 }])
             .collect();
-        let format = BcFormat::Bc3;
-        let blocks = format.encode_chain(16, 16, &rgba, MipAlpha::Opacity);
-        let file = bc::BlockSprite {
-            width: 16,
-            height: 16,
-            format,
-            traits: bc::Traits {
-                chain: Some(MipAlpha::Opacity),
-                alpha: SpriteAlpha::Cutout,
-            },
-            blocks: &blocks,
+        // (And two data maps', issue #365: a height's and a normal map's.)
+        for (name, format, mean, alpha) in [
+            (
+                "blocks",
+                BcFormat::Bc3,
+                MipAlpha::Opacity,
+                SpriteAlpha::Cutout,
+            ),
+            (
+                "height",
+                BcFormat::Bc4,
+                MipAlpha::Linear,
+                SpriteAlpha::Opaque,
+            ),
+            (
+                "normal",
+                BcFormat::Bc5,
+                MipAlpha::Normal,
+                SpriteAlpha::Opaque,
+            ),
+        ] {
+            let blocks = format.encode_chain(16, 16, &rgba, mean);
+            let file = bc::BlockSprite {
+                width: 16,
+                height: 16,
+                format,
+                traits: bc::Traits {
+                    chain: Some(mean),
+                    alpha,
+                },
+                blocks: &blocks,
+            }
+            .write();
+            out.push(("pc_asset", name.to_string(), [&[0], &file[..]].concat()));
         }
-        .write();
-        out.push(("pc_asset", "blocks".to_string(), [&[0], &file[..]].concat()));
     }
     // The props section (issue #174), as the scene writer writes it: none,
     // one of every type, and lists (two nodes, a reference between them).

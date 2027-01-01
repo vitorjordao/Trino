@@ -234,29 +234,18 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
 
     println!("[3ds] baking assets...");
     for (name, decl) in &manifest.sprites {
-        // A surface palette's texture only: a console has the colors.
-        if decl.palette_only {
+        // A data map shades a surface on the PC and the Web: none here.
+        if !decl.bakes_on(Platform::N3ds) {
             continue;
         }
         let logical = format!("sprites/{name}");
         let id = trino_core::asset_id(&logical);
-        let source = resolve_source(&root.join("assets"), Platform::N3ds, &decl.file)?;
-        // `auto` (the default) measures the master: the same choice as the
-        // PC bake's 3DS preview.
-        let (w, h, mut rgba) = trino_asset_pipeline::decode_png(&source)?;
-        // A `grading` LUT is baked into the pixels (issue #64).
-        let graded = match manifest.console_grading(
-            &root.join("assets"),
-            Platform::N3ds,
-            decl.grading.as_deref(),
-        )? {
-            Some(blob) => {
-                let lut = trino_core::Lut::parse(&blob).map_err(|e| format!("{logical}: {e:?}"))?;
-                trino_asset_pipeline::lut::grade_rgba(&mut rgba, &lut);
-                true
-            }
-            None => false,
-        };
+        // The master with what this console's bake paints into it: the
+        // light of its maps (`bake_light`), a `grading` LUT (issue #64).
+        let color = manifest
+            .console_color(&root.join("assets"), Platform::N3ds, decl)
+            .map_err(|e| format!("{logical}: {e}"))?;
+        let (w, h, rgba) = (color.width, color.height, color.rgba);
         let choice = trino_asset_pipeline::texture::choose(
             Platform::N3ds,
             &logical,
@@ -271,11 +260,11 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         // lowercase-compact.
         let tex3ds_format = tex3ds_format(&logical, &choice.format)?;
         let staged = stage.join(format!("{id:08x}.png"));
-        if graded {
+        if color.painted {
             let png = trino_asset_pipeline::font::encode_png(w, h, &rgba)?;
             std::fs::write(&staged, png).map_err(|e| e.to_string())?;
         } else {
-            std::fs::copy(&source, &staged).map_err(|e| e.to_string())?;
+            std::fs::copy(&color.source, &staged).map_err(|e| e.to_string())?;
         }
         let out = romfs.join(format!("{id:08x}.t3x"));
         let status = Command::new(&tex3ds)
@@ -349,35 +338,17 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
             None => index.push_str(&line),
         }
     }
-    // One read of each surface palette, however many models name it.
-    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
-    for (name, decl) in &manifest.models {
-        // A model only the expanded tier names is in the image too, loaded
-        // on that hardware only (issue #54).
-        let Some(tier) = trino_asset_pipeline::tier::model_tier(decl, Platform::N3ds) else {
-            continue;
-        };
-        let logical = format!("models/{name}");
-        let id = trino_core::asset_id(&logical);
-        let source = resolve_source(&root.join("assets"), Platform::N3ds, &decl.file)?;
-        // TMDL is portable: same blob on every platform, no container tool;
-        // a `grading` LUT is baked into its colors here (issue #64).
-        let assets = root.join("assets");
-        let mut opts = manifest.model_options(&assets, Platform::N3ds, name, decl, &palettes)?;
-        opts.grading = manifest.console_grading(
-            &root.join("assets"),
-            Platform::N3ds,
-            decl.grading.as_deref(),
-        )?;
-        let blob = trino_asset_pipeline::bake_model(&source, &opts)?;
-        let file = format!("{id:08x}.tmdl");
-        std::fs::write(romfs.join(&file), blob).map_err(|e| e.to_string())?;
-        groups.route(
-            &manifest,
-            &logical,
-            &trino_asset_pipeline::tier::index_line(id, "model", &file, tier),
-            &mut index,
-        )?;
+    // TMDL is portable: the PC's format, no container tool.
+    let assets = root.join("assets");
+    let models = trino_asset_pipeline::console_models::bake(&assets, &manifest, Platform::N3ds)?;
+    for m in &models.models {
+        let file = format!("{:08x}.tmdl", m.id);
+        std::fs::write(romfs.join(&file), &models.blobs[&m.logical]).map_err(|e| e.to_string())?;
+        let line = trino_asset_pipeline::tier::index_line(m.id, "model", &file, m.tier);
+        groups.route(&manifest, &m.logical, &line, &mut index)?;
+    }
+    for level in &models.left_out {
+        println!("assets: {level} is left out (no lighter than the level before it)");
     }
 
     for (name, decl) in &manifest.fonts {
@@ -459,17 +430,16 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         let logical = format!("scenes/{name}");
         let id = trino_core::asset_id(&logical);
         // TSCN is portable; the variants resolve per hardware tier (a
-        // `base` and an `expanded` copy when they differ, issue #54).
-        let twins = trino_asset_pipeline::tier_twins(Platform::N3ds, |t| {
-            trino_asset_pipeline::model::bake_console_scene(
-                &root.join("assets"),
-                &manifest,
-                decl,
-                Platform::N3ds,
-                t,
-            )
-        })?;
-        for twin in twins {
+        // `base` and an `expanded` copy when they differ, issue #54), and
+        // so do the scene's products (issue #381).
+        let made = trino_asset_pipeline::products::console_scene(
+            &root.join("assets"),
+            &manifest,
+            decl,
+            Platform::N3ds,
+            &models,
+        )?;
+        for twin in made.tscn.into_iter().filter(|_| decl.blob) {
             std::fs::write(romfs.join(twin.file(id, "blob")), &twin.bytes)
                 .map_err(|e| e.to_string())?;
             groups.route(
@@ -478,6 +448,17 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
                 &twin.index_line(id, "blob", "blob"),
                 &mut index,
             )?;
+        }
+        for f in made.files {
+            let ext = if f.kind == "model" { "tmdl" } else { "blob" };
+            let twin = trino_asset_pipeline::TierBlob {
+                tier: f.tier,
+                bytes: f.bytes,
+            };
+            std::fs::write(romfs.join(twin.file(f.id, ext)), &twin.bytes)
+                .map_err(|e| e.to_string())?;
+            let line = twin.index_line(f.id, f.kind, ext);
+            groups.route_to(&manifest, &f.groups, &f.logical, &line, &mut index)?;
         }
     }
 

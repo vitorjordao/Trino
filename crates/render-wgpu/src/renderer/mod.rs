@@ -80,6 +80,7 @@ use batch::{
 pub use bench::{Bench, Calibration};
 use cvd::CvdKind;
 pub use shadow::ShadowView;
+pub use surface::SurfaceView;
 
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -842,6 +843,7 @@ pub struct PcRenderer {
     /// its passes (built on first use).
     ao: Option<AmbientOcclusion>,
     ao_view: AoView,
+    surface_view: SurfaceView,
     ao_pass: Option<ao::AoPass>,
     /// The same over the multisampled depth (MSAA on).
     ao_pass_ms: Option<ao::AoPass>,
@@ -1653,6 +1655,14 @@ struct SurfaceEntry {
 /// The surface slot `slot` names, when it names one.
 fn surface_of(surfaces: &[SurfaceEntry], slot: u16) -> Option<&SurfaceEntry> {
     surfaces.get(trino_core::LayersId(slot).surface()?)
+}
+
+/// Whether the surface slot `slot` names writes the depth its parallax
+/// shows (it takes the depth pipelines).
+fn writes_depth(surfaces: &[SurfaceEntry], slot: u16) -> bool {
+    surface_of(surfaces, slot)
+        .and_then(|s| s.set.parallax)
+        .is_some_and(|p| p.writes_depth() && p.depth_mm > 0)
 }
 
 /// A draw's surface, where it shades with one.
@@ -3520,6 +3530,7 @@ impl PcRenderer {
             wetness: 0.0,
             ao: None,
             ao_view: AoView::Game,
+            surface_view: SurfaceView::Game,
             ao_pass: None,
             ao_pass_ms: None,
             atmos: None,
@@ -4696,7 +4707,9 @@ impl PcRenderer {
             let terms = light.map(|l| linear::Terms::asked(&l));
             let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
             let blends = linear_blend.is_some_and(|b| b.scene);
-            for v in surface::Variant::all() {
+            let deep = (0..self.surfaces.len())
+                .any(|i| writes_depth(&self.surfaces, trino_core::LayersId::of_surface(i).0));
+            for v in surface::Variant::all().filter(|v| deep || !v.depth) {
                 // (A frame that draws no marked lamp is without them.)
                 let wanted = match v.linear {
                     None => true,
@@ -5121,31 +5134,38 @@ impl PcRenderer {
     /// The pipelines the draws with maps among `segments` take, in a pass of
     /// this format and sample count (`blend`: into linear light, `blend.rs`).
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
-        // The base tier's, the linear tier's.
-        let mut tiers = [false; 2];
+        // The base tier's and the linear tier's, without and with depth.
+        let mut needed = [[false; 2]; 2];
+        let deep = |slot| writes_depth(&self.surfaces, slot);
         for s in segments {
             match s {
-                Segment::Tris { kind, texture, .. } if texture.is_some_and(|t| t.has_maps()) => {
-                    if let Some(linear) = kind.per_pixel() {
-                        tiers[linear as usize] = true;
+                Segment::Tris { kind, texture, .. } => {
+                    if let Some(t) = texture.filter(|t| t.has_maps())
+                        && let Some(linear) = kind.per_pixel()
+                    {
+                        needed[linear as usize][deep(t.layers) as usize] = true;
                     }
                 }
                 Segment::Meshes { first, count, .. } => {
                     if let Some(g) = &self.gpu {
-                        let (base, linear) = g.any_surface(*first..first + count);
-                        tiers = [tiers[0] | base, tiers[1] | linear];
+                        g.any_surface(*first..first + count, &deep, &mut needed);
                     }
                 }
                 _ => {}
             }
         }
         let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.shadowed));
-        for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
+        for i in 0..4 {
+            let (tier, depth) = (i / 2, i % 2 == 1);
+            if !needed[tier][i % 2] {
+                continue;
+            }
             let v = surface::Variant {
                 linear: rung.filter(|_| tier == 1),
                 blend,
                 hdr,
                 ms,
+                depth,
             };
             self.warm_wait(precompile::JobKind::Surface(v));
             self.ensure_surface_gpu(tier == 1);
@@ -5648,6 +5668,18 @@ impl PcRenderer {
     /// **Test hook:** the copy targets linear blending made so far.
     pub fn linear_blend_targets_made(&self) -> u32 {
         self.blend_gpu.as_ref().map_or(0, |g| g.made)
+    }
+
+    /// A test hook: paint surfaces with maps by the samples their parallax
+    /// takes (issue #366), the count the tests read back. The switch for
+    /// people is to be a debug view (#362).
+    #[doc(hidden)]
+    pub fn set_surface_view(&mut self, view: SurfaceView) {
+        if self.surface_view != view {
+            self.surface_view = view;
+            // (Their groups hold it.)
+            self.tex3d.retain(|k, _| !k.has_maps());
+        }
     }
 
     /// Samples per pixel of the scene (1 = no multisampling).
@@ -8389,8 +8421,14 @@ impl PcRenderer {
             };
             let map_params = maps.map(|s| {
                 let size = |id: SpriteId| self.sprites.get(&id.0).map(|e| e.size);
-                surface::SurfUniform::of(&s.set, surface.as_ref(), size, self.surface_level())
-                    .buffer(&self.device, &self.queue)
+                surface::SurfUniform::of(
+                    &s.set,
+                    surface.as_ref(),
+                    size,
+                    self.surface_level(),
+                    self.surface_view,
+                )
+                .buffer(&self.device, &self.queue)
             });
             let mbind = maps.zip(map_params.as_ref()).map(|(s, params)| {
                 let m = &s.set.maps;
@@ -9943,17 +9981,22 @@ impl PcRenderer {
         let toon_linear =
             (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.shadowed))?, &g.bg)));
         // The draws with maps, in the base tier and in the linear one.
-        let maps = |linear| {
+        let maps = |linear, depth| {
             self.surface_gpu.as_ref()?.pipes(surface::Variant {
                 linear,
                 blend: linear_target.is_some(),
                 hdr,
                 ms: ms.is_some(),
+                depth,
             })
         };
+        let rung = self
+            .linear_gpu
+            .as_ref()
+            .map(|g| Some((g.terms, g.shadowed)));
         let maps = [
-            maps(None),
-            (self.linear_gpu.as_ref()).and_then(|g| maps(Some((g.terms, g.shadowed)))),
+            [maps(None, false), maps(None, true)],
+            [false, true].map(|depth| rung.and_then(|r| maps(r, depth))),
         ];
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
@@ -10109,7 +10152,9 @@ impl PcRenderer {
                         _ if let Some(linear) = (kind.per_pixel())
                             .filter(|_| texture.is_some_and(|t| t.has_maps())) =>
                         {
-                            let Some(p) = maps[linear as usize] else {
+                            let deep =
+                                texture.is_some_and(|t| writes_depth(&self.surfaces, t.layers));
+                            let Some(p) = maps[linear as usize][deep as usize] else {
                                 continue;
                             };
                             match (kind.linear_block(), &self.linear_gpu) {
@@ -10120,7 +10165,8 @@ impl PcRenderer {
                                 _ => pass.set_bind_group(2, &self.lights_bg, &[]),
                             }
                             let slot = kind.surface_slot();
-                            (p.tri.get(slot), 35 + 5 * linear as u8 + slot as u8)
+                            let kind = 2 * linear as u8 + deep as u8;
+                            (p.tri.get(slot), 200 + 5 * kind + slot as u8)
                         }
                         TriKind::Lit => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
@@ -10249,6 +10295,7 @@ impl PcRenderer {
                             toon_base,
                             toon_linear,
                             maps,
+                            &|slot| writes_depth(&self.surfaces, slot),
                         );
                     }
                 }

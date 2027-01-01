@@ -9,13 +9,16 @@
 //! are not touched, and nothing here exists before the first surface is drawn
 //! (or `PrecompileRequest::with_surfaces`).
 //!
+//! A surface with a parallax (issue #366, ADR 0122) marches the view ray
+//! there too, and has entries that write the depth it shows (`*_depth`).
+//!
 //! A draw names its surface where others name their layers (`TexKey::layers`),
 //! so what is recorded per triangle stays what it was: a segment or a mesh
 //! call whose texture key is a surface's takes these pipelines and the group
 //! with the maps. Only a draw lit per pixel does; any other keeps the
 //! surface's layers and the pipelines of the plain draws.
 
-use trino_core::surface_set::NO_MAP;
+use trino_core::surface_set::{NO_MAP, Parallax};
 use trino_core::{SpriteId, Surface, SurfaceLayers, SurfaceSetting};
 
 use super::blend::module;
@@ -45,18 +48,72 @@ const BASE: &str = "let base = textureSample(t_sprite, s_sprite, in.uv);";
 const LAYERED: &str = "let surf = layered(in.uv, base, in.weights, in.world);";
 const RELIEF: &str = "layer_relief(in.normal, in.world, surf.w)";
 
+/// The base tier's sun highlight, and in the relief's own shadow (`surf_sun`).
+const SUN_SHINE: &str = "* (1.0 - (*lset).sun_dir.w) * shine;";
+const SUN_SHINE_SHADOWED: &str = "* (1.0 - (*lset).sun_dir.w) * shine * surf_sun;";
+
+/// The entries that write depth: those that write it at all.
+pub(crate) const DEPTH_SUFFIX: &str = "_depth";
+
+/// `source` with, beside each of `entries`, one that returns the depth of
+/// the point it shows too (`surf_depth`).
+fn with_depth(source: String, entries: &[&str]) -> String {
+    let mut added = String::new();
+    for name in entries {
+        let head = format!("@fragment\nfn {name}(");
+        let start = source
+            .find(&head)
+            .unwrap_or_else(|| panic!("no entry {name}"))
+            + head.len();
+        let open = start
+            + source[start..]
+                .find(") -> @location(0) vec4<f32> {")
+                .expect("a color");
+        let body = open + source[open..].find('{').expect("a body");
+        let end = body + source[body..].find("\n}\n").expect("the entry's end");
+        let args = &source[start..open];
+        let arg = args.split(':').next().unwrap_or_default().trim();
+        added += &format!(
+            "\nfn {name}_flat({args}) -> vec4<f32> {}\n}}\n\
+             @fragment\nfn {name}{DEPTH_SUFFIX}({args}) -> SurfOut {{\n    \
+             let color = {name}_flat({arg});\n    \
+             return SurfOut(color, surf_depth({arg}.clip.z));\n}}\n",
+            &source[body..end],
+        );
+    }
+    source + &added
+}
+
+/// The steps view's colors in the entries of a module.
+fn shown(mut source: String, entries: &[(&str, &str, &str)]) -> String {
+    for (name, from, to) in entries {
+        source = patched(&source, name, &[(from, to)]);
+    }
+    source
+}
+
 /// The linear tier's fragment over the maps.
 fn linear_patched(source: &str) -> String {
     patched(
         source,
         "linear_color",
         &[
+            // Before the lamps: their maps are asked about the point shown.
             (
-                BASE,
+                "var lamps_seen = 0xffffffffu;",
                 "let lit_by = u32(in.glow.w + 0.5) & 31u;
     let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, lin_sets.sets[lit_by].eye.xyz, lin_sets.sets[lit_by].to_sun.xyz);
-    let base = sp.base;",
+    var lamps_seen = 0xffffffffu;",
             ),
+            (
+                "lamp_visible(0u, in.world, g)",
+                "lamp_visible(0u, sp.world, g)",
+            ),
+            (
+                "lamp_visible(1u, in.world, g)",
+                "lamp_visible(1u, sp.world, g)",
+            ),
+            (BASE, "let base = sp.base;"),
             (
                 "textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0))",
                 "surf_detail(sp.uv, in.uv, detail_scale)",
@@ -89,6 +146,30 @@ fn linear_patched(source: &str) -> String {
             (
                 "(0.04) + (albedo - 0.04) * metal, metal);",
                 "(0.04) + (albedo - 0.04) * metal, metal) * sp.occlusion;",
+            ),
+        ],
+    )
+}
+
+/// The linear tier's entries with the steps view.
+fn linear_shown(source: String) -> String {
+    shown(
+        source,
+        &[
+            (
+                "fs_linear",
+                "return linear_color(in, false);",
+                "return surf_shown(linear_color(in, false));",
+            ),
+            (
+                "fs_linear_mul",
+                "return mul_mix(linear_color(in, true));",
+                "return mul_mix(surf_shown(linear_color(in, true)));",
+            ),
+            (
+                "fs_linear_cut",
+                "let c = linear_color(in, false);",
+                "let c = surf_shown(linear_color(in, false));",
             ),
         ],
     )
@@ -128,6 +209,26 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
             ),
         ],
     );
+    let lit = shown(
+        lit,
+        &[
+            (
+                "fs_tri_lit",
+                "let c = tri_lit_color(in);",
+                "let c = surf_shown(tri_lit_color(in));",
+            ),
+            (
+                "fs_tri_lit_cut",
+                "let c = tri_lit_color(in);",
+                "let c = surf_shown(tri_lit_color(in));",
+            ),
+            (
+                "fs_tri_lit_mul",
+                "return mul_mix(tri_lit_color(in));",
+                "return mul_mix(surf_shown(tri_lit_color(in)));",
+            ),
+        ],
+    );
     patched(
         &lit,
         "shade_lit",
@@ -140,13 +241,14 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
                 "max(in.params.x, wet * 0.9)",
                 "max(surf_or(surf_shine.x, in.params.x), wet * 0.9)",
             ),
+            (SUN_SHINE, SUN_SHINE_SHADOWED),
         ],
     ) + WGSL
 }
 
 /// The GPU T&L path's module in the base tier.
 pub(crate) fn mesh_base_wgsl() -> String {
-    patched(
+    let lit = patched(
         concat!(
             include_str!("shaders_tnl.wgsl"),
             include_str!("layers.wgsl"),
@@ -185,6 +287,28 @@ pub(crate) fn mesh_base_wgsl() -> String {
                 "max(in.params.x, wet * 0.9)",
                 "max(surf_or(sp.gloss, in.params.x), wet * 0.9)",
             ),
+            // The relief's shadow is over the sun's highlight too.
+            (SUN_SHINE, SUN_SHINE_SHADOWED),
+        ],
+    );
+    shown(
+        lit,
+        &[
+            (
+                "fs_mesh_lit",
+                "return mesh_lit_color(in);",
+                "return surf_shown(mesh_lit_color(in));",
+            ),
+            (
+                "fs_mesh_lit_cut",
+                "let c = mesh_lit_color(in);",
+                "let c = surf_shown(mesh_lit_color(in));",
+            ),
+            (
+                "fs_mesh_lit_mul",
+                "return mul_mix(mesh_lit_color(in));",
+                "return mul_mix(surf_shown(mesh_lit_color(in)));",
+            ),
         ],
     ) + WGSL
 }
@@ -199,12 +323,15 @@ fn with_lamps(source: String, lamps: bool) -> String {
 
 /// The CPU path's module in the linear tier.
 pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, lamps: bool) -> String {
-    linear_patched(&with_lamps(linear::tri_wgsl(webgl2, terms), lamps)) + WGSL
+    linear_shown(linear_patched(&with_lamps(
+        linear::tri_wgsl(webgl2, terms),
+        lamps,
+    ))) + WGSL
 }
 
 /// The GPU T&L path's module in the linear tier.
 pub(crate) fn mesh_linear_wgsl(terms: Terms, lamps: bool) -> String {
-    linear_patched(&with_lamps(linear::mesh_wgsl(terms), lamps)) + WGSL
+    linear_shown(linear_patched(&with_lamps(linear::mesh_wgsl(terms), lamps))) + WGSL
 }
 
 /// What the shader reads of a surface (`SurfParams`).
@@ -224,6 +351,9 @@ pub(super) struct SurfUniform {
 const NORMAL: u32 = 1;
 const ORM: u32 = 2;
 const HEIGHT: u32 = 4;
+const PARALLAX: u32 = 8;
+const SHADOW: u32 = 16;
+const STEPS_VIEW: u32 = 64;
 
 impl SurfUniform {
     pub(super) const SIZE: u64 = core::mem::size_of::<SurfUniform>() as u64;
@@ -236,21 +366,36 @@ impl SurfUniform {
         layers: Option<&SurfaceLayers>,
         size: impl Fn(SpriteId) -> Option<(u32, u32)>,
         level: SurfaceSetting,
+        view: SurfaceView,
     ) -> SurfUniform {
         let m = &surface.maps;
         let there = |id: SpriteId| id != NO_MAP && size(id).is_some();
+        // A parallax marches the layers' heights, or the map's.
+        let march = surface.parallax.filter(|p| {
+            p.depth_mm > 0 && level != SurfaceSetting::Off && (layers.is_some() || there(m.height))
+        });
         // One relief at a time: the layers' blended height stands for the
         // whole surface, and a normal map holds its height's slopes already.
+        // A marched height tilts the light by the depth it is marched by.
         let span = match layers {
             Some(l) => l.relief(),
             None if m.normal != NO_MAP => 0.0,
+            None if let Some(p) = march => p.depth(),
             None if there(m.height) => m.relief(),
             None => 0.0,
         };
         let reads_height = layers.is_none() && span > 0.0;
+        let shades = march.is_some_and(|p| p.casts_shadow() && level == SurfaceSetting::High);
         let maps = NORMAL * there(m.normal) as u32
             + ORM * there(m.orm) as u32
-            + HEIGHT * reads_height as u32;
+            + HEIGHT * reads_height as u32
+            + PARALLAX * march.is_some() as u32
+            + SHADOW * shades as u32
+            + STEPS_VIEW * (view == SurfaceView::Steps) as u32;
+        let (depth, fade, steps) = march.map_or((0.0, (0.0, 1.0), 0), |p| {
+            let steps = p.steps.clamp(Parallax::MIN_STEPS, Parallax::MAX_STEPS);
+            (p.depth(), p.fade(), steps)
+        });
         let height = size(m.height).unwrap_or((1, 1));
         SurfUniform {
             head: [
@@ -259,8 +404,13 @@ impl SurfUniform {
                 m.metal as f32 / 255.0,
                 maps as f32,
             ],
-            relief: [span, 0.0, 0.0, 0.0],
-            march: [0.0, 0.0, level.level() as f32, 0.0],
+            relief: [span, depth, fade.0, 1.0 / (fade.1 - fade.0).max(1e-3)],
+            march: [
+                steps as f32,
+                Parallax::SHADOW_STEPS as f32,
+                level.level() as f32,
+                0.0,
+            ],
             size: [height.0 as f32, height.1 as f32, 0.0, 0.0],
             a3: [0.0; 4],
             b3: [0.0; 4],
@@ -279,6 +429,19 @@ impl SurfUniform {
         queue.write_buffer(&buf, 0, bytemuck::bytes_of(self));
         buf
     }
+}
+
+/// What a surface's draw shows ([`PcRenderer::set_surface_view`], a test
+/// hook until the debug views of #362 take the steps in).
+///
+/// [`PcRenderer::set_surface_view`]: super::PcRenderer::set_surface_view
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SurfaceView {
+    #[default]
+    Game,
+    /// The samples the parallax march took: black where none ran, else red
+    /// the count over 64 (and green what is left).
+    Steps,
 }
 
 /// The maps' places in the group.
@@ -320,13 +483,15 @@ pub(crate) struct Variant {
     pub hdr: bool,
     /// 4× MSAA.
     pub ms: bool,
+    /// Writing the depth of what it shows (a parallax's `write_depth`).
+    pub depth: bool,
 }
 
 /// The base tier, and the linear one's rungs without and with the lamps.
 const TIERS: usize = 1 + 2 * Terms::COUNT;
 
 impl Variant {
-    pub(crate) const COUNT: usize = TIERS * 8;
+    pub(crate) const COUNT: usize = TIERS * 16;
 
     fn tier(linear: Option<(Terms, bool)>) -> usize {
         match linear {
@@ -336,7 +501,8 @@ impl Variant {
     }
 
     pub(crate) fn slot(self) -> usize {
-        Self::tier(self.linear) * 8
+        Self::tier(self.linear) * 16
+            + self.depth as usize * 8
             + self.blend as usize * 4
             + self.hdr as usize * 2
             + self.ms as usize
@@ -345,12 +511,13 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            linear: (i / 8)
+            linear: (i / 16)
                 .checked_sub(1)
                 .map(|t| (Terms::ALL[t / 2], t % 2 == 1)),
             blend: i & 4 != 0,
             hdr: i & 2 != 0,
             ms: i & 1 != 0,
+            depth: i & 8 != 0,
         })
     }
 
@@ -445,10 +612,19 @@ impl SurfaceSource {
                 mesh_linear_wgsl(terms, lamps),
             ],
         };
-        if blend {
+        let sources = if blend {
             sources.map(|s| super::blend::twin(&s))
         } else {
             sources
+        };
+        // (After the twin: the depth entries return what the entries do.)
+        let [tri, mesh] = sources;
+        match linear {
+            None => [
+                with_depth(tri, &["fs_tri_lit", "fs_tri_lit_cut"]),
+                with_depth(mesh, &["fs_mesh_lit", "fs_mesh_lit_cut"]),
+            ],
+            Some(_) => [tri, mesh].map(|s| with_depth(s, &["fs_linear", "fs_linear_cut"])),
         }
     }
 
@@ -473,7 +649,7 @@ impl SurfaceSource {
         float: wgpu::TextureFormat,
     ) -> SurfacePipes {
         let (format, samples) = (v.format(float), v.samples());
-        let ([tri_layout, mesh_layout], (vs_tri, fs_tri), (vs_mesh, fs_mesh)) = match v.linear {
+        let ([tri_layout, mesh_layout], (vs_tri, mut fs_tri), (vs_mesh, fs_mesh)) = match v.linear {
             None => (
                 &self.base,
                 (
@@ -494,13 +670,28 @@ impl SurfaceSource {
                 )
             }
         };
+        // The draws that write depth: the opaque and the cut ones.
+        let deep: Option<[&'static str; 2]> = v.depth.then_some(match v.linear {
+            None => ["fs_mesh_lit_depth", "fs_mesh_lit_cut_depth"],
+            Some(_) => ["fs_linear_depth", "fs_linear_cut_depth"],
+        });
+        if v.depth && v.linear.is_none() {
+            fs_tri = ["fs_tri_lit_depth", "fs_tri_lit_cut_depth", "fs_tri_lit_mul"];
+        } else if v.depth {
+            fs_tri = ["fs_linear_depth", "fs_linear_cut_depth", "fs_linear_mul"];
+        }
+        // (A blended draw writes none.)
+        let flat = match v.linear {
+            None => "fs_tri_lit",
+            Some(_) => "fs_linear",
+        };
         let (dev, layout, shader) = (device.clone(), tri_layout.clone(), tri_shader.clone());
         let tri = Family::new(move |i| {
             let alpha = wgpu::BlendState::ALPHA_BLENDING;
             let (fs, write, blend) = [
                 (fs_tri[0], true, alpha),
-                (fs_tri[0], false, alpha),
-                (fs_tri[0], false, super::ADDITIVE),
+                (flat, false, alpha),
+                (flat, false, super::ADDITIVE),
                 (fs_tri[1], true, alpha),
                 (fs_tri[2], false, super::MULTIPLY),
             ][i];
@@ -520,6 +711,7 @@ impl SurfaceSource {
             mesh_layout,
             mesh_shader,
             (vs_mesh, fs_mesh),
+            deep,
             samples,
             format,
         );
@@ -674,7 +866,7 @@ mod tests {
         let of = |s: &Surface,
                   l: Option<&SurfaceLayers>,
                   size: &dyn Fn(SpriteId) -> Option<(u32, u32)>| {
-            SurfUniform::of(s, l, size, SurfaceSetting::Medium)
+            SurfUniform::of(s, l, size, SurfaceSetting::Medium, SurfaceView::Game)
         };
         let set = Surface::of(SurfaceMaps::new(n, o).with_height(h, 20));
         let u = of(&set, None, &all);

@@ -1,0 +1,913 @@
+//! Parallax occlusion mapping (issue #366, ADR 0122) on the PC renderer,
+//! against `trino_core::surface_set`'s march pixel by pixel on both T&L
+//! paths, in the base tier and in the linear one, at every `surface` level;
+//! no terraces at a grazing angle against a 256-step march; nothing pops
+//! across the fade and nothing marches past it; mirrored pictures keep their
+//! depth and their shadow's side; `write_depth` lets what lies in a hollow
+//! show. Goldens `tests/golden/pc/parallax_*`, evidence in
+//! `target/evidence/parallax`. GPU-gated like the goldens.
+
+mod common;
+#[path = "common/surface_ref.rs"]
+mod surface_ref;
+
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_PI_2, TAU};
+use std::path::PathBuf;
+
+use common::{headless, model, sprite, write_png};
+use surface_ref::{Panel, Picture, RefScene, compare_to};
+use trino_core::lit::{Ambient, LinearLight};
+use trino_core::render3d::{Camera3, Light};
+use trino_core::surface_set as set;
+use trino_core::{
+    Color, DEFAULT_LIGHT, LayerBlend, ModelParams, Parallax, PrecompileRequest, QualitySettings,
+    SpriteId, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2,
+    Vec3,
+};
+use trino_platform_pc::renderer::SurfaceView;
+use trino_platform_pc::{PcRenderer, SimProfile};
+
+const SIZE: (u32, u32) = (360, 240);
+const SIDE: u32 = 64;
+const WIDE: f32 = 2.0;
+
+/// One GPU test at a time (parallel headless devices crash some drivers).
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn renderer() -> Option<PcRenderer> {
+    let mut r = headless(SimProfile::Native)?;
+    r.set_internal_size(SIZE.0, SIZE.1);
+    r.set_hw_tnl(true);
+    Some(r)
+}
+
+fn level(r: &mut PcRenderer, surface: SurfaceSetting) {
+    r.apply_quality(&QualitySettings {
+        surface,
+        msaa: 1,
+        ..QualitySettings::HIGH
+    });
+}
+
+fn save(name: &str, frame: &[u8]) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/parallax");
+    write_png(&dir.join(format!("{name}.png")), SIZE.0, SIZE.1, frame);
+}
+
+fn read_png(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
+    let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, buf)
+}
+
+/// Compare with `tests/golden/pc/<name>.png` (or bless it).
+fn golden(name: &str, img: &[u8]) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/pc");
+    let path = dir.join(format!("{name}.png"));
+    if std::env::var("TRINO_BLESS").is_ok() {
+        write_png(&path, SIZE.0, SIZE.1, img);
+        eprintln!("blessed golden: {}", path.display());
+        return;
+    }
+    assert!(path.exists(), "missing {}: bless it", path.display());
+    let (w, h, want) = read_png(&path);
+    assert_eq!((w, h), SIZE);
+    // (Edges of a march on a cliff differ by a driver's filter weights.)
+    let far = img.iter().zip(&want).filter(|(a, b)| a.abs_diff(**b) > 4);
+    let bad = far.count();
+    if bad > img.len() / 200 {
+        write_png(&dir.join(format!("actual/{name}.png")), SIZE.0, SIZE.1, img);
+        panic!("{name}: {bad} channel values differ by more than 4");
+    }
+}
+
+// --- the pictures ------------------------------------------------------------
+
+const BASE: &str = "sprites/bricks";
+const STEPPED: &str = "sprites/steps_h";
+const SMOOTH: &str = "sprites/hills_h";
+const NORMAL: &str = "sprites/hills_n";
+const ORM: &str = "sprites/hills_orm";
+const MASK: &str = "sprites/ctl";
+const SAND: &str = "sprites/sand";
+const SOOT: &str = "sprites/soot";
+
+/// Bricks of different heights: cliffs between them.
+fn stepped(u: f32, v: f32) -> f32 {
+    let (col, row) = ((u * 4.0) as usize, (v * 4.0) as usize);
+    [0.15, 0.9, 0.45, 0.7, 1.0, 0.3][(col * 3 + row * 5) % 6]
+}
+
+/// Slopes only, repeating.
+fn hills(u: f32, v: f32) -> f32 {
+    let w = |a: f32, b: f32, at: f32| ((a * u + b * v + at) * TAU).sin();
+    0.5 + 0.25 * w(2.0, 0.0, 0.1) + 0.15 * w(1.0, 2.0, 0.35) + 0.1 * w(-2.0, 1.0, 0.7)
+}
+
+/// A brick pattern, so that a shift shows.
+fn bricks(u: f32, v: f32) -> [f32; 4] {
+    let row = (v * 8.0).floor();
+    let across = (u * 4.0 + 0.5 * row).fract();
+    let joint = across < 0.08 || (v * 8.0).fract() < 0.12;
+    let tone = 0.75 + 0.2 * ((u * 5.0 + row) * TAU).sin() * ((v * 3.0) * TAU).cos();
+    if joint {
+        [0.25, 0.24, 0.23, 1.0]
+    } else {
+        [0.75 * tone, 0.4 * tone, 0.3 * tone, 1.0]
+    }
+}
+
+fn pictures() -> HashMap<SpriteId, Picture> {
+    let wave = |a: f32, b: f32| 0.5 + 0.5 * (a * TAU).sin() * (b * TAU).cos();
+    let of = |f: &dyn Fn(f32, f32) -> [f32; 4]| Picture::of(SIDE, f);
+    [
+        (BASE, of(&bricks)),
+        (STEPPED, of(&|u, v| [stepped(u, v); 4])),
+        (SMOOTH, of(&|u, v| [hills(u, v); 4])),
+        (NORMAL, Picture::normal_of(SIDE, hills, 0.08, WIDE)),
+        (
+            ORM,
+            of(&|u, v| [0.4 + 0.6 * wave(u, v), 0.6, 0.2 * wave(v, u), 1.0]),
+        ),
+        (MASK, of(&|u, v| [wave(u, v), wave(v, u), 0.0, 0.0])),
+        (SAND, of(&|u, v| [0.8, 0.7, 0.45, hills(v, u)])),
+        (SOOT, of(&|u, v| [0.4, 0.4, 0.4, 0.5 + 0.3 * wave(u, v)])),
+    ]
+    .map(|(name, p)| (sprite(name), p))
+    .into()
+}
+
+fn height_only(height: &str) -> SurfaceMaps {
+    SurfaceMaps::NONE.with_height(sprite(height), 0)
+}
+
+fn parallax(depth_mm: u16, steps: u8) -> Parallax {
+    Parallax {
+        depth_mm,
+        steps,
+        fade_dm: [120, 180],
+        flags: Parallax::SHADOW,
+    }
+}
+
+fn with(mut surface: Surface, p: Parallax) -> Surface {
+    surface.parallax = Some(p);
+    surface
+}
+
+fn layered() -> Surface {
+    Surface::NONE.with_layers(
+        SurfaceLayers::new(sprite(MASK), 1.0)
+            .with(
+                0,
+                SurfaceLayer::new(sprite(SAND), 1.5, LayerBlend::Height { sharpness: 90 }),
+            )
+            .with(
+                1,
+                SurfaceLayer::new(sprite(SOOT), 0.75, LayerBlend::Overlay).turned(0.2),
+            )
+            .with_relief(25),
+    )
+}
+
+// --- the scenes --------------------------------------------------------------
+
+fn skew() -> Light {
+    Light {
+        dir: Vec3::new(0.62, -0.55, 0.56),
+        ambient: 0.35,
+        color: Color::rgb(255, 240, 215),
+        ambient_color: Color::rgb(190, 210, 255),
+        ..DEFAULT_LIGHT
+    }
+}
+
+fn linear() -> LinearLight {
+    LinearLight {
+        sun: Vec3::new(1.1, 1.0, 0.85),
+        ambient: Ambient::Trilight {
+            sky: Vec3::new(0.16, 0.22, 0.34),
+            equator: Vec3::new(0.18, 0.17, 0.15),
+            ground: Vec3::new(0.08, 0.06, 0.05),
+        },
+        ..LinearLight::DEFAULT
+    }
+}
+
+const UPRIGHT: [Vec2; 4] = [
+    Vec2::new(0.0, 0.0),
+    Vec2::new(1.0, 0.0),
+    Vec2::new(1.0, 1.0),
+    Vec2::new(0.0, 1.0),
+];
+
+/// A panel `WIDE` by `WIDE`, its bottom middle at `at`, turned by `yaw` and
+/// leaning back by `lean`.
+fn panel(name: &str, at: Vec3, yaw: f32, lean: f32, uv: [Vec2; 4], surface: Surface) -> Panel {
+    let (s, c) = yaw.sin_cos();
+    let right = Vec3::new(c, 0.0, s);
+    let back = Vec3::new(-s, 0.0, c);
+    let (ls, lc) = lean.sin_cos();
+    let up = Vec3::new(0.0, lc, 0.0) + back * ls;
+    let (half, top) = (right * (WIDE * 0.5), up * WIDE);
+    let corners = [at - half + top, at + half + top, at + half, at - half];
+    let order = [3, 0, 1, 2];
+    Panel {
+        model: model(name),
+        p: order.map(|i| corners[i]),
+        uv: order.map(|i| uv[i]),
+        base: sprite(BASE),
+        surface,
+        params: ModelParams {
+            gloss: 90,
+            filter: TexFilter::Bilinear,
+            ..ModelParams::DEFAULT
+        },
+    }
+}
+
+fn scene(panels: Vec<Panel>, eye: Vec3, target: Vec3) -> RefScene {
+    RefScene {
+        camera: Camera3 {
+            eye,
+            target,
+            fov_y: 50f32.to_radians(),
+            ..Camera3::DEFAULT
+        },
+        light: skew(),
+        linear: None,
+        lamps: Vec::new(),
+        panels,
+        pictures: pictures(),
+    }
+}
+
+/// The wall, seen at a slant.
+fn wall(surface: Surface) -> RefScene {
+    scene(
+        vec![panel("models/wall", Vec3::ZERO, 0.0, 0.0, UPRIGHT, surface)],
+        Vec3::new(1.5, 1.4, -1.9),
+        Vec3::new(0.0, 0.95, 0.0),
+    )
+}
+
+/// The floor, seen from a person's height.
+fn floor(surface: Surface) -> RefScene {
+    scene(
+        vec![panel(
+            "models/floor",
+            Vec3::new(0.0, 0.0, -1.0),
+            0.0,
+            FRAC_PI_2,
+            UPRIGHT,
+            surface,
+        )],
+        Vec3::new(0.4, 1.1, -2.0),
+        Vec3::new(0.0, 0.0, 0.1),
+    )
+}
+
+/// Two walls meeting.
+fn corner(surface: Surface) -> RefScene {
+    let turned = |name, at: Vec3, yaw| panel(name, at, yaw, 0.0, UPRIGHT, surface);
+    scene(
+        vec![
+            turned("models/corner-a", Vec3::new(-1.0, 0.0, 0.0), 0.0),
+            turned("models/corner-b", Vec3::new(0.0, 0.0, -1.0), FRAC_PI_2),
+        ],
+        Vec3::new(-2.2, 1.5, -2.4),
+        Vec3::new(-0.3, 0.9, -0.3),
+    )
+}
+
+/// The wall at 75 degrees from its normal.
+fn grazing(surface: Surface) -> RefScene {
+    let away = 2.4;
+    let angle = 75f32.to_radians();
+    scene(
+        vec![panel("models/wall", Vec3::ZERO, 0.0, 0.0, UPRIGHT, surface)],
+        Vec3::new(away * angle.sin(), 1.0, -away * angle.cos()),
+        Vec3::new(0.0, 1.0, 0.0),
+    )
+}
+
+// --- the tests ---------------------------------------------------------------
+
+#[test]
+fn the_march_matches_the_reference() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let p = parallax(80, 32);
+    let surfaces = [
+        ("stepped", with(Surface::of(height_only(STEPPED)), p)),
+        ("smooth", with(Surface::of(height_only(SMOOTH)), p)),
+        (
+            "normal and orm",
+            with(
+                Surface::of(SurfaceMaps {
+                    height: sprite(SMOOTH),
+                    ..SurfaceMaps::new(sprite(NORMAL), sprite(ORM))
+                }),
+                p,
+            ),
+        ),
+        ("layers", with(layered(), p)),
+    ];
+    let levels = [
+        SurfaceSetting::Low,
+        SurfaceSetting::Medium,
+        SurfaceSetting::High,
+    ];
+    let mut failed = Vec::new();
+    for (name, surface) in surfaces {
+        let mut s = wall(surface);
+        s.upload(&mut r);
+        for surface in levels {
+            level(&mut r, surface);
+            for (tier, linear) in [("base", None), ("linear", Some(linear()))] {
+                s.linear = linear;
+                for hw in [true, false] {
+                    r.set_hw_tnl(hw);
+                    let frame = s.draw(&mut r);
+                    let off = compare_to(r.internal_size(), &frame, 1, |at| {
+                        s.expect_at(SIZE, at, surface)
+                    });
+                    let path = if hw { "gpu" } else { "cpu" };
+                    let what = format!("{name}, {}, {tier}, {path}", surface.key());
+                    eprintln!("{what}: {off:?}");
+                    save(&what, &frame);
+                    assert!(off.pixels > 20_000, "{what}: {off:?}");
+                    // The stepped map's cliffs are where the GPU's filter
+                    // weights can put a sample on the other side.
+                    let share = off.over as f32 / off.pixels as f32;
+                    if off.mean > 0.5 || share > 0.005 {
+                        failed.push(format!("{what}: {off:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The march of 4096 samples, then the secant: what the surface's ray truly
+/// meets.
+fn fine(
+    height: &dyn Fn(Vec2) -> f32,
+    uv: Vec2,
+    f: &set::Frame,
+    v: Vec3,
+    p: &Parallax,
+    dist: f32,
+) -> set::Hit {
+    let t = set::fade_of(p, dist);
+    let depth = p.depth() * (1.0 - t);
+    let z = v.dot(f.n).abs().max(Parallax::MIN_VIEW_Z);
+    let full = Vec2::new(
+        -v.dot(f.t) * f.per_m.x * depth / z,
+        v.dot(f.b) * f.per_m.y * depth / z,
+    );
+    let at = |d: f32| Vec2::new(uv.x + full.x * d, uv.y + full.y * d);
+    const N: u32 = 4096;
+    let mut d = 0.0;
+    for i in 0..=N {
+        d = i as f32 / N as f32;
+        if d >= 1.0 - height(at(d)) {
+            break;
+        }
+    }
+    set::Hit {
+        uv: at(d),
+        height: 1.0 - d,
+        steps: N,
+        lift: d * depth / z,
+    }
+}
+
+#[test]
+fn no_terracing_at_high() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let surface = with(Surface::of(height_only(SMOOTH)), parallax(80, 48));
+    let mut s = grazing(surface);
+    s.upload(&mut r);
+    level(&mut r, SurfaceSetting::High);
+    for (tier, linear) in [("base", None), ("linear", Some(linear()))] {
+        s.linear = linear;
+        let frame = s.draw(&mut r);
+        let off = compare_to(r.internal_size(), &frame, 1, |at| {
+            s.expect_with(SIZE, at, SurfaceSetting::High, &fine)
+        });
+        // And the same wall with as few steps as a march takes.
+        let mut few = grazing(with(surface, parallax(80, 4)));
+        few.linear = linear;
+        let coarse = few.draw(&mut r);
+        let bad = compare_to(r.internal_size(), &coarse, 1, |at| {
+            s.expect_with(SIZE, at, SurfaceSetting::High, &fine)
+        });
+        eprintln!("grazing, {tier}: 48 steps {off:?}; 4 steps {bad:?}");
+        save(&format!("grazing {tier}, 48 steps"), &frame);
+        save(&format!("grazing {tier}, 4 steps"), &coarse);
+        assert!(off.pixels > 5_000, "{off:?}");
+        assert!(off.mean < 1.0, "{off:?}");
+        assert!(bad.mean > off.mean * 4.0, "{off:?} {bad:?}");
+        golden(&format!("parallax_grazing_{tier}"), &frame);
+    }
+}
+
+#[test]
+fn a_wall_a_floor_and_a_corner() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let surface = with(Surface::of(height_only(STEPPED)), parallax(100, 48));
+    level(&mut r, SurfaceSetting::High);
+    let scenes: [(&str, fn(Surface) -> RefScene); 3] =
+        [("wall", wall), ("floor", floor), ("corner", corner)];
+    for (name, make) in scenes {
+        let mut s = make(surface);
+        s.upload(&mut r);
+        for (tier, linear) in [("base", None), ("linear", Some(linear()))] {
+            s.linear = linear;
+            let frame = s.draw(&mut r);
+            let off = compare_to(r.internal_size(), &frame, 1, |at| {
+                s.expect_at(SIZE, at, SurfaceSetting::High)
+            });
+            eprintln!("{name}, {tier}: {off:?}");
+            assert!(off.mean < 0.5, "{name}, {tier}: {off:?}");
+            golden(&format!("parallax_{name}_{tier}"), &frame);
+        }
+    }
+}
+
+/// The steps view's counts at every pixel: red is the count over 64.
+fn counts(r: &mut PcRenderer, s: &RefScene) -> Vec<u32> {
+    r.set_surface_view(SurfaceView::Steps);
+    let frame = s.draw(r);
+    r.set_surface_view(SurfaceView::Game);
+    let pixel = |p: &[u8]| (u32::from(p[0]) * 64 + 127) / 255;
+    let (size, mut out) = (r.internal_size(), Vec::new());
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            // (Only the panel: the clear color is no count.)
+            if s.expect(size, (x, y)).is_some() {
+                out.push(pixel(&frame[((y * size.0 + x) * 4) as usize..]));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn past_the_fade_no_step_runs() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let faded = |fade_dm| {
+        let p = Parallax {
+            fade_dm,
+            ..parallax(80, 40)
+        };
+        with(Surface::of(height_only(SMOOTH)), p)
+    };
+    level(&mut r, SurfaceSetting::High);
+    for linear in [None, Some(linear())] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            // The eye is about 2.6 m off: the fade ends at 1 m.
+            let mut gone = wall(faded([1, 10]));
+            gone.linear = linear;
+            gone.upload(&mut r);
+            let none = counts(&mut r, &gone);
+            assert!(none.len() > 20_000);
+            assert!(none.iter().all(|c| *c == 0), "{:?}", none.iter().max());
+            let mut near = wall(faded([120, 180]));
+            near.linear = linear;
+            let some = counts(&mut r, &near);
+            let most = *some.iter().max().unwrap();
+            assert!(some.iter().all(|c| *c > 0 && *c <= 41), "{most}");
+            // Facing the wall takes fewer than grazing it.
+            let mut flat = grazing(faded([120, 180]));
+            flat.linear = linear;
+            let slant = counts(&mut r, &flat);
+            let mean = |v: &[u32]| v.iter().sum::<u32>() as f32 / v.len() as f32;
+            eprintln!(
+                "steps: mean {:.1} at the slant, {:.1} grazing; most {most}",
+                mean(&some),
+                mean(&slant)
+            );
+            assert!(mean(&slant) > mean(&some));
+        }
+    }
+    // One shift at Low: one sample where it draws at all.
+    level(&mut r, SurfaceSetting::Low);
+    let s = wall(faded([120, 180]));
+    s.upload(&mut r);
+    assert!(counts(&mut r, &s).iter().all(|c| *c == 1));
+}
+
+#[test]
+fn the_fade_does_not_pop() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    // A smooth picture: a shift of a texel changes a pixel by little.
+    let soft = |u: f32, v: f32| {
+        let w = |a: f32, b: f32| ((a * u + b * v) * TAU).sin();
+        [0.5 + 0.2 * w(2.0, 1.0), 0.5 + 0.2 * w(1.0, -2.0), 0.5, 1.0]
+    };
+    for linear in [None, Some(linear())] {
+        // The fade window slides past a still eye (a set each frame), which
+        // is what walking away does, with nothing else moving.
+        let at = |i: u32| {
+            // The eye is about 2.6 m off: t goes from 0 to past 1.
+            let start = 30 - i.min(29) as u16;
+            let p = Parallax {
+                fade_dm: [start, start + 10],
+                ..parallax(60, 32)
+            };
+            let mut s = wall(with(Surface::of(height_only(SMOOTH)), p));
+            s.pictures.insert(sprite(BASE), Picture::of(SIDE, soft));
+            s.linear = linear;
+            s
+        };
+        at(0).upload(&mut r);
+        let mut last: Option<Vec<u8>> = None;
+        let (mut worst, mut far) = (0, 0.0f32);
+        for i in 0..30 {
+            let frame = at(i).draw(&mut r);
+            if let Some(last) = last {
+                let each = frame.iter().zip(&last).map(|(a, b)| a.abs_diff(*b));
+                let max = each.clone().max().unwrap();
+                let over = each.filter(|d| *d > 4).count() as f32 / frame.len() as f32;
+                worst = worst.max(max);
+                far = far.max(over);
+            }
+            last = Some(frame);
+        }
+        // The end is the wall with no parallax at all.
+        let mut plain = at(29);
+        plain.panels[0].surface.parallax = None;
+        plain.panels[0].surface.maps = height_only(SMOOTH);
+        eprintln!(
+            "fade, linear {}: worst {worst}, over 4: {far:.4}",
+            linear.is_some()
+        );
+        assert!(worst <= 24, "{worst}");
+        assert!(far < 0.01, "{far}");
+    }
+}
+
+#[test]
+fn mirrored_uvs_keep_the_depth_and_the_shadow_side() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    // The same wall painted once as it is and once mirrored: the pictures
+    // mirrored and the coordinates too, so each point of the wall has the
+    // same texel.
+    let mirrored = |p: &Picture| {
+        let mut out = p.clone();
+        let n = p.side as usize;
+        for y in 0..n {
+            for x in 0..n {
+                let (to, from) = ((y * n + x) * 4, (y * n + n - 1 - x) * 4);
+                out.rgba[to..to + 4].copy_from_slice(&p.rgba[from..from + 4]);
+            }
+        }
+        out
+    };
+    let surface = with(Surface::of(height_only(STEPPED)), parallax(100, 48));
+    let upright = wall(surface);
+    let mut flipped = wall(surface);
+    flipped.panels[0].uv = flipped.panels[0].uv.map(|t| Vec2::new(1.0 - t.x, t.y));
+    for linear in [None, Some(linear())] {
+        let mut a = wall(surface);
+        a.linear = linear;
+        a.upload(&mut r);
+        let one = a.draw(&mut r);
+        let mut b = wall(surface);
+        b.panels[0].uv = flipped.panels[0].uv;
+        b.panels[0].model = model("models/wall-mirrored");
+        for p in b.pictures.values_mut() {
+            *p = mirrored(p);
+        }
+        b.linear = linear;
+        b.upload(&mut r);
+        let other = b.draw(&mut r);
+        let each = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b));
+        let over = each.filter(|d| *d > 4).count() as f32 / one.len() as f32;
+        eprintln!("mirrored, linear {}: {over:.5} over 4", linear.is_some());
+        save(&format!("upright {}", linear.is_some()), &one);
+        save(&format!("mirrored {}", linear.is_some()), &other);
+        assert!(over < 0.005, "{over}");
+    }
+    drop(upright);
+}
+
+#[test]
+fn write_depth_moves_what_stands_in_it() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::Medium);
+    // A floor 10 cm deep, and a red sheet 5 cm under its face.
+    let sheet = |r: &mut PcRenderer, s: &RefScene| {
+        let s = wall_over(s);
+        s.upload(r);
+        s.draw(r)
+    };
+    fn wall_over(s: &RefScene) -> RefScene {
+        let mut under = panel(
+            "models/under",
+            Vec3::new(0.0, -0.05, -1.0),
+            0.0,
+            FRAC_PI_2,
+            UPRIGHT,
+            Surface::NONE,
+        );
+        under.params.tint = Color::rgb(255, 0, 0);
+        under.params.emissive = Color::rgb(255, 0, 0);
+        let mut out = floor(Surface::NONE);
+        out.panels = vec![s.panels[0].clone(), under];
+        out.linear = s.linear;
+        out
+    }
+    let red = |frame: &[u8]| {
+        let (pixels, _) = frame.as_chunks::<4>();
+        pixels.iter().filter(|p| p[0] > 200 && p[1] < 40).count()
+    };
+    for linear in [None, Some(linear())] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut seen = [0; 2];
+            for (i, flags) in [0, Parallax::WRITE_DEPTH].into_iter().enumerate() {
+                let p = Parallax {
+                    flags,
+                    ..parallax(100, 48)
+                };
+                let mut s = floor(with(Surface::of(height_only(STEPPED)), p));
+                s.linear = linear;
+                let frame = sheet(&mut r, &s);
+                save(
+                    &format!("write depth {i} {hw} {}", linear.is_some()),
+                    &frame,
+                );
+                seen[i] = red(&frame);
+            }
+            eprintln!("red pixels: without {}, with {}", seen[0], seen[1]);
+            assert!(seen[0] < 50, "{seen:?}");
+            assert!(seen[1] > 2_000, "{seen:?}");
+        }
+    }
+}
+
+/// A parallax without `write_depth` plans no pipeline #365 didn't: only a
+/// surface that writes depth brings its variants to a warm-up.
+#[test]
+fn only_write_depth_plans_depth_pipelines() {
+    let _g = gpu();
+    let planned = |flags: Option<u8>| {
+        let mut r = renderer()?;
+        if let Some(flags) = flags {
+            let p = Parallax {
+                flags,
+                ..parallax(60, 24)
+            };
+            let s = with(Surface::of(height_only(SMOOTH)), p);
+            s.over(&mut r, &ModelParams::DEFAULT);
+        }
+        let request = PrecompileRequest::EVERYTHING.with_surfaces();
+        Some(r.precompile(&request).total)
+    };
+    let (Some(none), Some(flat), Some(deep)) = (
+        planned(None),
+        planned(Some(0)),
+        planned(Some(Parallax::WRITE_DEPTH)),
+    ) else {
+        return;
+    };
+    eprintln!("warm-up jobs: {none} with no surface, {flat} without write_depth, {deep} with");
+    assert_eq!(none, flat);
+    assert!(deep > flat);
+}
+
+// --- the cost ------------------------------------------------------------
+
+/// A flat quad: corners left-below, left-above, right-above, right-below, the
+/// picture repeating every `tile` metres.
+fn quad(name: &str, c: [Vec3; 4], tile: f32, surface: Surface) -> Panel {
+    let long = |v: Vec3| v.dot(v).sqrt();
+    let w = long(c[3] - c[0]) / tile;
+    let h = long(c[1] - c[0]) / tile;
+    Panel {
+        model: model(name),
+        p: c,
+        uv: [
+            Vec2::new(0.0, h),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(w, 0.0),
+            Vec2::new(w, h),
+        ],
+        base: sprite(BASE),
+        surface,
+        params: ModelParams {
+            gloss: 90,
+            filter: TexFilter::Bilinear,
+            ..ModelParams::DEFAULT
+        },
+    }
+}
+
+/// A street: a paved floor and a stone wall with parallax, and a plain wall
+/// opposite.
+fn street(parallax_of: Option<Parallax>) -> RefScene {
+    let mut paved = Surface::of(SurfaceMaps {
+        height: sprite(SMOOTH),
+        ..SurfaceMaps::new(sprite(NORMAL), sprite(ORM))
+    });
+    paved.parallax = parallax_of;
+    let plain = Surface::of(SurfaceMaps {
+        height: sprite(SMOOTH),
+        ..SurfaceMaps::new(sprite(NORMAL), sprite(ORM))
+    });
+    let v = Vec3::new;
+    let (x, top, far) = (2.5, 4.0, 40.0);
+    let mut s = scene(
+        vec![
+            quad(
+                "models/street-floor",
+                [
+                    v(-x, 0.0, -2.0),
+                    v(-x, 0.0, far),
+                    v(x, 0.0, far),
+                    v(x, 0.0, -2.0),
+                ],
+                2.0,
+                paved,
+            ),
+            quad(
+                "models/street-left",
+                [
+                    v(-x, 0.0, -2.0),
+                    v(-x, top, -2.0),
+                    v(-x, top, far),
+                    v(-x, 0.0, far),
+                ],
+                2.0,
+                paved,
+            ),
+            quad(
+                "models/street-right",
+                [
+                    v(x, 0.0, far),
+                    v(x, top, far),
+                    v(x, top, -2.0),
+                    v(x, 0.0, -2.0),
+                ],
+                2.0,
+                plain,
+            ),
+        ],
+        v(0.6, 1.6, -1.0),
+        v(-0.4, 1.2, 8.0),
+    );
+    let big = |f: &dyn Fn(f32, f32) -> [f32; 4]| Picture::of(512, f);
+    s.pictures.insert(sprite(BASE), big(&bricks));
+    s.pictures
+        .insert(sprite(SMOOTH), big(&|u, v| [hills(u, v); 4]));
+    s.pictures
+        .insert(sprite(NORMAL), Picture::normal_of(512, hills, 0.08, WIDE));
+    s.linear = Some(linear());
+    s
+}
+
+#[test]
+#[ignore = "a measurement: run alone in release with --ignored --nocapture"]
+fn cost_of_parallax_at_1080p() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let size = (1920, 1080);
+    r.set_internal_size(size.0, size.1);
+    eprintln!("adapter: {}", r.adapter_info());
+    let p = Parallax {
+        depth_mm: 40,
+        steps: 24,
+        fade_dm: [120, 180],
+        flags: Parallax::SHADOW,
+    };
+    let quality = |surface| {
+        let mut q = QualitySettings {
+            surface,
+            msaa: 4,
+            ..QualitySettings::HIGH
+        };
+        // Pinned at 1: the renderer times each frame on the GPU.
+        q.dynamic_resolution = Some(trino_core::DynRes {
+            target_us: 1_000_000,
+            min_scale: 1.0,
+            max_scale: 1.0,
+        });
+        q
+    };
+    let flat = street(None);
+    let deep = street(Some(p));
+    let writes = street(Some(Parallax {
+        flags: Parallax::SHADOW | Parallax::WRITE_DEPTH,
+        ..p
+    }));
+    flat.upload(&mut r);
+    deep.upload(&mut r);
+    writes.upload(&mut r);
+    r.apply_quality(&quality(SurfaceSetting::Medium));
+    // How much of the frame marches.
+    r.set_surface_view(SurfaceView::Steps);
+    let view = deep.draw(&mut r);
+    r.set_surface_view(SurfaceView::Game);
+    let (pixels, _) = view.as_chunks::<4>();
+    let marched: Vec<u32> = pixels
+        .iter()
+        .filter(|p| p[2] == 0 && p[0] > 0 && p[1] > 0)
+        .map(|p| (u32::from(p[0]) * 64 + 127) / 255)
+        .collect();
+    let share = marched.len() as f32 / pixels.len() as f32;
+    let mean = marched.iter().sum::<u32>() as f32 / marched.len().max(1) as f32;
+    eprintln!(
+        "marched: {:.0}% of the frame, {mean:.1} samples a pixel",
+        share * 100.0
+    );
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/parallax");
+    write_png(&dir.join("cost, steps.png"), size.0, size.1, &view);
+    let frame = deep.draw(&mut r);
+    write_png(&dir.join("cost, frame.png"), size.0, size.1, &frame);
+
+    let block = |r: &mut PcRenderer, s: &RefScene, surface, n: usize| {
+        r.apply_quality(&quality(surface));
+        let mut times = Vec::new();
+        for i in 0..n + 4 {
+            // (One frame of a pass with the timer's read-back.)
+            s.draw_only(r);
+            r.wait_gpu();
+            if i >= 4 {
+                times.push(r.gpu_frame_us() as f64 / 1000.0);
+            }
+        }
+        median(&mut times)
+    };
+    // The clock warmed first.
+    for _ in 0..8 {
+        block(&mut r, &deep, SurfaceSetting::High, 60);
+    }
+    let cases: [(&str, &RefScene, SurfaceSetting); 4] = [
+        ("one shift (Low)", &deep, SurfaceSetting::Low),
+        ("march (Medium)", &deep, SurfaceSetting::Medium),
+        ("march and shadow (High)", &deep, SurfaceSetting::High),
+        ("High, writing depth", &writes, SurfaceSetting::High),
+    ];
+    for (name, s, level) in cases {
+        let (mut base, mut with, mut deltas) = (Vec::new(), Vec::new(), Vec::new());
+        for pair in 0..24 {
+            let (a, b) = if pair % 2 == 0 {
+                let a = block(&mut r, &flat, level, 10);
+                (a, block(&mut r, s, level, 10))
+            } else {
+                let b = block(&mut r, s, level, 10);
+                (block(&mut r, &flat, level, 10), b)
+            };
+            base.push(a);
+            with.push(b);
+            deltas.push(b - a);
+        }
+        eprintln!(
+            "{name}: maps {:.2} ms, with parallax {:.2} ms, difference {:.2} ms",
+            median(&mut base),
+            median(&mut with),
+            median(&mut deltas)
+        );
+    }
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[v.len() / 2]
+}

@@ -567,14 +567,16 @@ impl Inherited {
 
 /// The item's [`ArtItem`], and what is wrong with the entity's fields, said
 /// where it stands. `ctx.art` already holds what the entity hands down.
+/// (`whole` is the entity as its file has it, `e` what this platform takes.)
 fn art_of(
     ctx: &mut Ctx,
+    whole: &Entity,
     e: &Entity,
     name: &str,
     variant: Option<&Variant>,
     above: Inherited,
 ) -> Option<Box<ArtItem>> {
-    let mut problems = crate::art::problems_at(e, ctx.lib, name);
+    let mut problems = crate::art::problems_at(whole, ctx.lib, name);
     let Inherited { fixed, merge, .. } = ctx.art;
     // (Its own `static: true` is checked with its other fields.)
     if fixed && e.fixed.is_none() {
@@ -958,6 +960,7 @@ fn collision_only(e: &Entity) -> Entity {
     bare.kit = e.kit.clone();
     bare.run = e.run.clone();
     bare.loosen = e.loosen;
+    bare.fixed = e.fixed;
     bare.children = e.children.clone();
     bare
 }
@@ -1727,7 +1730,7 @@ fn visit(
         .extend(crate::carried_problems(whole, &name));
     let outer_art = ctx.art;
     ctx.art = outer_art.with(e, variant);
-    let mut art = art_of(ctx, e, &name, variant, outer_art);
+    let mut art = art_of(ctx, whole, e, &name, variant, outer_art);
     if unseen {
         // (Nothing of it is merged, painted or stood in for.)
         art = None;

@@ -96,7 +96,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
   until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
   `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
-
+- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
+  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
+  reaches are left out of the ROM; no golden or ceiling moved.
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A

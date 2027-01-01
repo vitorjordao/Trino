@@ -128,6 +128,8 @@ impl AssetPayload {
 pub struct ViewInput<'a> {
     pub scene: &'a Scene,
     pub resolved: &'a Resolved,
+    /// The scene's products (issue #381), drawn over `resolved`.
+    pub products: Option<&'a crate::products::Overlay>,
     pub project: &'a Project,
     pub selected: Option<&'a [usize]>,
     /// What there is to look up in `resolved`, and what is selected of it.
@@ -375,6 +377,8 @@ pub struct Viewport {
     /// The lines the last frame drew (the wireframe view).
     pub wire_lines: usize,
     uploaded_gen: u64,
+    /// The key of the products whose meshes the renderer holds.
+    uploaded_products: u64,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
     /// Why the last frame was drawn, for a test that expected none.
@@ -488,6 +492,8 @@ struct RenderKey {
     /// The glow of a new selection: as it ends, one picture without it.
     flashing: bool,
     lod_preview: Option<(Vec<usize>, f32)>,
+    /// The key of the products drawn (issue #381).
+    products: u64,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -638,6 +644,7 @@ impl Viewport {
             wire: None,
             wire_lines: 0,
             uploaded_gen: u64::MAX,
+            uploaded_products: 0,
             rendered: None,
             flash: None,
             #[cfg(test)]
@@ -705,6 +712,7 @@ impl Viewport {
             project.upload_all(&mut self.renderer);
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));
             self.uploaded_gen = project.generation;
+            self.uploaded_products = 0;
             self.profile = profile;
             self.quality_applied = None;
             self.reregister();
@@ -1239,6 +1247,14 @@ impl Viewport {
         let Shot {
             rc, sight, look, ..
         } = shot;
+        if let Some(o) = input.products
+            && self.uploaded_products != o.key
+        {
+            for m in &o.models {
+                self.renderer.upload_mesh(m.id, m.tmdl.clone());
+            }
+            self.uploaded_products = o.key;
+        }
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
         let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
@@ -1263,7 +1279,12 @@ impl Viewport {
             ..Drew::default()
         };
         let lod = &mut drew.lod;
-        let shown = input.resolved.items.iter();
+        let overlay = input.products;
+        let shown = input.resolved.items.iter().enumerate();
+        let shown = shown
+            .filter(|(i, _)| !overlay.is_some_and(|o| o.hidden.contains(i)))
+            .map(|(_, item)| item)
+            .chain(overlay.into_iter().flat_map(|o| &o.extra));
         for item in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
@@ -1606,6 +1627,7 @@ impl Viewport {
             plain: self.plain_light(),
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
+            products: input.products.map_or(0, |o| o.key),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self

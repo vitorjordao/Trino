@@ -39,6 +39,11 @@ pub enum Changed {
     Shadow,
     Collider,
     Light,
+    /// `static` (issue #381).
+    Static,
+    Merge,
+    Decal,
+    Paint,
     /// A value of the part's first block, by its key.
     Prop(String),
     Enabled {
@@ -74,6 +79,10 @@ impl std::fmt::Display for Changed {
             Changed::Shadow => "shadow",
             Changed::Collider => "collider",
             Changed::Light => "light",
+            Changed::Static => "static",
+            Changed::Merge => "merge",
+            Changed::Decal => "decal",
+            Changed::Paint => "paint",
             Changed::Removed => "removed",
             Changed::Prop(key) => return write!(f, "{key}"),
             Changed::Enabled { kind, nth } => return write!(f, "{} on or off", block(kind, nth)),
@@ -130,6 +139,10 @@ impl Override {
             collider,
             model,
             light,
+            fixed,
+            merge,
+            decal,
+            paint,
             removed,
             added,
         } = self;
@@ -141,6 +154,10 @@ impl Override {
         } = transform;
         let own = model.is_none();
         let single = [
+            (fixed.is_some(), Changed::Static),
+            (merge.is_some(), Changed::Merge),
+            (decal.is_some(), Changed::Decal),
+            (paint.is_some(), Changed::Paint),
             (*removed, Changed::Removed),
             (!own, Changed::Model),
             (own && material.is_some(), Changed::Material),
@@ -199,6 +216,10 @@ impl Override {
             Changed::Shadow => out.shadow = self.shadow.take(),
             Changed::Collider => out.collider = self.collider.take(),
             Changed::Light => out.light = self.light.take(),
+            Changed::Static => out.fixed = self.fixed.take(),
+            Changed::Merge => out.merge = self.merge.take(),
+            Changed::Decal => out.decal = self.decal.take(),
+            Changed::Paint => out.paint = self.paint.take(),
             Changed::Prop(key) => out.props = pull(&mut self.props, key),
             Changed::Enabled { kind, nth } | Changed::Field { kind, nth, .. } => {
                 for b in &mut self.blocks {
@@ -267,6 +288,10 @@ impl Override {
             collider,
             model,
             light,
+            fixed,
+            merge,
+            decal,
+            paint,
             removed,
             added,
         } = new;
@@ -279,6 +304,10 @@ impl Override {
         set(&mut self.shadow, shadow);
         set(&mut self.collider, collider);
         set(&mut self.light, light);
+        set(&mut self.fixed, fixed);
+        set(&mut self.merge, merge);
+        set(&mut self.decal, decal);
+        set(&mut self.paint, paint);
         set(&mut self.transform.pos, transform.pos);
         set(&mut self.transform.scale, transform.scale);
         if transform.rot.is_some() || transform.quat.is_some() {
@@ -349,6 +378,7 @@ impl Override {
         moot(&mut self.model, &part.model);
         moot(&mut self.collider, &part.collider);
         moot(&mut self.light, &part.light);
+        moot(&mut self.decal, &part.decal);
     }
 }
 
@@ -1359,6 +1389,17 @@ pub(crate) fn own_differences(
         camera,
         character,
         outline,
+        fixed,
+        merge,
+        proxy,
+        decal,
+        paint,
+        auto_masks,
+        kit,
+        run,
+        loosen,
+        foliage,
+        ground,
         anim_graph,
         props: _,
         blocks: _,
@@ -1384,6 +1425,13 @@ pub(crate) fn own_differences(
         ("outline", same(outline, &theirs.outline)),
         ("animation graph", same(anim_graph, &theirs.anim_graph)),
         ("platforms", same(platforms, &theirs.platforms)),
+        ("proxy", same(proxy, &theirs.proxy)),
+        ("auto masks", same(auto_masks, &theirs.auto_masks)),
+        ("kit", same(kit, &theirs.kit)),
+        ("run", same(run, &theirs.run)),
+        ("loosen", same(loosen, &theirs.loosen)),
+        ("foliage", same(foliage, &theirs.foliage)),
+        ("ground", same(ground, &theirs.ground)),
     ];
     lost.extend(
         whole
@@ -1417,6 +1465,22 @@ pub(crate) fn own_differences(
     if !same(shadow, &theirs.shadow) {
         o.shadow = *shadow;
         lost.extend(shadow.is_none().then(|| "shadow".to_string()));
+    }
+    // An override gives these and can not take them away.
+    if *fixed != theirs.fixed {
+        o.fixed = *fixed;
+        lost.extend(fixed.is_none().then(|| "static".to_string()));
+    }
+    if *merge != theirs.merge {
+        o.merge = *merge;
+        lost.extend(merge.is_none().then(|| "merge".to_string()));
+    }
+    if *paint != theirs.paint {
+        o.paint = paint.clone();
+        lost.extend(paint.is_none().then(|| "paint".to_string()));
+    }
+    if !same(decal, &theirs.decal) {
+        o.decal = Some(swap(decal));
     }
     if !block_differences(mine, theirs, &mut o) {
         lost.push("props".into());

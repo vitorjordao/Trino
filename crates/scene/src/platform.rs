@@ -40,6 +40,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::art::{DecalOn, MergeDef};
+
 /// The build target a scene is resolved for. Keys match the asset
 /// manifest's platform names (`pc`, `n64`, `3ds`, `web`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
@@ -268,6 +270,23 @@ impl PlatformVariants {
         }
     }
 
+    /// The variants as written, with their manifest keys.
+    pub(crate) fn named(&self) -> impl Iterator<Item = (&'static str, &Variant)> {
+        Target::EVERY
+            .into_iter()
+            .filter_map(|t| Some((t.key(), self.own(t)?)))
+    }
+
+    /// Does one of them say something of the fields of issue #381?
+    pub(crate) fn uses_art(&self) -> bool {
+        self.named().any(|(_, v)| v.uses_art())
+    }
+
+    /// Does one of them show the entity, or hide it, on its own?
+    pub(crate) fn any_shown_differently(&self) -> bool {
+        self.named().any(|(_, v)| v.visible.is_some() || v.disabled)
+    }
+
     /// The other models the variants name (logical paths), in target
     /// order: assets the scene needs on some platform.
     pub fn models(&self) -> impl Iterator<Item = &str> {
@@ -318,6 +337,21 @@ pub struct Variant {
     /// dropped (no draw, no collider, no node in the export).
     #[serde(default, skip_serializing_if = "is_false")]
     pub disabled: bool,
+    /// What this platform does with the entity's `decal` (issue #381).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal: Option<DecalOn>,
+    /// `false`: neither its paint nor its automatic masks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masks: Option<bool>,
+    /// Over the entity's `merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeDef>,
+    /// `false`: no stand-in, the building itself at every distance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<bool>,
+    /// Over its scatter's density; 0 grows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage: Option<f32>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -325,6 +359,15 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl Variant {
+    /// Does it say something of the fields of issue #381 (scene v18)?
+    fn uses_art(&self) -> bool {
+        self.decal.is_some()
+            || self.masks.is_some()
+            || self.merge.is_some()
+            || self.proxy.is_some()
+            || self.foliage.is_some()
+    }
+
     /// True when the variant changes nothing.
     pub fn is_noop(&self) -> bool {
         *self == Variant::default()

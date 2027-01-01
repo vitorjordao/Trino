@@ -7208,16 +7208,18 @@ fn an_outside_write_wakes_the_idle_window() {
     }
 
     std::fs::write("scenes/one.scene.ron", scene("after")).unwrap();
-    // No frame is drawn meanwhile: only another thread can ask for one.
+    // A frame is drawn only when one is asked for, as by a window: by a
+    // watcher's thread, then. (The first may be a worker's from before.)
     let written = Instant::now();
-    while !h.ctx.has_requested_repaint() {
+    while h.state().doc.scene.entities[0].name != "after" {
         assert!(
             written.elapsed() < Duration::from_secs(10),
             "nobody asked for a frame"
         );
+        if h.ctx.has_requested_repaint() {
+            h.step();
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
-    h.run_steps(2);
-    assert_eq!(h.state().doc.scene.entities[0].name, "after");
     leave_temp_project(&back);
 }

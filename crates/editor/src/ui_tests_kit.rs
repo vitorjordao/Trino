@@ -34,6 +34,8 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
     let text = Scene::new("room").to_ron();
     let size = egui::vec2(1600.0, 940.0);
     let Some((mut h, _tmp, repo)) = temp_project_app_with(size, move |_, project| {
+        // (The fixture's alone: the engine's has a `wall 1` of its own.)
+        std::fs::remove_dir_all(project.join("kits")).unwrap();
         kit_fixture::grey_kit(project, kit_fixture::Mutation::None);
         std::fs::write(project.join("scenes/showcase.scene.ron"), text).unwrap();
     }) else {

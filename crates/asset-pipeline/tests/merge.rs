@@ -190,6 +190,36 @@ fn the_scene_check_refuses_what_a_game_moves_or_looks_up() {
 }
 
 #[test]
+fn a_piece_left_out_on_a_platform_is_static_where_it_is() {
+    // `disabled` is the bake's business: nothing changes while the game
+    // runs. Of the piece's own, or under a static group.
+    let out = r#"platforms: (n64: Some((disabled: true)))"#;
+    let group = format!(
+        r#"(name: "kit", static: true, children: [
+            (name: "part", model: Some((path: "models/b")), {out}),
+        ]),"#
+    );
+    let text = [
+        piece("one", "a", 0.0, ""),
+        piece("own", "b", 1.1, out),
+        group,
+    ]
+    .concat();
+    let draws = |target: Target| {
+        let resolved = resolve_for(&scene(&text), &Library::default(), 0.0, target);
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        let drawn = resolved.items.iter().filter(|i| i.model.is_some()).count();
+        let made = run(&resolved, target, &models(), &repo());
+        (
+            drawn,
+            made.report.stages.first().map_or(drawn as u32, |s| s.draws_after),
+        )
+    };
+    assert_eq!(draws(Target::Pc), (3, 1));
+    assert_eq!(draws(Target::N64), (1, 1));
+}
+
+#[test]
 fn the_decision_follows_the_platform() {
     let row = |n: u32, extra: &str| {
         // (All of them in one square of the ground.)

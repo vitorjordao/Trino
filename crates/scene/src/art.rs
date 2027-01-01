@@ -502,13 +502,13 @@ fn holds_run_points(e: &Entity, block: &crate::PropsComponent) -> bool {
 
 /// What `static` may not be said of: what of it moves or is the game's.
 pub(crate) fn moving(e: &Entity) -> Vec<&'static str> {
-    let platforms_show = e.platforms.any_shown_differently();
+    let platforms_show = e.platforms.any_visible();
     [
         (e.model.as_ref().is_some_and(|m| m.anim.is_some()), "`anim`"),
         (e.anim_graph.is_some(), "`anim_graph`"),
         (e.character.is_some(), "`character`"),
         (e.blocks().any(|b| !holds_run_points(e, b)), "`props`"),
-        (platforms_show, "`platforms` with `visible` or `disabled`"),
+        (platforms_show, "`platforms` with `visible`"),
     ]
     .into_iter()
     .filter_map(|(is, what)| is.then_some(what))

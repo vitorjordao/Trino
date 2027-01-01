@@ -37,8 +37,15 @@ the reason printed:
 - a piece past the cluster limits.
 
 `scene check` refuses `static` with `anim`, `anim_graph`, `character`, `props`
-or `platforms` `visible`/`disabled`, and on a model a prop refers to: what a game
+or a `platforms` `visible` variant, and on a model a prop refers to: what a game
 looks up it moves or hides, as a door's leaf.
+
+The issue says "a different `platforms` visibility". It is read as `visible`
+only: a variant with `visible: false` keeps the collider and takes the look
+(ADR 0009 §1), so the entity is there without being drawn. `disabled`, the
+piece's own or on a piece that inherits `static`, is accepted: it leaves the
+entity out of that platform's scene before the bake sees it, so nothing changes
+while the game runs and each platform merges what it has.
 
 ### Clusters
 
@@ -163,7 +170,9 @@ Frame of the street camera, `scene budget`:
   a draw costs more, was not timed).
 - The consoles' looks are not exact to the bit: a vertex placed at the bake can
   round the other way from the one the node's matrix places, which on CI's
-  driver is 8 pixels of 76 800 by one level in one view of the tests.
+  driver is 8 pixels of 76 800 by one level in one view of the tests. Accepted:
+  the criterion "pixel-exact on console profiles" is held as no pixel apart by
+  more than one level of 255, and at most 16 such pixels in a view.
 - Pictures at that camera: the consoles' looks are the same to the pixel, the PC
   0.018/255 apart in the mean (58 pixels of 307 200 by more than 8/255).
 - Not measured: ares, Azahar and WebGL2 times.

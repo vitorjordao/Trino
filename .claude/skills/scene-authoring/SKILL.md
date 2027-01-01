@@ -564,8 +564,8 @@ props: Some((
 ```
 
 - `static` (inherited): nothing moves, hides, animates or looks it up. `scene check` refuses it
-  with animation, a character, `props`, a `platforms` `visible`/`disabled`, or a prop that refers
-  to it.
+  with animation, a character, `props`, a `platforms` `visible` variant, or a prop that refers
+  to it. A `disabled` variant is fine: that platform's bake leaves the piece out.
 - A static piece with nothing else on it leaves the export: a game that finds it by name needs it
   not `static`, or a tag.
 - `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in

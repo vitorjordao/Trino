@@ -400,6 +400,16 @@ impl LayersDef {
                     tile_m,
                     ProjectionDef::TILE_RANGE,
                 );
+                // (The set keeps repeats per metre in steps of 1/256.)
+                let (lo, hi) = ProjectionDef::TILE_RANGE;
+                let kept = 256.0 / (256.0 / tile_m).round().max(1.0);
+                if (lo..=hi).contains(&tile_m) && (kept - tile_m).abs() > tile_m * 0.01 {
+                    out.push(format!(
+                        "{} {tile_m} is drawn as {kept:.2}: repeats per metre are kept in \
+                         steps of 1/256",
+                        name("projection tile_m")
+                    ));
+                }
                 if s.scale != 1.0 {
                     out.push(format!(
                         "{} with a projection: tile_m says the size",

@@ -512,6 +512,58 @@ fn a_decal_is_in_the_cell_of_what_it_lies_on() {
     assert_eq!(tris, decals(&whole.out)[0].tris);
 }
 
+/// A product is named by its cell: a room that is outdoors or turned is a
+/// cell like any other, and two cells may have one name or be called `out`.
+#[test]
+fn a_mark_in_each_cell_makes_its_own_product() {
+    let dir = project();
+    // A wall with a mark on it, `x` meters along.
+    let marked = |n: usize, x: f32| {
+        let wall = format!(
+            "(name: \"wall{n}\", static: true, transform: (pos: ({x:?}, 1.5, -0.1), \
+             rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+             model: Some((path: \"models/wall\"))),\n"
+        );
+        let mark = decal(
+            &format!("mark{n}"),
+            [x, 2.0, 0.0],
+            [0.0, 0.0],
+            [0.5, 0.5, 0.6],
+            "",
+        );
+        format!("{wall}{mark}")
+    };
+    let cell = |name: &str, turn: f32, more: &str, inside: String| {
+        format!(
+            "(name: \"{name}\", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, {turn:?}, 0.0), \
+             scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (9.0, 9.0, 9.0){more})), \
+             children: [{inside}]),\n"
+        )
+    };
+    let products = |scene: &[String]| {
+        let m = made(dir.path(), &scene.concat());
+        assert_eq!(said(&m), [""; 0]);
+        let made = decals(&m.out);
+        let names: BTreeSet<&str> = made.iter().map(|d| d.name.as_str()).collect();
+        (made.len(), names.len())
+    };
+    // A turned room and no cell.
+    assert_eq!(
+        products(&[cell("hall", 30.0, "", marked(0, 0.0)), marked(1, 20.0)]),
+        (2, 2)
+    );
+    // With an exterior, what is under no cell is in it: its mark joins the
+    // yard's. The two halls and the cell called `out` keep their own.
+    let scene = [
+        cell("yard", 0.0, ", exterior: true", marked(0, 0.0)),
+        cell("hall", 30.0, "", marked(1, 20.0)),
+        cell("hall", 0.0, "", marked(2, 40.0)),
+        cell("out", 0.0, "", marked(3, 60.0)),
+        marked(4, 80.0),
+    ];
+    assert_eq!(products(&scene), (4, 4));
+}
+
 #[test]
 fn a_receiver_with_levels_of_detail_is_said() {
     let dir = project();

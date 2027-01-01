@@ -292,6 +292,27 @@ fn the_key_follows_what_an_item_is_drawn_as() {
     assert_ne!(changed(&|i| i.outline = Some(outline)), base);
 }
 
+/// A product with decals is named by its cell, and so is what it says: a
+/// renamed cell makes them again.
+#[test]
+fn the_key_follows_a_cells_name_where_there_are_decals() {
+    const CELLS: &str = r#"(version: 18, name: "s", entities: [
+        (name: "hall", vis: Some(Cell(size: (1.0, 1.0, 1.0)))),
+        (name: "mark", decal: Some((material: "materials/m", size: (1.0, 1.0, 1.0)))),
+    ])"#;
+    let (manifest, lib, root) = (manifest(), Library::default(), repo());
+    let models = BTreeMap::new();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &root,
+    };
+    let key = |text: &str| {
+        let resolved = resolve_for(&Scene::from_ron(text).unwrap(), &lib, 0.0, Target::Pc);
+        products::key(&resolved, &request(&manifest, &lib, &meshes, Target::Pc))
+    };
+    assert_ne!(key(CELLS), key(&CELLS.replace("hall", "lobby")));
+}
+
 /// A generated node's levels are as `lod: Auto`'s of a model: nearer on a
 /// screen with fewer lines, and never inside the object.
 #[test]

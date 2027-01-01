@@ -11,6 +11,7 @@
 //! each receiver vertex is multiplied into that receiver's colors, and the
 //! masks stage writes the copy.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use trino_core::math3d::cos;
@@ -580,14 +581,29 @@ fn moved_to(at: Vec3) -> Mat34 {
     m
 }
 
+/// The cell items: a room that is outdoors or turned included.
+fn cells<'w>(input: &Input<'w, '_>) -> impl Iterator<Item = &'w DrawItem> {
+    let items = input.resolved.items.iter();
+    items.filter(|i| i.vis.is_some_and(|v| v.is_cell()))
+}
+
 /// A cell's name, by its index.
 fn cell_name<'w>(input: &Input<'w, '_>, cell: u8) -> &'w str {
-    let found = input
-        .resolved
-        .items
-        .iter()
-        .find(|i| i.cell == cell && matches!(i.vis, Some(trino_core::VisVolume::Cell { .. })));
+    let found = cells(input).find(|i| i.cell == cell);
     found.map_or("out", |i| i.name.as_str())
+}
+
+/// What a product's name says of its cell: the cell's name, with its index
+/// when the name alone would not tell (two of one name, or one called `out`,
+/// which is what no cell is called).
+fn cell_id<'w>(input: &Input<'w, '_>, cell: u8) -> Cow<'w, str> {
+    let name = cell_name(input, cell);
+    let told = cell == trino_core::NO_CELL
+        || (name != "out" && cells(input).filter(|i| i.name == name).count() == 1);
+    match told {
+        true => name.into(),
+        false => format!("{name}#{cell}").into(),
+    }
 }
 
 pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
@@ -759,7 +775,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             .with_order(order);
         let texture = params.texture.map(|t: SpriteId| t.0);
         let maps = matches!(req.target, Target::Pc | Target::Web);
-        let identity = format!("{path}|{}|{order}", cell_name(input, cell));
+        let identity = format!("{path}|{}|{order}", cell_id(input, cell));
         let groups_of = super::groups_for(
             req.manifest,
             &format!("scenes/{}", req.scene),

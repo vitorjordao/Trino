@@ -107,6 +107,20 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
         }
     }
     let grows = |i: &DrawItem| i.art.as_ref().is_some_and(|a| a.foliage.is_some());
+    // (Products and warnings are named by the cells: a renamed cell makes
+    // them again.)
+    if resolved
+        .items
+        .iter()
+        .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()))
+    {
+        for item in &resolved.items {
+            if item.vis.is_some_and(|v| v.is_cell()) {
+                h.bytes(&[item.cell]);
+                h.str(&item.name);
+            }
+        }
+    }
     if resolved.items.iter().any(grows) {
         hash_foliage_inputs(&mut h, resolved, req);
     }

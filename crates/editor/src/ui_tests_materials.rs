@@ -1293,6 +1293,8 @@ fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
     // With Shift it is the model's material, as any other.
     drag_tile(&mut h, "stone", on_slab, egui::Modifiers::SHIFT);
     assert_eq!(h.state().doc.scene.entities.len(), before);
-    assert_eq!(model(&h, "slab").material.as_deref(), Some(stone));
+    // (The submesh's, or the whole model's where it has one.)
+    let put = format!("{:?}", model(&h, "slab"));
+    assert!(put.contains(stone), "{put}");
     leave_temp_project(&repo);
 }

@@ -423,7 +423,7 @@ mod tests {
         for i in 0..10_000 {
             let (x, z) = (i % 100, i / 100);
             entities.push_str(&format!(
-                r#"(name: "e{i}", static: true, transform: (pos: ({x}.0, 0.0, {z}.0)), model: Some((path: "models/crate"))),"#
+                r#"(name: "e{i}", static: true, transform: (pos: ({x}.0, 0.0, {z}.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/crate"))),"#
             ));
         }
         let text = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);

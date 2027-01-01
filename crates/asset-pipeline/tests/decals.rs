@@ -613,7 +613,8 @@ fn a_decal_of_a_prefab_is_cut_at_every_instance() {
     );
     let bay = |name: &str, z: f32| {
         format!(
-            "(name: \"{name}\", static: true, transform: (pos: (0.0, 0.0, {z:?})), \
+            "(name: \"{name}\", static: true, transform: (pos: (0.0, 0.0, {z:?}), \
+             rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
              prefab: Some((path: \"prefabs/bay\"))),\n"
         )
     };

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use trino_scene::{ModelLod, Target};
 
-use crate::model::{bake_model_measured, tmdl_bounds, tmdl_tris, useful_levels};
+use crate::model::{ModelSources, tmdl_bounds, tmdl_tris, useful_levels};
 
 /// The platforms a level's start is told for.
 pub const PLATFORMS: [Target; 4] = [Target::Pc, Target::Web, Target::N3ds, Target::N64];
@@ -58,11 +58,13 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
         return Ok(Vec::new());
     }
     let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file)?;
-    let (full, _) = bake_model_measured(&source, &decl.options())?;
+    let names = of_it.iter().map(|(n, ..)| n.as_str()).chain([name]);
+    let sources = ModelSources::new(&manifest, names);
+    let (full, _) = sources.bake(&manifest, name, &source, &decl.options())?;
     let bounds = tmdl_bounds(&full).ok_or_else(|| format!("models/{name} has no box"))?;
     let threads = crate::par::default_threads();
-    let baked = crate::par::map_ordered(threads, &of_it, |(_, d, _)| {
-        bake_model_measured(&source, &d.options())
+    let baked = crate::par::map_ordered(threads, &of_it, |(n, d, _)| {
+        sources.bake(&manifest, n, &source, &d.options())
     });
     let mut out = Vec::with_capacity(of_it.len());
     for ((level, _, asked), blob) in of_it.iter().zip(baked) {

@@ -384,27 +384,35 @@ pub fn plan_of_the_rest(
     let mut facts = crate::model::ModelFacts::default();
     // What the scenes' products are made from (issue #381).
     let mut baked_models = BTreeMap::new();
-    for (name, decl) in &manifest.models {
+    // Not in this build, or only on the other tier.
+    let here = |d: &crate::manifest::ModelDecl| {
+        crate::tier::model_tier(d, platform).is_some_and(|t| t.is_none_or(|t| t == tier))
+    };
+    let models: Vec<_> = manifest.models.iter().filter(|(_, d)| here(d)).collect();
+    let sources = crate::model::ModelSources::new(&manifest, models.iter().map(|(n, _)| &***n));
+    for (name, decl) in models {
         let logical = format!("models/{name}");
-        // Not in this build, or only on the other tier.
-        match crate::tier::model_tier(decl, platform) {
-            None => continue,
-            Some(Some(t)) if t != tier => continue,
-            Some(_) => {}
-        }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
         let opts = decl.options_for(platform, name);
-        let (blob, lod_error) = crate::model::bake_model_measured(&source, &opts)
+        let (blob, lod_error) = sources
+            .bake(&manifest, name, &source, &opts)
             .map_err(|e| format!("`{logical}`: {e}"))?;
+        sources.done(&manifest, name);
         facts.add(
             &logical,
             decl,
             &crate::record::UnitBake::of_model(&blob, lod_error),
         );
-        add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
         baked_models.insert(logical, blob);
     }
     facts.settle();
+    // (A console's image leaves out the levels nothing draws.)
+    if matches!(platform, Platform::N64 | Platform::N3ds) {
+        baked_models.retain(|logical, _| !facts.is_idle_level(logical));
+    }
+    for (logical, blob) in &baked_models {
+        add(logical, "model", MemoryCategory::Meshes, blob.len() as u64);
+    }
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;

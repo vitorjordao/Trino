@@ -32,7 +32,10 @@
 //! ([`crate::primitive`]) — same TMDL output, so swapping a placeholder for
 //! the real `.glb` keeps the handle.
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use trino_core::render3d::{
     MARKER_NO_JOINT, MAX_JOINTS_WIDE, MAX_MARKER_NAME, MAX_MARKERS, MAX_SKIN_WEIGHTS, MAX_SLOT,
@@ -1703,6 +1706,13 @@ pub fn bake_model_measured(
     path: &Path,
     opts: &ModelOptions,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
+    finish_model(path, full_mesh(path, opts)?, opts)
+}
+
+/// The first half of a model's bake: its master read, its occlusion traced.
+/// Every level of detail is cut from this same mesh, so a model with `lods`
+/// makes it once ([`ModelSources`]).
+fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let name = path
         .file_name()
@@ -1735,6 +1745,17 @@ pub fn bake_model_measured(
     if data.texture.is_none() && !ranged {
         data.uvs.clear();
     }
+    Ok(data)
+}
+
+/// The second half: a level cut from it when `opts` asks for one, what the
+/// vertices that are left need, and the bytes.
+fn finish_model(
+    path: &Path,
+    mut data: MeshData,
+    opts: &ModelOptions,
+) -> Result<(Vec<u8>, Option<f32>), String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     // A level is cut from the full mesh with its occlusion, and before what
     // is made of the vertices that are left (a graded color, an outline).
     let mut error = None;
@@ -1760,6 +1781,97 @@ pub fn bake_model_measured(
         data.toon_normals.clear();
     }
     Ok((data.encode().map_err(|e| err(&e))?, error))
+}
+
+/// The full meshes of a manifest's models while their levels of detail are
+/// made (issue #376): a model and its levels read the master and trace its
+/// occlusion once between them, whichever thread comes first.
+pub struct ModelSources {
+    /// By the name of the model the levels are of; only models with levels.
+    of: BTreeMap<String, Source>,
+    read: AtomicUsize,
+}
+
+struct Source {
+    /// Its bakes still to come: the mesh goes with the last.
+    left: AtomicUsize,
+    mesh: Mutex<Option<(String, Arc<MeshData>)>>,
+}
+
+impl ModelSources {
+    /// For a bake of the models `names` of `manifest`. Say
+    /// [`done`](Self::done) after each.
+    pub fn new<'a>(
+        manifest: &crate::Manifest,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> ModelSources {
+        let mut count: BTreeMap<String, usize> = BTreeMap::new();
+        for name in names {
+            *count.entry(Self::whole(manifest, name).into()).or_default() += 1;
+        }
+        let of = count.into_iter().filter(|(_, n)| *n > 1);
+        let source = |n| Source {
+            left: AtomicUsize::new(n),
+            mesh: Mutex::new(None),
+        };
+        ModelSources {
+            of: of.map(|(name, n)| (name, source(n))).collect(),
+            read: AtomicUsize::new(0),
+        }
+    }
+
+    /// How many masters with levels it has read.
+    pub fn read(&self) -> usize {
+        self.read.load(Ordering::Relaxed)
+    }
+
+    fn whole<'a>(manifest: &'a crate::Manifest, name: &'a str) -> &'a str {
+        let decl = manifest.models.get(name);
+        decl.and_then(|d| d.generated.as_ref())
+            .map_or(name, |g| g.of.as_str())
+    }
+
+    /// [`bake_model_measured`] of the model `name`, from `path`.
+    pub fn bake(
+        &self,
+        manifest: &crate::Manifest,
+        name: &str,
+        path: &Path,
+        opts: &ModelOptions,
+    ) -> Result<(Vec<u8>, Option<f32>), String> {
+        let Some(source) = self.of.get(Self::whole(manifest, name)) else {
+            return bake_model_measured(path, opts);
+        };
+        // What only the second half reads.
+        let first = ModelOptions {
+            simplify: None,
+            grading: None,
+            ..opts.clone()
+        };
+        let key = format!("{} {first:?}", path.display());
+        let mesh = {
+            let mut slot = source.mesh.lock().unwrap_or_else(|p| p.into_inner());
+            match &*slot {
+                Some((k, mesh)) if *k == key => mesh.clone(),
+                _ => {
+                    self.read.fetch_add(1, Ordering::Relaxed);
+                    let mesh = Arc::new(full_mesh(path, opts)?);
+                    *slot = Some((key, mesh.clone()));
+                    mesh
+                }
+            }
+        };
+        finish_model(path, (*mesh).clone(), opts)
+    }
+
+    /// The model `name` needs its mesh no more, baked or kept.
+    pub fn done(&self, manifest: &crate::Manifest, name: &str) {
+        if let Some(source) = self.of.get(Self::whole(manifest, name))
+            && source.left.fetch_sub(1, Ordering::AcqRel) == 1
+        {
+            *source.mesh.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    }
 }
 
 /// A master's triangles as the bake reads them (glTF node transforms
@@ -3048,7 +3160,9 @@ pub fn bake_scene_for(
     file: &str,
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
-    bake_scene_with_facts(assets_root, file, manifest_model_facts(assets_root), target)
+    let target = target.into();
+    let facts = platform_model_facts(assets_root, crate::Platform::of(target));
+    bake_scene_with_facts(assets_root, file, facts, target)
 }
 
 /// [`bake_scene`] with what the caller already knows of the models (the bake
@@ -3088,27 +3202,25 @@ pub(crate) fn scene_library(
 
 /// [`bake_scene_for`] as a console bake does it (issue #64): with
 /// `bake_grading` on the scene's manifest entry, its environment's colors
-/// graded through the LUT its `post.grading` names.
+/// graded through the LUT its `post.grading` names. `facts` are the image's
+/// ([`crate::console_models`], or [`platform_model_facts`]): one for all its
+/// scenes, since making them bakes every model.
 pub fn bake_console_scene(
     assets_root: &Path,
     manifest: &crate::Manifest,
     decl: &crate::manifest::BlobDecl,
     platform: crate::Platform,
     target: impl Into<trino_scene::Target>,
+    facts: &ModelFacts,
 ) -> Result<Vec<u8>, String> {
     let Some(lut) = scene_grading(assets_root, manifest, decl, platform)? else {
-        return bake_scene_for(assets_root, &decl.file, target);
+        return bake_scene_with_facts(assets_root, &decl.file, facts.clone(), target);
     };
     let lut = trino_core::Lut::parse(&lut).map_err(|e| format!("{}: {e:?}", decl.file))?;
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let mut scene = trino_scene::Scene::load(&project.join(&decl.file))?;
     scene.environment = scene.environment.graded(&lut);
-    let mut lib = trino_scene::Library::load(project);
-    if let Some(e) = lib.errors.first() {
-        return Err(format!("scene `{}`: library error: {e}", decl.file));
-    }
-    manifest_model_facts(assets_root).fill(&mut lib);
-    lib.impostors = crate::impostor::baked(assets_root);
+    let lib = scene_library(assets_root, &decl.file, facts.clone())?;
     let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
     let file = &decl.file;
     if let Some(w) = warnings.first() {
@@ -3228,6 +3340,23 @@ impl ModelFacts {
         }
     }
 
+    /// These, with the levels of detail of `of`.
+    pub(crate) fn with_levels(mut self, of: &ModelFacts) -> ModelFacts {
+        self.lods = of.lods.clone();
+        self.levels = of.levels.clone();
+        self
+    }
+
+    /// Whether `logical` is a generated level that `lod: Auto` never draws:
+    /// no lighter than what is drawn before it ([`useful_levels`]).
+    pub fn is_idle_level(&self, logical: &str) -> bool {
+        let Some((of, _)) = self.levels.get(logical) else {
+            return false;
+        };
+        let drawn = self.lods.get(of);
+        !drawn.is_some_and(|l| l.iter().any(|l| l.path == logical))
+    }
+
     /// The model `logical` is a generated level of, and its error in metres.
     pub(crate) fn level(&self, logical: &str) -> Option<(&str, f32)> {
         self.levels.get(logical).map(|(of, e)| (of.as_str(), *e))
@@ -3266,17 +3395,69 @@ pub fn useful_levels(
 /// [`ModelFacts`] of every model in `<assets_root>/manifest.toml`, baked as
 /// the PC's. Models that fail to bake are skipped (the bake itself reports
 /// them).
+///
+/// It bakes every model: a tool with several scenes asks once.
 pub fn manifest_model_facts(assets_root: &Path) -> ModelFacts {
-    let mut facts = ModelFacts::default();
+    platform_model_facts(assets_root, crate::Platform::Pc)
+}
+
+/// [`manifest_model_facts`] as `platform` has them: the levels of detail of
+/// its own masters, how far each is from *its* full mesh. The boxes and the
+/// submeshes stay the PC's, so that a collider is the same on every target.
+pub fn platform_model_facts(assets_root: &Path, platform: crate::Platform) -> ModelFacts {
     let Ok(manifest) = crate::Manifest::load(&assets_root.join("manifest.toml")) else {
-        return facts;
+        return ModelFacts::default();
     };
-    let models: Vec<_> = manifest.models.iter().collect();
-    let baked = crate::par::map_ordered(crate::par::default_threads(), &models, |(_, decl)| {
-        let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file).ok()?;
-        let (blob, lod_error) = bake_model_measured(&source, &decl.options()).ok()?;
+    let (pc, made) = (crate::Platform::Pc, |platform, which: Which| {
+        baked_facts(assets_root, &manifest, platform, which)
+    });
+    if platform == pc {
+        return made(pc, Which::All);
+    }
+    platform_boxes(assets_root, &manifest).with_levels(&made(platform, Which::Levels))
+}
+
+/// What every platform is told alike: the boxes and submeshes of the PC's
+/// models, without their levels.
+pub(crate) fn platform_boxes(assets_root: &Path, manifest: &crate::Manifest) -> ModelFacts {
+    baked_facts(assets_root, manifest, crate::Platform::Pc, Which::Whole)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Which {
+    All,
+    /// No generated level.
+    Whole,
+    /// The levels and the models they are of.
+    Levels,
+}
+
+fn baked_facts(
+    assets_root: &Path,
+    manifest: &crate::Manifest,
+    platform: crate::Platform,
+    which: Which,
+) -> ModelFacts {
+    let has = |d: &crate::manifest::ModelDecl| match which {
+        Which::All => true,
+        Which::Whole => d.generated.is_none(),
+        Which::Levels => d.generated.is_some() || d.lods.is_some(),
+    };
+    let models: Vec<_> = manifest.models.iter().filter(|(_, d)| has(d)).collect();
+    let sources = ModelSources::new(manifest, models.iter().map(|(n, _)| n.as_str()));
+    let baked = crate::par::map_ordered(crate::par::default_threads(), &models, |(name, decl)| {
+        let source = crate::resolve_source(assets_root, platform, &decl.file).ok();
+        let mut opts = decl.options_for(platform, name);
+        if which == Which::Whole {
+            // (A box and a count ask nothing of the light.)
+            opts.ao = None;
+        }
+        let made = source.map(|s| sources.bake(manifest, name, &s, &opts));
+        sources.done(manifest, name);
+        let (blob, lod_error) = made?.ok()?;
         Some(crate::record::UnitBake::of_model(&blob, lod_error))
     });
+    let mut facts = ModelFacts::default();
     for ((name, decl), made) in models.into_iter().zip(baked) {
         if let Some(made) = made {
             facts.add(&format!("models/{name}"), decl, &made);

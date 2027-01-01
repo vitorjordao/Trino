@@ -684,8 +684,11 @@ fn bake_in(
         }
         models.push((logical, id, decl));
     }
+    let names = models.iter().filter_map(|m| m.0.strip_prefix("models/"));
+    let sources = crate::model::ModelSources::new(&manifest, names);
     let baked = crate::par::map_ordered(threads, &models, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
+        let name = logical.strip_prefix("models/").unwrap_or(&logical);
         let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
         let inputs = || {
             let mut files = model_inputs(assets_root, platform, &decl.file)?;
@@ -700,24 +703,23 @@ fn bake_in(
             lods: None,
             ..(*decl).clone()
         };
-        session.unit(&key, &(settings, lut), inputs, || {
+        let made = session.unit(&key, &(settings, lut), inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
-            let short = logical.strip_prefix("models/").unwrap_or(&logical);
-            let mut model_opts = decl.options_for(platform, short);
+            let mut model_opts = decl.options_for(platform, name);
             model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
-            let (blob, lod_error) = crate::model::bake_model_measured(&source, &model_opts)?;
+            let (blob, lod_error) = sources.bake(&manifest, name, &source, &model_opts)?;
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // The consoles' graded colors, for the PC's console profiles
             // (issue #64); the PC itself grades the frame.
             let graded = match (&decl.grading, platform, opts.console_grading) {
                 (Some(g), Platform::Pc, true) => {
-                    let mut graded_opts = decl.options_for(platform, short);
+                    let mut graded_opts = decl.options_for(platform, name);
                     graded_opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
-                    let twin = crate::model::bake_model(&source, &graded_opts)?;
+                    let (twin, _) = sources.bake(&manifest, name, &source, &graded_opts)?;
                     let file = format!("{id:08x}.graded.model");
                     changed |= session.write(&file, &twin)?;
                     Some(file)
@@ -744,7 +746,9 @@ fn bake_in(
                 entries: vec![entry],
                 ..UnitBake::of_model(&blob, lod_error)
             })
-        })
+        });
+        sources.done(&manifest, name);
+        made
     });
     for ((logical, _, decl), result) in models.iter().zip(baked) {
         match result {

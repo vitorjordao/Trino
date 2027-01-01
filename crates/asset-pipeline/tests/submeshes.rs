@@ -411,7 +411,8 @@ fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
         let manifest = Manifest::load(&manifest_path).unwrap();
         let decl = &manifest.scenes["s"];
         [Platform::N64, Platform::N3ds].map(|p| {
-            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p)
+            let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p, &facts)
         })
     };
     for baked in graded(2) {

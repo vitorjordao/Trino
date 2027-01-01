@@ -442,6 +442,17 @@ struct Sample {
 /// palette texture, whose faces are each one texel, has no spread at all.
 const WIDEST_TEXTURE: f64 = 4.0;
 
+/// The most surface whole parts may take from a place four errors wide, in
+/// squares of the error: about one ball as wide as the error, a pixel in
+/// sixteen.
+const PARTS_CROWD: f64 = 4.0;
+
+/// The most of a submesh's surface that may go with whole parts.
+const PARTS_SHARE: f64 = 0.25;
+
+/// The markers that say where two parts of a kit meet (ADR 0126).
+const SOCKET: &str = "snap.";
+
 struct Work<'a> {
     mesh: &'a MeshData,
     o: &'a SimplifyOptions,
@@ -460,11 +471,24 @@ struct Work<'a> {
     locked: Vec<bool>,
     /// On an open edge, and may slide along it.
     border: Vec<bool>,
+    /// How far the skin of what ended at each point has slid, metres, summed
+    /// over the collapses that brought it there.
+    slid: Vec<f64>,
     /// 0 to 1: how much of the error an artist takes away (`_LOD`).
     guard: Vec<f64>,
     /// Goes first among equals: a chamfer, or `_LOD` under 0.
     first: Vec<bool>,
     quadric: Vec<Quadric>,
+}
+
+/// What a collapse the samples allow changes.
+struct Collapse {
+    /// The triangles that stay, with their new corner.
+    stay: Vec<(u32, Wedge)>,
+    /// Each sample, the triangle that answers for it now and what it measures.
+    moved: Vec<(u32, u32, f64)>,
+    /// How far the skin has slid at the point that stays.
+    slid: f64,
 }
 
 /// The queue's order: what a collapse costs, then the points' numbers, so
@@ -529,6 +553,7 @@ impl<'a> Work<'a> {
             around: vec![Vec::new(); pos.len()],
             locked: vec![false; pos.len()],
             border: vec![false; pos.len()],
+            slid: vec![0.0; pos.len()],
             guard: vec![0.0; pos.len()],
             first: vec![false; pos.len()],
             quadric: vec![Quadric::default(); pos.len()],
@@ -779,6 +804,22 @@ impl<'a> Work<'a> {
                 if let Some((d, i)) = best {
                     self.locked[i] |= d <= 2.0 * near;
                 }
+                // A kit's part of some thickness has no open edge where the
+                // next one starts: the outline in its socket's plane stays.
+                let facing = m
+                    .name
+                    .starts_with(SOCKET)
+                    .then(|| marker_facing(self.mesh, m));
+                if let Some(Some(n)) = facing {
+                    let on = |p: u32| dot(sub(self.pos[p as usize], at), n).abs() < 1e-3;
+                    for t in &self.tris {
+                        if !t.p.iter().all(|p| on(*p)) {
+                            for p in t.p.into_iter().filter(|p| on(*p)) {
+                                self.locked[p as usize] = true;
+                            }
+                        }
+                    }
+                }
             }
         }
         for (i, of) in self.of_point.iter().enumerate() {
@@ -799,7 +840,9 @@ impl<'a> Work<'a> {
 
     /// Take away whole pieces smaller than the error (a nail, a knob): no
     /// collapse can, a closed piece ends at four triangles. The largest of
-    /// them is the error it makes.
+    /// them is the error it makes, as long as they are few: a heap of
+    /// pebbles is more than one pebble, so only [`PARTS_CROWD`] of them go
+    /// from one place and [`PARTS_SHARE`] from a submesh.
     fn drop_small_parts(&mut self) -> f64 {
         let mut root: Vec<u32> = (0..self.pos.len() as u32).collect();
         for t in &self.tris {
@@ -812,8 +855,22 @@ impl<'a> Work<'a> {
         struct Part {
             lo: V3,
             hi: V3,
+            area: f64,
             keep: bool,
             tris: Vec<u32>,
+        }
+        let areas: Vec<f64> = self
+            .tris
+            .iter()
+            .map(|t| {
+                let p = self.corners(t);
+                0.5 * len(cross(sub3(p, 1), sub3(p, 2)))
+            })
+            .collect();
+        // What each submesh may still lose.
+        let mut left = vec![0.0f64; self.alive_sub.len()];
+        for (t, area) in self.tris.iter().zip(&areas) {
+            left[t.sub as usize] += area * PARTS_SHARE;
         }
         let mut parts: BTreeMap<u32, Part> = BTreeMap::new();
         for i in 0..self.tris.len() {
@@ -824,10 +881,12 @@ impl<'a> Work<'a> {
             let part = parts.entry(r).or_insert(Part {
                 lo: [f64::INFINITY; 3],
                 hi: [f64::NEG_INFINITY; 3],
+                area: 0.0,
                 keep: false,
                 tris: Vec::new(),
             });
             part.tris.push(i as u32);
+            part.area += areas[i];
             for p in self.tris[i].p {
                 let at = self.pos[p as usize];
                 for k in 0..3 {
@@ -839,10 +898,28 @@ impl<'a> Work<'a> {
                     || (self.locked[p as usize] && !self.border[p as usize]);
             }
         }
+        // The smallest first; equal ones in the mesh's order.
+        let mut parts: Vec<Part> = parts.into_values().collect();
+        parts.sort_by(|a, b| a.area.total_cmp(&b.area));
+        let most = f64::from(self.o.max_error);
+        let mut crowd: BTreeMap<[i64; 3], f64> = BTreeMap::new();
         let mut worst = 0.0f64;
-        for part in parts.values() {
+        for part in &parts {
             let size = len(sub(part.hi, part.lo));
-            if part.keep || size > f64::from(self.o.max_error) {
+            if part.keep || size > most {
+                continue;
+            }
+            let cell =
+                [0, 1, 2].map(|k| ((part.lo[k] + part.hi[k]) * 0.5 / (most * 4.0)).floor() as i64);
+            let here = crowd.entry(cell).or_default();
+            if *here > 0.0 && *here + part.area > PARTS_CROWD * most * most {
+                continue;
+            }
+            let mut area = vec![0.0; left.len()];
+            for &t in &part.tris {
+                area[self.tris[t as usize].sub as usize] += areas[t as usize];
+            }
+            if area.iter().zip(&left).any(|(a, l)| a > l) {
                 continue;
             }
             // Each submesh keeps a triangle.
@@ -856,6 +933,10 @@ impl<'a> Work<'a> {
                 .any(|(g, all)| *g > 0 && g >= all)
             {
                 continue;
+            }
+            *here += part.area;
+            for (l, a) in left.iter_mut().zip(&area) {
+                *l -= a;
             }
             worst = worst.max(size);
             for &t in &part.tris {
@@ -919,14 +1000,8 @@ impl<'a> Work<'a> {
     }
 
     /// Can `from` move onto `to`, and what the samples around it then
-    /// measure: the triangles that stay with their new corner, and for each
-    /// sample the triangle that answers for it.
-    #[allow(clippy::type_complexity)]
-    fn try_collapse(
-        &self,
-        from: u32,
-        to: u32,
-    ) -> Option<(Vec<(u32, Wedge)>, Vec<(u32, u32, f64)>)> {
+    /// measure.
+    fn try_collapse(&self, from: u32, to: u32) -> Option<Collapse> {
         let (f, t) = (from as usize, to as usize);
         let limit = f64::from(self.o.max_error) * (1.0 - self.guard[f].max(self.guard[t]));
         let star = &self.around[f];
@@ -970,7 +1045,20 @@ impl<'a> Work<'a> {
         if ring(from).intersection(&ring(to)).count() != gone.len() {
             return None;
         }
-        if self.skin_slide(from, to) > limit {
+        // Corner by corner: where an arm meets a torso, a place has a vertex
+        // of each, and each keeps to its own.
+        let along = len(sub(self.pos[t], self.pos[f]));
+        let slide = |a: u32, b: u32| {
+            self.skin_step(self.wedges[a as usize].at, self.wedges[b as usize].at) * along
+        };
+        let mut slid = 0.0f64;
+        for i in &gone {
+            let tri = &self.tris[*i as usize];
+            let k = tri.p.iter().position(|p| *p == from)?;
+            let j = tri.p.iter().position(|p| *p == to)?;
+            slid = slid.max(slide(tri.w[k], tri.w[j]));
+        }
+        if self.slid[f] + slid > limit {
             return None;
         }
         // The vertex each corner at `from` becomes: the one across the edge
@@ -990,15 +1078,27 @@ impl<'a> Work<'a> {
                     }
                 }
             }
-            for x in &self.of_point[t] {
-                let other = self.wedges[*x as usize];
-                if self.same_shading(own.src, other.src) {
-                    return other;
+            // (The first of the nearest skin.)
+            let closest = |alike: bool| -> Option<Wedge> {
+                let mut best: Option<(f64, Wedge)> = None;
+                for x in &self.of_point[t] {
+                    let other = self.wedges[*x as usize];
+                    if alike && !self.same_shading(own.src, other.src) {
+                        continue;
+                    }
+                    let step = self.skin_step(own.at, other.at);
+                    if best.is_none_or(|(b, _)| step < b) {
+                        best = Some((step, other));
+                    }
                 }
-            }
-            Wedge {
-                src: own.src,
-                at: self.rep[t],
+                best.map(|(_, w)| w)
+            };
+            match closest(true) {
+                Some(other) if self.skin_step(own.at, other.at) * along <= limit => other,
+                _ => Wedge {
+                    src: own.src,
+                    at: closest(false).map_or(self.rep[t], |w| w.at),
+                },
             }
         };
         let mut stay: Vec<(u32, Wedge)> = Vec::new();
@@ -1010,6 +1110,11 @@ impl<'a> Work<'a> {
             }
             let k = tri.p.iter().position(|p| *p == from)?;
             let wedge = across(tri.w[k]);
+            let own = self.wedges[tri.w[k] as usize].at;
+            slid = slid.max(self.skin_step(own, wedge.at) * along);
+            if self.slid[f] + slid > limit {
+                return None;
+            }
             let old = self.corners(tri);
             let mut new = old;
             new[k] = self.pos[t];
@@ -1054,15 +1159,22 @@ impl<'a> Work<'a> {
                 moved.push((s, face, e));
             }
         }
-        Some((stay, moved))
+        Some(Collapse {
+            stay,
+            moved,
+            slid: self.slid[t].max(self.slid[f] + slid),
+        })
     }
 
-    /// How far the skin slides, metres: the part of the weights that
-    /// changes, over the edge. A rigid vertex never changes joint.
-    fn skin_slide(&self, from: u32, to: u32) -> f64 {
+    /// The part of vertex `a`'s weights that `b` has on other joints, 0 to 1.
+    /// A rigid vertex never changes joint.
+    fn skin_step(&self, a: u32, b: u32) -> f64 {
         let Some(skel) = &self.mesh.skeleton else {
             return 0.0;
         };
+        if a == b {
+            return 0.0;
+        }
         let weights = |v: u32| -> Vec<(u8, f64)> {
             let v = v as usize;
             let first = skel.joint_of_vertex.get(v).copied().unwrap_or(0);
@@ -1077,8 +1189,7 @@ impl<'a> Work<'a> {
             all.extend(more.iter().map(|m| (m.0, f64::from(m.1) / 255.0)));
             all
         };
-        let of = |p: u32| weights(self.rep[p as usize]);
-        let (a, b) = (of(from), of(to));
+        let (a, b) = (weights(a), weights(b));
         let sum =
             |l: &[(u8, f64)], j: u8| -> f64 { l.iter().filter(|w| w.0 == j).map(|w| w.1).sum() };
         let joints: BTreeSet<u8> = a.iter().chain(&b).map(|w| w.0).collect();
@@ -1091,7 +1202,7 @@ impl<'a> Work<'a> {
         if changed > 0.0 && !smooth {
             return f64::INFINITY;
         }
-        changed * len(sub(self.pos[to as usize], self.pos[from as usize]))
+        changed
     }
 
     fn same_shading(&self, a: u32, b: u32) -> bool {
@@ -1136,7 +1247,7 @@ impl<'a> Work<'a> {
     }
 
     /// Collapse the cheapest edge the samples allow until none is left;
-    /// returns the worst sample.
+    /// returns the worst sample, or how far the skin slid if that is more.
     fn collapse(&mut self) -> f64 {
         let mut stamp = vec![0u32; self.pos.len()];
         let mut heap: BinaryHeap<Reverse<Entry>> = BinaryHeap::new();
@@ -1167,11 +1278,11 @@ impl<'a> Work<'a> {
             if e.stamp != (stamp[e.from as usize], stamp[e.to as usize]) {
                 continue;
             }
-            let Some((stay, moved)) = self.try_collapse(e.from, e.to) else {
+            let Some(made) = self.try_collapse(e.from, e.to) else {
                 refused.entry(e.from).or_default().insert(e.to);
                 continue;
             };
-            self.apply(e.from, e.to, &stay, &moved);
+            self.apply(e.from, e.to, &made);
             refused.remove(&e.from);
             stamp[e.from as usize] = u32::MAX;
             stamp[e.to as usize] += 1;
@@ -1192,18 +1303,21 @@ impl<'a> Work<'a> {
             }
         }
         let live = self.tris.iter().filter(|t| t.alive);
-        live.flat_map(|t| &t.samples)
-            .fold(0.0, |m, s| m.max(self.samples[*s as usize].err))
+        let worst = live
+            .flat_map(|t| &t.samples)
+            .fold(0.0, |m: f64, s| m.max(self.samples[*s as usize].err));
+        let drawn = (0..self.pos.len()).filter(|p| !self.around[*p].is_empty());
+        drawn.fold(worst, |m, p| m.max(self.slid[p]))
     }
 
-    fn apply(&mut self, from: u32, to: u32, stay: &[(u32, Wedge)], moved: &[(u32, u32, f64)]) {
+    fn apply(&mut self, from: u32, to: u32, made: &Collapse) {
         let (f, t) = (from as usize, to as usize);
         let star = std::mem::take(&mut self.around[f]);
         for &i in &star {
             self.tris[i as usize].samples.clear();
         }
         for &i in &star {
-            if let Some((_, wedge)) = stay.iter().find(|(s, _)| *s == i) {
+            if let Some((_, wedge)) = made.stay.iter().find(|(s, _)| *s == i) {
                 let known = self.of_point[t]
                     .iter()
                     .copied()
@@ -1231,7 +1345,8 @@ impl<'a> Work<'a> {
                 }
             }
         }
-        for &(s, face, err) in moved {
+        self.slid[t] = made.slid;
+        for &(s, face, err) in &made.moved {
             self.samples[s as usize].err = err;
             self.tris[face as usize].samples.push(s);
         }
@@ -1330,8 +1445,18 @@ fn find(root: &mut [u32], i: u32) -> u32 {
 
 /// Where a marker stands in the model's space at the bind pose.
 fn marker_place(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
-    let p = m.local.map(|r| f64::from(r[3]));
-    let Some(joint) = m.joint else { return Some(p) };
+    to_model(mesh, m.joint, m.local.map(|r| f64::from(r[3])), 1.0)
+}
+
+/// Where its +Z points there: a socket's facing.
+fn marker_facing(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
+    let z = to_model(mesh, m.joint, m.local.map(|r| f64::from(r[2])), 0.0)?;
+    unit(z).map(|(z, _)| z)
+}
+
+/// A place (`w` 1) or a direction (0) of a joint's space in the model's.
+fn to_model(mesh: &MeshData, joint: Option<u8>, p: V3, w: f64) -> Option<V3> {
+    let Some(joint) = joint else { return Some(p) };
     let b = &mesh
         .skeleton
         .as_ref()?
@@ -1341,7 +1466,7 @@ fn marker_place(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
     // `inverse_bind · place = p`, by Cramer's rule.
     let row = |i: usize| [0, 1, 2].map(|k| f64::from(b[i][k]));
     let (r0, r1, r2) = (row(0), row(1), row(2));
-    let q = [0, 1, 2].map(|i| p[i] - f64::from(b[i][3]));
+    let q = [0, 1, 2].map(|i| p[i] - w * f64::from(b[i][3]));
     let det = dot(r0, cross(r1, r2));
     if det.abs() < 1e-12 {
         return None;
@@ -1793,6 +1918,220 @@ mod tests {
         for (p, j) in r.mesh.positions.iter().zip(&s.joint_of_vertex) {
             assert_eq!(*j, u8::from(p[1] > 0.01), "{p:?}");
         }
+    }
+
+    fn two_joints(of: Vec<u8>) -> Option<crate::model::SkeletonData> {
+        let joint = |parent: i32| crate::model::JointData {
+            parent,
+            inverse_bind: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+            rest: crate::model::Trs::IDENTITY,
+        };
+        Some(crate::model::SkeletonData {
+            joints: vec![joint(-1), joint(0)],
+            joint_of_vertex: of,
+            clips: Vec::new(),
+        })
+    }
+
+    /// An arm and a torso that meet in one line of places, each with its own
+    /// vertices there: no triangle of a level has corners of both.
+    #[test]
+    fn a_rigid_seam_never_mixes_its_joints() {
+        for torso_first in [false, true] {
+            let mut m = plain([12, 12], if torso_first { 0.0 } else { 4.0 });
+            let arm = plain([12, 12], if torso_first { 4.0 } else { 0.0 });
+            let at = m.positions.len() as u32;
+            m.positions.extend(&arm.positions);
+            m.normals.extend(&arm.normals);
+            m.colors.extend(&arm.colors);
+            m.uvs.extend(&arm.uvs);
+            m.indices.extend(arm.indices.iter().map(|i| i + at));
+            m.skeleton = two_joints((0..2 * at).map(|v| u8::from(v >= at)).collect());
+            let r = simplify(&m, &SimplifyOptions::with_error(0.04));
+            assert!(r.output_tris * 4 < r.input_tris, "{}", r.output_tris);
+            let of = &r.mesh.skeleton.as_ref().unwrap().joint_of_vertex;
+            for t in r.mesh.indices.as_chunks::<3>().0 {
+                let j = t.map(|v| of[v as usize]);
+                assert!(j[0] == j[1] && j[1] == j[2], "{j:?}");
+                // And it is the part's own joint.
+                let x = t.map(|v| r.mesh.positions[v as usize][0]);
+                let left = x.iter().sum::<f32>() / 3.0 < 4.0;
+                assert_eq!(j[0] == 1, left != torso_first, "{x:?}");
+            }
+        }
+    }
+
+    /// Weights that change along a strip: each collapse slides them a
+    /// little, and the sum stays under the error, which says it.
+    #[test]
+    fn a_skin_slides_no_further_than_the_error_says() {
+        let n = 40usize;
+        let mut m = wall([n, 2], 0.0, [2.0, 0.2], |_, _| 0.0, |_, _| [200; 4]);
+        m.uvs.clear();
+        let joint = vec![0; m.positions.len()];
+        let weight = |x: f32| (x / 2.0 * 255.0).round() as u8;
+        m.blend = m.positions.iter().map(|p| [1, weight(p[0])]).collect();
+        m.skeleton = two_joints(joint);
+        let error = 0.02;
+        let r = simplify(&m, &SimplifyOptions::with_error(error));
+        assert!(r.output_tris < r.input_tris);
+        // From outside: at each vertex of the full mesh, the level's own
+        // weight there against the one it had, over the way to the vertex it
+        // was taken from. What a chain of collapses leaves is the longest
+        // stretch without a vertex.
+        let mut at: Vec<f32> = r.mesh.positions.iter().map(|p| p[0]).collect();
+        at.sort_by(f32::total_cmp);
+        let gap = at.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max);
+        // A weight that runs 0.5 per metre, half a stretch to either side.
+        let slid = gap * 0.5 * 0.5 * gap * 0.5;
+        assert!(
+            slid <= r.error * 1.01,
+            "{gap} m apart: {slid} > {}",
+            r.error
+        );
+        assert!(r.error <= error * 1.001 && r.error > 0.0);
+    }
+
+    /// One pebble smaller than the error is no loss. A heap of them is.
+    #[test]
+    fn a_heap_of_small_parts_does_not_vanish() {
+        let error = 0.05f32;
+        let pebbles = |places: &[[f32; 3]]| {
+            let mut m = plain([2, 2], 0.0);
+            m.uvs.clear();
+            for p in places {
+                let one = ball(0.02, 4, 6);
+                let at = m.positions.len() as u32;
+                let moved = one.positions.iter();
+                m.positions
+                    .extend(moved.map(|q| [q[0] + p[0], q[1] + p[1], q[2] + p[2]]));
+                m.normals.extend(&one.normals);
+                m.colors.extend(&one.colors);
+                m.indices.extend(one.indices.iter().map(|i| i + at));
+            }
+            m
+        };
+        let left = |places: &[[f32; 3]]| {
+            let r = simplify(&pebbles(places), &SimplifyOptions::with_error(error));
+            assert!(r.error <= error);
+            let near = |p: &[f32; 3]| {
+                let d = |q: &[f32; 3]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>();
+                r.mesh.positions.iter().any(|q| d(q).sqrt() < 0.021)
+            };
+            places.iter().filter(|p| near(p)).count()
+        };
+        // A heap 40 cm wide, its stones touching.
+        let mut heap = Vec::new();
+        for i in 0..400usize {
+            let (x, y, z) = (i % 10, i / 10 % 10, i / 100);
+            let at = |k: usize| k as f32 * 0.04;
+            heap.push([1.0 + at(x), 1.0 + at(y), 0.03 + at(z)]);
+        }
+        let stays = left(&heap);
+        assert!(stays * 10 >= heap.len() * 9, "{stays} of {}", heap.len());
+        // Nails a metre apart go.
+        let nails = [[0.5, 0.5, 0.03], [1.5, 0.5, 0.03], [2.5, 0.5, 0.03]];
+        assert_eq!(left(&nails), 0);
+        // Scattered far apart, but the whole of what its material has.
+        let mut m = pebbles(&nails);
+        let wall = 8 * 3;
+        let all = m.indices.len() as u32;
+        m.submeshes = [(0, wall), (wall, all - wall)]
+            .map(|(first_index, index_count)| SubmeshData {
+                first_index,
+                index_count,
+                texture: None,
+                material: first_index.min(1),
+                name: None,
+            })
+            .to_vec();
+        let r = simplify(&m, &SimplifyOptions::with_error(error));
+        let off = r.mesh.positions.iter().filter(|p| p[2] > 0.0);
+        let seen: BTreeSet<u32> = off.map(|p| p[0].round().to_bits()).collect();
+        assert!(seen.len() >= 2, "{seen:?}");
+    }
+
+    /// A wall with two sides, a top and ends: no edge of it is open, and its
+    /// outline where the next part starts is held by its socket's plane.
+    #[test]
+    fn a_thick_kit_part_keeps_its_outline_at_a_socket() {
+        let thick = |x0: f32, sockets: bool| {
+            let wave = |x: f32, y: f32| 0.05 * sin(x * 2.3) * sin(y * 8.0);
+            let (nx, ny) = (12usize, 12usize);
+            let mut m = MeshData::default();
+            let mut quads = |at: &dyn Fn(f32, f32) -> [f32; 3], n: [f32; 3], sx: usize| {
+                let base = m.positions.len() as u32;
+                for iy in 0..=ny {
+                    for ix in 0..=sx {
+                        m.positions
+                            .push(at(ix as f32 / sx as f32, iy as f32 / ny as f32));
+                        m.normals.push(n);
+                        m.colors.push([200, 180, 160, 255]);
+                    }
+                }
+                let row = sx as u32 + 1;
+                for iy in 0..ny as u32 {
+                    for ix in 0..sx as u32 {
+                        let a = base + iy * row + ix;
+                        m.indices
+                            .extend([a, a + 1, a + row + 1, a, a + row + 1, a + row]);
+                    }
+                }
+            };
+            let front = |x: f32, y: f32| 0.15 + wave(x, y);
+            quads(
+                &|u, v| [x0 + u * 4.0, v * 3.0, front(x0 + u * 4.0, v * 3.0)],
+                [0.0, 0.0, 1.0],
+                nx,
+            );
+            quads(
+                &|u, v| [x0 + 4.0 - u * 4.0, v * 3.0, -0.15],
+                [0.0, 0.0, -1.0],
+                nx,
+            );
+            for (x, n) in [(x0, -1.0f32), (x0 + 4.0, 1.0)] {
+                quads(
+                    &|u, v| {
+                        let u = if n < 0.0 { u } else { 1.0 - u };
+                        [x, v * 3.0, -0.15 + u * (front(x, v * 3.0) + 0.15)]
+                    },
+                    [n, 0.0, 0.0],
+                    1,
+                );
+            }
+            if sockets {
+                for (x, n) in [(x0, -1.0f32), (x0 + 4.0, 1.0)] {
+                    m.markers.push(MarkerData {
+                        name: if n < 0.0 {
+                            "snap.side"
+                        } else {
+                            "snap.side.001"
+                        }
+                        .into(),
+                        joint: None,
+                        // (Its +Z is the way it faces, along X.)
+                        local: [[0.0, 0.0, n, x], [0.0, 1.0, 0.0, 1.5], [-n, 0.0, 0.0, 0.0]],
+                    });
+                }
+            }
+            m
+        };
+        let seam = |p: &[f32; 3]| p[0] == 4.0 && p[2] > 0.0;
+        let all = places(&thick(0.0, true), seam);
+        assert_eq!(all.len(), 13);
+        let far = SimplifyOptions::with_error(0.08);
+        let (left, right) = (thick(0.0, true), thick(4.0, true));
+        let near = simplify(&left, &SimplifyOptions::with_error(0.004));
+        let light = simplify(&right, &far);
+        assert!(light.output_tris * 2 < near.output_tris);
+        assert_eq!(places(&near.mesh, seam), all);
+        assert_eq!(places(&light.mesh, seam), all);
+        // Without a socket nothing says that another part starts there.
+        assert_ne!(places(&simplify(&thick(4.0, false), &far).mesh, seam), all);
     }
 
     /// The bytes themselves, so that a compiler or a host that computes

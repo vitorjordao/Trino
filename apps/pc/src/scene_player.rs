@@ -13,6 +13,7 @@ use std::time::{Instant, SystemTime};
 use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 
+use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
 use trino_core::{
     Button, Camera3, Color, InputState, ModelId, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
@@ -27,6 +28,8 @@ pub struct ScenePlayer {
     files: Vec<PathBuf>,
     scene: Scene,
     lib: Library,
+    /// What the baked models told the library ([`load_library`]).
+    facts: ModelFacts,
     /// Whose platform variants to draw (the `TRINO_SIM` profile).
     platform: Target,
     time: f32,
@@ -156,9 +159,12 @@ fn read_stamped(
 /// Materials + prefabs + what the baked models tell a scene: their boxes (for
 /// `Auto` colliders), submesh counts (for a model's `materials`) and levels
 /// of detail (for `lod: Auto`), and the baked impostors.
-fn load_library(root: &Path) -> Library {
+///
+/// `facts` are the player's for its whole run: they cost a bake of every model,
+/// and a model edited meanwhile needs a restart anyway.
+fn load_library(root: &Path, facts: &ModelFacts) -> Library {
     let mut lib = Library::load(root);
-    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
+    facts.clone().fill(&mut lib);
     lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
@@ -179,7 +185,15 @@ impl ScenePlayer {
         let stamp = |files: &[PathBuf]| fingerprint(root, files, &effect_files);
         let (stamp, files, scene) = read_stamped(&path, &listed(&path), &stamp, read);
         let scene = scene?;
-        let lib = load_library(root);
+        let platform = match trino_runner_pc::profile_from_env() {
+            trino_platform_pc::SimProfile::Native => Target::Pc,
+            trino_platform_pc::SimProfile::N64 => Target::N64,
+            trino_platform_pc::SimProfile::N3ds => Target::N3ds,
+            trino_platform_pc::SimProfile::Web => Target::Web,
+        };
+        // (The meshes it draws are the PC's, a simulated console's too.)
+        let facts = trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+        let lib = load_library(root, &facts);
         for e in &lib.errors {
             eprintln!("library: {e}");
         }
@@ -205,13 +219,8 @@ impl ScenePlayer {
             lib,
             // The simulated console's variants (`TRINO_SIM`; `n64x` and
             // `3dsnew` its expanded tier's, issue #54).
-            platform: match trino_runner_pc::profile_from_env() {
-                trino_platform_pc::SimProfile::Native => Target::Pc,
-                trino_platform_pc::SimProfile::N64 => Target::N64,
-                trino_platform_pc::SimProfile::N3ds => Target::N3ds,
-                trino_platform_pc::SimProfile::Web => Target::Web,
-            }
-            .with_tier(trino_runner_pc::tier_from_env()),
+            platform: platform.with_tier(trino_runner_pc::tier_from_env()),
+            facts,
             time: 0.0,
             last_check: Instant::now(),
             graphs: trino_asset_pipeline::anim_graph::GraphPlayback::new(&root.join(".")),
@@ -306,7 +315,7 @@ impl ScenePlayer {
         match scene {
             Ok(scene) => {
                 self.scene = scene;
-                self.lib = load_library(&self.root);
+                self.lib = load_library(&self.root, &self.facts);
                 self.graphs.clear();
                 self.reported.clear();
                 self.effects.clear();

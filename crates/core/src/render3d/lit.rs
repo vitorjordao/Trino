@@ -1128,6 +1128,31 @@ pub fn tessellate_surface(
     params: &ModelParams,
     emit: &mut dyn FnMut(ScreenTri, &[SurfaceVert; 3]),
 ) -> TnlStats {
+    surface_with(ctx, scratch, (mesh, model), params, false, emit)
+}
+
+/// [`tessellate_surface`] of water shaded per vertex: the triangles that
+/// `tessellate_with` makes of it, its long edges split where that splits
+/// them (its ripples' rings, which follow them, are no surface).
+pub fn tessellate_water_surface(
+    ctx: &TnlContext,
+    scratch: &mut SurfaceScratch,
+    mesh: &Mesh,
+    model: &Mat34,
+    params: &ModelParams,
+    emit: &mut dyn FnMut(ScreenTri, &[SurfaceVert; 3]),
+) -> TnlStats {
+    surface_with(ctx, scratch, (mesh, model), params, true, emit)
+}
+
+fn surface_with(
+    ctx: &TnlContext,
+    scratch: &mut SurfaceScratch,
+    (mesh, model): (&Mesh, &Mat34),
+    params: &ModelParams,
+    split_water: bool,
+    emit: &mut dyn FnMut(ScreenTri, &[SurfaceVert; 3]),
+) -> TnlStats {
     let mv = ctx.view.mul(model);
     let bound = match cull(ctx, mesh, model, &mv) {
         Ok(b) => b,
@@ -1139,13 +1164,13 @@ pub fn tessellate_surface(
         ([0; MAX_VERTEX_LIGHTS], 0)
     };
     let mut base = setup(ctx, mesh, model, params);
-    // Water shaded per pixel (the only water this path draws) takes its
+    // Water shaded per pixel (the only water this path lights) takes its
     // light, Fresnel, fog and foam from the interpolated world position, and
     // its UVs are perspective-correct: the depth-span bisection (applied
     // after the displacement, so it adds no swell) changes no pixel and
     // only multiplies the triangles. A kart track's sea split 3.4 k
     // triangles into ~40 k, half the frame of an integrated GPU.
-    if params.water.is_some() {
+    if params.water.is_some() && !split_water {
         base.split = false;
     }
     let s = LitSetup {

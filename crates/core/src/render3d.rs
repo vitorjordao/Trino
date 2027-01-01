@@ -63,8 +63,8 @@ pub use hw::{
 pub use lit::{
     RING_SEGMENTS, RING_VERTS, Ring, SurfaceScratch, SurfaceVert, WaterRsp, ring_flat, ring_on_rsp,
     ring_world, ripple_over_surface, ripple_ring_count, rsp_ring_mask, rsp_water_rings,
-    tessellate_ripples, tessellate_ripples_except, tessellate_surface, water_plane, water_rings,
-    water_rings_with, water_rsp, water_rsp_frame, water_vertex,
+    tessellate_ripples, tessellate_ripples_except, tessellate_surface, tessellate_water_surface,
+    water_plane, water_rings, water_rings_with, water_rsp, water_rsp_frame, water_vertex,
 };
 pub use pc::{
     PcGpuReject, pc_gpu_check, pc_gpu_mesh_check, pc_offscreen, pc_sort_depth, pc_translucent,

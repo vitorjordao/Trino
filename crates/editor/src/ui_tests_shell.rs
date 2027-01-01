@@ -1484,7 +1484,10 @@ fn a_second_opening_keeps_the_baked_assets_and_reimport_all_bakes() {
             .iter()
             .any(|e| e.text.starts_with(what))
     };
-    assert!(said(&h, "baked "), "the first opening bakes");
+    let log: Vec<&str> = (h.state().log.entries.iter().take(8))
+        .map(|e| e.text.as_str())
+        .collect();
+    assert!(said(&h, "baked "), "the first opening bakes: {log:?}");
     assert!(!said(&h, "assets are up to date"));
     let models = h.state().project.models.len();
     let sprites = h.state().project.sprites.len();
@@ -1578,6 +1581,8 @@ fn double_clicking_a_prefab_opens_it() {
     };
     let before = entity_count(&h);
     h.state_mut().assets_tab = crate::panels::assets::AssetTab::Prefabs;
+    // (The kits' prefabs come before it, a screen of them.)
+    h.state_mut().assets_filter = "tree".into();
     h.run_steps(3);
     // (A search typed in the scene's Hierarchy must not follow into the
     // prefab: "tree" would hide the prefab's own parts.)
@@ -1604,6 +1609,7 @@ fn double_clicking_a_prefab_opens_it() {
     // (A second apart from the clicks above, or these count as a third
     // and a fourth click of the same series.)
     h.state_mut().assets_tab = crate::panels::assets::AssetTab::Models;
+    h.state_mut().assets_filter = "bridge".into();
     h.run_steps(90);
     let model = crate::ui_tests::assets_label(&h, "bridge");
     double_click(&mut h, model);

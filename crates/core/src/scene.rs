@@ -2926,6 +2926,8 @@ impl SceneNode {
         if let Some(s) = &mut surfaces {
             s.intern(renderer, sets);
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::level(level));
         match surfaces {
             Some(set) => renderer.draw_model_submeshes(
                 m,
@@ -2936,6 +2938,8 @@ impl SceneNode {
             ),
             _ => renderer.draw_model_matrix(m, matrix, Material::VertexLit, params),
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::BASE);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         if cutoff.is_some() {
             renderer.set_alpha_cutoff(None);

@@ -30,6 +30,7 @@ mod i18n;
 mod impostor;
 mod install;
 mod intake;
+mod kit;
 mod lamplighter;
 mod model;
 mod model_bend;
@@ -38,6 +39,7 @@ mod n3ds_cia;
 mod n3ds_saves;
 mod n64;
 mod net;
+mod old_street;
 mod package;
 mod particles;
 mod pc_goldens;
@@ -54,12 +56,14 @@ mod rsp_count;
 mod save_cmd;
 mod save_soak;
 mod scene;
+mod scene_path;
 mod services;
 mod showcase_assets;
 mod standalone;
 mod texture;
 mod threads;
 mod trace;
+mod trim;
 mod tuning;
 mod ui;
 mod ui_render;
@@ -215,19 +219,34 @@ commands:
                        the game starts blank or as a copy of a demo
   new                  the same, asking for name, folder and template
   gen-assets           regenerate the sample master assets (dev utility)
-  scene check [file..] validate scenes/prefabs/materials (text-first loop)
+  scene check [file..] [--json] validate scenes/prefabs/materials (text-first loop)
+  kit check <kit> [--platform p] [--json]
+                       a modular kit's parts: footprints and origins, sockets
+                       on the grid, foundations, borders that must match,
+                       faces that would z-fight, cost per platform (#370)
+  kit stress <kit> [--out <sheet.png>] [--scene <file>] [--size WxH] [--json]
+                       every way its parts meet, as a scene and a sheet
+  kit list [--json]    the project's kits
   scene export [--platform pc|n64|3ds] [--bake-grading] <scene.ron> <out.rs>
                        bake a scene into no_std Rust data for games
                        (--bake-grading: its colors through post.grading)
   scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom]
+      [--view base|normals|depth|gloss|metal|occlusion|masks|lod|batches|overdraw|wire]
+      [--range <near,far>] [--probe <x,y>]..
       [--camera <entity>] [--time <seconds>] [--size WxH]
       [--out <file.png>] [--json]
                        render a scene headless: post stack before/after,
-                       the consoles' baked grading and glows
+                       the consoles' baked grading and glows; --view: one
+                       thing its surfaces are made of, --probe: its value
   lut neutral [--size 2..64] [--out <file.png>] [--json]
                        the identity grading LUT as a strip PNG to edit
   lut inspect <file.png|file.cube|luts/name> [--json]
                        a LUT's size and how far it moves colors
+  trim check [--platform pc|n64|3ds|web] [--lines N] [--fov deg] [--dir <project>] [--json]
+                       trim sheets against assets/trims/*.trim.ron: strips,
+                       maps, tiling, where a mip bleeds, console survival
+  trim template <layout> --out <file.png>
+                       a labelled guide to paint a sheet over
   post check [--json]  LUTs bake, scenes name declared LUTs, graded scenes
                        draw models graded the same on the consoles
   ui check [screen..] [--platform n64|3ds|pc|web] [--lang <lang>] [--json]
@@ -370,7 +389,11 @@ commands:
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or
                        every picture of its page
-  blender castle64 | solid-eleven [--only a,b] [--no-render]
+  blender old-street [--only a,b] [--layout] [--paint]
+                       the reference street of docs/OLD_STREET.md: its models;
+                       --layout its prefabs and scene too, --paint its leaves
+                       and the consoles' walls
+  blender castle64 | solid-eleven | old-town [--only a,b] [--no-render]
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;
                        solid-eleven: pitch, stadium, players, rig + clips)
@@ -785,6 +808,15 @@ fn main() -> ExitCode {
             // (the engine's own when no project is selected).
             scene::run(&project.root, &rest)
         }
+        (Some("kit"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`kit stress`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            kit::run(&project.root, &rest)
+        }
         (Some("lut"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
             if let Some(out) = &web_build.out {
@@ -792,6 +824,15 @@ fn main() -> ExitCode {
             }
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             post::run_lut(&project.root, &rest)
+        }
+        (Some("trim"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`trim template`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            trim::run(&project.root, &rest)
         }
         (Some("post"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

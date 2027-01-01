@@ -20,13 +20,26 @@
 
 use trino_core::perf::{FRAME_30FPS_US, N64_COST, RspWork};
 use trino_core::render3d::{
-    Camera3, GpuReject, Light, Mesh, PcGpuReject, RspReject, TnlContext, TnlScratch, TnlStats,
-    gpu_check, gpu_mesh_check, pc_gpu_check, pc_gpu_mesh_check, rsp_plan, tessellate_with,
+    Camera3, GpuReject, Light, Mesh, PcGpuReject, RspReject, ScreenTri, TnlContext, TnlScratch,
+    TnlStats, gpu_check, gpu_mesh_check, pc_gpu_check, pc_gpu_mesh_check, rsp_plan,
+    tessellate_with,
 };
-use trino_core::shadow::{ShadowFrame, ShadowPlan, ShadowTier};
-use trino_core::{LodPick, ModelId, SpriteId, Vec2};
+use trino_core::shadow::{
+    ShadowFrame, ShadowPlan, ShadowTier, blob_tris, caster_sphere, planar_tris,
+};
+use trino_core::{Color, LodPick, ModelId, SpriteId, Vec2};
 
 use crate::{Resolved, Target};
+
+/// What [`blob_tris`] writes over.
+const NO_TRI: ScreenTri = ScreenTri {
+    pts: [Vec2::ZERO; 3],
+    colors: [Color::BLACK; 3],
+    depth: 0.0,
+    z: [0.0; 3],
+    uv: [Vec2::ZERO; 3],
+    w: [1.0; 3],
+};
 
 /// What one platform's frame costs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -275,6 +288,9 @@ pub struct ShadowBudget {
     pub tier: ShadowTier,
     /// Draws that cast (`shadow` with a `cast`).
     pub casters: u32,
+    /// Blob and planar casters that draw nothing from this camera: no
+    /// receiver under them, or their shadow is out of sight.
+    pub undrawn: u32,
     pub blobs: u32,
     /// Projected onto their receiver (the 3DS's GPU, the N64's CPU T&L).
     pub planar: u32,
@@ -291,6 +307,7 @@ impl Default for ShadowBudget {
         ShadowBudget {
             tier: ShadowTier::None,
             casters: 0,
+            undrawn: 0,
             blobs: 0,
             planar: 0,
             mapped: 0,
@@ -317,6 +334,12 @@ pub fn shadow_line(b: &FrameBudget) -> Option<String> {
     );
     if s.over_budget > 0 {
         line += &format!(" ({} past the planar budget cast nothing)", s.over_budget);
+    }
+    if s.undrawn > 0 {
+        line += &format!(
+            " ({} with no receiver under them or out of sight draw none)",
+            s.undrawn
+        );
     }
     line += &format!(
         "; {} receiver{}",
@@ -682,7 +705,9 @@ pub fn estimate<'m>(
     let mut shadows = Box::new(ShadowFrame::OFF);
     shadows.set(resolved.shadows.as_ref(), &caps_of(target), ShadowTier::Map);
     b.shadows.tier = shadows.tier();
-    b.shadows.receivers = resolved.receivers().len() as u32;
+    let receivers = resolved.receivers();
+    shadows.set_receivers(&receivers);
+    b.shadows.receivers = receivers.len() as u32;
     let mut reasons: Vec<(RspReject, u32)> = Vec::new();
     let mut gpu_reasons: Vec<(GpuReject, u32)> = Vec::new();
     let mut pc_reasons: Vec<(PcGpuReject, u32)> = Vec::new();
@@ -800,15 +825,43 @@ pub fn estimate<'m>(
             }
             if params.shadow.casts() {
                 b.shadows.casters += 1;
+                // Blob and planar shadows are counted as the frame draws
+                // them: on a receiver under the caster, and in sight.
+                let sphere = caster_sphere(mesh.bounds(), &item.matrix);
                 match shadows.plan(params.shadow) {
-                    ShadowPlan::Blob { .. } => b.shadows.blobs += 1,
+                    ShadowPlan::Blob { radius } => {
+                        let blob = shadows.blob(&ctx, sphere.0, sphere.1, radius);
+                        let mut out = [NO_TRI; 7];
+                        match blob.map(|q| blob_tris(&ctx, &caps, &q, &mut out)) {
+                            Some(n) if n > 0 => b.shadows.blobs += 1,
+                            _ => b.shadows.undrawn += 1,
+                        }
+                    }
                     ShadowPlan::Map => b.shadows.mapped += 1,
                     ShadowPlan::Planar => {
-                        b.shadows.planar += 1;
-                        // The N64 flattens it through the CPU T&L: about the
-                        // caster's own T&L again.
-                        if console == Target::N64 {
-                            b.cpu_tnl.add(&stats);
+                        let mut tris = 0;
+                        if let Some(d) = shadows.planar(&ctx, sphere.0, &item.matrix, params) {
+                            let mut count = |_| tris += 1;
+                            planar_tris(
+                                &shadows,
+                                &ctx,
+                                &mut scratch,
+                                &caps,
+                                &mesh,
+                                sphere,
+                                &d,
+                                &mut count,
+                            );
+                        }
+                        if tris == 0 {
+                            b.shadows.undrawn += 1;
+                        } else {
+                            b.shadows.planar += 1;
+                            // The N64 flattens it through the CPU T&L: about
+                            // the caster's own T&L again.
+                            if console == Target::N64 {
+                                b.cpu_tnl.add(&stats);
+                            }
                         }
                     }
                     ShadowPlan::None => {}

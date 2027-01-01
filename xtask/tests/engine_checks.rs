@@ -6,6 +6,10 @@ use std::path::PathBuf;
 
 use trino_platform_pc::{PcPlatform, PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 /// A strict PC renderer with every baked asset, and a platform serving the
 /// blobs and a save file. `None` (skip) without a GPU.
 fn pc_target(profile: SimProfile, save_dir: &std::path::Path) -> Option<(PcRenderer, PcPlatform)> {
@@ -20,14 +24,8 @@ fn pc_target_on(
     save_dir: &std::path::Path,
 ) -> Option<(PcRenderer, PcPlatform)> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut renderer = match pollster::block_on(PcRenderer::new_headless(profile)) {
         Ok(r) => r,
         Err(e) => {
@@ -734,14 +732,8 @@ fn baked_showcase_matches_code_and_plays() {
         fn set_master_volume(&mut self, _: f32) {}
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut platform = PcPlatform::new(&SimProfile::N64.caps());
     for b in assets.blobs {
         platform.insert_blob(trino_core::BlobId(b.id), b.bytes);
@@ -779,14 +771,8 @@ fn idle_input_checks_pass_on_pc() {
 fn audio_checks_pass_on_pc() {
     use trino_platform_pc::PcAudio;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut audio = PcAudio::new();
     for s in assets.sounds {
         audio
@@ -967,14 +953,8 @@ fn instancing_evidence() {
 fn audio_codecs_pass_on_pc() {
     use trino_platform_pc::PcAudio;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut audio = PcAudio::new_offline(48_000);
     for s in assets.sounds {
         audio
@@ -1018,14 +998,8 @@ fn audio_codecs_pass_on_pc() {
 fn audio_control_passes_on_pc() {
     use trino_platform_pc::PcAudio;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut audio = PcAudio::new_offline(48_000);
     for s in assets.sounds {
         audio
@@ -1545,14 +1519,8 @@ fn save_recovery_passes_on_an_eeprom_like_medium() {
 #[test]
 fn physics_steps_pin_the_turned_venue_and_casts_on_pc() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut platform = PcPlatform::new(&SimProfile::N64.caps());
     for b in assets.blobs {
         platform.insert_blob(trino_core::BlobId(b.id), b.bytes);

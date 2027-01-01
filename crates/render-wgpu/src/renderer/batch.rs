@@ -142,6 +142,8 @@ pub struct TexKey {
     /// The slot of what a scrolling draw's layers add to their coordinates
     /// (`layers::LayerPhases`; 0 = nothing).
     pub phase: u16,
+    /// The draw's surface palette (`Palettes::slot`); 0: none.
+    pub palette: u16,
 }
 
 impl core::ops::Deref for TexKey {
@@ -163,13 +165,29 @@ impl TexKey {
             bind: TexBind::model(id, params, default),
             layers: params.layers.0,
             phase: 0,
+            palette: 0,
         }
     }
 
-    /// The draw reads a surface's maps (`surface.rs`): its slot is a
-    /// surface's, which only a draw lit per pixel keeps.
+    /// The draw reads a surface's maps or a palette (`surface.rs`): its
+    /// slot is a surface's or it names a palette, which only a draw lit per
+    /// pixel keeps.
     pub fn has_maps(&self) -> bool {
-        trino_core::LayersId(self.layers).surface().is_some()
+        self.palette != 0 || trino_core::LayersId(self.layers).surface().is_some()
+    }
+
+    /// Which of `surface.rs`'s two fills reads it: 0 maps, 1 a palette.
+    pub fn fill(&self) -> usize {
+        usize::from(self.palette != 0)
+    }
+
+    /// This key drawn with the palette `slot`, instead of any layers.
+    pub fn with_palette(self, slot: u16) -> TexKey {
+        TexKey {
+            layers: 0,
+            palette: slot,
+            ..self
+        }
     }
 
     /// This key with its layers' `phase`.
@@ -183,13 +201,15 @@ impl TexKey {
             bind: TexBind::billboard(id, default),
             layers: 0,
             phase: 0,
+            palette: 0,
         }
     }
 
     /// [`TexBind::group`] with the layers' slots folded in (non-zero; equal
     /// keys share it, unequal ones may collide).
     pub fn group(&self) -> u64 {
-        (self.bind.group() ^ (self.layers as u64) << 16 ^ (self.phase as u64) << 48).max(1)
+        let layers = (self.layers as u64) << 16 ^ (self.palette as u64) << 32;
+        (self.bind.group() ^ layers ^ (self.phase as u64) << 48).max(1)
     }
 }
 

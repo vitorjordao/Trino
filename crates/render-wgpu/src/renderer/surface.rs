@@ -1,7 +1,9 @@
-//! Surfaces with maps (issue #365, ADR 0121): the pipelines of the draws
-//! that read a normal map, a packed occlusion / roughness / metalness map or
-//! a height over their texture and its layers, on both T&L paths, in the base
-//! tier and in the linear one, with their HDR, MSAA and linear-blend twins.
+//! Surfaces with maps (issue #365, ADR 0121) and surface palettes (issue
+//! #367, ADR 0123): the pipelines of the draws that read a normal map, a
+//! packed occlusion / roughness / metalness map or a height over their
+//! texture and its layers, or a palette's surfaces by vertex, on both T&L
+//! paths, in the base tier and in the linear one, with their HDR, MSAA and
+//! linear-blend twins.
 //!
 //! Their modules are copies of the four that light per pixel, with the lines
 //! that read the draw's own texel, normal, gloss and metal replaced by what
@@ -23,8 +25,53 @@ use super::family::{Family, Filler};
 use super::linear::{self, Terms};
 use super::{MSAA_SAMPLES, OFFSCREEN_FORMAT, gpu_tnl};
 
-/// The maps and what reads them, appended to each module.
-const WGSL: &str = include_str!("surface.wgsl");
+/// What fills a pixel of these modules.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fill {
+    /// A surface's maps (`surface.wgsl`).
+    Maps,
+    /// A palette's surfaces (`palette.wgsl`).
+    Palette,
+}
+
+impl Fill {
+    /// What is appended to each module.
+    fn wgsl(self) -> &'static str {
+        match self {
+            Fill::Maps => concat!(
+                include_str!("surface_common.wgsl"),
+                include_str!("surface.wgsl")
+            ),
+            Fill::Palette => concat!(
+                include_str!("surface_common.wgsl"),
+                include_str!("palette.wgsl")
+            ),
+        }
+    }
+
+    /// The lines that stand for the draw's own texel: `lit_by` picks the
+    /// light set, `eye` and `to_sun` are read from it for the parallax, and
+    /// `flat` is where a palette draw's number is ([`palette.wgsl`]).
+    fn pixel(self, [lit_by, eye, to_sun, flat]: [&str; 4]) -> String {
+        let call = match self {
+            Fill::Maps => {
+                format!("surf_pixel(in.uv, in.world, in.normal, in.weights, {eye}, {to_sun})")
+            }
+            Fill::Palette => {
+                format!("pal_pixel(in.uv, in.world, in.normal, in.weights, u32({flat} + 0.5))")
+            }
+        };
+        format!("let lit_by = {lit_by};\n    let sp = {call};\n    let base = sp.base;")
+    }
+
+    /// What stands for the detail layer's sample: a palette draw has none.
+    fn detail(self, scale: &str) -> String {
+        match self {
+            Fill::Maps => format!("surf_detail(sp.uv, in.uv, {scale})"),
+            Fill::Palette => "vec4<f32>(1.0)".to_string(),
+        }
+    }
+}
 
 /// `source` with pieces of its function `name` replaced. Each is there once,
 /// or the module it copies changed and this one has to follow.
@@ -45,21 +92,33 @@ const BASE: &str = "let base = textureSample(t_sprite, s_sprite, in.uv);";
 const LAYERED: &str = "let surf = layered(in.uv, base, in.weights, in.world);";
 const RELIEF: &str = "layer_relief(in.normal, in.world, surf.w)";
 
-/// The linear tier's fragment over the maps.
-fn linear_patched(source: &str) -> String {
+/// The linear tier's fragment over the maps or a palette.
+fn linear_patched(source: &str, fill: Fill) -> String {
+    let pixel = fill.pixel([
+        "lin_bits(in.glow.w) & 31u",
+        "lin_sets.sets[lit_by].eye.xyz",
+        "lin_sets.sets[lit_by].to_sun.xyz",
+        "in.tint.w",
+    ]);
+    let detail = fill.detail("detail_scale");
+    // A palette draw's number is where the gloss and the detail's scale are.
+    let scale = "let detail_scale = f32((packed >> 8u) & 31u);";
+    let source = match fill {
+        Fill::Maps => source.to_string(),
+        Fill::Palette => patched(
+            source,
+            "linear_color",
+            &[(scale, "let detail_scale = 0.0;")],
+        ),
+    };
     patched(
-        source,
+        &source,
         "linear_color",
         &[
-            (
-                BASE,
-                "let lit_by = lin_bits(in.glow.w) & 31u;
-    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, lin_sets.sets[lit_by].eye.xyz, lin_sets.sets[lit_by].to_sun.xyz);
-    let base = sp.base;",
-            ),
+            (BASE, pixel.as_str()),
             (
                 "textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0))",
-                "surf_detail(sp.uv, in.uv, detail_scale)",
+                detail.as_str(),
             ),
             (LAYERED, "let surf = sp.surf;"),
             (RELIEF, "sp.normal"),
@@ -69,7 +128,7 @@ fn linear_patched(source: &str) -> String {
             ),
             (
                 "max(f32(packed & 255u) / 255.0, wet * 0.9)",
-                "max(surf_or(sp.gloss, f32(packed & 255u) / 255.0), wet * 0.9)",
+                "max(surf_gloss(sp.gloss, f32(packed & 255u) / 255.0), wet * 0.9)",
             ),
             ("var visible = 1.0;", "var visible = sp.self_shadow;"),
             (
@@ -94,29 +153,56 @@ fn linear_patched(source: &str) -> String {
     )
 }
 
+/// The GPU path's vertex function `name` of a palette draw: its stream at
+/// location 15 (`SurfVertex`) gives the weights and the flat number, which
+/// takes the place of what `number` says.
+fn palette_vertex(source: &str, name: &str, number: &str, also: &[(&str, &str)]) -> String {
+    let head = format!("fn {name}(v: MeshIn, inst: InstIn)");
+    let with = format!("fn {name}(v: MeshIn, inst: InstIn, @location(15) corner: vec2<u32>)");
+    let mut edits = vec![
+        (head.as_str(), with.as_str()),
+        (
+            "out.weights = m.weights;",
+            "out.weights = pal_weights(corner);",
+        ),
+        (number, "pal_flat(corner.x, inst.palette.x),"),
+    ];
+    edits.extend_from_slice(also);
+    // (`patched` starts past the name: the head is cut with it.)
+    let at = source
+        .find(&head)
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let end = at + source[at..].find("\n}\n").expect("the function's end");
+    let mut body = source[at..end].to_string();
+    for (from, to) in edits {
+        assert_eq!(body.matches(from).count(), 1, "{name}: {from}");
+        body = body.replace(from, to);
+    }
+    [&source[..at], &body, &source[end..]].concat()
+}
+
 /// The CPU path's module in the base tier. The sun's diffuse is in the vertex
 /// colors: what the maps change of it is a gain (`surf_gain`).
-pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
+pub(crate) fn tri_base_wgsl(webgl2: bool, fill: Fill) -> String {
     let scene = if webgl2 {
         super::depth_as_float(super::SCENE_WGSL)
     } else {
         super::SCENE_WGSL.to_string()
     };
+    let pixel = fill.pixel([
+        "u32(in.params.y + 0.5) & 31u",
+        "light_sets.sets[lit_by].eye.xyz",
+        "-light_sets.sets[lit_by].sun_dir.xyz",
+        "in.params.x",
+    ]);
+    let detail = fill.detail("in.tex.y");
     let lit = patched(
         &scene,
         "tri_lit_color",
         &[
-            (
-                BASE,
-                "let lit_by = u32(in.params.y + 0.5) & 31u;
-    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, light_sets.sets[lit_by].eye.xyz, -light_sets.sets[lit_by].sun_dir.xyz);
-    let base = sp.base;",
-            ),
+            (BASE, pixel.as_str()),
             (LAYERED, "let surf = sp.surf;"),
-            (
-                "detail_texel(in.uv, in.tex)",
-                "surf_detail(sp.uv, in.uv, in.tex.y)",
-            ),
+            ("detail_texel(in.uv, in.tex)", detail.as_str()),
             (RELIEF, "sp.normal"),
             (
                 "layer_relief_gain(
@@ -138,29 +224,41 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
             ),
             (
                 "max(in.params.x, wet * 0.9)",
-                "max(surf_or(surf_shine.x, in.params.x), wet * 0.9)",
+                "max(surf_gloss(surf_shine.x, in.params.x), wet * 0.9)",
             ),
         ],
-    ) + WGSL
+    ) + fill.wgsl()
 }
 
 /// The GPU T&L path's module in the base tier.
-pub(crate) fn mesh_base_wgsl() -> String {
+pub(crate) fn mesh_base_wgsl(fill: Fill) -> String {
+    let pixel = fill.pixel([
+        "u32(in.params.y + 0.5) & 31u",
+        "light_sets.sets[lit_by].eye.xyz",
+        "-light_sets.sets[lit_by].sun_dir.xyz",
+        "in.params.x",
+    ]);
+    let detail = fill.detail("in.params.z");
+    let source = gpu_tnl::MESH_WGSL;
+    let source = match fill {
+        Fill::Maps => source.to_string(),
+        Fill::Palette => palette_vertex(
+            source,
+            "vs_mesh_lit",
+            "f32((flags >> 8u) & 255u) / 255.0,",
+            &[(
+                "m.out.params.y,\n        m.out.params.z,",
+                "0.0,\n        0.0,",
+            )],
+        ),
+    };
     patched(
-        gpu_tnl::MESH_WGSL,
+        &source,
         "mesh_lit_color",
         &[
-            (
-                BASE,
-                "let lit_by = u32(in.params.y + 0.5) & 31u;
-    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, light_sets.sets[lit_by].eye.xyz, -light_sets.sets[lit_by].sun_dir.xyz);
-    let base = sp.base;",
-            ),
+            (BASE, pixel.as_str()),
             (LAYERED, "let surf = sp.surf;"),
-            (
-                "detail_factor(in.uv, in.params.z)",
-                "surf_detail(sp.uv, in.uv, in.params.z)",
-            ),
+            ("detail_factor(in.uv, in.params.z)", detail.as_str()),
             (RELIEF, "sp.normal"),
             (
                 "let metal = f32(packed >> 13u) / 255.0;
@@ -179,10 +277,10 @@ pub(crate) fn mesh_base_wgsl() -> String {
             ),
             (
                 "max(in.params.x, wet * 0.9)",
-                "max(surf_or(sp.gloss, in.params.x), wet * 0.9)",
+                "max(surf_gloss(sp.gloss, in.params.x), wet * 0.9)",
             ),
         ],
-    ) + WGSL
+    ) + fill.wgsl()
 }
 
 fn with_lamps(source: String, lamps: bool) -> String {
@@ -194,13 +292,37 @@ fn with_lamps(source: String, lamps: bool) -> String {
 }
 
 /// The CPU path's module in the linear tier.
-pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, lamps: bool) -> String {
-    linear_patched(&with_lamps(linear::tri_wgsl(webgl2, terms), lamps)) + WGSL
+pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, lamps: bool, fill: Fill) -> String {
+    let mut source = with_lamps(linear::tri_wgsl(webgl2, terms), lamps);
+    if fill == Fill::Palette {
+        // The number comes in the gloss's place and goes through as it is.
+        source = patched(
+            &source,
+            "vs_tri_linear",
+            &[
+                ("let cut = floor(in.gloss * 0.5);", "let cut = 0.0;"),
+                (
+                    "lin_gloss_detail(in.gloss - cut * 2.0, f32(in.tex.y & 255u), u32(cut)),",
+                    "in.gloss,",
+                ),
+            ],
+        );
+    }
+    linear_patched(&source, fill) + fill.wgsl()
 }
 
 /// The GPU T&L path's module in the linear tier.
-pub(crate) fn mesh_linear_wgsl(terms: Terms, lamps: bool) -> String {
-    linear_patched(&with_lamps(linear::mesh_wgsl(terms), lamps)) + WGSL
+pub(crate) fn mesh_linear_wgsl(terms: Terms, lamps: bool, fill: Fill) -> String {
+    let mut source = with_lamps(linear::mesh_wgsl(terms), lamps);
+    if fill == Fill::Palette {
+        source = palette_vertex(
+            &source,
+            "vs_mesh_linear",
+            "lin_gloss_detail(\n            f32((flags >> 8u) & 255u) / 255.0,\n            m.out.params.y,\n            mesh_cut(inst),\n        ),",
+            &[],
+        );
+    }
+    linear_patched(&source, fill) + fill.wgsl()
 }
 
 /// What the shader reads of a surface (`SurfParams`).
@@ -260,7 +382,7 @@ impl SurfUniform {
             size: [height.0 as f32, height.1 as f32, 0.0, 0.0],
             a3: [0.0; 4],
             b3: [0.0; 4],
-            proj: [0.0; 4],
+            proj: projections(layers),
             water: [0.0; 4],
         }
     }
@@ -277,26 +399,29 @@ impl SurfUniform {
     }
 }
 
+/// `Projection::code` of each slot, the fourth last.
+fn projections(layers: Option<&SurfaceLayers>) -> [f32; 4] {
+    let Some(l) = layers else {
+        return [0.0; 4];
+    };
+    let [a, b, c] = l.layers;
+    [a, b, c, l.fourth].map(|s| s.map_or(0.0, |s| s.projection.code() as f32))
+}
+
 /// The maps' places in the group.
 pub(super) const MAP_BINDINGS: [u32; 3] = [10, 11, 12];
 pub(super) const PARAMS_BINDING: u32 = 13;
 pub(super) const SAMPLER_BINDING: u32 = 15;
+/// The fourth slot's picture, in a surface's layout only.
+pub(super) const LAYER3_BINDING: u32 = 14;
 
 /// The textures' layout of a draw with a surface: every other 3D draw's
 /// entries, and the maps.
 pub(super) fn surf_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let mut entries = super::tex3d_entries().to_vec();
     entries.extend(MAP_BINDINGS.map(super::tex_entry));
-    entries.push(wgpu::BindGroupLayoutEntry {
-        binding: PARAMS_BINDING,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: wgpu::BufferSize::new(SurfUniform::SIZE),
-        },
-        count: None,
-    });
+    entries.push(super::tex_entry(LAYER3_BINDING));
+    entries.push(uniform_entry(SurfUniform::SIZE));
     entries.push(super::sampler_entry(SAMPLER_BINDING));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("trino-surface-bgl"),
@@ -304,9 +429,48 @@ pub(super) fn surf_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// The textures' layout of a palette's draw: every other 3D draw's entries,
+/// the two arrays, the dirt and the palette's numbers.
+pub(super) fn pal_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let array = |binding| {
+        let mut entry = super::tex_entry(binding);
+        if let wgpu::BindingType::Texture { view_dimension, .. } = &mut entry.ty {
+            *view_dimension = wgpu::TextureViewDimension::D2Array;
+        }
+        entry
+    };
+    let mut entries = super::tex3d_entries().to_vec();
+    entries.extend([
+        array(MAP_BINDINGS[0]),
+        array(MAP_BINDINGS[1]),
+        super::tex_entry(MAP_BINDINGS[2]),
+    ]);
+    entries.push(uniform_entry(super::palette::UNIFORM_BYTES));
+    entries.push(super::sampler_entry(SAMPLER_BINDING));
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-palette-bgl"),
+        entries: &entries,
+    })
+}
+
+fn uniform_entry(size: u64) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: PARAMS_BINDING,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(size),
+        },
+        count: None,
+    }
+}
+
 /// Which set of pipelines a draw with a surface needs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Variant {
+    /// A palette's draws, not a surface's maps.
+    pub palette: bool,
     /// `None`: the base tier; else the linear one's rung, and whether marked
     /// lamps cast shadows.
     pub linear: Option<(Terms, bool)>,
@@ -322,7 +486,15 @@ pub(crate) struct Variant {
 const TIERS: usize = 1 + 2 * Terms::COUNT;
 
 impl Variant {
-    pub(crate) const COUNT: usize = TIERS * 8;
+    pub(crate) const COUNT: usize = TIERS * 16;
+
+    pub(crate) fn fill(self) -> Fill {
+        if self.palette {
+            Fill::Palette
+        } else {
+            Fill::Maps
+        }
+    }
 
     fn tier(linear: Option<(Terms, bool)>) -> usize {
         match linear {
@@ -332,7 +504,8 @@ impl Variant {
     }
 
     pub(crate) fn slot(self) -> usize {
-        Self::tier(self.linear) * 8
+        Self::tier(self.linear) * 16
+            + self.palette as usize * 8
             + self.blend as usize * 4
             + self.hdr as usize * 2
             + self.ms as usize
@@ -341,7 +514,8 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            linear: (i / 8)
+            palette: i & 8 != 0,
+            linear: (i / 16)
                 .checked_sub(1)
                 .map(|t| (Terms::ALL[t / 2], t % 2 == 1)),
             blend: i & 4 != 0,
@@ -389,9 +563,10 @@ impl SurfacePipes {
 #[derive(Clone)]
 pub(crate) struct SurfaceSource {
     webgl2: bool,
-    /// The CPU path's layout and the GPU path's, by tier (base, linear).
-    base: [wgpu::PipelineLayout; 2],
-    linear: Option<[wgpu::PipelineLayout; 2]>,
+    /// By [`Fill`], the CPU path's layout and the GPU path's; by tier (base,
+    /// linear).
+    base: [[wgpu::PipelineLayout; 2]; 2],
+    linear: Option<[[wgpu::PipelineLayout; 2]; 2]>,
 }
 
 /// `groups`: the globals', the textures' and the lights' layouts.
@@ -420,25 +595,27 @@ fn layouts(
 }
 
 impl SurfaceSource {
+    /// `textures`: the layout of each [`Fill`]'s textures.
     fn new(
         device: &wgpu::Device,
-        groups: [&wgpu::BindGroupLayout; 3],
+        [globals, lights]: [&wgpu::BindGroupLayout; 2],
+        textures: [&wgpu::BindGroupLayout; 2],
         webgl2: bool,
     ) -> SurfaceSource {
         SurfaceSource {
             webgl2,
-            base: layouts(device, groups),
+            base: textures.map(|t| layouts(device, [globals, t, lights])),
             linear: None,
         }
     }
 
     /// The CPU path's module and the GPU path's.
-    fn wgsl(&self, linear: Option<(Terms, bool)>, blend: bool) -> [String; 2] {
+    fn wgsl(&self, linear: Option<(Terms, bool)>, blend: bool, fill: Fill) -> [String; 2] {
         let sources = match linear {
-            None => [tri_base_wgsl(self.webgl2), mesh_base_wgsl()],
+            None => [tri_base_wgsl(self.webgl2, fill), mesh_base_wgsl(fill)],
             Some((terms, lamps)) => [
-                tri_linear_wgsl(self.webgl2, terms, lamps),
-                mesh_linear_wgsl(terms, lamps),
+                tri_linear_wgsl(self.webgl2, terms, lamps, fill),
+                mesh_linear_wgsl(terms, lamps, fill),
             ],
         };
         if blend {
@@ -453,8 +630,9 @@ impl SurfaceSource {
         device: &wgpu::Device,
         linear: Option<(Terms, bool)>,
         blend: bool,
+        fill: Fill,
     ) -> [wgpu::ShaderModule; 2] {
-        let [tri, mesh] = self.wgsl(linear, blend);
+        let [tri, mesh] = self.wgsl(linear, blend, fill);
         [
             module(device, "surface_tri.wgsl", tri),
             module(device, "surface_mesh.wgsl", mesh),
@@ -469,7 +647,7 @@ impl SurfaceSource {
         float: wgpu::TextureFormat,
     ) -> SurfacePipes {
         let (format, samples) = (v.format(float), v.samples());
-        let ([tri_layout, mesh_layout], (vs_tri, fs_tri), (vs_mesh, fs_mesh)) = match v.linear {
+        let (layouts, (vs_tri, fs_tri), (vs_mesh, fs_mesh)) = match v.linear {
             None => (
                 &self.base,
                 (
@@ -490,6 +668,7 @@ impl SurfaceSource {
                 )
             }
         };
+        let [tri_layout, mesh_layout] = &layouts[v.palette as usize];
         let (dev, layout, shader) = (device.clone(), tri_layout.clone(), tri_shader.clone());
         let tri = Family::new(move |i| {
             let alpha = wgpu::BlendState::ALPHA_BLENDING;
@@ -518,6 +697,7 @@ impl SurfaceSource {
             (vs_mesh, fs_mesh),
             samples,
             format,
+            v.palette,
         );
         SurfacePipes { tri, mesh }
     }
@@ -527,9 +707,11 @@ impl SurfaceSource {
 pub(super) struct SurfaceGpu {
     /// The layout of a surface's textures ([`surf_bgl`]).
     pub bgl: wgpu::BindGroupLayout,
+    /// A palette's ([`pal_bgl`]).
+    pub pal_bgl: wgpu::BindGroupLayout,
     source: SurfaceSource,
-    /// By tier, then plain or returning linear color.
-    shaders: [[Option<[wgpu::ShaderModule; 2]>; 2]; TIERS],
+    /// By tier, plain or returning linear color, and [`Fill`].
+    shaders: [[[Option<[wgpu::ShaderModule; 2]>; 2]; 2]; TIERS],
     pipes: [Option<SurfacePipes>; Variant::COUNT],
 }
 
@@ -540,10 +722,11 @@ impl SurfaceGpu {
         [globals, lights]: [&wgpu::BindGroupLayout; 2],
         webgl2: bool,
     ) -> SurfaceGpu {
-        let bgl = surf_bgl(device);
+        let (bgl, pal_bgl) = (surf_bgl(device), pal_bgl(device));
         SurfaceGpu {
-            source: SurfaceSource::new(device, [globals, &bgl, lights], webgl2),
+            source: SurfaceSource::new(device, [globals, lights], [&bgl, &pal_bgl], webgl2),
             bgl,
+            pal_bgl,
             shaders: Default::default(),
             pipes: std::array::from_fn(|_| None),
         }
@@ -557,7 +740,8 @@ impl SurfaceGpu {
         sets: &wgpu::BindGroupLayout,
     ) {
         if self.source.linear.is_none() {
-            self.source.linear = Some(layouts(device, [globals, &self.bgl, sets]));
+            let textures = [&self.bgl, &self.pal_bgl];
+            self.source.linear = Some(textures.map(|t| layouts(device, [globals, t, sets])));
         }
     }
 
@@ -573,8 +757,8 @@ impl SurfaceGpu {
         if self.pipes(v).is_some() {
             return;
         }
-        let shaders = self.shaders[Variant::tier(v.linear)][v.blend as usize]
-            .get_or_insert_with(|| self.source.shaders(device, v.linear, v.blend));
+        let shaders = self.shaders[Variant::tier(v.linear)][v.blend as usize][v.palette as usize]
+            .get_or_insert_with(|| self.source.shaders(device, v.linear, v.blend, v.fill()));
         self.pipes[v.slot()] = Some(self.source.build(device, shaders, v, float));
     }
 
@@ -608,21 +792,22 @@ mod tests {
 
     /// Every module, as the browsers and the others read it.
     fn modules(webgl2: bool) -> Vec<(String, String)> {
-        let mut all = vec![
-            ("surface tri".to_string(), tri_base_wgsl(webgl2)),
-            ("surface mesh".to_string(), mesh_base_wgsl()),
-        ];
-        for terms in Terms::ALL {
-            for lamps in [false, true] {
-                let name = format!("{terms:?}, lamps {lamps}");
-                all.push((
-                    format!("surface tri, {name}"),
-                    tri_linear_wgsl(webgl2, terms, lamps),
-                ));
-                all.push((
-                    format!("surface mesh, {name}"),
-                    mesh_linear_wgsl(terms, lamps),
-                ));
+        let mut all = Vec::new();
+        for fill in [Fill::Maps, Fill::Palette] {
+            all.push((format!("{fill:?} tri"), tri_base_wgsl(webgl2, fill)));
+            all.push((format!("{fill:?} mesh"), mesh_base_wgsl(fill)));
+            for terms in Terms::ALL {
+                for lamps in [false, true] {
+                    let name = format!("{terms:?}, lamps {lamps}");
+                    all.push((
+                        format!("{fill:?} tri, {name}"),
+                        tri_linear_wgsl(webgl2, terms, lamps, fill),
+                    ));
+                    all.push((
+                        format!("{fill:?} mesh, {name}"),
+                        mesh_linear_wgsl(terms, lamps, fill),
+                    ));
+                }
             }
         }
         all

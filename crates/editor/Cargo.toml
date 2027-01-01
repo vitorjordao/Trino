@@ -16,6 +16,8 @@ trino-net = { workspace = true }
 trino-core = { workspace = true }
 trino-scene = { workspace = true }
 trino-platform-pc = { workspace = true }
+# The palettes' upload (issue #367), as the game's host does it.
+trino-runner-pc = { path = "../runner-pc", default-features = false }
 # Play in editor: the scene runtime (tag rules: player / coin / goal).
 showcase = { workspace = true }
 # Project launcher: "Create new project" (same scaffolder as `xtask new`).

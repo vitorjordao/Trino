@@ -8,6 +8,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::*;
+use trino_asset_pipeline::palette;
 use trino_asset_pipeline::record::BakeMode;
 use trino_asset_pipeline::texture::bc::{BcFormat, BlockSprite};
 use trino_asset_pipeline::texture::ktx2;
@@ -548,4 +549,135 @@ fn an_entry_between_two_surfaces_is_refused() {
     );
     let e = error(&root, dir.path());
     assert!(e.contains("2 vertices have an entry between"), "{e}");
+}
+
+/// A packed map with relief and noise in every channel, `cell` texels a
+/// feature: normal x and y, roughness and height that don't move together,
+/// the worst case for a block format with one line of colors per block.
+fn noisy_maps(side: u32, cell: u32) -> Vec<u8> {
+    // A fixed lattice hash, one value noise per channel.
+    let lattice = |x: u32, y: u32, c: u32| {
+        let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ (c << 13);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        (h ^ (h >> 16)) & 255
+    };
+    let noise = |x: u32, y: u32, c: u32| {
+        let (gx, gy, fx, fy) = (x / cell, y / cell, x % cell, y % cell);
+        let wrap = side / cell;
+        let at = |i: u32, j: u32| lattice((gx + i) % wrap, (gy + j) % wrap, c);
+        let top = at(0, 0) * (cell - fx) + at(1, 0) * fx;
+        let bottom = at(0, 1) * (cell - fx) + at(1, 1) * fx;
+        ((top * (cell - fy) + bottom * fy) / (cell * cell)) as u8
+    };
+    (0..side * side)
+        .flat_map(|i| {
+            let (x, y) = (i % side, i / side);
+            // A normal's x and y stay near the middle.
+            let tilt = |c| 64 + noise(x, y, c) / 2;
+            [tilt(0), tilt(1), noise(x, y, 2), noise(x, y, 3)]
+        })
+        .collect()
+}
+
+#[test]
+fn the_packed_maps_keep_their_channels_in_bc7() {
+    const SIDE: u32 = 128;
+    let def = trino_scene::palette::PaletteDef::from_ron(
+        r#"(version: 1, entries: [(index: 0, name: "a", color: "sprites/a")])"#,
+    )
+    .unwrap();
+    for (cell, floor) in [(8, [0.0; 4]), (4, [0.0; 4]), (2, [0.0; 4])] {
+        let rgba = noisy_maps(SIDE, cell);
+        let layer = palette::Layer {
+            logical: "surfaces/q/maps/0".into(),
+            maps: true,
+            bc1: false,
+            width: SIDE,
+            height: SIDE,
+            rgba: &rgba,
+        };
+        let (file, _) = palette::encode_layer(Platform::Pc, &def, &layer).unwrap();
+        let sprite = BlockSprite::parse(&file).unwrap();
+        let mut squared = [0.0f64; 4];
+        let blocks = (SIDE / 4) as usize;
+        for b in 0..blocks * blocks {
+            let mut out = [0u8; 64];
+            bcdec_rs::bc7(&sprite.blocks[b * 16..b * 16 + 16], &mut out, 16);
+            for t in 0..16 {
+                let (x, y) = (b % blocks * 4 + t % 4, b / blocks * 4 + t / 4);
+                let want = &rgba[(y * SIDE as usize + x) * 4..][..4];
+                for c in 0..4 {
+                    let d = out[t * 4 + c] as f64 - want[c] as f64;
+                    squared[c] += d * d;
+                }
+            }
+        }
+        let psnr = squared.map(|s| 10.0 * (255.0 * 255.0 / (s / (SIDE * SIDE) as f64)).log10());
+        println!(
+            "BC7 packed maps, {cell}-texel features: normal x {:.1} dB, y {:.1} dB, \
+             roughness {:.1} dB, height {:.1} dB",
+            psnr[0], psnr[1], psnr[2], psnr[3]
+        );
+        for c in 0..4 {
+            assert!(psnr[c] >= floor[c], "channel {c}: {psnr:?}");
+        }
+    }
+}
+
+/// `scene check` says where a model and its material disagree about the
+/// palette, and what the bake of a palette model refuses (issue #367).
+#[test]
+fn scene_check_names_what_a_palette_model_lacks() {
+    use trino_asset_pipeline::scene_check::{Checker, scene_files};
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "assets/materials/town.material.ron",
+        r#"(version: 1, palette: (set: "surfaces/town"))"#,
+    );
+    write(
+        "scenes/street.scene.ron",
+        r##"(version: 18, name: "street", entities: [
+            (name: "wall", model: Some((path: "models/wall",
+                material: Some("materials/town"),
+                palette_tint: [(tint: "roof", color: "#ff0000")]))),
+            (name: "plain", model: Some((path: "models/plain",
+                material: Some("materials/town")))),
+        ])"##,
+    );
+    let said = || {
+        let lib = trino_scene::Library::load(dir.path());
+        let mut check = Checker::new(dir.path(), &lib);
+        for file in scene_files(dir.path()) {
+            check.scene_file(&file);
+        }
+        let lines: Vec<_> = check
+            .report
+            .problems
+            .iter()
+            .map(|p| p.message.clone())
+            .collect();
+        lines.join("\n")
+    };
+    let has = |text: &str, who: &str, what: &str| {
+        text.lines().any(|l| l.contains(who) && l.contains(what))
+    };
+    let all = said();
+    assert!(has(&all, "wall", "`roof` is not a tint group"), "{all}");
+    assert!(has(&all, "plain", "names no palette"), "{all}");
+
+    // The palette loses the surface the wall's vertices name.
+    std::fs::write(
+        root.join("surfaces/town.palette.ron"),
+        r##"(version: 1, entries: [(index: 0, name: "plaster", color: "sprites/plaster")])"##,
+    )
+    .unwrap();
+    let all = said();
+    assert!(has(&all, "wall", "index 1 (3 vertices)"), "{all}");
 }

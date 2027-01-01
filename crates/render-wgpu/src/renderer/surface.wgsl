@@ -43,97 +43,73 @@ const SURF_NORMAL: u32 = 1u;
 const SURF_ORM: u32 = 2u;
 const SURF_HEIGHT: u32 = 4u;
 
-// What a pixel is made of, before any light.
-struct SurfPixel {
-    // The draw's texture as it is (its alpha counts).
-    base: vec4<f32>,
-    // rgb: the color under the layers; w: the blended height.
-    surf: vec4<f32>,
-    // The direction under every slope on it. Any length; zero for a draw
-    // without normals.
-    normal: vec3<f32>,
-    // Below 0: the draw's own.
-    gloss: f32,
-    metal: f32,
-    // What is left of the ambient light, and of the sun in the shadow the
-    // height throws on itself.
-    occlusion: f32,
-    self_shadow: f32,
-    // Where the texture is read, and the point it stands for: the pixel's
-    // own, unless a parallax moves them.
+// The fourth slot's picture (`SurfaceLayers::fourth`).
+@group(1) @binding(14) var t_layer3: texture_2d<f32>;
+
+// A pixel as the slots read it: on the UVs or in the world.
+struct SurfHere {
     uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
     world: vec3<f32>,
-};
-
-// The gloss and the metalness of this pixel, for code that only has the
-// draw's (`shade_lit`).
-var<private> surf_shine: vec2<f32> = vec2<f32>(-1.0, -1.0);
-
-fn surf_or(map: f32, draw: f32) -> f32 {
-    return select(draw, map, map >= 0.0);
-}
-
-// The directions of a texture on a surface (`trino_core::surface_set::Frame`).
-struct SurfFrame {
-    // Where u grows, and up the picture.
-    t: vec3<f32>,
-    b: vec3<f32>,
+    dpx: vec3<f32>,
+    dpy: vec3<f32>,
     n: vec3<f32>,
-    // u and v per world unit along t and b.
-    per_m: vec2<f32>,
-    ok: bool,
 };
 
-// `frame_from`: from how the place and the texture coordinate change from
-// pixel to pixel. Each direction is solved apart: mirrored and turned
-// coordinates need nothing more, and a mesh needs no tangents.
-fn surf_frame(dpx: vec3<f32>, dpy: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, n: vec3<f32>) -> SurfFrame {
-    var f: SurfFrame;
-    let det = dx.x * dy.y - dx.y * dy.x;
-    let n2 = dot(n, n);
-    if !(abs(det) > 1e-5 * length(dx) * length(dy) && n2 > 1e-8) {
-        return f;
-    }
-    f.n = n * inverseSqrt(n2);
-    var pu = (dpx * dy.y - dpy * dx.y) / det;
-    var pv = (dpy * dx.x - dpx * dy.x) / det;
-    pu -= f.n * dot(f.n, pu);
-    pv -= f.n * dot(f.n, pv);
-    let long = vec2<f32>(length(pu), length(pv));
-    if !(min(long.x, long.y) > 1e-12) {
-        return f;
-    }
-    f.t = pu / long.x;
-    f.b = -pv / long.y;
-    f.per_m = 1.0 / long;
-    f.ok = true;
-    return f;
-}
+// Where one slot reads (`SurfaceLayer::samples`): three places with their
+// rates of change, and the weight of each.
+struct SurfReads {
+    at0: vec2<f32>,
+    x0: vec2<f32>,
+    y0: vec2<f32>,
+    at1: vec2<f32>,
+    x1: vec2<f32>,
+    y1: vec2<f32>,
+    at2: vec2<f32>,
+    x2: vec2<f32>,
+    y2: vec2<f32>,
+    w: vec3<f32>,
+};
 
-// The slope in a normal map's texel, as a gradient (`normal_gradient`). 128
-// is a byte's middle: a flat texel is flat to the bit. Blue isn't read: two
-// channels are all BC5 keeps.
-fn surf_map_gradient(rg: vec2<f32>, f: SurfFrame) -> vec3<f32> {
-    let m = (rg * 255.0 - 128.0) / 127.0 * surf_params.head.x;
-    let z = sqrt(max(1.0 - dot(m, m), 1.0 / 16384.0));
-    return (f.t * m.x + f.b * m.y) * (-1.0 / z);
-}
-
-// The slope of a height in world units from its change from pixel to pixel
-// (`height_gradient`; `layer_relief`'s).
-fn surf_height_gradient(dpx: vec3<f32>, dpy: vec3<f32>, dh: vec2<f32>, n: vec3<f32>) -> vec3<f32> {
-    let r1 = cross(dpy, n);
-    let r2 = cross(n, dpx);
-    let det = dot(dpx, r1);
-    if abs(det) < 1e-20 {
-        return vec3<f32>(0.0);
+// `kind`: `Projection::code`.
+fn surf_reads(kind: f32, h: SurfHere) -> SurfReads {
+    var r: SurfReads;
+    r.at0 = h.uv;
+    r.x0 = h.dx;
+    r.y0 = h.dy;
+    r.w = vec3<f32>(1.0, 0.0, 0.0);
+    if kind > 1.5 {
+        let flip = vec2<f32>(1.0, -1.0);
+        r.at0 = h.world.zy * flip;
+        r.x0 = h.dpx.zy * flip;
+        r.y0 = h.dpy.zy * flip;
+        r.at1 = h.world.xz;
+        r.x1 = h.dpx.xz;
+        r.y1 = h.dpy.xz;
+        r.at2 = h.world.xy * flip;
+        r.x2 = h.dpx.xy * flip;
+        r.y2 = h.dpy.xy * flip;
+        let n2 = dot(h.n, h.n);
+        let u = h.n * inverseSqrt(max(n2, 1e-12));
+        let p = u * u;
+        let w = p * p;
+        let sum = w.x + w.y + w.z;
+        r.w = select(vec3<f32>(0.0, 1.0, 0.0), w / max(sum, 1e-12), sum > 1e-12);
+    } else if kind > 0.5 {
+        r.at0 = h.world.xz;
+        r.x0 = h.dpx.xz;
+        r.y0 = h.dpy.xz;
     }
-    return (r1 * dh.x + r2 * dh.y) / det;
+    return r;
 }
 
 // `layered` at a place whose rates of change are given: the color and the
 // blended height.
-fn surf_layered(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, base: vec4<f32>, weights: vec3<f32>) -> vec4<f32> {
+fn surf_layered(here: SurfHere, base: vec4<f32>, weights: vec4<f32>) -> vec4<f32> {
+    let uv = here.uv;
+    let dx = here.dx;
+    let dy = here.dy;
     let head = layer_params.head;
     let m = textureSampleGrad(t_layer_mask, s_layer, uv * head.y + layer_params.shift.xy, dx * head.y, dy * head.y);
     var rgb = base.rgb;
@@ -148,35 +124,64 @@ fn surf_layered(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, base: vec4<f32>, we
     }
     var w = m.rgb;
     if head.x > 1.5 {
-        w = w * weights;
+        w = w * weights.rgb;
     }
     let a = layer_params.a;
     let b = layer_params.b;
     var s = vec4<f32>(rgb, layer_luma(rgb));
     if a[0].w > 0.5 {
-        let t = textureSampleGrad(t_layer0, s_layer, layer_uv(uv, a[0]) + b[0].yz, layer_uv(dx, a[0]), layer_uv(dy, a[0]));
+        let r = surf_reads(surf_params.proj[0], here);
+        // A projected picture lies still: no scroll.
+        let shift = select(b[0].yz, vec2<f32>(0.0), surf_params.proj[0] > 0.5);
+        var t = textureSampleGrad(t_layer0, s_layer, layer_uv(r.at0, a[0]) + shift, layer_uv(r.x0, a[0]), layer_uv(r.y0, a[0]));
+        if surf_params.proj[0] > 1.5 {
+            t = t * r.w.x
+                + textureSampleGrad(t_layer0, s_layer, layer_uv(r.at1, a[0]), layer_uv(r.x1, a[0]), layer_uv(r.y1, a[0])) * r.w.y
+                + textureSampleGrad(t_layer0, s_layer, layer_uv(r.at2, a[0]), layer_uv(r.x2, a[0]), layer_uv(r.y2, a[0])) * r.w.z;
+        }
         s = layer_over(s, t, w.r, a[0], b[0]);
     }
     if a[1].w > 0.5 {
-        let t = textureSampleGrad(t_layer1, s_layer, layer_uv(uv, a[1]) + b[1].yz, layer_uv(dx, a[1]), layer_uv(dy, a[1]));
+        let r = surf_reads(surf_params.proj[1], here);
+        // A projected picture lies still: no scroll.
+        let shift = select(b[1].yz, vec2<f32>(0.0), surf_params.proj[1] > 0.5);
+        var t = textureSampleGrad(t_layer1, s_layer, layer_uv(r.at0, a[1]) + shift, layer_uv(r.x0, a[1]), layer_uv(r.y0, a[1]));
+        if surf_params.proj[1] > 1.5 {
+            t = t * r.w.x
+                + textureSampleGrad(t_layer1, s_layer, layer_uv(r.at1, a[1]), layer_uv(r.x1, a[1]), layer_uv(r.y1, a[1])) * r.w.y
+                + textureSampleGrad(t_layer1, s_layer, layer_uv(r.at2, a[1]), layer_uv(r.x2, a[1]), layer_uv(r.y2, a[1])) * r.w.z;
+        }
         s = layer_over(s, t, w.g, a[1], b[1]);
     }
     if a[2].w > 0.5 {
-        let t = textureSampleGrad(t_layer2, s_layer, layer_uv(uv, a[2]) + b[2].yz, layer_uv(dx, a[2]), layer_uv(dy, a[2]));
+        let r = surf_reads(surf_params.proj[2], here);
+        // A projected picture lies still: no scroll.
+        let shift = select(b[2].yz, vec2<f32>(0.0), surf_params.proj[2] > 0.5);
+        var t = textureSampleGrad(t_layer2, s_layer, layer_uv(r.at0, a[2]) + shift, layer_uv(r.x0, a[2]), layer_uv(r.y0, a[2]));
+        if surf_params.proj[2] > 1.5 {
+            t = t * r.w.x
+                + textureSampleGrad(t_layer2, s_layer, layer_uv(r.at1, a[2]), layer_uv(r.x1, a[2]), layer_uv(r.y1, a[2])) * r.w.y
+                + textureSampleGrad(t_layer2, s_layer, layer_uv(r.at2, a[2]), layer_uv(r.x2, a[2]), layer_uv(r.y2, a[2])) * r.w.z;
+        }
         s = layer_over(s, t, w.b, a[2], b[2]);
     }
-    return s;
-}
-
-// The draw's detail layer at the pixel (white without one): `at` is where the
-// texture is read, `uv` the coordinate as it comes.
-fn surf_detail(at: vec2<f32>, uv: vec2<f32>, scale: f32) -> vec4<f32> {
-    let dx = dpdx(uv) * scale;
-    let dy = dpdy(uv) * scale;
-    if scale <= 0.0 {
-        return vec4<f32>(1.0);
+    var w3 = select(m.a, 1.0, head.w > 0.5);
+    if head.x > 1.5 {
+        w3 *= weights.a;
     }
-    return vec4<f32>(textureSampleGrad(t_detail, s_detail, at * scale, dx, dy).rgb, 1.0);
+    if layer_params.liquid[2].w > 0.5 {
+        let r = surf_reads(surf_params.proj[3], here);
+        // A projected picture lies still: no scroll.
+        let shift = select(layer_params.liquid[3].yz, vec2<f32>(0.0), surf_params.proj[3] > 0.5);
+        var t = textureSampleGrad(t_layer3, s_layer, layer_uv(r.at0, layer_params.liquid[2]) + shift, layer_uv(r.x0, layer_params.liquid[2]), layer_uv(r.y0, layer_params.liquid[2]));
+        if surf_params.proj[3] > 1.5 {
+            t = t * r.w.x
+                + textureSampleGrad(t_layer3, s_layer, layer_uv(r.at1, layer_params.liquid[2]), layer_uv(r.x1, layer_params.liquid[2]), layer_uv(r.y1, layer_params.liquid[2])) * r.w.y
+                + textureSampleGrad(t_layer3, s_layer, layer_uv(r.at2, layer_params.liquid[2]), layer_uv(r.x2, layer_params.liquid[2]), layer_uv(r.y2, layer_params.liquid[2])) * r.w.z;
+        }
+        s = layer_over(s, t, w3, layer_params.liquid[2], layer_params.liquid[3]);
+    }
+    return s;
 }
 
 // Everything the maps say of a pixel. `n`: the interpolated normal, any
@@ -185,7 +190,7 @@ fn surf_detail(at: vec2<f32>, uv: vec2<f32>, scale: f32) -> vec4<f32> {
 //
 // Derivatives first, of the coordinates as they come: call it at the top of
 // the fragment. Every texture is then read with them.
-fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>, eye: vec3<f32>, to_sun: vec3<f32>) -> SurfPixel {
+fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec4<f32>, eye: vec3<f32>, to_sun: vec3<f32>) -> SurfPixel {
     let dpx = dpdx(world);
     let dpy = dpdy(world);
     let dx = dpdx(uv);
@@ -200,7 +205,15 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
     p.base = textureSampleGrad(t_sprite, s_sprite, p.uv, dx, dy);
     p.surf = vec4<f32>(p.base.rgb, 0.0);
     if layer_params.head.x > 0.5 {
-        p.surf = surf_layered(p.uv, dx, dy, p.base, weights);
+        // (`world` and its rates: where the projected slots lie.)
+        let here = SurfHere(p.uv, dx, dy, p.world, dpx, dpy, n);
+        p.surf = surf_layered(here, p.base, weights);
+        // The waterline, kept where a liquid's rows are (`LayerUniform::tide`).
+        let tide = layer_params.liquid[0];
+        if tide.y > 0.5 {
+            surf_wet = smoothstep(-0.025, 0.025, tide.x - p.world.y);
+            p.surf = vec4<f32>(p.surf.rgb * (1.0 - 0.45 * surf_wet), p.surf.w);
+        }
     } else if (maps & SURF_HEIGHT) != 0u {
         p.surf.w = textureSampleGrad(t_surf_height, s_surf, p.uv, dx, dy).r;
     }
@@ -215,7 +228,8 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
         let up = n * inverseSqrt(n2);
         var slope = vec3<f32>(0.0);
         if f.ok && (maps & SURF_NORMAL) != 0u {
-            slope = surf_map_gradient(textureSampleGrad(t_surf_normal, s_surf, p.uv, dx, dy).rg, f);
+            let rg = textureSampleGrad(t_surf_normal, s_surf, p.uv, dx, dy).rg;
+            slope = surf_map_gradient(rg, f, surf_params.head.x);
         }
         slope += surf_height_gradient(dpx, dpy, dh, up);
         p.normal = up - slope;
@@ -232,17 +246,4 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
     }
     surf_shine = vec2<f32>(p.gloss, p.metal);
     return p;
-}
-
-// The base tier's light on this pixel over what its vertices were lit by
-// (`base_gain`): they hold the ambient `amb` and the sun on `n`; the pixel
-// wants the sun on its own normal, less what a metal gives up, and the
-// ambient its occlusion leaves.
-fn surf_gain(p: SurfPixel, n: vec3<f32>, to_sun: vec3<f32>, amb: f32) -> f32 {
-    if dot(n, n) < 1e-8 {
-        return 1.0;
-    }
-    let d0 = max(dot(normalize(n), to_sun), 0.0);
-    let d1 = max(dot(normalize(p.normal), to_sun), 0.0) * p.self_shadow * (1.0 - max(p.metal, 0.0));
-    return clamp((amb * p.occlusion + (1.0 - amb) * d1) / max(amb + (1.0 - amb) * d0, 0.05), 0.0, 2.0);
 }

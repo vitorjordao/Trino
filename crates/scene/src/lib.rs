@@ -53,6 +53,7 @@ mod listed;
 mod lod;
 pub mod material;
 pub mod palette;
+pub use palette::{PaletteDef, PaletteTintDef, PaletteUse};
 pub mod physics;
 pub mod platform;
 pub mod prefab;
@@ -91,7 +92,7 @@ pub use resolve::{
     DrawItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into, resolve_part,
     resolve_without_into,
 };
-pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef};
+pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef, ProjectionDef};
 pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};
@@ -1650,6 +1651,12 @@ pub struct ModelComponent {
     /// ```
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette: Vec<SlotColorDef>,
+    /// The colors of this entity's tint groups, by name, where its material
+    /// names a surface palette (issue #367): ten houses of one model in ten
+    /// colors, drawn in one instanced call.
+    /// `palette_tint: [(tint: "walls", color: "#d9c27a")]`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_tint: Vec<PaletteTintDef>,
     /// One material per submesh of a model baked with several (issue #177,
     /// ADR 0059; the manifest's `submeshes = true`): entry `i` is a material
     /// file (`"materials/wood"`) for submesh `i`, in the order `cargo xtask
@@ -1841,6 +1848,7 @@ impl ModelComponent {
             anim: None,
             lod: art::LodChain::default(),
             palette: Vec::new(),
+            palette_tint: Vec::new(),
             materials: Vec::new(),
         }
     }

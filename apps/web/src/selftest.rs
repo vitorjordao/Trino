@@ -89,6 +89,7 @@ const PLANAR_ONCE: &str = "planar shadows, 32 bits";
 const LINEAR_SKY: &str = "linear sky";
 /// And cards with normal and packed maps (ADR 0121): a golden too.
 const SURFACE_MAPS: &str = "surface maps";
+const SURFACE_PALETTE: &str = "surface palette";
 /// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
@@ -899,6 +900,11 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((SURFACE_MAPS, Some(host.renderer.start_read_offscreen())));
+                    if let Err(e) = upload_palettes(&mut host.renderer) {
+                        self.failed = Some(e);
+                    }
+                    castle64::surface_palette::frame(&mut host.renderer);
+                    reads.push((SURFACE_PALETTE, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -956,6 +962,7 @@ impl Run {
                             LEVEL_FADE,
                             LINEAR_SKY,
                             SURFACE_MAPS,
+                            SURFACE_PALETTE,
                         ]
                         .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
@@ -985,6 +992,9 @@ impl Run {
                             } else if *name == SURFACE_MAPS {
                                 js::trino_frame("surface_maps", w, h, &px);
                                 castle64::surface_maps::check_surface_maps(caps, (w, h), pixel)
+                                    .map(|worst| worst.is_some())
+                            } else if *name == SURFACE_PALETTE {
+                                castle64::surface_palette::check(caps, (w, h), pixel)
                                     .map(|worst| worst.is_some())
                             } else {
                                 // A golden too: the turned cards (#249).
@@ -1443,4 +1453,34 @@ fn castle_frame(c: &mut CastleRun, host: &mut WebHost, frame_no: &mut u32) -> Re
         _ => {}
     }
     Ok(false)
+}
+
+/// The `surface palette` step's two palettes (issue #367) and their meshes:
+/// six and twelve layers, which GL would read as a cube map without the
+/// padding layer.
+fn upload_palettes(renderer: &mut trino_platform_web::PcRenderer) -> Result<(), String> {
+    use castle64::surface_palette as step;
+    use trino_core::palette::{PaletteId, array_layers};
+    use trino_platform_web::PaletteArray;
+    for (name, model, n) in step::PALETTES {
+        let id = PaletteId::from_name(name);
+        renderer
+            .upload_palette(id, &step::table(n))
+            .map_err(|e| format!("{name}: {e}"))?;
+        for (k, which) in [PaletteArray::Color, PaletteArray::Maps]
+            .into_iter()
+            .enumerate()
+        {
+            let data: Vec<_> = (0..array_layers(n))
+                .map(|i| step::layer(n, i)[k].clone())
+                .collect();
+            let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
+            let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+            if !renderer.upload_palette_layers(id, which, None, &refs) {
+                return Err(format!("{name}: its layers were refused"));
+            }
+        }
+        renderer.upload_mesh(trino_core::ModelId::from_path(model), step::mesh(name, n));
+    }
+    Ok(())
 }

@@ -1215,7 +1215,7 @@ fn visit(
                                 toon = def.toon_surface();
                             }
                         }
-                        surface = def.surface();
+                        surface = ctx.lib.material_surface(def);
                         alpha_cutoff = def.alpha_cutoff_byte();
                     }
                     def.params(m.tint)
@@ -1306,7 +1306,7 @@ fn visit(
                 ));
             }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
-            sets.push(def.surface().filter(|_| draws));
+            sets.push(ctx.lib.material_surface(def).filter(|_| draws));
         }
         if !m.materials.is_empty() {
             surface = None;
@@ -1398,6 +1398,41 @@ fn visit(
             };
         }
         params.palette = Some(palette);
+    }
+    // A palette's tints (issue #367): the file's, or the entity's over them.
+    // The consoles take them too, their meshes' color slots being the tint
+    // groups; all white is no palette at all, which costs them nothing.
+    if let Some(m) = model_c {
+        let def = m.material.as_ref().and_then(|p| ctx.lib.materials.get(p));
+        match def.and_then(|d| ctx.lib.material_palette(d)) {
+            Some(file) if m.palette.is_empty() => {
+                let (colors, problems) = file.tinted(&m.palette_tint);
+                let problems = problems.into_iter().map(|p| format!("{name}: {p}"));
+                ctx.out.warnings.extend(problems);
+                if colors != [trino_core::Color::WHITE; 4] {
+                    params.palette = Some(colors);
+                }
+            }
+            Some(_) if !m.palette_tint.is_empty() => ctx.out.warnings.push(format!(
+                "{name}: palette and palette_tint both color the model: palette wins"
+            )),
+            None if !m.palette_tint.is_empty() => ctx.out.warnings.push(format!(
+                "{name}: palette_tint without a material that names a palette \
+                 (palette: (set: \"surfaces/<name>\")) — ignored"
+            )),
+            _ => {}
+        }
+        if let Some(used) = def.and_then(|d| d.palette.as_ref())
+            && ctx
+                .lib
+                .material_palette(def.expect("it was just read"))
+                .is_none()
+        {
+            ctx.out.warnings.push(format!(
+                "{name}: unknown palette `{}` (assets/{}.palette.ron)",
+                used.set, used.set
+            ));
+        }
     }
     let outline = match (&e.outline, &model) {
         (Some(o), Some((_, path))) => {

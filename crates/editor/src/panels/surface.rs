@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, RichText};
 use trino_asset_pipeline::texture::TexKind;
-use trino_scene::{LayerBlendDef, LayerDef, LayersDef, MapsDef, MaterialDef};
+use trino_scene::{LayerBlendDef, LayerDef, LayersDef, MapsDef, MaterialDef, ProjectionDef};
 
 use crate::app::Cmd;
 use crate::panels::pickers;
@@ -285,6 +285,12 @@ pub fn layers_editor(
             )
             .changed();
     });
+    theme::prop(ui, "Tide", |ui| {
+        changed |= ui
+            .checkbox(&mut l.waterline, "Wet below the waterline")
+            .on_hover_text("Darker and shinier below the height the game sets for the frame")
+            .changed();
+    });
     theme::prop(ui, "Stand out (mm)", |ui| {
         changed |= ui
             .add(theme::slider(&mut l.relief_mm, 0..=255))
@@ -329,12 +335,47 @@ pub fn layers_editor(
             }
         });
         theme::prop(ui, "", |ui| {
-            let range = LayersDef::SCALE_RANGE;
-            let scale = theme::drag(&mut s.scale).speed(0.01).prefix("× ");
-            changed |= ui
-                .add(scale.range(range.0..=range.1))
-                .on_hover_text("Its repeats per repeat of the base")
-                .changed();
+            let tile = match s.projection {
+                ProjectionDef::World { tile_m } | ProjectionDef::Triplanar { tile_m } => tile_m,
+                ProjectionDef::Uv => 2.0,
+            };
+            for p in [
+                ProjectionDef::Uv,
+                ProjectionDef::World { tile_m: tile },
+                ProjectionDef::Triplanar { tile_m: tile },
+            ] {
+                let same = std::mem::discriminant(&s.projection) == std::mem::discriminant(&p);
+                let r = ui.selectable_label(same, p.label());
+                let r = r.on_hover_text(match p {
+                    ProjectionDef::Uv => "On the mesh's UVs",
+                    ProjectionDef::World { .. } => "On the ground, whatever the UVs",
+                    ProjectionDef::Triplanar { .. } => "From three sides: cliffs and walls",
+                });
+                if r.clicked() && !same {
+                    s.projection = p;
+                    s.scale = 1.0;
+                    changed = true;
+                }
+            }
+        });
+        theme::prop(ui, "", |ui| {
+            if let ProjectionDef::World { tile_m } | ProjectionDef::Triplanar { tile_m } =
+                &mut s.projection
+            {
+                let range = ProjectionDef::TILE_RANGE;
+                let tile = theme::drag(tile_m).speed(0.01).suffix(" m");
+                changed |= ui
+                    .add(tile.range(range.0..=range.1))
+                    .on_hover_text("Metres one repeat of it covers")
+                    .changed();
+            } else {
+                let range = LayersDef::SCALE_RANGE;
+                let scale = theme::drag(&mut s.scale).speed(0.01).prefix("× ");
+                changed |= ui
+                    .add(scale.range(range.0..=range.1))
+                    .on_hover_text("Its repeats per repeat of the base")
+                    .changed();
+            }
             let turn = theme::drag(&mut s.turn).speed(0.005).prefix("turn ");
             changed |= ui
                 .add(turn.range(-1.0..=1.0))
@@ -357,7 +398,7 @@ pub fn layers_editor(
         l.slots.remove(i);
         changed = true;
     }
-    if l.slots.len() < trino_core::layers::MAX_LAYERS {
+    if l.slots.len() < trino_core::layers::MAX_SLOTS {
         theme::prop(ui, "", |ui| {
             if ui.small_button("Add a layer").clicked() {
                 l.slots.push(LayerDef::default());

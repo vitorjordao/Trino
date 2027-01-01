@@ -152,6 +152,17 @@ pub struct MaterialDef {
         serialize_with = "crate::anim::bare_ser"
     )]
     pub layers: Option<crate::LayersDef>,
+    /// The surface palette the model's `SURF` picks from
+    /// (`palette: (set: "surfaces/old_town")`, issue #367, ADR 0123): PC and
+    /// Web draw its surfaces over the material's maps; the consoles have the
+    /// mean colors their bake wrote.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub palette: Option<crate::PaletteUse>,
     /// `Add`: light added to the frame (sparks, flames, glows; ADR 0043
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
@@ -405,6 +416,7 @@ impl Default for MaterialDef {
             outline: None,
             maps: None,
             layers: None,
+            palette: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
@@ -480,6 +492,28 @@ impl MaterialDef {
             }
             if self.maps.is_some() && self.shading == ShadingDef::Unlit {
                 out.push("maps do nothing under shading Unlit: there is no light to turn".into());
+            }
+        }
+        if let Some(p) = &self.palette {
+            out.extend(p.problem());
+            let other = [
+                (self.liquid.is_some(), "a liquid"),
+                (self.water.is_some(), "a water surface"),
+                (self.toon_surface().is_some(), "a toon material"),
+            ];
+            for (_, what) in other.iter().filter(|(is, _)| *is) {
+                out.push(format!("palette does nothing on {what}"));
+            }
+            if self.detail.is_some() || self.alpha_cutoff.is_some() || self.emissive != [0; 3] {
+                out.push(
+                    "palette with detail, alpha_cutoff or emissive: a palette draw has none".into(),
+                );
+            }
+            if self.maps.is_some() || self.layers.is_some() || self.gloss != 0 {
+                out.push(
+                    "palette with maps, layers or gloss: the palette's surfaces bring their own"
+                        .into(),
+                );
             }
         }
         let s = self.emissive_strength;
@@ -582,6 +616,7 @@ impl MaterialDef {
                 .as_ref()
                 .map_or(trino_core::SurfaceMaps::NONE, crate::MapsDef::core),
             layers: self.layers.as_ref().map(crate::LayersDef::core),
+            palette: self.palette.as_ref().map(crate::PaletteUse::core),
             ..Surface::NONE
         };
         (!s.is_none()).then_some(s)

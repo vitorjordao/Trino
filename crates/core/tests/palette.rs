@@ -2,8 +2,8 @@
 
 use trino_core::Color;
 use trino_core::palette::{
-    DIRT_PROJECT, ENTRY_PROJECT, ENTRY_UNTILE, ENTRY_USED, PaletteError, PaletteId, SurfacePalette,
-    array_layers, blob_len,
+    DIRT_PROJECT, ENTRY_PROJECT, ENTRY_UNTILE, ENTRY_USED, PaletteError, PaletteId, PalettePoint,
+    PaletteShade, PaletteTexel, SurfacePalette, array_layers, blob_len, nearest_plane,
 };
 use trino_core::render::SpriteId;
 
@@ -193,4 +193,84 @@ fn surf_sections_parse_validate_and_survive_the_layout() {
         bad(triangle(0, &[values[0], values[1], [16, 0, 0, 0]])),
         Some(MeshError::BadSection)
     );
+}
+
+/// Three surfaces meeting over a quarter, without variation or dirt.
+fn shading_palette() -> Vec<u8> {
+    let mut b = blob(3);
+    b[16..20].copy_from_slice(&0.25f32.to_le_bytes());
+    b[28..36].fill(0);
+    b[36..40].fill(0);
+    b
+}
+
+fn solid(color: [f32; 3], height: f32) -> PaletteTexel {
+    PaletteTexel {
+        color,
+        maps: [0.5, 0.5, 0.25, height],
+    }
+}
+
+fn point(entries: [u8; 3], bary: [f32; 3]) -> PalettePoint {
+    PalettePoint {
+        entries,
+        bary,
+        uv: [0.0, 0.0],
+        world: [0.0; 3],
+        normal: [0.0, 1.0, 0.0],
+        dirt: 0.0,
+        occlusion: 1.0,
+    }
+}
+
+fn shade_at(entries: [u8; 3], bary: [f32; 3], heights: [f32; 3]) -> PaletteShade {
+    let bytes = shading_palette();
+    let palette = SurfacePalette::parse(&bytes).unwrap();
+    let colors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    palette.shade(
+        &point(entries, bary),
+        [Color::WHITE; 4],
+        |e, _| solid(colors[e as usize], heights[e as usize]),
+        |_| unreachable!("no dirt"),
+    )
+}
+
+#[test]
+fn one_surface_is_itself_wherever_it_is() {
+    for bary in [[1.0, 0.0, 0.0], [0.2, 0.3, 0.5], [0.0, 0.5, 0.5]] {
+        let s = shade_at([1, 1, 1], bary, [0.0, 0.5, 0.0]);
+        assert_eq!(s.color, [0.0, 1.0, 0.0], "{bary:?}");
+        assert_eq!(s.weights, [1.0, 0.0, 0.0]);
+    }
+}
+
+#[test]
+fn the_higher_surface_wins_the_middle() {
+    let s = shade_at([0, 1, 0], [0.3, 0.5, 0.2], [0.0, 0.0, 0.0]);
+    // Level: 0.5 against 0.5 (the two corners of entry 0 add up).
+    assert_eq!(s.weights[0], s.weights[1]);
+    let s = shade_at([0, 1, 0], [0.3, 0.5, 0.2], [0.0, 1.0, 0.0]);
+    assert_eq!(s.color, [0.0, 1.0, 0.0], "the higher one alone");
+}
+
+/// On the edge two triangles share, the corner across from it counts for
+/// nothing, however high its surface is.
+#[test]
+fn neighbor_triangles_agree_on_their_edge() {
+    for t in [0.0f32, 0.1, 0.35, 0.5, 0.8, 1.0] {
+        let edge = [1.0 - t, t, 0.0];
+        let a = shade_at([0, 1, 2], edge, [0.3, 0.6, 1.0]);
+        let b = shade_at([0, 1, 0], edge, [0.3, 0.6, 1.0]);
+        for k in 0..3 {
+            assert!((a.color[k] - b.color[k]).abs() < 1e-6, "{t}: {a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn the_nearest_plane_of_a_normal() {
+    let p = [1.0, 2.0, 3.0];
+    assert_eq!(nearest_plane(p, [0.1, 1.0, 0.2]), [1.0, 3.0]);
+    assert_eq!(nearest_plane(p, [-1.0, 0.0, 0.2]), [3.0, -2.0]);
+    assert_eq!(nearest_plane(p, [0.0, 0.1, -1.0]), [1.0, -2.0]);
 }

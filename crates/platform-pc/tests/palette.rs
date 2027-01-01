@@ -1,0 +1,407 @@
+//! Surface palettes on the PC renderer (issue #367, ADR 0123): every pixel of
+//! a triangle is what `trino_core::palette` says, on both T&L paths; ten
+//! tinted copies are one draw; a 33rd set of tints is counted; the console
+//! profiles draw the vertex colors. GPU-gated like the goldens.
+
+mod common;
+#[path = "common/surface_ref.rs"]
+mod surface_ref;
+
+use common::{headless, model, px};
+use trino_core::palette::{
+    ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
+};
+use trino_core::render3d::Camera3;
+use trino_core::{Color, Instance, Mat34, Material, ModelParams, Renderer, Shading, Vec2, Vec3};
+use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
+
+const SIZE: (u32, u32) = (240, 160);
+const SIDE: u32 = 4;
+const PALETTE: &str = "surfaces/test";
+const BLEND: f32 = 0.25;
+
+/// The colors of the three surfaces; the second takes tint slot 1.
+const COLORS: [[u8; 3]; 3] = [[220, 60, 40], [200, 200, 200], [30, 90, 210]];
+
+fn id() -> PaletteId {
+    PaletteId::from_name(PALETTE)
+}
+
+/// A `TPAL` of the three surfaces: no dirt, no variation.
+fn table() -> Vec<u8> {
+    let n = COLORS.len();
+    let layers = array_layers(n);
+    let mut out = b"TPAL".to_vec();
+    out.extend_from_slice(&[1, n as u8, layers as u8, 0]);
+    out.extend_from_slice(&(SIDE as u16).to_le_bytes());
+    out.extend_from_slice(&(SIDE as u16).to_le_bytes());
+    for v in [2.0f32, BLEND, 1.0, 6.0, 0.0, 0.0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&[255; 16]);
+    for (i, c) in COLORS.iter().enumerate() {
+        out.extend_from_slice(c);
+        out.push(u8::from(i == 1));
+        out.extend_from_slice(&1.0f32.to_le_bytes());
+        out.extend_from_slice(&1.0f32.to_le_bytes());
+        out.extend_from_slice(&[ENTRY_USED, i as u8, 0, 0]);
+    }
+    for array in [1000u32, 2000] {
+        for i in 0..layers {
+            out.extend_from_slice(&(array + i.min(n - 1) as u32).to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Flat normal, fully rough, half high.
+const MAPS: [u8; 4] = [128, 128, 255, 128];
+
+fn upload(r: &mut PcRenderer) {
+    r.upload_palette(id(), &table()).expect("a whole table");
+    let layers = array_layers(COLORS.len());
+    let solid = |c: [u8; 4]| c.repeat((SIDE * SIDE) as usize);
+    let colors: Vec<_> = (0..layers)
+        .map(|i| {
+            let [r, g, b] = COLORS[i.min(COLORS.len() - 1)];
+            solid([r, g, b, 255])
+        })
+        .collect();
+    let maps = vec![solid(MAPS); layers];
+    for (which, data) in [(PaletteArray::Color, colors), (PaletteArray::Maps, maps)] {
+        let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
+        let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+        assert!(r.upload_palette_layers(id(), which, None, &refs));
+    }
+}
+
+/// A triangle facing the camera of [`camera`], its corners.
+const CORNERS: [[f32; 3]; 3] = [[-1.1, -0.9, 0.0], [0.0, 1.0, 0.0], [1.2, -0.8, 0.0]];
+
+/// A TMDL of the triangle with UVs and a `SURF` of `entries`.
+fn mesh(entries: [u8; 3]) -> Vec<u8> {
+    let mut out = b"TMDL".to_vec();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(&3u32.to_le_bytes());
+    for v in CORNERS.as_flattened() {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [0.0f32, 0.0, -1.0].repeat(3) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&[255; 12]);
+    for i in [0u16, 1, 2] {
+        out.extend_from_slice(&i.to_le_bytes());
+    }
+    out.extend_from_slice(b"TXUV");
+    out.extend_from_slice(&24u32.to_le_bytes());
+    for v in [0.0f32, 1.0, 0.5, 0.0, 1.0, 1.0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(b"SURF");
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&id().0.to_le_bytes());
+    for e in entries {
+        out.extend_from_slice(&[e, 0, 255, 0]);
+    }
+    out
+}
+
+fn camera() -> Camera3 {
+    Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.4),
+        target: Vec3::ZERO,
+        fov_y: 52f32.to_radians(),
+        ..Camera3::DEFAULT
+    }
+}
+
+fn params() -> ModelParams {
+    ModelParams {
+        shading: Shading::Unlit,
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    }
+}
+
+/// One GPU test at a time, and Mesa's software filter exact (CI's Linux).
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let held = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    surface_ref::exact_filters();
+    held
+}
+
+fn renderer(profile: SimProfile) -> Option<PcRenderer> {
+    let mut r = headless(profile)?;
+    if profile == SimProfile::Native {
+        r.set_internal_size(SIZE.0, SIZE.1);
+    }
+    upload(&mut r);
+    Some(r)
+}
+
+fn frame(r: &mut PcRenderer, draw: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
+    r.begin_frame(Color::BLACK);
+    r.set_camera(&camera());
+    draw(r);
+    r.end_frame();
+    r.read_offscreen()
+}
+
+/// The pixels well inside the triangle, each with its weights.
+fn inside() -> Vec<(u32, u32, [f32; 3])> {
+    let screen = Vec2::new(SIZE.0 as f32, SIZE.1 as f32);
+    let [a, b, c] = CORNERS.map(|p| {
+        let p = Vec3::new(p[0], p[1], p[2]);
+        camera().world_to_screen(p, screen).expect("in front")
+    });
+    let area = |a: Vec2, b: Vec2, p: Vec2| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    let whole = area(a, b, c);
+    let mut out = Vec::new();
+    for y in 0..SIZE.1 {
+        for x in 0..SIZE.0 {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let w = [area(b, c, p), area(c, a, p), area(a, b, p)].map(|v| v / whole);
+            if w.iter().all(|&w| w > 0.02) {
+                out.push((x, y, w));
+            }
+        }
+    }
+    assert!(out.len() > 4000, "{} pixels", out.len());
+    out
+}
+
+/// What the reference says of a pixel.
+fn expected(entries: [u8; 3], tints: [Color; 4], bary: [f32; 3]) -> [u8; 3] {
+    let bytes = table();
+    let palette = SurfacePalette::parse(&bytes).expect("a whole table");
+    let at = PalettePoint {
+        entries,
+        bary,
+        uv: [0.0; 2],
+        world: [0.0; 3],
+        normal: [0.0, 0.0, -1.0],
+        dirt: 0.0,
+        occlusion: 1.0,
+    };
+    let sample = |e: u8, _| {
+        let [r, g, b] = COLORS[e as usize];
+        PaletteTexel {
+            color: [r, g, b].map(|v| f32::from(v) / 255.0),
+            maps: MAPS.map(|v| f32::from(v) / 255.0),
+        }
+    };
+    let shade = palette.shade(&at, tints, sample, |_| [1.0; 4]);
+    shade.color.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+}
+
+fn check(frame: &[u8], entries: [u8; 3], tints: [Color; 4], what: &str) {
+    let mut worst = 0;
+    for (x, y, w) in inside() {
+        let got = px(frame, SIZE.0, x, y);
+        let want = expected(entries, tints, w);
+        let off = (0..3).map(|k| got[k].abs_diff(want[k])).max().unwrap_or(0);
+        worst = worst.max(off);
+    }
+    assert!(worst <= 2, "{what}: {worst} steps of 255 off the reference");
+}
+
+#[test]
+fn every_pixel_is_the_reference_on_both_paths() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let white = [Color::WHITE; 4];
+    let green = [
+        Color::rgb(40, 250, 90),
+        Color::WHITE,
+        Color::WHITE,
+        Color::WHITE,
+    ];
+    let cases = [[0, 1, 2], [0, 2, 2], [1, 1, 1], [2, 0, 1]];
+    for (k, entries) in cases.into_iter().enumerate() {
+        let id = model(&format!("models/tri{k}"));
+        r.upload_mesh(id, mesh(entries));
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for tints in [white, green] {
+                let p = ModelParams {
+                    palette: (tints != white).then_some(tints),
+                    ..params()
+                };
+                let f = frame(&mut r, |r| {
+                    r.draw_model_matrix(id, &Mat34::IDENTITY, Material::VertexLit, &p);
+                });
+                assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw);
+                check(&f, entries, tints, &format!("{entries:?}, hardware {hw}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn tinted_copies_are_one_draw_and_a_33rd_set_is_counted() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let tri = model("models/tri");
+    r.upload_mesh(tri, mesh([1, 1, 1]));
+    r.set_hw_tnl(true);
+    let tint = |i: u8| {
+        let c = Color::rgb(40 + i * 6, 255 - i * 6, 128);
+        [c, Color::WHITE, Color::WHITE, Color::WHITE]
+    };
+    let copies = |n: u8| {
+        let instances: Vec<Instance> = (0..n)
+            .map(|i| Instance {
+                palette_index: i + 1,
+                ..Instance::new(Mat34::IDENTITY)
+            })
+            .collect();
+        let palettes: Vec<[Color; 4]> = (0..n).map(tint).collect();
+        (instances, palettes)
+    };
+    let mut draw = |r: &mut PcRenderer, n: u8| {
+        let (instances, palettes) = copies(n);
+        frame(r, |r| {
+            r.draw_model_instances_with(tri, &instances, &palettes, &params());
+        })
+    };
+    draw(&mut r, 1);
+    let one = r.frame_times().draw_calls;
+    // The last copy is on top only by depth order, all being one triangle:
+    // each set is checked alone below.
+    draw(&mut r, 10);
+    assert_eq!(r.frame_times().draw_calls, one, "ten tints, one draw");
+    assert_eq!(r.frame_times().palette_tints_refused, 0);
+    for i in [0u8, 9] {
+        let p = ModelParams {
+            palette: Some(tint(i)),
+            ..params()
+        };
+        let f = frame(&mut r, |r| {
+            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+        });
+        check(&f, [1, 1, 1], tint(i), "a copy's own tint");
+    }
+    // Set 0 is the file's: 31 more fit, and the 32nd color past it does not.
+    draw(&mut r, 31);
+    assert_eq!(r.frame_times().palette_tints_refused, 0);
+    draw(&mut r, 33);
+    assert_eq!(r.frame_times().palette_tints_refused, 2);
+}
+
+#[test]
+fn a_console_profile_draws_the_vertex_colors() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::N64) else {
+        return;
+    };
+    let tri = model("models/tri");
+    r.upload_mesh(tri, mesh([0, 0, 0]));
+    let f = frame(&mut r, |r| {
+        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params());
+    });
+    let (w, h) = r.internal_size();
+    let center = px(&f, w, w / 2, h / 2);
+    assert!(
+        center[0] > 240 && center[1] > 240 && center[2] > 240,
+        "{center:?}"
+    );
+}
+
+/// Brick's height: high faces and low mortar, in `SIDE`-texel layers.
+fn brick(x: u32, y: u32) -> bool {
+    let row = y / 2;
+    y % 2 == 0 || (x + row % 2) % 2 == 0
+}
+
+/// Plaster (surface 0) meets brick (surface 1): the damaged border follows
+/// the brick's heights, faces showing through before the mortar.
+#[test]
+fn the_border_follows_the_next_entrys_height() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let layers = array_layers(COLORS.len());
+    let texels = |f: &dyn Fn(u32, u32) -> [u8; 4]| -> Vec<u8> {
+        (0..SIDE * SIDE)
+            .flat_map(|i| f(i % SIDE, i / SIDE))
+            .collect()
+    };
+    let colors: Vec<Vec<u8>> = (0..layers)
+        .map(|i| {
+            let [r, g, b] = COLORS[i.min(COLORS.len() - 1)];
+            texels(&|_, _| [r, g, b, 255])
+        })
+        .collect();
+    let maps: Vec<Vec<u8>> = (0..layers)
+        .map(|i| {
+            texels(&|x, y| {
+                let height = match i {
+                    1 if brick(x, y) => 255,
+                    1 => 0,
+                    _ => 128,
+                };
+                [128, 128, 255, height]
+            })
+        })
+        .collect();
+    for (which, data) in [(PaletteArray::Color, colors), (PaletteArray::Maps, maps)] {
+        let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
+        let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+        assert!(r.upload_palette_layers(id(), which, None, &refs));
+    }
+    let tri = model("models/border");
+    r.upload_mesh(tri, mesh([0, 1, 1]));
+    let mut frames = Vec::new();
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        frames.push(frame(&mut r, |r| {
+            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params());
+        }));
+    }
+    // Along the blend, some columns show brick where others at the same
+    // height still show plaster.
+    let mixed = inside()
+        .iter()
+        .filter(|(_, _, w)| (0.4..0.6).contains(&w[0]))
+        .map(|&(x, y, _)| px(&frames[0], SIZE.0, x, y))
+        .fold([0usize; 2], |mut n, p| {
+            let far = |c: [u8; 3]| (0..3).map(|k| u32::from(p[k].abs_diff(c[k]))).sum::<u32>();
+            n[usize::from(far(COLORS[1]) < far(COLORS[0]))] += 1;
+            n
+        });
+    assert!(
+        mixed[0] > 50 && mixed[1] > 50,
+        "both surfaces in the band: {mixed:?}"
+    );
+    golden(&frames[0], "palette_border");
+    golden(&frames[1], "palette_border");
+}
+
+/// Compare with `tests/golden/pc/<name>.png` (or bless it).
+fn golden(frame: &[u8], name: &str) {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tests/golden/pc/{name}.png"));
+    if std::env::var("TRINO_BLESS").is_ok() && !path.exists() {
+        common::write_png(&path, SIZE.0, SIZE.1, frame);
+    }
+    let file = std::fs::File::open(&path).expect("the golden (TRINO_BLESS=1 writes it)");
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .expect("a PNG");
+    let mut want = vec![0; reader.output_buffer_size().expect("its size")];
+    reader.next_frame(&mut want).expect("its pixels");
+    let far = (frame.as_chunks::<4>().0.iter())
+        .zip(want.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 2))
+        .count();
+    assert!(far <= 120, "{name}: {far} pixels off the golden");
+}

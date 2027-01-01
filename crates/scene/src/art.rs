@@ -461,7 +461,8 @@ pub(crate) fn uses_override(o: &Override) -> bool {
         || o.merge.is_some()
         || o.decal.is_some()
         || o.paint.is_some()
-        || matches!(&o.model, Some(Swap::Replace(m)) if matches!(m.lod, LodChain::Auto(_)))
+        || matches!(&o.model, Some(Swap::Replace(m))
+            if matches!(m.lod, LodChain::Auto(_)) || !m.palette_tint.is_empty())
         || o.added.iter().any(uses)
 }
 
@@ -480,7 +481,7 @@ pub fn uses(e: &Entity) -> bool {
         || e.ground.is_some()
         || e.model
             .as_ref()
-            .is_some_and(|m| matches!(m.lod, LodChain::Auto(_)))
+            .is_some_and(|m| matches!(m.lod, LodChain::Auto(_)) || !m.palette_tint.is_empty())
         || e.platforms.uses_art()
         || e.prefab
             .iter()

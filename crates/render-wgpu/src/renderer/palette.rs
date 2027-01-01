@@ -1,0 +1,366 @@
+//! Surface palettes on the GPU (issue #367, ADR 0123): the two texture
+//! arrays and the dirt of every palette a host uploaded, its numbers in a
+//! uniform, and the frame's tint sets.
+
+use std::collections::HashMap;
+
+use trino_core::Color;
+use trino_core::dynamic_mesh::{DynVertex, DynamicMesh};
+use trino_core::palette::{MAX_PALETTE_TRIS, MAX_TINTS, PaletteId, SurfacePalette};
+use trino_core::render3d::Mesh;
+
+use super::CompressedFormat;
+
+/// Tint sets one frame draws a palette with; set 0 is the file's own.
+pub(super) const TINT_SETS: usize = 32;
+const ENTRIES: usize = trino_core::palette::MAX_ENTRIES;
+/// `PalParams`: the entries, two vectors and the tints.
+const UNIFORM_VECS: usize = ENTRIES + 2 + TINT_SETS * MAX_TINTS;
+pub(super) const UNIFORM_BYTES: u64 = (UNIFORM_VECS * 16) as u64;
+
+/// Which of a palette's two arrays a host uploads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PaletteArray {
+    Color,
+    Maps,
+}
+
+fn tint_vecs(tints: [Color; MAX_TINTS]) -> [[f32; 4]; MAX_TINTS] {
+    tints.map(|c| [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.0))
+}
+
+/// The uniform of a parsed palette, every tint set the file's own.
+fn uniform_of(p: &SurfacePalette) -> Vec<[f32; 4]> {
+    let mut out = vec![[0.0f32; 4]; UNIFORM_VECS];
+    for i in 0..p.slots() {
+        let Some(e) = p.entry(i) else {
+            continue;
+        };
+        let packed = u32::from(e.layer) + 32 * (u32::from(e.untile) + 2 * u32::from(e.project));
+        out[i] = [e.uv_scale, e.gloss, f32::from(e.tint), packed as f32];
+    }
+    let vary = p.vary();
+    let dirt = match (p.dirt(), p.dirt_projected()) {
+        (None, _) => 0.0,
+        (Some(_), false) => 1.0,
+        (Some(_), true) => 3.0,
+    };
+    out[ENTRIES] = [1.0 / p.span_m(), p.blend(), p.dirt_scale(), dirt];
+    out[ENTRIES + 1] = [1.0 / vary.scale_m, vary.brightness, vary.hue, 0.0];
+    let own = tint_vecs(p.tints());
+    for set in out[ENTRIES + 2..].as_chunks_mut::<MAX_TINTS>().0 {
+        *set = own;
+    }
+    out
+}
+
+/// One palette a host gave the renderer.
+pub(super) struct Loaded {
+    pub blob: Vec<u8>,
+    pub uniform: wgpu::Buffer,
+    /// The two arrays, and their bytes.
+    pub arrays: [Option<(wgpu::TextureView, u64)>; 2],
+    /// The frame's tint sets past set 0.
+    tints: Vec<[Color; MAX_TINTS]>,
+}
+
+impl Loaded {
+    pub(super) fn palette(&self) -> SurfacePalette<'_> {
+        SurfacePalette::parse(&self.blob).expect("parsed when it was uploaded")
+    }
+
+    /// Both arrays are there (and its dirt, when it names one, is the
+    /// renderer's sprite).
+    pub(super) fn ready(&self) -> bool {
+        self.arrays.iter().all(Option::is_some)
+    }
+
+    /// The frame's set with these colors, or `None` with every set taken.
+    pub(super) fn tint_set(
+        &mut self,
+        queue: &wgpu::Queue,
+        tints: [Color; MAX_TINTS],
+    ) -> Option<u32> {
+        if tints == self.palette().tints() {
+            return Some(0);
+        }
+        if let Some(i) = self.tints.iter().position(|t| *t == tints) {
+            return Some(i as u32 + 1);
+        }
+        if self.tints.len() + 1 >= TINT_SETS {
+            return None;
+        }
+        self.tints.push(tints);
+        let set = self.tints.len();
+        let at = (ENTRIES + 2 + set * MAX_TINTS) * 16;
+        queue.write_buffer(
+            &self.uniform,
+            at as u64,
+            bytemuck::cast_slice(&tint_vecs(tints)),
+        );
+        Some(set as u32)
+    }
+}
+
+/// Every palette of a renderer.
+#[derive(Default)]
+pub(super) struct Palettes {
+    pub loaded: HashMap<PaletteId, Loaded>,
+    /// In the order they came: a texture key names one by its place here,
+    /// plus one (`TexKey::palette`).
+    ids: Vec<PaletteId>,
+}
+
+impl Palettes {
+    pub(super) fn ids(&self) -> &[PaletteId] {
+        &self.ids
+    }
+
+    /// Take (or replace) a palette's table; its arrays follow.
+    pub(super) fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: PaletteId,
+        blob: &[u8],
+    ) -> Result<(), trino_core::palette::PaletteError> {
+        let parsed = SurfacePalette::parse(blob)?;
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-palette-params"),
+            size: UNIFORM_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, bytemuck::cast_slice(&uniform_of(&parsed)));
+        // A new table with the same layers keeps them (live reload).
+        let arrays = match self.loaded.remove(&id) {
+            Some(old) if old.palette().layers() == parsed.layers() => old.arrays,
+            _ => [None, None],
+        };
+        if !self.ids.contains(&id) {
+            self.ids.push(id);
+        }
+        self.loaded.insert(
+            id,
+            Loaded {
+                blob: blob.to_vec(),
+                uniform,
+                arrays,
+                tints: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+
+    /// The number a texture key names `id` by.
+    pub(super) fn slot(&self, id: PaletteId) -> Option<u16> {
+        let at = self.ids.iter().position(|i| *i == id)?;
+        u16::try_from(at + 1).ok()
+    }
+
+    /// The palette a texture key's number names.
+    pub(super) fn of_slot(&self, slot: u16) -> Option<&Loaded> {
+        let id = self.ids.get(usize::from(slot).checked_sub(1)?)?;
+        self.loaded.get(id)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.loaded.is_empty()
+    }
+
+    /// A new frame starts from the files' own tints.
+    pub(super) fn begin_frame(&mut self) {
+        for p in self.loaded.values_mut() {
+            p.tints.clear();
+        }
+    }
+}
+
+/// An array of `layers`, each a chain of `levels` of blocks (`format`) or of
+/// RGBA8 (`None`). `None` when they aren't alike or aren't the size said.
+pub(super) fn array_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    (width, height): (u32, u32),
+    format: Option<CompressedFormat>,
+    layers: &[&[&[u8]]],
+) -> Option<(wgpu::TextureView, u64)> {
+    let levels = layers.first()?.len() as u32;
+    if levels == 0 || levels > trino_core::mip::levels(width, height) {
+        return None;
+    }
+    // Bytes of a row of level `l`, and its rows.
+    let shape = |l: u32| {
+        let (w, h) = trino_core::mip::level_size(width, height, l);
+        match format {
+            Some(f) => (w.div_ceil(4) * f.block_bytes(), h.div_ceil(4), w, h),
+            None => (w * 4, h, w, h),
+        }
+    };
+    let whole = |data: &&[&[u8]]| {
+        data.len() as u32 == levels
+            && (0..levels).all(|l| {
+                let (row, rows, ..) = shape(l);
+                data[l as usize].len() as u64 == u64::from(row) * u64::from(rows)
+            })
+    };
+    if !layers.iter().all(whole) {
+        return None;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("trino-palette-array"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: layers.len() as u32,
+        },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: format.map_or(wgpu::TextureFormat::Rgba8Unorm, CompressedFormat::wgpu),
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut bytes = 0;
+    for (layer, data) in layers.iter().enumerate() {
+        for (l, level) in data.iter().enumerate() {
+            let (row, rows, w, h) = shape(l as u32);
+            // A compressed copy covers whole blocks.
+            let (w, h) = match format {
+                Some(_) => (w.div_ceil(4) * 4, h.div_ceil(4) * 4),
+                None => (w, h),
+            };
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: l as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                level,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(rows),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            bytes += level.len() as u64;
+        }
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    Some((view, bytes))
+}
+
+/// A corner of a palette mesh's stream on the GPU path (vertex buffer 2,
+/// location 15 of `vs_mesh_lit` and `vs_mesh_linear`).
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct SurfVertex {
+    /// The triangle's three surfaces and which corner this is:
+    /// `e0 | e1 << 4 | e2 << 8 | corner << 12`.
+    pub surfaces: u32,
+    /// `dirt | occlusion << 8`.
+    pub masks: u32,
+}
+
+pub(super) const SURF_VERTEX_STRIDE: u64 = core::mem::size_of::<SurfVertex>() as u64;
+
+/// A mesh's `SURF` values at a vertex: `[surface, dirt, occlusion, 0]`.
+fn surf_of(mesh: &Mesh, i: usize) -> [u8; 4] {
+    mesh.surf(i).unwrap_or([0, 0, 255, 0])
+}
+
+/// The three surfaces of triangle `t` and its vertices.
+fn triangle(mesh: &Mesh, t: usize) -> ([usize; 3], u32) {
+    let at = [0, 1, 2].map(|k| mesh.index(t * 3 + k) as usize);
+    let e = at.map(|i| u32::from(surf_of(mesh, i)[0] & 15));
+    (at, e[0] | e[1] << 4 | e[2] << 8)
+}
+
+/// The stream of `mesh`, one entry per corner in `gpu_tnl::mesh_vertices`'
+/// order.
+pub(super) fn surf_vertices(mesh: &Mesh) -> Vec<SurfVertex> {
+    let tris = mesh.index_count / 3;
+    let mut out = Vec::with_capacity(tris * 3);
+    for t in 0..tris {
+        let (at, surfaces) = triangle(mesh, t);
+        for (k, &i) in at.iter().enumerate() {
+            let [_, dirt, occlusion, _] = surf_of(mesh, i);
+            out.push(SurfVertex {
+                surfaces: surfaces | (k as u32) << 12,
+                masks: u32::from(dirt) | u32::from(occlusion) << 8,
+            });
+        }
+    }
+    out
+}
+
+/// A palette mesh as the CPU T&L draws it: one vertex per triangle corner, so
+/// that each can carry its own barycentric weight. Filled by [`corners`].
+#[derive(Default)]
+pub(super) struct Corners {
+    /// TMDL.
+    pub blob: Vec<u8>,
+    /// Per vertex: (255 or 0, 255 or 0, dirt): the first two barycentric
+    /// weights of the corner and its dirt; alpha as the mesh's.
+    pub weights: Vec<[u8; 4]>,
+    /// Per vertex: (occlusion, e0 | e1 << 4, e2), alpha as the mesh's.
+    pub entries: Vec<[u8; 4]>,
+}
+
+/// Fill `out` from `mesh` (posed and placed already). `false`, and `out` as
+/// it was, for a mesh past [`MAX_PALETTE_TRIS`].
+pub(super) fn corners(mesh: &Mesh, out: &mut Corners) -> bool {
+    let tris = mesh.index_count / 3;
+    if tris == 0 || tris > MAX_PALETTE_TRIS {
+        return false;
+    }
+    let mut vertices = Vec::with_capacity(tris * 3);
+    out.weights.clear();
+    out.entries.clear();
+    for t in 0..tris {
+        let (at, surfaces) = triangle(mesh, t);
+        for (k, &i) in at.iter().enumerate() {
+            let color = mesh.color(i);
+            vertices.push(DynVertex {
+                position: mesh.position(i),
+                normal: mesh.normal(i),
+                color,
+                uv: mesh.uv(i),
+            });
+            let [_, dirt, occlusion, _] = surf_of(mesh, i);
+            out.weights.push([
+                if k == 0 { 255 } else { 0 },
+                if k == 1 { 255 } else { 0 },
+                dirt,
+                color.a,
+            ]);
+            let [pair, last, ..] = surfaces.to_le_bytes();
+            out.entries.push([occlusion, pair, last, color.a]);
+        }
+    }
+    let indices: Vec<u16> = (0..vertices.len() as u16).collect();
+    let shape = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&vertices, &indices)
+    };
+    out.blob.clear();
+    out.blob
+        .resize(shape.tmdl_len().expect("under the vertex limit"), 0);
+    shape
+        .write_tmdl(&mut out.blob)
+        .expect("a checked mesh's corners");
+    true
+}

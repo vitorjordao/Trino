@@ -1012,7 +1012,7 @@ pub struct App {
     game_cmd: Option<(std::time::Instant, Result<PlayCommand, String>)>,
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
-    pub(crate) asset_events: Receiver<Vec<u32>>,
+    pub(crate) asset_events: Receiver<pipeline::watch::Changed>,
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
@@ -1389,10 +1389,11 @@ impl App {
 
         // Asset pipeline watcher: masters → rebake → changed handles.
         let (tx, asset_events) = std::sync::mpsc::channel();
-        let watcher = pipeline::watch::watch(
+        let watcher = pipeline::watch::watch_project(
             project.assets_dir(),
             pipeline::Platform::Pc,
             project.baked_dir(),
+            &[],
             move |changed| {
                 let _ = tx.send(changed);
             },
@@ -2448,8 +2449,11 @@ impl App {
         }
         // Assets (rebaked by the pipeline watcher).
         let mut changed_ids: Vec<u32> = Vec::new();
-        while let Ok(ids) = self.asset_events.try_recv() {
-            changed_ids.extend(ids);
+        let before = self.project.generation;
+        let mut masters = false;
+        while let Ok(changed) = self.asset_events.try_recv() {
+            changed_ids.extend(changed.ids);
+            masters |= changed.files.iter().any(|f| is_mesh_master(f));
         }
         if !changed_ids.is_empty() {
             match self.project.reload(Some(&changed_ids)) {
@@ -2500,6 +2504,11 @@ impl App {
                     .toast(Level::Error, format!("asset reload failed: {e}")),
             }
             log_load_errors(&mut self.log, &self.project);
+        }
+        if masters && self.project.generation == before {
+            // A console's master alone: nothing of the PC's bake changed, and
+            // what is made from `console_models` did.
+            self.project.generation += 1;
         }
         match self.log.take_action() {
             Some(crate::log::Action::Rebake { logical }) => self.rebake(&logical),
@@ -6927,6 +6936,13 @@ pub fn screenshot_from_env() -> Option<(u64, PathBuf)> {
             .unwrap_or(30);
         (frames, PathBuf::from(p))
     })
+}
+
+/// Whether `file` (from the project's folder) may hold a model's mesh, on
+/// whichever platform (`assets/n64/models/x.glb`).
+fn is_mesh_master(file: &str) -> bool {
+    let ends = [".glb", ".gltf", ".bin", ".prim.ron"];
+    file.starts_with("assets/") && ends.iter().any(|e| file.to_ascii_lowercase().ends_with(e))
 }
 
 /// Console model bakes keyed by (target, model id): `Some` for a model

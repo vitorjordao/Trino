@@ -261,7 +261,10 @@ fn a_material_dropped_on_a_surface_goes_on_it() {
     app.lib.model_submeshes.clear();
     let (tx, rx) = std::sync::mpsc::channel();
     app.asset_events = rx;
-    tx.send(vec![trino_core::asset_id("models/slab")]).unwrap();
+    let ids = vec![trino_core::asset_id("models/slab")];
+    let files = Vec::new();
+    tx.send(trino_asset_pipeline::watch::Changed { ids, files })
+        .unwrap();
     h.run_steps(3);
     let known = &h.state().lib.model_submeshes;
     assert_eq!(known.get("models/slab"), Some(&2));

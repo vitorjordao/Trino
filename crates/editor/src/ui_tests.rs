@@ -2429,6 +2429,62 @@ fn particle_effects_preview_caps_and_files() {
     leave_temp_project(&repo);
 }
 
+/// A console's own master saved alone (nothing of the PC's bake changes):
+/// the levels' starts, the budgets and the library follow it (issue #376).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_consoles_master_saved_alone_moves_its_levels() {
+    use trino_scene::Target;
+    let ball = |segments: u32| format!("(shape: Sphere(radius: 1.0), segments: {segments})");
+    let own = "assets/n64/models/lod-ball.prim.ron";
+    let setup = |_: &std::path::Path, dir: &std::path::Path| {
+        let write = |file: &str, text: &str| {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        };
+        write("assets/shared/models/lod-ball.prim.ron", &ball(32));
+        write(own, &ball(12));
+        let manifest = dir.join("assets/manifest.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let more = "\n[models.lod-ball]\nfile = \"models/lod-ball.prim.ron\"\n\
+                    lods = { error = [0.2] }\n";
+        std::fs::write(&manifest, text + more).unwrap();
+    };
+    let size = egui::vec2(1280.0, 800.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let model = "models/lod-ball";
+    let made = |h: &Harness<'static, App>| {
+        let app = h.state();
+        let levels = crate::panels::levels::made(&app.project, &app.console_models.1, model);
+        (levels[0].errors[0], levels[0].errors[3])
+    };
+    let of_lib = |h: &Harness<'static, App>, t: Target| {
+        let levels = h.state().lib.own_lods[t.index()].get(model);
+        levels.and_then(|l| l.first()).map(|l| l.error)
+    };
+    let (pc, n64) = made(&h);
+    assert_ne!(pc, n64, "two masters");
+    assert_eq!(of_lib(&h, Target::N64), Some(n64));
+    assert_eq!(of_lib(&h, Target::N3ds), None, "the PC's");
+
+    std::fs::write(own, ball(20)).unwrap();
+    let start = std::time::Instant::now();
+    while made(&h).1 == n64 && start.elapsed().as_secs() < 30 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let after = made(&h);
+    assert_eq!(after.0, pc, "the PC's master is as it was");
+    assert_ne!(after.1, n64, "the N64's level is another one");
+    assert_eq!(of_lib(&h, Target::N64), Some(after.1));
+    let app = h.state();
+    let budgets = app.budgets.as_ref().expect("budgets");
+    assert_eq!(budgets.0, app.content());
+    leave_temp_project(&repo);
+}
+
 /// The scene's frame per console in the Inspector (scene settings): the N64
 /// time with its RSP/CPU split and the reasons, the 3DS triangles, the PC
 /// GPU T&L split with its reasons, and a mesh placed behind the camera

@@ -123,7 +123,7 @@ is left, the GPU's frame takes 3.7 ms.
 | WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene |
 | 3DS frame | 33 ms | not measured | open: no host, no emulator here |
 | 3DS draws | 60 | 47 | met |
-| 3DS textures | 256², linear memory | 256², 1.5 MB with the models | met |
+| 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met |
 | N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 |
 | N64 draws | 60 | 47 | met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met |
@@ -134,10 +134,10 @@ What the file costs:
 |---|---|
 | In the repository | 12.5 MB (11.9 MiB): texture sets 9.2, models 2.7, the consoles' small textures 0.4, prefabs and scene 0.2; besides, 1.0 MB of goldens and 2.1 MB of pictures |
 | On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains. In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
-| On the 3DS | 12 textures at most 256², 1.5 MB with the models in RAM |
-| On the N64 | 12 CI4 textures at 64², 112 KB with the models in RAM |
+| On the 3DS | 8 textures at most 256² (the 4 no console model wears are 8²), 1.1 MB with the models in RAM |
+| On the N64 | the same 8 in CI4 at 64², 106 KB with the models in RAM |
 
-The base N64 **holds** the scene: 393 KB with the boot assets, of the 1.8 MB it has for assets
+The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
 (`assets report --platform n64 --tier base`). It does not draw it in time, with or without the
 Expansion Pak: see below.
 
@@ -184,7 +184,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #376, #378 detail and merging | No level of detail and nothing merged: 433,001 triangles in the street view from 1,428 pieces. Only house G, far off, is a light copy (94 triangles), made by hand in the same script. The draw calls fit only because equal parts are instanced. How much of the frame this costs was not measured. |
 | #377 doors | Cells do not turn with a prefab and a portal needs a cell on each side, so the room has a small `porch` cell outside its door. What stands in no cell is always drawn: `inside` costs more draw calls than the street view. The door does not open or close anything. |
 | #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
-| #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 28 s. |
+| #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
 | Scene player | It does not load the asset groups a scene requires, so a scene with its own group is empty in `TRINO_SCENE`. Nobody can walk here on the PC before that (#361, #377). |
 | #362 look development | `scene shot` has no MSAA, no mip chains, no cells and ignores a submesh's material, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |

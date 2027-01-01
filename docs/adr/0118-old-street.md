@@ -63,7 +63,7 @@ Those of #361 stay as they were written; the baseline says where the street stan
 
 - The draw calls are held by the golden test. The times are not gated: they are about twice over
   on the PC, and a gate that starts red says nothing.
-- The base N64 has the memory (393 KB of 1.8 MB). The Expansion Pak is not needed to hold the scene, and
+- The base N64 has the memory (387 KB of 1.8 MB). The Expansion Pak is not needed to hold the scene, and
   does not make it faster.
 - Fewer triangles alone do not meet the PC's budget. Of the street view's 29.9 ms of GPU, 4x MSAA is 12.8
   (5.8 of them in the ambient occlusion, which reads the multisampled depth: #310), and what is left at
@@ -87,12 +87,14 @@ Azahar frames.
 ## Cost
 
 - **Repository:** 12.5 MB, and 3.1 MB of goldens (1.01) and pictures (2.08).
-- **Bakes:** the group's share of a clean PC bake is 28 s of CPU, of a clean Web bake 127 s
+- **Bakes:** the group's share of a clean PC bake is 26 s of CPU, of a clean Web bake 83 s
   (`KTX2-ETC1S` with mip chains), at the dev profile's optimization. It was 256 s on the PC with `ETC1`
   for the 3DS: the PC encodes that preview from its own 1024 master, so the 3DS gets `RGB565`.
-- **Consoles:** nothing at boot, no code in any image.
+- **Consoles:** nothing at boot, no code in any image. The demo ROM of `release.yml` is 60 KB bigger
+  (2.26 MB in all). The `.3dsx` grows by at most the group's 1.1 MB, by `assets report`: it was not
+  built here.
 - **Tests:** the ones that bake the engine's assets do it once for each binary and without this
-  group (`xtask/tests/support/engine_assets.rs`).
+  group (`xtask/tests/support/engine_assets.rs`). `engine_checks` went from 534 s of CPU to 31 with it.
 - **CI:** one test that is not ignored, 46 s on a software adapter (this machine, busy), after
   the bakes it shares with `scene shot`.
 

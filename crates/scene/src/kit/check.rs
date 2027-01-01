@@ -345,7 +345,7 @@ fn trims(
             format!(
                 "{tag}{}: trim `{name}`{sprite}: {}{more}",
                 who(m),
-                first.message(layout.density as f32)
+                first.message(layout.density)
             ),
         );
     }

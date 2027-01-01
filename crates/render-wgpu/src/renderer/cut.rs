@@ -57,8 +57,14 @@ impl Share {
     }
 
     pub fn faded_color(self, c: Color) -> Color {
-        let a = (c.a as u32 * self.own() as u32 + 8) / 16;
-        Color { a: a as u8, ..c }
+        Color {
+            a: self.faded_alpha(c.a),
+            ..c
+        }
+    }
+
+    pub fn faded_alpha(self, a: u8) -> u8 {
+        ((a as u32 * self.own() as u32 + 8) / 16) as u8
     }
 }
 

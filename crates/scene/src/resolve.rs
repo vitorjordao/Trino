@@ -193,8 +193,8 @@ impl DrawItem {
         r.set_draw_lod(trino_core::LodTag::BASE);
     }
 
-    /// Which level `pick` is of this item, for the `lod` view: what
-    /// `SceneNode::lod_tag` says of the exported node.
+    /// Which level `pick` is of this item, for the `lod` view, told by what
+    /// it draws: of two levels that share a mesh, the nearer one.
     pub fn lod_tag(&self, pick: trino_core::LodPick) -> trino_core::LodTag {
         let own = self.model.as_ref().map(|(id, _)| *id);
         if pick.model().is_some() && pick.model() == own {

@@ -29,7 +29,7 @@ use trino_core::palette::{
 };
 use trino_scene::palette::PaletteDef;
 
-use crate::manifest::{Manifest, ModelDecl, Platform};
+use crate::manifest::{Manifest, ModelDecl, Platform, SpriteDecl};
 use crate::model::ModelOptions;
 use crate::record::chain;
 use crate::resolve::resolve_source;
@@ -44,10 +44,8 @@ const FLAT: [u8; 4] = [128, 128, 255, 128];
 
 /// What the mips of the maps average. The maps are numbers, not colors, and
 /// their alpha is a height, so no channel weighs another.
-// `MipAlpha::Linear` (a plain mean of the stored values) arrives with the
-// surface maps (ADR 0121); this is the one place to change.
 fn maps_mip() -> MipAlpha {
-    MipAlpha::Data
+    MipAlpha::Linear
 }
 
 /// The palette `logical` (`surfaces/<name>`) of `manifest`, parsed and
@@ -69,11 +67,10 @@ pub fn load_def(
     Ok((def, decl.file.clone()))
 }
 
-fn sprite_file<'a>(manifest: &'a Manifest, sprite: &str) -> Result<&'a str, String> {
+fn sprite_decl<'a>(manifest: &'a Manifest, sprite: &str) -> Result<&'a SpriteDecl, String> {
     sprite
         .strip_prefix("sprites/")
         .and_then(|n| manifest.sprites.get(n))
-        .map(|d| d.file.as_str())
         .ok_or_else(|| format!("`{sprite}` is not a sprite of the manifest"))
 }
 
@@ -84,9 +81,9 @@ fn master(
     platform: Platform,
     sprite: &str,
 ) -> Result<(u32, u32, Vec<u8>), String> {
-    let file = sprite_file(manifest, sprite)?;
-    let path = resolve_source(assets_root, platform, file)?;
-    crate::bake::decode_png(&path)
+    let decl = sprite_decl(manifest, sprite)?;
+    // Through the sprite's own decode: `flip_green` turns a DirectX normal.
+    decl.decode(&resolve_source(assets_root, platform, &decl.file)?)
 }
 
 /// Every file the palette `logical` reads for `platform`, relative to
@@ -104,7 +101,7 @@ pub(crate) fn inputs(
         out.extend(chain(
             assets_root,
             platform,
-            sprite_file(manifest, sprite).ok()?,
+            &sprite_decl(manifest, sprite).ok()?.file,
         )?);
     }
     Some(out)
@@ -118,7 +115,7 @@ pub(crate) fn sprite_files(assets_root: &Path, manifest: &Manifest, logical: &st
     };
     def.entry_sprites()
         .chain(def.dirt.as_deref())
-        .filter_map(|s| sprite_file(manifest, s).ok().map(str::to_string))
+        .filter_map(|s| sprite_decl(manifest, s).ok().map(|d| d.file.clone()))
         .collect()
 }
 

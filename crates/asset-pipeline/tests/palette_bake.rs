@@ -681,3 +681,39 @@ fn scene_check_names_what_a_palette_model_lacks() {
     let all = said();
     assert!(has(&all, "wall", "index 1 (3 vertices)"), "{all}");
 }
+
+/// A DirectX normal map is turned as its sprite says, and a map's smaller
+/// levels are the plain mean of the stored values: a height of 0 and 255 by
+/// turns is 128 from far, not the linear-light mean of two colors.
+#[test]
+fn the_maps_take_flip_green_and_linear_mips() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let text = manifest("").replace(
+        "file = \"sprites/flat_n.png\"\n",
+        "file = \"sprites/flat_n.png\"\nflip_green = true\n",
+    );
+    std::fs::write(root.join("manifest.toml"), text).unwrap();
+    write_png_with(&root.join("shared/sprites/h.png"), SIDE, SIDE, |x, y| {
+        [((x + y) % 2 * 255) as u8; 4]
+    });
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let sprite = BlockSprite::parse(blob(&loaded, "surfaces/town/maps/0")).unwrap();
+    // Level 0 is `SIDE`² texels, a byte each in BC7.
+    let texel = |level1: bool| {
+        let at = if level1 { (SIDE * SIDE) as usize } else { 0 };
+        let mut out = [0u8; 16 * 4];
+        bcdec_rs::bc7(&sprite.blocks[at..at + 16], &mut out, 16);
+        [out[0], out[1], out[2], out[3]]
+    };
+    assert!(
+        texel(false)[1].abs_diff(126) <= 3,
+        "green turned: {:?}",
+        texel(false)
+    );
+    assert!(
+        texel(true)[3].abs_diff(128) <= 3,
+        "a plain mean: {:?}",
+        texel(true)
+    );
+}

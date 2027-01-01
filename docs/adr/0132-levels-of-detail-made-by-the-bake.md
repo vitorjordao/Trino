@@ -178,4 +178,7 @@ light their few triangles carry does not.
   the four platforms, written by the engine of 88fe6c0c), and a scene without `Auto` keeps its version.
 - A level costs its bytes on every target that loads the model: on the N64, in its group, in RAM.
   A level of a model with a skeleton repeats the skeleton and the clips.
+- The code costs the N64's image 1,392 bytes of `.text` and gives back 72 of `.rodata`, in a game that
+  asks for no level too: `Auto`, the picture's lines and the 10 % band are in every picker. (The
+  static library of the N64's app linked on the host, with #365 on both sides.)
 - Double draws last a quarter of a second for each object that changes.

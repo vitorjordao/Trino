@@ -1674,6 +1674,9 @@ const LEVEL_FADE: u8 = 100;
 pub fn level_fade_frame(renderer: &mut dyn Renderer) -> bool {
     use trino_core::lit::LinearLight;
     use trino_core::{DynVertex, DynamicMesh, LodFade, Mat34, render3d::DEFAULT_LIGHT};
+    if !renderer.set_lod_fade(None) {
+        return false;
+    }
     renderer.begin_frame(Color::rgb(0, 0, 90));
     renderer.set_camera(&trino_core::render3d::Camera3 {
         eye: Vec3::new(0.0, 0.0, -4.0),
@@ -1686,7 +1689,6 @@ pub fn level_fade_frame(renderer: &mut dyn Renderer) -> bool {
         ..DEFAULT_LIGHT
     };
     renderer.set_light(&light);
-    let fades = renderer.set_lod_fade(None);
     for x in [-2.0, 2.0] {
         if x > 0.0 {
             renderer.set_linear_light(Some(&LinearLight::from_light(&light)));
@@ -1712,7 +1714,7 @@ pub fn level_fade_frame(renderer: &mut dyn Renderer) -> bool {
         }
     }
     renderer.end_frame();
-    fades
+    true
 }
 
 /// The pixels of a [`level_fade_frame`] drawn at `size`, `read` giving them:

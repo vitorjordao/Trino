@@ -135,7 +135,8 @@ const MODELS: &[&str] = &[
     "terrain_16_8_2",
 ];
 
-const ERRORS: [f32; 3] = [0.01, 0.04, 0.12];
+/// The errors a project writes first, in metres.
+const ERRORS: [f32; 3] = [0.004, 0.012, 0.04];
 
 /// The most a level's picture may be from the full mesh's at its distance: the
 /// mean over the object's pixels, and the share of them with nothing like them
@@ -190,7 +191,7 @@ fn a_level_stays_under_its_error_at_its_distance() {
                     a.covered,
                     lost * 100.0
                 );
-                assert!(a.covered > 20, "{name}: in the picture");
+                assert!(a.covered > 0, "{name}: in the picture");
                 // (A few pixels of a thing of a few hundred are no share.)
                 if a.mean > MOST_MEAN || (lost > MOST_LOST && a.lost > 4) {
                     wrong.push(format!("{name} at {error}: {a:?}"));

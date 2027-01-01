@@ -138,6 +138,9 @@ enum Look {
     Toon,
 }
 
+/// No copy, and a shadow of its mesh.
+const ALONE: (bool, ShadowCast) = (false, ShadowCast::Mesh);
+
 const LOOKS: [Look; 5] = [
     Look::Plain,
     Look::Textured,
@@ -165,9 +168,17 @@ fn params(r: &mut PcRenderer, look: Look) -> ModelParams {
     }
 }
 
-/// A draw of `model` under `fade`.
-fn level(r: &mut PcRenderer, (model, look): (ModelId, Look), fade: Option<LodFade>, copy: bool) {
-    let p = params(r, look);
+/// A draw of `model` under `fade`: as a copy or alone, and its shadow.
+fn level(
+    r: &mut PcRenderer,
+    (model, look): (ModelId, Look),
+    fade: Option<LodFade>,
+    (copy, shadow): (bool, ShadowCast),
+) {
+    let p = ModelParams {
+        shadow,
+        ..params(r, look)
+    };
     assert!(r.set_lod_fade(fade));
     if look == Look::Cut {
         r.set_alpha_cutoff(Some(0.5));
@@ -211,6 +222,9 @@ fn mean(a: &[u8], b: &[u8]) -> f64 {
 
 /// Each pixel is one level's, the one `LodFade::has` says, whatever the
 /// surface, the light and the way it is drawn: never both, never neither.
+///
+/// (The two balls are 15 cm apart in places, so in a shadow map one would
+/// stand in the other's light: the floor alone casts here.)
 #[test]
 fn the_levels_share_the_pixels_out_on_every_path() {
     let _gpu = gpu();
@@ -220,23 +234,32 @@ fn the_levels_share_the_pixels_out_on_every_path() {
     for hw in [true, false] {
         r.set_hw_tnl(hw);
         for lit in LITS {
+            let scene = |r: &mut PcRenderer, draws: &[(ModelId, Option<LodFade>)], look, copy| {
+                frame(r, lit, |r| {
+                    let cast = ModelParams {
+                        shadow: ShadowCast::Mesh,
+                        ..ModelParams::DEFAULT
+                    };
+                    r.draw_model_matrix(FLOOR, &at(0.0, 0.0, 0.0), Material::VertexLit, &cast);
+                    for (model, fade) in draws {
+                        level(r, (*model, look), *fade, (copy, ShadowCast::None));
+                    }
+                })
+            };
             for look in LOOKS {
                 // (A mask off the GPU path blends out of a change, as ever.)
                 if look == Look::Mask && !hw {
                     continue;
                 }
-                let whole = [FINE, COARSE]
-                    .map(|m| frame(&mut r, lit, |r| level(r, (m, look), None, false)));
+                let whole = [FINE, COARSE].map(|m| scene(&mut r, &[(m, None)], look, false));
                 let (apart, _) = differ(&whole[0], &whole[1]);
                 assert!(apart > 2000, "{look:?}: the two levels are two pictures");
                 for amount in AMOUNTS {
                     for copy in [false, true] {
                         let what = format!("{look:?}, {lit:?}, hw {hw}, {amount}, copy {copy}");
                         let [out, come] = [true, false].map(|out| LodFade { amount, out });
-                        let img = frame(&mut r, lit, |r| {
-                            level(r, (FINE, look), Some(out), copy);
-                            level(r, (COARSE, look), Some(come), copy);
-                        });
+                        let both = [(FINE, Some(out)), (COARSE, Some(come))];
+                        let img = scene(&mut r, &both, look, copy);
                         let mut mixed = Vec::new();
                         for k in 0..W * H {
                             let from = come.has(k % W, k / W) as usize;
@@ -287,14 +310,14 @@ fn a_change_between_equal_levels_shows_nothing() {
                 });
                 let want = frame(&mut r, lit, |r| {
                     floor(r);
-                    level(r, (FINE, look), None, false);
+                    level(r, (FINE, look), None, ALONE);
                 });
                 assert!(differ(&bare, &want).0 > 300, "{look:?}, {lit:?}: a shadow");
                 for amount in AMOUNTS {
                     let img = frame(&mut r, lit, |r| {
                         floor(r);
-                        level(r, (FINE, look), Some(LodFade { amount, out: true }), false);
-                        level(r, (TWIN, look), Some(LodFade { amount, out: false }), false);
+                        level(r, (FINE, look), Some(LodFade { amount, out: true }), ALONE);
+                        level(r, (TWIN, look), Some(LodFade { amount, out: false }), ALONE);
                     });
                     let what = format!("{look:?}, {lit:?}, hw {hw}, {amount}");
                     assert_eq!(differ(&img, &want), (0, 0), "{what}");
@@ -364,7 +387,7 @@ fn a_crossing_has_no_jump() {
 }
 
 /// A texture or a tint that blends has no pixels to give away: each level's
-/// opacity is its share, and the two add up to about the whole.
+/// opacity is its share, the same in every pixel.
 #[test]
 fn what_blends_fades_by_its_opacity() {
     let _gpu = gpu();
@@ -382,19 +405,28 @@ fn what_blends_fades_by_its_opacity() {
             ("glass", unlit(Color::rgba(255, 255, 255, 120), None)),
             ("a soft texture", unlit(Color::WHITE, Some(SOFT))),
         ] {
-            let mut seen = Vec::new();
-            for amount in [0u8, 60, 120, 180, 255] {
-                let img = frame(&mut r, Lit::Sun, |r| {
-                    r.set_lod_fade(Some(LodFade { amount, out: false }));
+            let mut shot = |fade| {
+                frame(&mut r, Lit::Sun, |r| {
+                    r.set_lod_fade(fade);
                     r.draw_model_matrix(FINE, &at(0.0, 1.3, 0.0), Material::VertexLit, &p);
+                })
+            };
+            let whole = shot(None);
+            let back = [BACK.r, BACK.g, BACK.b, 255];
+            let empty: Vec<u8> = (0..W * H).flat_map(|_| back).collect();
+            assert!(differ(&whole, &empty).0 > 5000, "{what}: it is there");
+            for (amount, out) in AMOUNTS.into_iter().flat_map(|a| [(a, true), (a, false)]) {
+                let img = shot(Some(LodFade { amount, out }));
+                // (Of sixteen, as the pixels of what does not blend.)
+                let n = (i32::from(amount) + 7) / 16;
+                let own = if out { 16 - n } else { n };
+                let want = whole.iter().zip(&empty).map(|(w, b)| {
+                    let (w, b) = (i32::from(*w), i32::from(*b));
+                    ((w * own + b * (16 - own)) as f32 / 16.0).round() as u8
                 });
-                let i = ((H / 2 * W + W / 2) * 4) as usize;
-                seen.push(img[i + 2].abs_diff(BACK.b));
-                // Smooth: the pixel beside has the same share.
-                assert!(img[i + 2].abs_diff(img[i + 6]) <= 12, "{what}: no pattern");
+                let (_, most) = differ(&img, &want.collect::<Vec<_>>());
+                assert!(most <= 2, "{what}, hw {hw}, {amount}, out {out}: {most}");
             }
-            assert_eq!(seen[0], 0, "{what}: not there yet");
-            assert!(seen.windows(2).all(|w| w[0] < w[1]), "{what}: {seen:?}");
         }
     }
 }
@@ -453,11 +485,11 @@ fn the_change_holds_under_msaa_and_the_post_stack() {
                         r.set_post(Some(&PostSettings::DEFAULT));
                     }
                     match fade {
-                        None => level(r, (FINE, Look::Plain), None, false),
+                        None => level(r, (FINE, Look::Plain), None, ALONE),
                         Some(amount) => {
                             let f = |out| Some(LodFade { amount, out });
-                            level(r, (FINE, Look::Plain), f(true), false);
-                            level(r, (TWIN, Look::Plain), f(false), false);
+                            level(r, (FINE, Look::Plain), f(true), ALONE);
+                            level(r, (TWIN, Look::Plain), f(false), ALONE);
                         }
                     }
                 })
@@ -490,7 +522,8 @@ fn a_frame_without_a_change_is_the_frame_it_was() {
         })
     };
     let want = whole(&mut r);
-    let pipes = r.frame_times().pipelines;
+    whole(&mut r);
+    assert_eq!(r.frame_times().pipelines, 0, "all it needs is built");
     frame(&mut r, Lit::Sun, |r| {
         r.set_lod_fade(Some(LodFade {
             amount: 120,
@@ -502,7 +535,7 @@ fn a_frame_without_a_change_is_the_frame_it_was() {
         (0, 0),
         "cleared by the next frame"
     );
-    assert_eq!(r.frame_times().pipelines, pipes);
+    assert_eq!(r.frame_times().pipelines, 0, "and nothing for a change");
     for profile in [SimProfile::N64, SimProfile::N3ds] {
         let Ok(mut r) = pollster::block_on(PcRenderer::new_headless(profile)) else {
             return;
@@ -523,7 +556,8 @@ fn the_view_follows_the_picture_and_the_preset() {
     let Some(mut r) = renderer() else {
         return;
     };
-    let close = |a: f32, b: f32| (a - b).abs() < 2e-3 * b;
+    // (The core's sine is a thousandth off, more of a small angle's.)
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-2 * b;
     r.set_internal_size(1920, 1080);
     r.begin_frame(BACK);
     r.set_camera(&camera());

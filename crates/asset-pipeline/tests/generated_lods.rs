@@ -190,4 +190,15 @@ const MODELS: &[(&str, &[f32])] = &[
     ("c64_boar", &[0.01, 0.04]),
     ("lamplighter", &[0.01, 0.04]),
 ];
-const WANT: &[(&str, usize, u64)] = &[];
+const WANT: &[(&str, usize, u64)] = &[
+    ("robot", 132, 0x783213f3b0b035f4),
+    ("robot", 80, 0xd87928c8975e3923),
+    ("windmill", 324, 0xb017309f87c64e89),
+    ("windmill", 308, 0x84e11e905d1e9744),
+    ("strider", 156, 0x5b0bfc1b8e3c4ba1),
+    ("strider", 140, 0xa4cded707c45b6d0),
+    ("c64_boar", 70, 0x450db869d2cf4f9a),
+    ("c64_boar", 62, 0x92a90e29e3a75687),
+    ("lamplighter", 5190, 0x058b8f5b9a9527f3),
+    ("lamplighter", 1360, 0x72969d9b2acb8ed6),
+];

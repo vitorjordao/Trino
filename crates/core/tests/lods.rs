@@ -162,7 +162,8 @@ fn the_picture_beside_the_nominal_one() {
     assert!((lod_view(240.0, sixty) - 240.0 / 1080.0).abs() < 1e-3);
     // A narrow lens brings things near.
     let want = 30f32.to_radians().tan() / 10f32.to_radians().tan();
-    assert!((lod_view(1080.0, 20f32.to_radians()) - want).abs() < 2e-2);
+    // (To a hundredth: the core's sine is its own polynomial.)
+    assert!((lod_view(1080.0, 20f32.to_radians()) - want).abs() < 1e-2 * want);
     // No lens divides by nothing.
     assert!(lod_view(1080.0, 0.0).is_finite());
 }

@@ -218,7 +218,7 @@ fn library_with_levels() -> trino_scene::Library {
 fn auto_is_worked_out_where_the_entity_stands() {
     let text = r#"(version: 18, name: "x", entities: [
         (name: "small", model: Some((path: "models/tree", lod: Auto))),
-        (name: "large", transform: (pos: (0.0, 0.0, 0.0), scale: (2.0, 2.0, 2.0)), model: Some((
+        (name: "large", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 2.0, 2.0)), model: Some((
             path: "models/tree",
             lod: Auto(pixels: 2.0, cull: Some(200.0), impostor: Some("impostors/tree")),
         ))),

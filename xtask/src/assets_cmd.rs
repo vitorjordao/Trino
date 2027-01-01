@@ -295,11 +295,18 @@ fn report(root: &Path, opts: &[&str], json: bool) -> Result<bool, String> {
     let mut scenes = scenes(root, &manifest);
     let plans = plans(root, &targets, &mut scenes)?;
     let errors: Vec<&String> = scenes.iter().flat_map(SceneFile::errors).collect();
+    let lib = crate::scene::load_library(root);
     let extra: Vec<(String, Vec<String>)> = scenes
         .iter()
         .filter(|s| !s.in_pieces)
         .filter_map(|s| s.scene.as_ref().ok())
-        .map(|scene| (format!("scene {}", scene.name), groups::scene_groups(scene)))
+        .flat_map(|scene| {
+            let loads = groups::scene_loads(scene, &lib).into_iter();
+            loads.map(|(load, all)| match load.as_str() {
+                "" => (format!("scene {}", scene.name), all),
+                load => (format!("scene {}, {load}", scene.name), all),
+            })
+        })
         .collect();
     let mut ok = errors.is_empty();
     let mut reports = Vec::new();
@@ -449,11 +456,21 @@ impl PlanReport {
     }
 }
 
-/// Every console tier whose RAM `scene` does not fit with all its groups loaded.
-fn over_budget(scene: &Scene, plans: &[MemoryPlan]) -> Vec<String> {
-    let all = groups::scene_groups(scene);
-    let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-    plans.iter().filter_map(|p| p.check(&refs).err()).collect()
+/// Every console tier whose RAM does not fit what `scene` can hold at once
+/// ([`groups::scene_loads`]): the first of its loads too big for the tier.
+fn over_budget(scene: &Scene, lib: &Library, plans: &[MemoryPlan]) -> Vec<String> {
+    let loads = groups::scene_loads(scene, lib);
+    let first = |p: &MemoryPlan| {
+        loads.iter().find_map(|(name, all)| {
+            let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+            let why = p.check(&refs).err()?;
+            Some(match name.as_str() {
+                "" => why,
+                name => format!("{name}: {why}"),
+            })
+        })
+    };
+    plans.iter().filter_map(first).collect()
 }
 
 fn check(root: &Path, json: bool) -> Result<bool, String> {
@@ -468,7 +485,7 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
         if let Ok(scene) = s.scene.as_ref()
             && !s.in_pieces
         {
-            p.extend(over_budget(scene, &plans));
+            p.extend(over_budget(scene, &lib, &plans));
         }
         let mut p: Vec<String> = p.iter().map(|p| format!("{}: {p}", s.file)).collect();
         p.extend(s.errors().iter().cloned());

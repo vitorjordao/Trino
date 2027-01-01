@@ -411,8 +411,10 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
         // Replace the starter manifest with the demo's, keep the starter
         // masters next to its own.
         copy_tree(&src.join("assets"), &dest.join("assets"), &mut |_, b| b)?;
-        if src.join("ui").is_dir() {
-            copy_tree(&src.join("ui"), &dest.join("ui"), &mut |_, b| b)?;
+        for dir in ["ui", "kits"] {
+            if src.join(dir).is_dir() {
+                copy_tree(&src.join(dir), &dest.join(dir), &mut |_, b| b)?;
+            }
         }
         // The starter UI screens (`ui/`) draw with the engine's font.
         let manifest = dest.join("assets/manifest.toml");
@@ -422,7 +424,7 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
         }
         return Ok(());
     }
-    for dir in ["assets", "scenes", "prefabs", "ui"] {
+    for dir in ["assets", "scenes", "prefabs", "ui", "kits"] {
         let from = engine.join(dir);
         if from.is_dir() {
             copy_tree(&from, &dest.join(dir), &mut |_, b| b)?;
@@ -432,6 +434,7 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
     // isn't copied: their generated Rust has no place in the project.
     let manifest = dest.join("assets/manifest.toml");
     write(&manifest, &without_tuning(&read(&manifest)?))?;
+    leave_out_the_street(dest)?;
     let tables = dest.join("assets/shared/tuning");
     if tables.is_dir() {
         std::fs::remove_dir_all(&tables).map_err(|e| format!("{}: {e}", tables.display()))?;
@@ -481,6 +484,53 @@ fn without_tuning(manifest: &str) -> String {
         .filter(|line| {
             if line.starts_with('[') {
                 inside = line.starts_with("[tuning.");
+            }
+            !inside
+        })
+        .collect()
+}
+
+/// Take the environment art's reference place (issue #361) out of a copy of
+/// the engine's content: 12 MB of models and textures that no demo draws, and
+/// most of the time the copy's bake takes. The editor's tests open such copies.
+pub fn leave_out_the_street(project: &Path) -> Result<(), String> {
+    let manifest = project.join("assets/manifest.toml");
+    write(&manifest, &without_street(&read(&manifest)?))?;
+    for dir in STREET_DIRS {
+        let dir = project.join(dir);
+        if dir.is_dir() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+    }
+    let scene = project.join("scenes/old-street.scene.ron");
+    if scene.is_file() {
+        std::fs::remove_file(&scene).map_err(|e| format!("{}: {e}", scene.display()))?;
+    }
+    Ok(())
+}
+
+/// What the old street keeps beside its manifest entries.
+const STREET_DIRS: [&str; 6] = [
+    "assets/shared/models/old_street",
+    "assets/shared/old_street",
+    "assets/n64/old_street",
+    "assets/3ds/old_street",
+    "assets/materials/old-street",
+    "prefabs/old-street",
+];
+
+/// A manifest's text without the old street's group, models and sprites.
+fn without_street(manifest: &str) -> String {
+    let mut inside = false;
+    manifest
+        .split_inclusive('\n')
+        .filter(|line| {
+            if line.starts_with("# ---- ") {
+                inside = line.starts_with("# ---- the old street");
+            } else if line.starts_with('[') {
+                inside = ["[groups.old_street]", "[models.street_", "[sprites.street_"]
+                    .iter()
+                    .any(|own| line.starts_with(own));
             }
             !inside
         })
@@ -816,6 +866,12 @@ mod tests {
         // Without the tuning table of an example that isn't copied.
         assert!(!manifest.contains("tuning"), "{manifest}");
         assert!(!c64.join("assets/shared/tuning").exists());
+        // Nor the old street, which is no demo's.
+        assert!(!manifest.contains("street"), "{manifest}");
+        assert!(manifest.contains("[models.lamplighter]"));
+        let left = files(&c64);
+        let street = |f: &&PathBuf| f.to_string_lossy().contains("street");
+        assert_eq!(left.iter().find(street), None);
         // The starter's string table, not the engine's self-test ones.
         let en = std::fs::read_to_string(c64.join("assets/i18n/en-US.ron")).unwrap();
         assert!(en.contains("\"title.play\""), "{en}");

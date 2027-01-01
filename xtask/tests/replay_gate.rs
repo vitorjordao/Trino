@@ -11,6 +11,10 @@ use trino_core::{Platform, Renderer, Vec2};
 use trino_platform_pc::{PcAudio, PcInput, PcPlatform, PcRenderer, SimProfile};
 use trino_runner_pc::GroupLoader;
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct PcHost {
     renderer: PcRenderer,
     audio: PcAudio,
@@ -55,18 +59,12 @@ fn pc_host(profile: SimProfile, baked: &std::path::Path) -> Option<PcHost> {
 #[test]
 fn the_pc_recording_replays_hash_for_hash_and_a_tampered_one_does_not() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
     for (profile, screen) in [
         (SimProfile::N64, Vec2::new(320.0, 240.0)),
         (SimProfile::N3ds, Vec2::new(400.0, 240.0)),
     ] {
-        let Some(mut host) = pc_host(profile, baked.path()) else {
+        let Some(mut host) = pc_host(profile, baked) else {
             return;
         };
         let mut game = castle64::Castle64Game::new(screen);

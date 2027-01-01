@@ -472,6 +472,7 @@ fn held_by_socket(corners: [V3; 3], at: V3, n: V3) -> [bool; 3] {
 /// Levels of detail keep what [`held_by_socket`] says, so a kit's part whose
 /// socket stands beside its end opens against the next one. An end is an edge
 /// along the plane: a corner that only touches it is held, and ends nothing.
+/// A flat part that lies in the plane whole is not loose: it ends there.
 pub fn loose_sockets(mesh: &MeshData) -> Vec<(String, f32)> {
     let sockets = mesh.markers.iter().filter(|m| m.name.starts_with(SOCKET));
     let off = sockets.filter_map(|m| {
@@ -492,7 +493,9 @@ pub fn loose_sockets(mesh: &MeshData) -> Vec<(String, f32)> {
                 nearest = nearest.min(off[1]);
             }
         }
-        Some((m.name.clone(), nearest as f32))
+        nearest
+            .is_finite()
+            .then(|| (m.name.clone(), nearest as f32))
     });
     off.collect()
 }
@@ -2211,6 +2214,28 @@ mod tests {
         }
         beside.indices.extend([first, first + 1, first + 2]);
         assert_eq!(loose_sockets(&beside), loose);
+        // A floor tile that lies in its socket's plane; and a socket that faces
+        // nowhere, which is another thing to say.
+        let mut tile = wall(
+            [2, 2],
+            0.0,
+            [1.0, 1.0],
+            |_, _| 0.0,
+            |_, _| [200, 180, 160, 255],
+        );
+        let snap = |z: f32| MarkerData {
+            name: "snap.up".into(),
+            joint: None,
+            local: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, z, 0.0],
+            ],
+        };
+        tile.markers = vec![snap(1.0)];
+        assert_eq!(loose_sockets(&tile), []);
+        tile.markers = vec![snap(0.0)];
+        assert_eq!(loose_sockets(&tile), [("snap.up".into(), f32::INFINITY)]);
         // Without a socket nothing says that another part starts there.
         assert_ne!(places(&simplify(&thick(4.0, false), &far).mesh, seam), all);
     }

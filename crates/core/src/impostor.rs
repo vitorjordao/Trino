@@ -139,7 +139,11 @@ impl Impostor {
     /// Draw it (after `set_camera`): one `draw_billboard`, 2 triangles.
     pub fn draw(&self, renderer: &mut dyn Renderer, matrix: &Mat34, eye: Vec3, tint: Color) {
         let (pos, params) = self.billboard(matrix, eye, tint);
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::impostor(0));
         renderer.draw_billboard(self.sprite, pos, &params);
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::BASE);
     }
 
     /// Read a `TIMP` blob (little endian):

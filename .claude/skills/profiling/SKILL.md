@@ -81,6 +81,19 @@ the frame means the GPU (resolution, MSAA, post); `batch`/`tnl` spikes mean CPU-
 draws; `update` spikes are the game's own. `scene budget` predicts the same split
 offline.
 
+**See it on the picture.** Two surface views (ADR 0119) show what the report counts:
+
+- `TRINO_VIEW=batches`: one color per draw call. A wall of one material in many colors is copies that
+  did not merge (another texture, palette, order or light between them): a row with more `draws` than
+  you expect has its reason there.
+- `TRINO_VIEW=overdraw`: how many times each pixel was shaded, blue for once to white for 16 and more.
+  Look here when `gpu_us` is near the frame: foliage cards, particles and large panes of glass in front of
+  each other. It counts the 3D alone, and the holes of a cut texture too; the GPU may skip more than it
+  shows.
+
+`cargo xtask scene shot <scene> --view overdraw --probe x,y --json` gives the count at a pixel. Never
+time a frame with a view on: its geometry is drawn twice.
+
 **Meshes sent for nothing.** `PcFrameTimes::dynamic_bytes` (`PcRenderer::frame_times`) is what the
 frame's `draw_mesh` calls sent. When it stays up in a scene where nothing is rebuilt, the game's meshes
 at rest go up every frame: give them `mesh.kept(id, version)` (ADR 0095). A test of such a gain counts
@@ -112,6 +125,12 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
   by zone, the base way and the new one in turns: `cargo test --release -p trino-platform-pc
   --features trino-core/trace --test linear_frame -- --ignored --nocapture` (`TRINO_POWER=low` for
   the integrated GPU, `TRINO_BENCH_SIZE`, `TRINO_BENCH_FRAMES`).
+- **The occlusion's zones (ADR 0137):** `ao depth` (MSAA only: the depth's copy), `ao raw`,
+  `ao blur`, `ao apply`. Under MSAA compare the four together against three at 1x. A pass
+  that reads a multisampled texture in a loop is worth a copy first on an integrated GPU.
+- **Before a GPU timing, warm the clock** (a few seconds of full load; `pp_dpm_sclk` or
+  the hwmon's `freq1_input`), say the clock beside the number, and alternate A and B in
+  both orders in one run: an iGPU's clock moves a frame by 2x.
 - Put zones at stage boundaries and per draw call, **never inside the T&L** (the N64
   I-cache: `build n64` fails if `tessellate_joints::<false, false, false>` passes 16 KB or a build
   without `--trace` links the recorder).

@@ -466,6 +466,32 @@ fn a_bake_with_products_records_them_and_reuses_the_unit() {
     assert!(!second.rebaked.contains(&unit), "{:?}", second.rebaked);
 }
 
+/// A collider keeps its model's bounds where the platform hides the entity
+/// and does not even bake the model (issue #381).
+#[test]
+fn a_bake_knows_the_bounds_of_a_model_its_platform_does_not_bake() {
+    use trino_asset_pipeline::{Platform, bake_all};
+    let dir = project();
+    let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+    write(
+        "assets/manifest.toml",
+        "version = 1\n\n[models.tile]\nfile = \"crate.prim.ron\"\nplatforms = [\"n64\"]\n\
+         collision = \"visual\"\n\n[scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n",
+    );
+    write(
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "auto", model: Some((path: "models/tile")), collider: Some(()),
+             platforms: (pc: Some((visible: Some(false))))),
+            (name: "mesh", model: Some((path: "models/tile")),
+             collider: Some((shape: Mesh("models/tile"))),
+             platforms: (pc: Some((visible: Some(false))))),
+        ])"#,
+    );
+    let out = dir.path().join("target/assets/pc");
+    bake_all(&dir.path().join("assets"), Platform::Pc, &out).unwrap();
+}
+
 /// A bake that keeps no record (a package's) leaves no side file in the folder.
 #[test]
 fn a_bake_without_a_record_writes_no_side_file() {

@@ -1,0 +1,5 @@
+// The doorway's oak sheet (assets/trims/doorway.trim.ron).
+(
+    version: 1,
+    texture: Some("sprites/trim_wood"),
+)

@@ -111,7 +111,7 @@ fn cluster_box(node: &GenNode, models: &[GenModel]) -> Option<trino_core::Aabb> 
 /// What the job reads, handed to its thread.
 pub struct Work {
     pub resolved: Resolved,
-    pub lib: Library,
+    pub lib: Arc<Library>,
     /// The PC's baked models by logical path, shared with the project.
     pub models: Vec<(String, Arc<Vec<u8>>)>,
     pub root: PathBuf,
@@ -295,7 +295,7 @@ mod tests {
         fn frame(&mut self, rev: u64, target: Target) {
             let work = || Work {
                 resolved: self.resolved.clone(),
-                lib: Library::default(),
+                lib: Arc::new(Library::default()),
                 models: Vec::new(),
                 root: self.dir.path().to_path_buf(),
                 file: "scenes/s.scene.ron".into(),

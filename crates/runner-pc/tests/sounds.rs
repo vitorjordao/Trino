@@ -4,6 +4,8 @@
 
 #[path = "../../platform-pc/tests/common/mod.rs"]
 mod common;
+#[path = "../../../xtask/tests/support/engine_assets.rs"]
+mod support;
 
 use std::path::{Path, PathBuf};
 
@@ -19,11 +21,9 @@ fn repo() -> PathBuf {
 }
 
 /// The sounds and tracks of the engine's own assets, baked for the PC.
-fn engine_sounds(assets: &str) -> LoadedAssets {
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(&repo().join(assets), Target::Pc, baked.path())
-        .unwrap_or_else(|e| panic!("{e}"));
-    trino_asset_pipeline::load_dir(baked.path(), None).unwrap()
+fn engine_sounds() -> LoadedAssets {
+    let baked = support::engine_assets(&repo(), Target::Pc);
+    trino_asset_pipeline::load_dir(baked, None).unwrap()
 }
 
 /// What a clip must hold, written out from its blob: decoded, cut to the
@@ -44,7 +44,7 @@ fn bits(samples: &[f32]) -> Vec<u32> {
 
 #[test]
 fn every_clip_is_the_serial_ones_on_any_thread_count() {
-    let assets = engine_sounds("assets");
+    let assets = engine_sounds();
     for rate in [44_100, 48_000] {
         let audio = PcAudio::new_offline(rate);
         for list in [&assets.sounds, &assets.music] {
@@ -165,14 +165,12 @@ fn a_start_loads_what_uploading_in_turn_loads() {
         return;
     };
     r.set_precompile_threads(8);
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(&repo().join("assets"), Target::Pc, baked.path())
-        .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_boot(baked.path(), None).unwrap();
+    let baked = support::engine_assets(&repo(), Target::Pc);
+    let assets = trino_asset_pipeline::load_boot(baked, None).unwrap();
 
     let mut platform = PcPlatform::new(&SimProfile::Native.caps());
     let mut start = PcAudio::new_offline(48_000);
-    upload_assets(baked.path(), &mut r, &mut start, &mut platform, None).unwrap();
+    upload_assets(baked, &mut r, &mut start, &mut platform, None).unwrap();
     let mut serial = PcAudio::new_offline(48_000);
     if let Some(mix) = &assets.mixer {
         trino_core::MixerConfig::parse(mix)
@@ -212,7 +210,7 @@ fn a_start_loads_what_uploading_in_turn_loads() {
 /// its logical name, whatever thread met which first.
 #[test]
 fn a_damaged_sound_fails_with_its_logical_name() {
-    let mut sounds = engine_sounds("assets").sounds;
+    let mut sounds = engine_sounds().sounds;
     let (first, last) = (1, sounds.len() - 1);
     assert!(first < last);
     for i in [first, last] {

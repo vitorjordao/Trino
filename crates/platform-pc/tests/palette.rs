@@ -13,7 +13,8 @@ use trino_core::palette::{
 };
 use trino_core::render3d::Camera3;
 use trino_core::{
-    Color, Instance, Light, LodFade, Mat34, Material, ModelParams, Renderer, Shading, Vec2, Vec3,
+    Color, DebugView, Instance, Light, LodFade, Mat34, Material, ModelParams, Renderer, Shading,
+    Vec2, Vec3,
 };
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
@@ -243,6 +244,63 @@ fn every_pixel_is_the_reference_on_both_paths() {
                 check(&f, entries, tints, &format!("{entries:?}, hardware {hw}"));
             }
         }
+    }
+}
+
+/// The debug views read a palette draw as its light does (`fs_view` in
+/// `debug_view_palette.wgsl`), on both paths: the albedo is the reference's,
+/// nothing is occluded, and every view draws.
+#[test]
+fn a_debug_view_reads_a_palette_as_the_light_does() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let entries = [0, 1, 2];
+    let tints = [
+        Color::rgb(40, 250, 90),
+        Color::WHITE,
+        Color::WHITE,
+        Color::WHITE,
+    ];
+    let p = ModelParams {
+        palette: Some(tints),
+        ..params()
+    };
+    let id = model("models/viewed");
+    r.upload_mesh(id, mesh(entries));
+    let draw = |r: &mut PcRenderer| {
+        frame(r, |r| {
+            r.draw_model_matrix(id, &Mat34::IDENTITY, Material::VertexLit, &p);
+        })
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for view in DebugView::active() {
+            assert!(r.set_debug_view(view));
+            draw(&mut r);
+        }
+        assert!(r.set_debug_view(DebugView::Base));
+        draw(&mut r);
+        let albedo = r.read_view_values().expect("a view's values");
+        assert!(r.set_debug_view(DebugView::Occlusion));
+        draw(&mut r);
+        let occlusion = r.read_view_values().expect("a view's values");
+        let mut worst = 0;
+        for (x, y, w) in inside() {
+            let at = (y * SIZE.0 + x) as usize;
+            let want = expected(entries, tints, w);
+            for k in 0..3 {
+                let got = (albedo[at][k] * 255.0 + 0.5) as u8;
+                worst = worst.max(got.abs_diff(want[k]));
+            }
+            assert!(
+                occlusion[at][0] > 0.99,
+                "hardware {hw}: {:?}",
+                occlusion[at]
+            );
+        }
+        assert!(worst <= 2, "hardware {hw}: albedo {worst} steps of 255 off");
     }
 }
 

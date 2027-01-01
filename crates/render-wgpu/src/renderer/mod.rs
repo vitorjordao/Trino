@@ -14527,9 +14527,11 @@ mod webgl2_tests {
         }
         // The debug views' (ADR 0119), on each T&L path.
         for view in trino_core::DebugView::active() {
-            for (mesh, maps) in [(false, false), (true, false), (false, true), (true, true)] {
-                let what = format!("view {} (mesh: {mesh}, maps: {maps})", view.key());
-                let source = debug_view::wgsl(view, mesh, maps, true);
+            use debug_view::Read;
+            let reads = [Read::Plain, Read::Maps, Read::Palette];
+            for (mesh, read) in reads.into_iter().flat_map(|r| [(false, r), (true, r)]) {
+                let what = format!("view {} (mesh: {mesh}, read: {read:?})", view.key());
+                let source = debug_view::wgsl(view, mesh, read, true);
                 let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{what}: {e}"));
                 assert!(n > 0, "{what}");
             }

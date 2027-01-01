@@ -821,8 +821,8 @@ pub(super) struct ViewCall {
     /// It writes depth.
     pub opaque: bool,
     pub cutout: bool,
-    /// Its surface has maps.
-    pub maps: bool,
+    /// What its textures are.
+    pub read: super::debug_view::Read,
     pub faces: Faces,
 }
 
@@ -2118,7 +2118,7 @@ impl GpuTnl {
         Some(ViewCall {
             opaque: pass == MeshPass::Opaque,
             cutout,
-            maps: b.texture.is_some_and(|t| t.has_maps()),
+            read: super::debug_view::Read::of(b.texture),
             faces,
         })
     }
@@ -2137,6 +2137,13 @@ impl GpuTnl {
     ) {
         let b = &self.batches[batch as usize];
         if let Some(mesh) = self.meshes.get(&b.model) {
+            if b.texture.is_some_and(|t| t.palette != 0) {
+                // (A palette is only ever named by a mesh with a stream.)
+                let Some(surf) = &mesh.surf_buf else {
+                    return;
+                };
+                pass.set_vertex_buffer(3, surf.slice(..));
+            }
             pass.set_vertex_buffer(1, self.inst_buf.slice(..));
             self.draw_batch(pass, b, mesh, texture(b.texture));
         }
@@ -2729,6 +2736,17 @@ pub(super) const VIEW_BUFFERS: [wgpu::VertexBufferLayout<'static>; 3] = {
     };
     [vertices, instances, misc]
 };
+
+/// [`VIEW_BUFFERS`] and a palette mesh's stream, at location 15.
+pub(super) fn view_palette_buffers() -> [wgpu::VertexBufferLayout<'static>; 4] {
+    let [vertices, instances, misc] = VIEW_BUFFERS;
+    let surfaces = wgpu::VertexBufferLayout {
+        array_stride: super::palette::SURF_VERTEX_STRIDE,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![15 => Uint32x2],
+    };
+    [vertices, instances, misc, surfaces]
+}
 
 /// Front faces are counter-clockwise in the engine's Y-down screen space
 /// (`tessellate_with`'s positive area), which is clockwise in Y-up clip space.

@@ -712,6 +712,16 @@ fn run_job(
                 t.painted(paint);
             }
         }
+        if let Some(set) = tint_set {
+            // A palette's weights and number, which its view reads the
+            // surfaces with.
+            let set = u32::from(set) << 12;
+            let paint = out.paint.iter().skip(first).zip(&scratch.flats);
+            for (t, (paint, flat)) in out.view[traced_from..].iter_mut().zip(paint) {
+                t.raw = *paint;
+                t.flat = flat | set;
+            }
+        }
         debug_assert_eq!(out.view.len(), out.tris.len(), "a surface per triangle");
     }
     stats

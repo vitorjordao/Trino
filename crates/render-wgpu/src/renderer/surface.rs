@@ -31,6 +31,12 @@ pub(super) const WGSL: &str = concat!(
     include_str!("surface.wgsl")
 );
 
+/// A palette's surfaces and what reads them.
+pub(super) const PALETTE_WGSL: &str = concat!(
+    include_str!("surface_common.wgsl"),
+    include_str!("palette.wgsl")
+);
+
 /// What fills a pixel of these modules.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Fill {
@@ -45,10 +51,7 @@ impl Fill {
     fn wgsl(self) -> &'static str {
         match self {
             Fill::Maps => WGSL,
-            Fill::Palette => concat!(
-                include_str!("surface_common.wgsl"),
-                include_str!("palette.wgsl")
-            ),
+            Fill::Palette => PALETTE_WGSL,
         }
     }
 

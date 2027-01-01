@@ -54,8 +54,8 @@ const fn cell(i: usize) -> ([u8; 3], u8) {
 
 fn parallax_of(card: usize) -> Parallax {
     Parallax {
-        // Deep enough to show the next cell over.
-        depth_mm: 300,
+        // Deep enough that many probes show the next cell over.
+        depth_mm: 450,
         steps: 48,
         // The second's is over a metre from the eye.
         fade_dm: if card == 0 { [120, 180] } else { [1, 10] },

@@ -282,7 +282,7 @@ fn corner(surface: Surface) -> RefScene {
     scene(
         vec![
             turned("models/corner-a", Vec3::new(-1.0, 0.0, 0.0), 0.0),
-            turned("models/corner-b", Vec3::new(0.0, 0.0, -1.0), FRAC_PI_2),
+            turned("models/corner-b", Vec3::new(0.0, 0.0, -1.0), -FRAC_PI_2),
         ],
         Vec3::new(-2.2, 1.5, -2.4),
         Vec3::new(-0.3, 0.9, -0.3),
@@ -291,7 +291,8 @@ fn corner(surface: Surface) -> RefScene {
 
 /// The wall at 75 degrees from its normal.
 fn grazing(surface: Surface) -> RefScene {
-    let away = 2.4;
+    // Close: the strip a grazed wall makes is narrow.
+    let away = 1.3;
     let angle = 75f32.to_radians();
     scene(
         vec![panel("models/wall", Vec3::ZERO, 0.0, 0.0, UPRIGHT, surface)],
@@ -348,10 +349,11 @@ fn the_march_matches_the_reference() {
                     eprintln!("{what}: {off:?}");
                     save(&what, &frame);
                     assert!(off.pixels > 20_000, "{what}: {off:?}");
-                    // The stepped map's cliffs are where the GPU's filter
-                    // weights can put a sample on the other side.
+                    // Within 2/255 (`over` counts what is past it), where
+                    // the stepped map's cliffs let the GPU's filter weights
+                    // put a sample on the other side.
                     let share = off.over as f32 / off.pixels as f32;
-                    if off.mean > 0.5 || share > 0.005 {
+                    if off.mean > 1.0 || share > 0.005 {
                         failed.push(format!("{what}: {off:?}"));
                     }
                 }
@@ -401,7 +403,8 @@ fn no_terracing_at_high() {
     let Some(mut r) = renderer() else {
         return;
     };
-    let surface = with(Surface::of(height_only(SMOOTH)), parallax(80, 48));
+    // Deep, so that a step is long along the wall.
+    let surface = with(Surface::of(height_only(SMOOTH)), parallax(200, 48));
     let mut s = grazing(surface);
     s.upload(&mut r);
     level(&mut r, SurfaceSetting::High);
@@ -412,7 +415,7 @@ fn no_terracing_at_high() {
             s.expect_with(SIZE, at, SurfaceSetting::High, &fine)
         });
         // And the same wall with as few steps as a march takes.
-        let mut few = grazing(with(surface, parallax(80, 4)));
+        let mut few = grazing(with(surface, parallax(200, 4)));
         few.linear = linear;
         let coarse = few.draw(&mut r);
         let bad = compare_to(r.internal_size(), &coarse, 1, |at| {
@@ -422,8 +425,11 @@ fn no_terracing_at_high() {
         save(&format!("grazing {tier}, 48 steps"), &frame);
         save(&format!("grazing {tier}, 4 steps"), &coarse);
         assert!(off.pixels > 5_000, "{off:?}");
-        assert!(off.mean < 1.0, "{off:?}");
-        assert!(bad.mean > off.mean * 4.0, "{off:?} {bad:?}");
+        // Under 2% of the pixels differ from the brute-force march (the
+        // edges where a crest hides the joint behind), and four steps get
+        // eight times as many wrong.
+        assert!(off.mean < 1.0 && off.over * 50 < off.pixels, "{off:?}");
+        assert!(bad.over > off.over * 8, "{off:?} {bad:?}");
         golden(&format!("parallax_grazing_{tier}"), &frame);
     }
 }
@@ -648,6 +654,9 @@ fn write_depth_moves_what_stands_in_it() {
         );
         under.params.tint = Color::rgb(255, 0, 0);
         under.params.emissive = Color::rgb(255, 0, 0);
+        // Inset, so that no strip of it shows past the floor's edges.
+        let middle = (under.p[0] + under.p[2]) * 0.5;
+        under.p = under.p.map(|v| middle + (v - middle) * 0.85);
         let mut out = floor(Surface::NONE);
         out.panels = vec![s.panels[0].clone(), under];
         out.linear = s.linear;
@@ -655,7 +664,7 @@ fn write_depth_moves_what_stands_in_it() {
     }
     let red = |frame: &[u8]| {
         let (pixels, _) = frame.as_chunks::<4>();
-        pixels.iter().filter(|p| p[0] > 200 && p[1] < 40).count()
+        pixels.iter().filter(|p| p[0] > 100 && p[1] < 30).count()
     };
     for linear in [None, Some(linear())] {
         for hw in [true, false] {

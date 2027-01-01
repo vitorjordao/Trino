@@ -80,7 +80,8 @@ that samples one and offers the layout's sheets and no other. A model with sever
 has one picker per slot on a sheet, written to `materials`. The pick is the project's material
 equal to the current one with that sheet in everything, or a new file with that; another
 surface that happens to use the sheet is never taken, and a file on disk is never written
-over. The material editor's Texture list offers a material's layout too (Detail and liquid
+over. A map the surface wore from the old sheet (the material's `maps`, or the manifest's
+for the model, ADR 0121) is swapped for the new sheet's; any other map stays. The material editor's Texture list offers a material's layout too (Detail and liquid
 textures stay free).
 
 `map_faces` keeps a row of quads straight only when it runs along `along`; a row across it
@@ -96,8 +97,8 @@ The model's UVs do not change. Each console takes its own smaller sheet from
 
 ## Left out
 
-- Nothing samples the normal, ORM or height maps yet: that is ADR 0121 (issue #365). The
-  shipped sheets carry the relief baked softly into their color.
+- The shipped materials do not draw the normal map: the sheets' color already has the
+  relief baked softly, and the light would count it twice.
 - No visual layout editor: a layout is a few lines of text, and `trim template` draws it.
 - The sheet picker does not follow a prefab part whose whole model an instance replaced.
 - No sheet picker on a prefab part whose model has several submeshes: an override holds one

@@ -247,6 +247,15 @@ fn check_sheet(
     // for.
     for &kind in layout.maps.iter().filter(|_| !console) {
         let logical = name(Some(kind));
+        // An ordinary sprite is a color: no material can draw it as a map.
+        let decl = manifest.sprites.get(logical.trim_start_matches("sprites/"));
+        if decl.is_some_and(|d| d.tex_kind().name() != kind.name()) {
+            errors.push(format!(
+                "trim `{layout_name}`: `{logical}` is the layout's {0} map: add `kind = \"{0}\"` \
+                 to its sprite",
+                kind.name()
+            ));
+        }
         match sprite_image(assets, manifest, &logical, platform) {
             Ok(image) => {
                 let (w, h) = (images[0].1.width, images[0].1.height);
@@ -286,7 +295,7 @@ fn check_sheet(
     let decl = manifest
         .sprites
         .get(sheet.color.trim_start_matches("sprites/"));
-    let mips = !console && decl.is_some_and(|d| d.mipmaps);
+    let mips = !console && decl.is_some_and(|d| d.chain().is_some());
     let levels = if mips { mip::levels(width, height) } else { 1 };
     if console && (!width.is_power_of_two() || !height.is_power_of_two()) {
         errors.push(format!(

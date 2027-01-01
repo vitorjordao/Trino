@@ -299,6 +299,42 @@ fn the_linear_sky_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `surface maps` step (issue #365, ADR 0121): each cell of its cards
+/// shows what the core works out, on both T&L paths and both tiers, and the
+/// picture is the golden; the console profiles draw no maps.
+#[test]
+fn the_surface_maps_step_probes_the_native_profile_only() {
+    use castle64::surface_maps::{check_surface_maps, surface_maps, surface_maps_frame};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let native = profile == SimProfile::Native;
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(surface_maps(&mut renderer), Ok(native), "GPU path {gpu}");
+            if native {
+                renderer.set_internal_size(640, 480);
+                surface_maps_frame(&mut renderer).unwrap();
+                let (w, h) = renderer.internal_size();
+                let img = renderer.read_offscreen();
+                let caps = *trino_core::Renderer::caps(&renderer);
+                let worst = check_surface_maps(&caps, (w, h), |x, y| {
+                    let i = ((y * w + x) * 4) as usize;
+                    Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                });
+                println!("GPU path {gpu}: {worst:?} of 255 off the core");
+                assert!(worst.unwrap().unwrap() <= 2, "GPU path {gpu}: {worst:?}");
+                let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+                trino_golden::Goldens::new(root, "pc")
+                    .check("surface_maps", &(w, h, img))
+                    .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+            }
+        }
+    }
+}
+
 /// The `linear blend` step: the native profile shows the numbers worked out
 /// by hand on both T&L paths; the console profiles have no such tier.
 #[test]
@@ -322,12 +358,12 @@ fn the_linear_blend_step_probes_the_native_profile_only() {
 }
 
 /// The `any scale`, `draw order`, `draw modes` and `runtime textures` steps
-/// (issue #222) and `kept meshes` (ADR 0095): their pixels are read on the native profile, on both T&L paths. The console
+/// (issue #222), `kept meshes` (ADR 0095) and `level fade` (ADR 0132): their pixels are read on the native profile, on both T&L paths. The console
 /// profiles, which `engine_checks` runs on, ignore what they draw with.
 #[test]
 fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
     use castle64::selftest::{
-        any_scale, draw_modes, draw_order, kept_meshes, runtime_textures, toon,
+        any_scale, draw_modes, draw_order, kept_meshes, level_fade, runtime_textures, toon,
     };
     let save_dir = tempfile::tempdir().unwrap();
     for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
@@ -341,6 +377,7 @@ fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
             assert_eq!(any_scale(&mut renderer), want, "any scale, {what}");
             assert_eq!(draw_order(&mut renderer), want, "draw order, {what}");
             assert_eq!(draw_modes(&mut renderer), want, "draw modes, {what}");
+            assert_eq!(level_fade(&mut renderer), want, "level fade, {what}");
             assert_eq!(runtime_textures(&mut renderer), want, "textures, {what}");
             assert_eq!(kept_meshes(&mut renderer), want, "kept meshes, {what}");
             assert_eq!(toon(&mut renderer), want, "toon, {what}");

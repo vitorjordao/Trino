@@ -227,13 +227,16 @@ pub enum Cmd {
     DropRipple(Vec<usize>),
     /// A new material file; `Some(path)` also gives it to that entity's
     /// model (the Inspector's "+" beside Material).
-    NewMaterial(String, MaterialDef, Option<Vec<usize>>),
+    NewMaterial(String, Box<MaterialDef>, Option<Vec<usize>>),
     CreateProxy(String, pipeline::Primitive, bool),
     SaveProxy(String, pipeline::Primitive),
     RetargetModel(String, String),
     /// Bake (`Some`) or stop baking (`None`) ambient occlusion into a
     /// model's vertex colors: the manifest's `ao` (the watcher rebakes).
     SetModelAo(String, Option<pipeline::AoBake>),
+    /// The levels of detail the bake makes of a model (`[models.*] lods`), or
+    /// none. Name without `models/`.
+    SetModelLods(String, Option<pipeline::simplify::LodGenDecl>),
     /// A texture's manifest `formats` entry for one platform (`None`: the
     /// platform's default).
     SetTextureFormat(String, pipeline::Platform, Option<String>),
@@ -241,6 +244,8 @@ pub enum Cmd {
     SetTextureKey(String, &'static str, Option<String>),
     /// A sprite's mipmap chain (`mipmaps`, `mip_alpha`; `None`: none).
     SetSpriteMipmaps(String, Option<trino_core::mip::MipAlpha>),
+    /// What a sprite's texels are (`kind`, issue #365).
+    SetSpriteKind(String, pipeline::texture::TexKind),
     /// A sprite's color-vision icon (`cvd_icon`, issue #96).
     SetSpriteIcon(String, Option<String>),
     /// A sound's `quality`, `stream`, `loop` or `bus` (`None` removes it).
@@ -956,6 +961,8 @@ pub struct App {
     pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
+    /// The manifest and the models `lib.model_maps` was made from.
+    maps_of: (u64, u64),
     pub level: LevelEditor,
     pub animate: bool,
     /// The entities' particle effects play in the views, with the animations.
@@ -1154,6 +1161,7 @@ impl App {
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
         lib.model_submeshes = project.model_submeshes();
+        lib.model_lods = project.model_lods();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -1534,6 +1542,7 @@ impl App {
             assets_folders: HashMap::new(),
             assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
+            maps_of: (0, 0),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
             effects: true,
@@ -1804,6 +1813,20 @@ impl App {
         self.census.1.clone()
     }
 
+    /// The maps the manifest gives the models (`[models.x] maps`) follow its
+    /// text and the models. (A line changed there may bake no other byte.)
+    fn follow_maps(&mut self) {
+        let of = (self.groups.rev(), self.project.generation);
+        if std::mem::replace(&mut self.maps_of, of) == of {
+            return;
+        }
+        let manifest = self.groups.manifest.as_ref();
+        let maps = manifest.map(|m| self.project.model_maps(m));
+        if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
+            self.lib.model_maps = maps;
+        }
+    }
+
     /// What is made from the scene depends on: the document, the library and
     /// the baked assets.
     pub fn content(&self) -> crate::kept::Content {
@@ -2041,6 +2064,14 @@ impl App {
         }
     }
 
+    /// The manifest was written: its `lods` may ask for other levels of detail
+    /// (or none) than the project holds (`Project::follow_lods`).
+    fn follow_lods(&mut self) {
+        if self.project.follow_lods() {
+            self.lib.model_lods = self.project.model_lods();
+        }
+    }
+
     pub(crate) fn rebake(&mut self, logical: &str) {
         self.log.info(format!("re-baking (asked for {logical})"));
         let mut failed = false;
@@ -2064,6 +2095,7 @@ impl App {
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
         self.lib.model_submeshes = self.project.model_submeshes();
+        self.lib.model_lods = self.project.model_lods();
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -2416,6 +2448,7 @@ impl App {
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
                     self.lib.model_submeshes = self.project.model_submeshes();
+                    self.lib.model_lods = self.project.model_lods();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -2510,6 +2543,9 @@ impl App {
                         .any(|f| self.doc.holds(f))
             {
                 self.end_typing();
+            }
+            if p == self.project.manifest_path() {
+                self.follow_lods();
             }
             if s == "assets/trims" || s.starts_with("assets/trims/") && s.ends_with(".trim.ron") {
                 // A project's first layout brings the folder with it, after
@@ -3381,7 +3417,7 @@ impl App {
                         file.display()
                     ));
                 }
-                self.lib.materials.insert(logical.clone(), def);
+                self.lib.materials.insert(logical.clone(), *def);
                 self.run(Cmd::SaveMaterial(logical.clone()), ctx)?;
                 // Made for an entity (the Inspector's "+"): it gets the
                 // material and stays selected. Made from the Assets panel:
@@ -3551,6 +3587,17 @@ impl App {
                     },
                 );
             }
+            Cmd::SetModelLods(name, lods) => {
+                self.project.set_model_lods(&name, lods.as_ref())?;
+                self.follow_lods();
+                self.log.toast(
+                    Level::Ok,
+                    match lods {
+                        Some(_) => format!("models/{name}: making its levels of detail"),
+                        None => format!("models/{name}: no levels of detail made any more"),
+                    },
+                );
+            }
             Cmd::SetTextureFormat(logical, platform, format) => {
                 self.project
                     .set_texture_format(&logical, platform, format.as_deref())?;
@@ -3607,6 +3654,10 @@ impl App {
                     "{logical}: {}",
                     crate::panels::texture::mipmaps_text(chain)
                 ));
+            }
+            Cmd::SetSpriteKind(logical, kind) => {
+                self.project.set_sprite_kind(&logical, kind)?;
+                self.log.info(format!("{logical}: {}", kind.describe()));
             }
             Cmd::SetTextureKey(logical, key, value) => {
                 self.project
@@ -7059,6 +7110,7 @@ impl eframe::App for App {
             ctx.memory_mut(|m| m.surrender_focus(field));
         }
         self.groups.sync(&self.project.manifest_path());
+        self.follow_maps();
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
         let dropped: Vec<PathBuf> = ctx.input(|i| {

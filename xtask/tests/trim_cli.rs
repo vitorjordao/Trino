@@ -342,6 +342,49 @@ fn a_sheet_whose_sides_do_not_meet_is_an_error() {
     );
 }
 
+/// A layout with maps passes as one without, once each map sprite says what
+/// it is.
+#[test]
+fn a_map_sprite_says_its_kind() {
+    let dir = scratch("trim-kinds");
+    std::fs::create_dir_all(dir.join("assets/trims")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/shared")).unwrap();
+    let px = [128u8, 128, 255, 255].repeat(64 * 64);
+    for name in ["sheet", "sheet_n", "sheet_orm"] {
+        let path = dir.join(format!("assets/shared/{name}.png"));
+        trino_asset_pipeline::trim::write_png(&path, 64, 64, &px).unwrap();
+    }
+    std::fs::write(
+        dir.join("assets/trims/kit.trim.ron"),
+        r#"(size: (64, 64), density: 64, maps: [normal, orm],
+            strips: [(name: "a", y: 0, h: 64, pad: 4)],
+            sheets: [(color: "sprites/sheet", normal: "sprites/sheet_n", orm: "sprites/sheet_orm")])"#,
+    )
+    .unwrap();
+    let check = |normal: &str, orm: &str| {
+        std::fs::write(
+            dir.join("assets/manifest.toml"),
+            format!(
+                "version = 1\n[sprites.sheet]\nfile = \"sheet.png\"\nmipmaps = true\n\
+                 [sprites.sheet_n]\nfile = \"sheet_n.png\"\n{normal}\
+                 [sprites.sheet_orm]\nfile = \"sheet_orm.png\"\n{orm}"
+            ),
+        )
+        .unwrap();
+        xtask(&["trim", "check", "--dir", dir.to_str().unwrap(), "--json"])
+    };
+    let o = check("kind = \"normal\"\n", "kind = \"orm\"\n");
+    assert!(o.status.success(), "{}", said(&o));
+    let o = check("mipmaps = true\n", "kind = \"orm\"\n");
+    assert!(!o.status.success());
+    let all = errors(&json(&o));
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(
+        all[0].contains("sprites/sheet_n` is the layout's normal map"),
+        "{all:?}"
+    );
+}
+
 /// A strip moved after the models were made is seen by `trim check`, and a
 /// layout nothing can read stops `model inspect` too.
 #[test]

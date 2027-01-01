@@ -651,6 +651,84 @@ fn topology_summary_flags_and_profiles_work_in_text_and_json() {
     assert!(err.contains("bends, rigid, prop"), "{err}");
 }
 
+/// The levels the manifest asks for, as they came out: in the text, in the
+/// JSON, and in the RAM `assets report` counts (issue #376).
+#[test]
+fn the_levels_of_detail_are_listed_and_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    std::fs::create_dir_all(p.join("assets/shared/models")).unwrap();
+    std::fs::write(
+        p.join("assets/shared/models/ball.prim.ron"),
+        "(shape: Sphere(radius: 1.0), segments: 32, pivot: Bottom)",
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("trino.toml"),
+        "[project]\nname = \"t\"\ntitle = \"T\"\n\n[n64]\npackage = \"t\"\n\n[3ds]\npackage = \"t\"\nbin = \"t\"\n",
+    )
+    .unwrap();
+    let manifest = |more: &str| {
+        let text = format!("version = 1\n\n[models.ball]\nfile = \"models/ball.prim.ron\"\n{more}");
+        std::fs::write(p.join("assets/manifest.toml"), text).unwrap();
+    };
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["--project", p.to_str().unwrap()])
+            .args(args)
+            .current_dir(root())
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let used = || {
+        let v: Value =
+            serde_json::from_str(&run(&["assets", "report", "--platform", "n64", "--json"]))
+                .unwrap();
+        let boot = &v["platforms"][0]["scenarios"][0];
+        assert_eq!(boot["name"], "boot");
+        boot["bytes"].as_u64().unwrap_or_else(|| panic!("{boot}"))
+    };
+    manifest("");
+    let (alone, text) = (used(), run(&["model", "inspect", "models/ball"]));
+    assert!(!text.contains("levels of detail"), "{text}");
+    manifest("lods = { error = [0.01, 0.05, 0.051] }\n");
+    let text = run(&["model", "inspect", "models/ball"]);
+    assert!(text.contains("levels of detail"), "{text}");
+    assert!(text.contains("models/ball.lod1: "), "{text}");
+    let v: Value =
+        serde_json::from_str(&run(&["model", "inspect", "models/ball", "--json"])).unwrap();
+    let levels = v["levels"].as_array().unwrap();
+    assert_eq!(levels.len(), 3);
+    let num = |i: usize, key: &str| levels[i][key].as_f64().unwrap();
+    for (i, allowed) in [0.01, 0.05].into_iter().enumerate() {
+        assert_eq!(levels[i]["path"], format!("models/ball.lod{}", i + 1));
+        assert_eq!(levels[i]["drawn"], true);
+        assert!(num(i, "error_m") > 0.0 && num(i, "error_m") <= allowed * 1.0001);
+        // 935.3 pixels a metre at a metre, past the far corner of its box; the
+        // N64's 240 lines show it from nearer.
+        let reach = 6.0f64.sqrt();
+        let pc = levels[i]["starts_m"]["pc"].as_f64().unwrap();
+        let n64 = levels[i]["starts_m"]["n64"].as_f64().unwrap();
+        assert!(
+            (pc - (num(i, "error_m") * 935.3 + reach)).abs() < 0.1,
+            "{}",
+            levels[i]
+        );
+        assert!(n64 < pc && n64 > reach, "{}", levels[i]);
+    }
+    let full = v["triangles"].as_f64().unwrap();
+    assert!(num(0, "triangles") < full && num(1, "triangles") < num(0, "triangles"));
+    let bytes: f64 = (0..3).map(|i| num(i, "bytes")).sum();
+    let more = (used() - alone) as f64;
+    assert!(
+        more > bytes * 0.5,
+        "{more} more bytes of RAM for {bytes} of levels"
+    );
+}
+
 #[test]
 fn manifest_topology_allow_and_validation_errors_name_the_model() {
     let dir = tempfile::tempdir().unwrap();

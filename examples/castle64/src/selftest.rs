@@ -96,6 +96,10 @@ pub fn engine_checks(
         if draw_modes(renderer)? {
             platform.log("TRINO_STEP:draw modes probed cutoff, back faces and multiply\n");
         }
+        platform.log("TRINO_STEP:level fade\n");
+        if level_fade(renderer)? {
+            platform.log("TRINO_STEP:level fade probed two levels in the light of each tier\n");
+        }
         platform.log("TRINO_STEP:runtime textures\n");
         if runtime_textures(renderer)? {
             platform.log("TRINO_STEP:runtime textures probed\n");
@@ -107,6 +111,10 @@ pub fn engine_checks(
         platform.log("TRINO_STEP:linear sky\n");
         if crate::linear_sky::linear_sky(renderer)? {
             platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
+        }
+        platform.log("TRINO_STEP:surface maps\n");
+        if crate::surface_maps::surface_maps(renderer)? {
+            platform.log("TRINO_STEP:surface maps probed 48 cells of three cards\n");
         }
     }
     platform.log("TRINO_STEP:ui layout\n");
@@ -1644,6 +1652,106 @@ pub fn check_draw_modes(
             None => return Ok(false),
             Some(hit) if hit != same => return Err(what),
             _ => {}
+        }
+    }
+    Ok(true)
+}
+
+/// The `level fade` step (ADR 0132): while one level of detail takes another's
+/// place, each pixel is one of the two's, as `LodFade::has` says.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn level_fade(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    Ok(level_fade_frame(renderer) && check_level_fade(size, |x, y| renderer.read_pixel(x, y))?)
+}
+
+/// How much of the level that comes is there in a [`level_fade_frame`].
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LEVEL_FADE: u8 = 100;
+
+/// One frame of the `level fade` step, for a caller that reads it back itself:
+/// a red sheet that goes and a green one that comes, on the left under the
+/// vertex light and on the right in linear light. `false` where a change of
+/// level is at once.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn level_fade_frame(renderer: &mut dyn Renderer) -> bool {
+    use trino_core::lit::LinearLight;
+    use trino_core::{DynVertex, DynamicMesh, LodFade, Mat34, render3d::DEFAULT_LIGHT};
+    if !renderer.set_lod_fade(None) {
+        return false;
+    }
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let light = trino_core::render3d::Light {
+        dir: Vec3::new(0.0, 0.0, 1.0),
+        ..DEFAULT_LIGHT
+    };
+    renderer.set_light(&light);
+    for x in [-2.0, 2.0] {
+        if x > 0.0 {
+            renderer.set_linear_light(Some(&LinearLight::from_light(&light)));
+        }
+        for (color, out) in [
+            (Color::rgb(230, 0, 0), true),
+            (Color::rgb(0, 230, 0), false),
+        ] {
+            let n = Vec3::new(0.0, 0.0, -1.0);
+            let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)]
+                .map(|(x, y)| DynVertex::new(Vec3::new(x, y, 0.0), n, color));
+            let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]);
+            let at = Mat34::from_rotation_scale_translation(
+                Vec3::ZERO,
+                Vec3::new(1.0, 1.0, 1.0),
+                Vec3::new(x, 0.0, 0.0),
+            );
+            renderer.set_lod_fade(Some(LodFade {
+                amount: LEVEL_FADE,
+                out,
+            }));
+            renderer.draw_mesh(&mesh, &at, &ModelParams::DEFAULT);
+        }
+    }
+    renderer.end_frame();
+    true
+}
+
+/// The pixels of a [`level_fade_frame`] drawn at `size`, `read` giving them:
+/// `Ok(false)` where it can't.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_level_fade(
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let comes = trino_core::LodFade {
+        amount: LEVEL_FADE,
+        out: false,
+    };
+    // Eight units high at the sheets' depth.
+    for x in [-2.0f32, 2.0] {
+        let left = (size.0 as f32 * 0.5 + x * size.1 as f32 * 0.125) as u32;
+        for k in 0..64 {
+            let (px, py) = (left + k % 8, size.1 / 2 + k / 8);
+            let Some(got) = read(px, py) else {
+                return Ok(false);
+            };
+            let (shown, other) = if comes.has(px, py) {
+                (got.g, got.r)
+            } else {
+                (got.r, got.g)
+            };
+            if shown < 100 || other > 8 || got.b > 8 {
+                return Err(if x < 0.0 {
+                    "level fade: the two levels don't share the pixels out"
+                } else {
+                    "level fade: in linear light the two levels don't share the pixels out"
+                });
+            }
         }
     }
     Ok(true)

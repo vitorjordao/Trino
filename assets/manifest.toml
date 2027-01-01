@@ -1092,8 +1092,8 @@ groups = ["lamplighter"]
 # One doorway, two sheets of the same layout: dressed stone and oak. The
 # consoles take their own sheets of the same proportions (assets/n64/trims/
 # 64x64, assets/3ds/trims/ 256x256), so the model's UVs are the same
-# everywhere. The normal maps are read by the layout by name and wait for the
-# materials that sample them (issue #365).
+# everywhere. The one normal map is the layout's and serves both sheets; a
+# material that draws it names it in `maps` (ADR 0121; PC and Web only).
 [groups.trim-doorway]
 [groups.trim-maps]
 
@@ -1109,8 +1109,7 @@ source = "painted by tools/blender/trim_doorway.py"
 
 [sprites.trim_doorway_n]
 file = "trims/doorway_n.png"
-formats = { n64 = "CI4", 3ds = "RGB565" }
-mipmaps = true
+kind = "normal"
 groups = ["trim-maps"]
 
 [sprites.trim_doorway_n.origin]

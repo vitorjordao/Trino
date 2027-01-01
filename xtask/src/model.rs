@@ -167,6 +167,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
                 r.add_compression(&path, &opts);
             }
             r.add_trim(root, &path, &opts, flag_trim.as_deref());
+            r.add_levels(root, file);
             r
         })
         .and_then(|mut r| {
@@ -339,6 +340,9 @@ pub struct Report {
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
     pub submeshes: Vec<SubmeshReport>,
+    /// The data maps the glTF's own materials name, which no bake reads by
+    /// itself: what to make sprites of and give `[models.x] maps` (#365).
+    pub gltf_maps: Vec<(String, Vec<(&'static str, String)>)>,
     /// Baked-mesh topology analysis (issue #392).
     pub topology: TopologyReport,
     /// Print the full topology finding list in text output (`--topology`).
@@ -348,6 +352,9 @@ pub struct Report {
     /// Submeshes textured with a trim sheet (issue #369): the strips their
     /// faces sit on. Their problems are in `errors` and `warnings`.
     pub trim: Vec<ModelTrim>,
+    /// The levels of detail the bake makes of it (the manifest's `lods`,
+    /// issue #376). Empty for a file, and for a model without any.
+    pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -423,6 +430,44 @@ fn pose(root: &Path, model: &str, rest: &[&str]) -> ExitCode {
 }
 
 impl Report {
+    /// The levels the manifest asks for of `models/<name>`.
+    pub fn add_levels(&mut self, root: &Path, file: &str) {
+        let Some(name) = file.strip_prefix("models/") else {
+            return;
+        };
+        if Path::new(file).exists() || !root.join("assets/manifest.toml").exists() {
+            return;
+        }
+        match trino_asset_pipeline::lods::report(&root.join("assets"), name) {
+            Ok(levels) => self.levels = levels,
+            // (The sockets are of the same file: it would be said twice.)
+            Err(e) => return self.errors.push(format!("lods: {e}")),
+        }
+        let loose = trino_asset_pipeline::lods::loose_sockets(&root.join("assets"), name);
+        let loose = loose.unwrap_or_else(|e| {
+            self.errors.push(format!("sockets: {e}"));
+            Vec::new()
+        });
+        for (socket, off) in loose {
+            let why = match off.is_finite() {
+                true => format!("the mesh ends {:.1} mm from it", off * 1000.0),
+                false => "it faces nowhere".to_string(),
+            };
+            self.warnings.push(format!(
+                "socket `{socket}` holds no end of the mesh: {why}, and only what is within \
+                 1 mm of its plane stays in every level (two parts with different levels will \
+                 show a gap)"
+            ));
+        }
+        for l in self.levels.iter().filter(|l| !l.drawn) {
+            self.warnings.push(format!(
+                "{} is never drawn: another level has no more triangles and is no farther \
+                 from the model (give it a larger error, or ask for fewer levels)",
+                l.path
+            ));
+        }
+    }
+
     /// `--compressed`: every clip as `ANMC` would be (bytes, keys, worst error).
     pub fn add_compression(&mut self, path: &Path, opts: &ModelOptions) {
         let bounds = opts.anim_compression.unwrap_or_default();
@@ -557,6 +602,25 @@ impl Report {
                 )
             })
             .collect();
+        let levels: Vec<String> = self
+            .levels
+            .iter()
+            .map(|l| {
+                let starts = l.starts.iter().map(|(t, d)| format!("\"{}\":{d}", t.key()));
+                format!(
+                    "{{\"path\":{},\"triangles\":{},\"vertices\":{},\"bytes\":{},\"error_m\":{},\"allowed_m\":{},\"drawn\":{},\"starts_m\":{{{}}}}}",
+                    quote(&l.path),
+                    l.tris,
+                    l.verts,
+                    l.bytes,
+                    l.error,
+                    l.allowed,
+                    l.drawn,
+                    starts.collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
+        let levels = levels.join(",");
         let boxes: Vec<String> = self
             .joint_bounds
             .iter()
@@ -704,7 +768,7 @@ impl Report {
             format!("\"texel_density\":{},", texel_json(t))
         });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -736,6 +800,14 @@ impl Report {
                     r.opaque,
                     r.radius
                 ))
+                .collect::<Vec<_>>()
+                .join(","),
+            self.gltf_maps
+                .iter()
+                .map(|(material, maps)| {
+                    let maps = maps.iter().map(|(field, of)| format!(",\"{field}\":{}", quote(of)));
+                    format!("{{\"material\":{}{}}}", quote(material), maps.collect::<String>())
+                })
                 .collect::<Vec<_>>()
                 .join(","),
             n64_draw_us(self.verts, self.tris),
@@ -793,6 +865,40 @@ impl Report {
                     "warning"
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
+        if !self.levels.is_empty() {
+            s += "  levels of detail (`lod: Auto` in a scene; from where, at the model's own \
+                  size and 60 degrees of view):\n";
+        }
+        for l in &self.levels {
+            let from = l
+                .starts
+                .iter()
+                .map(|(t, d)| format!("{} {d:.1} m", t.label()));
+            s += &format!(
+                "    {}: {} triangles ({:.0}%), {} vertices, {:.1} KB, {:.1} mm off of the {:.1} \
+                 allowed; {}\n",
+                l.path,
+                l.tris,
+                100.0 * l.tris as f32 / self.tris.max(1) as f32,
+                l.verts,
+                l.bytes as f32 / 1024.0,
+                l.error * 1000.0,
+                l.allowed * 1000.0,
+                match l.drawn {
+                    true => from.collect::<Vec<_>>().join(", "),
+                    false => "never drawn".to_string(),
+                }
+            );
+        }
+        if !self.gltf_maps.is_empty() {
+            s += "  data maps its materials name (not baked by themselves: make them sprites \
+                  with a `kind`, then `maps` on the model):\n";
+            for (material, maps) in &self.gltf_maps {
+                let maps = maps.iter().map(|(field, of)| format!("{field} `{of}`"));
+                let maps: Vec<String> = maps.collect();
+                s += &format!("    `{material}`: {}\n", maps.join(", "));
             }
         }
         if !self.submeshes.is_empty() {
@@ -1120,10 +1226,12 @@ pub fn inspect_with_topology(
         anmc: mesh.compressed_clips(),
         submeshes,
         texel: None,
+        gltf_maps: trino_asset_pipeline::gltf_map_names(path),
         topology,
         show_topology,
         strict,
         trim: Vec::new(),
+        levels: Vec::new(),
     })
 }
 

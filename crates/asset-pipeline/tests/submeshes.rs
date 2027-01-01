@@ -362,6 +362,220 @@ fn a_scene_with_a_material_per_submesh_bakes() {
     assert!(e.contains("has 2 submeshes"), "{e}");
 }
 
+/// A glTF material's maps (`[models.x] maps`, issue #365) are what its
+/// submesh is shaded by where the scene gives the model no material: by name
+/// or index, on the PC and the Web. A material of the scene says its own.
+#[test]
+fn a_materials_maps_come_with_the_model() {
+    use trino_core::{BakedScene, Surface, SurfaceMaps};
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    project_with_surfaces(dir.path(), 0, 0);
+    for (name, px) in [
+        ("wall_n", [128, 128, 255, 255]),
+        ("wall_orm", [255, 200, 0, 255]),
+    ] {
+        let file = assets.join(format!("shared/sprites/{name}.png"));
+        write_png(&file, 8, 8, px);
+    }
+    let write = |model: &str, entity: &str| {
+        let manifest = format!(
+            "version = 1\n\n[sprites.wall_n]\nfile = \"sprites/wall_n.png\"\nkind = \"normal\"\n\
+             [sprites.wall_orm]\nfile = \"sprites/wall_orm.png\"\nkind = \"orm\"\n\
+             [models.house]\nfile = \"models/house.gltf\"\n{model}\n\
+             [scenes.s]\nfile = \"scenes/s.scene.ron\"\n"
+        );
+        std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+        let scene = format!(
+            "(version: 12, name: \"s\", entities: [(name: \"a\", \
+             model: Some((path: \"models/house\"{entity})))])"
+        );
+        std::fs::write(dir.path().join("scenes/s.scene.ron"), scene).unwrap();
+    };
+    let bake = |platform: Platform| {
+        let out = dir.path().join(format!("{platform:?}"));
+        bake_all(&assets, platform, &out).unwrap_or_else(|e| panic!("{e}"));
+        let scene: &'static [u8] = baked_scene(&out).leak();
+        let scene = BakedScene::parse(scene).unwrap();
+        let sets: Vec<Surface> = scene.surface_sets().iter().collect();
+        (sets, scene.node(0).surfaces.is_some())
+    };
+    let (n, orm) = (
+        SpriteId::from_path("sprites/wall_n"),
+        SpriteId::from_path("sprites/wall_orm"),
+    );
+    let none = trino_core::surface_set::NO_MAP;
+    let both = Surface::of(SurfaceMaps::new(n, orm));
+    let flat = Surface::of(SurfaceMaps::new(n, none));
+    let maps = "submeshes = true\nmaps = { \
+                wall = { normal = \"sprites/wall_n\", orm = \"sprites/wall_orm\" }, \
+                \"#1\" = { normal = \"sprites/wall_n\" } }\n";
+
+    write(maps, "");
+    assert_eq!(bake(Platform::Pc), (vec![both, flat], true));
+    assert_eq!(bake(Platform::Web), (vec![both, flat], true));
+    // The scene's own bake (Play) gives the same bytes.
+    let out = dir.path().join("Pc");
+    let alone = bake_scene(&assets, "scenes/s.scene.ron").unwrap();
+    assert_eq!(alone, baked_scene(&out));
+    // The red material has no maps; the empty place keeps the model's own.
+    write(maps, ", materials: [\"materials/red\", \"\"]");
+    assert_eq!(bake(Platform::Pc), (vec![flat], true));
+    write(maps, ", material: Some(\"materials/red\")");
+    assert_eq!(bake(Platform::Pc), (vec![], false));
+    // Without submeshes the model is one surface, and has its UVs.
+    write("maps = { wall = { normal = \"sprites/wall_n\" } }\n", "");
+    assert_eq!(bake(Platform::Pc), (vec![flat], true));
+    let model = load_dir(&out, None).unwrap().models.remove(0).tmdl;
+    assert!(Mesh::from_tmdl(&model).unwrap().has_uvs());
+    // A console draws no maps: its model keeps the bytes it had.
+    let on = |platform: Platform| {
+        let file = assets.join("manifest.toml");
+        let opts = Manifest::load(&file).unwrap().models["house"].options_for(platform, "house");
+        trino_asset_pipeline::bake_model(&assets.join("shared/models/house.gltf"), &opts).unwrap()
+    };
+    let [pc, n64, n3ds] = [Platform::Pc, Platform::N64, Platform::N3ds].map(on);
+    write("", "");
+    assert!(pc.len() > on(Platform::Pc).len());
+    assert_eq!(n64, on(Platform::N64));
+    assert_eq!(n3ds, on(Platform::N3ds));
+
+    for (wrong, says) in [
+        (
+            "maps = { wall = {}, roof = {} }",
+            vec!["model `house`", "submeshes = true"],
+        ),
+        (
+            "maps = { wall = { normal = \"sprites/gone\" } }",
+            vec!["house", "wall", "normal", "sprites/gone", "not a sprite"],
+        ),
+        (
+            "maps = { wall = { orm = \"sprites/wall_n\" } }",
+            vec!["wall", "orm", "kind = \"orm\"", "[sprites.wall_n]"],
+        ),
+    ] {
+        write(wrong, "");
+        let e = Manifest::load(&assets.join("manifest.toml")).unwrap_err();
+        for part in says {
+            assert!(e.contains(part), "{e} should say {part}");
+        }
+    }
+}
+
+/// Maps nothing would read are said by `scene check`: a name that is no
+/// material of the file, a material on a model without texture coordinates,
+/// and, where the project ships on a console, a texture without their shade.
+#[test]
+fn maps_that_shade_nothing_are_told() {
+    use trino_asset_pipeline::scene_check::{Checker, Level, scene_files};
+    let dir = tempfile::tempdir().unwrap();
+    let (root, assets) = (dir.path(), dir.path().join("assets"));
+    project_with_surfaces(root, 0, 0);
+    write_png(
+        &assets.join("shared/sprites/wall_n.png"),
+        8,
+        8,
+        [128, 128, 255, 255],
+    );
+    write_png(
+        &assets.join("shared/sprites/wall.png"),
+        8,
+        8,
+        [90, 80, 70, 255],
+    );
+    let material = "(version: 1, texture: Some(\"sprites/wall\"), \
+                    maps: (normal: \"sprites/wall_n\"))";
+    std::fs::write(assets.join("materials/brick.material.ron"), material).unwrap();
+    let says = |model: &str, sprite: &str, material: &str, project: Option<&str>| {
+        let manifest = format!(
+            "version = 1\n\n[sprites.wall_n]\nfile = \"sprites/wall_n.png\"\nkind = \"normal\"\n\
+             [sprites.wall]\nfile = \"sprites/wall.png\"\n{sprite}\n\
+             [models.house]\nfile = \"models/house.gltf\"\nsubmeshes = true\n{model}\n\
+             [scenes.s]\nfile = \"scenes/s.scene.ron\"\n"
+        );
+        std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+        let scene = format!(
+            "(version: 12, name: \"s\", entities: [(name: \"a\", \
+             model: Some((path: \"models/house\"{material})))])"
+        );
+        std::fs::write(root.join("scenes/s.scene.ron"), scene).unwrap();
+        let toml = root.join("trino.toml");
+        match project {
+            Some(t) => std::fs::write(toml, format!("[project]\nname = \"x\"\n{t}")).unwrap(),
+            None => drop(std::fs::remove_file(toml)),
+        }
+        let mut lib = trino_scene::Library::load(root);
+        lib.model_maps = trino_asset_pipeline::manifest_model_facts(&assets).maps;
+        let mut check = Checker::new(root, &lib);
+        for file in scene_files(root) {
+            check.scene_file(&file);
+        }
+        let all = check.report.problems.into_iter();
+        all.map(|p| (p.level == Level::Error, p.entity, p.message))
+            .collect::<Vec<_>>()
+    };
+    let normal = "{ normal = \"sprites/wall_n\" }";
+    let brick = ", material: Some(\"materials/brick\")";
+
+    for good in ["wall", "#1", "#default"] {
+        let maps = format!("maps = {{ \"{good}\" = {normal} }}");
+        assert_eq!(says(&maps, "", "", None), [], "{good}");
+    }
+    for bad in ["wal", "#7"] {
+        let maps = format!("maps = {{ \"{bad}\" = {normal} }}");
+        let all = says(&maps, "", "", None);
+        assert_eq!(all.len(), 1, "{all:?}");
+        let (error, _, m) = &all[0];
+        assert!(*error && m.contains("[models.house]") && m.contains(&format!("`{bad}`")));
+        assert!(m.contains("house.gltf") && m.contains("wall"), "{m}");
+    }
+
+    let all = says("", "", brick, None);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let (error, entity, m) = &all[0];
+    assert!(*error && entity.as_deref() == Some(&[0][..]), "{all:?}");
+    assert!(m.contains("`models/house`") && m.contains("texture coordinates"));
+    let textured = "texture = \"sprites/wall\"";
+    assert_eq!(says(textured, "", brick, None), []);
+
+    let light = "bake_light = { normal = \"sprites/wall_n\" }";
+    let all = says(textured, "", brick, Some(""));
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(!all[0].0 && all[0].2.contains("`bake_light` on [sprites.wall]"));
+    assert_eq!(says(textured, light, brick, Some("")), []);
+    let pc = Some("platforms = [\"pc\", \"web\"]");
+    assert_eq!(says(textured, "", brick, pc), []);
+}
+
+/// What a glTF's own materials name, for the person who fills `maps` in.
+#[test]
+fn the_maps_a_gltf_names_are_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("named.gltf");
+    let gltf = r#"{"asset": {"version": "2.0"},
+"images": [{"uri": "wall_n.png"}, {"name": "packed", "uri": "data:image/png;base64,AAAA"}],
+"textures": [{"source": 0}, {"source": 1}],
+"materials": [
+  {"name": "wall", "normalTexture": {"index": 0}, "occlusionTexture": {"index": 1},
+   "pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 1}}},
+  {"name": "plain"},
+  {"normalTexture": {"index": 0}}]}"#;
+    std::fs::write(&file, gltf).unwrap();
+    let named = |field, of: &str| (field, of.to_string());
+    let want = vec![
+        (
+            "wall".to_string(),
+            vec![
+                named("normalTexture", "wall_n.png"),
+                named("metallicRoughnessTexture", "packed"),
+                named("occlusionTexture", "packed"),
+            ],
+        ),
+        ("#2".to_string(), vec![named("normalTexture", "wall_n.png")]),
+    ];
+    assert_eq!(trino_asset_pipeline::gltf_map_names(&file), want);
+}
+
 /// A bake that keeps the model from the record still knows its submeshes, and
 /// a model that changes how many it has bakes the scene against the new count.
 #[test]
@@ -411,7 +625,8 @@ fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
         let manifest = Manifest::load(&manifest_path).unwrap();
         let decl = &manifest.scenes["s"];
         [Platform::N64, Platform::N3ds].map(|p| {
-            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p)
+            let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p, &facts)
         })
     };
     for baked in graded(2) {
@@ -420,5 +635,29 @@ fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
     for baked in graded(3) {
         let e = baked.unwrap_err();
         assert!(e.contains("has 2 submeshes"), "{e}");
+    }
+}
+
+/// A level of detail has its model's submeshes, and an entity that draws the
+/// level a material for each, on a console too.
+#[test]
+fn a_level_named_by_an_entity_takes_a_material_per_submesh() {
+    let dir = tempfile::tempdir().unwrap();
+    project_with_surfaces(dir.path(), 0, 2);
+    let edit = |file: &str, from: &str, to: &str| {
+        let at = dir.path().join(file);
+        let text = std::fs::read_to_string(&at).unwrap();
+        assert!(text.contains(from));
+        std::fs::write(at, text.replace(from, to)).unwrap();
+    };
+    let submeshes = "submeshes = true\n";
+    let with = "submeshes = true\nlods = { error = [0.01] }\n";
+    edit("assets/manifest.toml", submeshes, with);
+    edit("scenes/s.scene.ron", "models/house", "models/house.lod1");
+    let assets = dir.path().join("assets");
+    for p in [Platform::Pc, Platform::Web, Platform::N64, Platform::N3ds] {
+        let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+        assert_eq!(facts.submeshes.get("models/house.lod1"), Some(&2), "{p:?}");
+        trino_asset_pipeline::bake_scene_for(&assets, "scenes/s.scene.ron", p).unwrap();
     }
 }

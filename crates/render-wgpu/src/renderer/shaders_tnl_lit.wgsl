@@ -37,7 +37,7 @@ struct MeshLitOut {
     @location(3) normal: vec3<f32>,
     @location(4) base: vec4<f32>,
     // x: gloss 0..1, y: the light set | mask << 5 | metal << 13, z: the
-    // detail scale, w: alpha cutoff.
+    // detail scale, w: `cut_out`'s.
     @location(5) @interpolate(flat) params: vec4<f32>,
     @location(6) weights: vec4<f32>,
 };
@@ -80,7 +80,7 @@ fn fs_mesh_lit_mul(in: MeshLitOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_mesh_lit_cut(in: MeshLitOut) -> @location(0) vec4<f32> {
     let c = mesh_lit_color(in);
-    if c.a < in.params.w {
+    if cut_out(c.a, u32(in.params.w + 0.5), in.clip.xy) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

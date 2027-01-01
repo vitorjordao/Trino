@@ -21,7 +21,7 @@ fn vs_mesh_linear_toon(
         lin_gloss_detail(
             f32((flags >> 8u) & 255u) / 255.0,
             m.out.params.y,
-            inst.palette.w >> 24u,
+            mesh_cut(inst),
         ),
     );
     let bits = ((flags >> 16u) & 7u) | (((flags >> 28u) & 3u) << 3u)
@@ -30,7 +30,7 @@ fn vs_mesh_linear_toon(
     let e = unpack(inst.misc.y);
     out.glow = vec4<f32>(
         lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
-        f32(bits | (metal << 14u)),
+        f32(bits | (metal << 14u)) + lin_cut_high(mesh_cut(inst)),
     );
     out.weights = vec4<f32>(f32(toon_attr.x) / 255.0, 0.0, 0.0, 1.0);
     return out;

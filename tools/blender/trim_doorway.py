@@ -6,7 +6,8 @@
 # It reads `assets/trims/doorway.trim.ron` (the strips are its, not this
 # file's), paints a dressed-stone and an oak sheet and the one normal map of
 # their reliefs into
-# assets/{shared,n64,3ds}/trims/, builds the doorway, maps every face with
+# assets/{shared,n64,3ds}/trims/ (the normal map into shared only: data maps
+# are the PC's and the Web's), builds the doorway, maps every face with
 # trim_tools.map_faces and writes assets/shared/models/trim_doorway.glb.
 #
 # Both sheets carve the same reliefs strip by strip, so one swaps for the
@@ -322,7 +323,8 @@ CONSOLES = {"n64": 8, "3ds": 2}
 
 
 def save(img, name, color):
-    for folder, k in [("shared", 1), *CONSOLES.items()]:
+    consoles = CONSOLES.items() if color else []
+    for folder, k in [("shared", 1), *consoles]:
         a = img if k == 1 else shrink(img, k, color)
         write_png(os.path.join(REPO, "assets", folder, "trims", f"{name}.png"), a)
     print(f"painted {name}")

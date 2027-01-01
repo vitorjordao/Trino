@@ -1721,7 +1721,10 @@ fn visit(
     for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
-    ctx.out.warnings.extend(crate::carried_problems(e, &name));
+    // (What its file says wrong is so on a platform that hides it too.)
+    ctx.out
+        .warnings
+        .extend(crate::carried_problems(whole, &name));
     let outer_art = ctx.art;
     ctx.art = outer_art.with(e, variant);
     let mut art = art_of(ctx, e, &name, variant, outer_art);

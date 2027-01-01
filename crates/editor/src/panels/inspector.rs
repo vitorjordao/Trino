@@ -89,6 +89,28 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ]
         },
     );
+    // The entity's texel density per platform (issue #363), when the
+    // project declares a target.
+    let texel_rows = match app.doc.scene.draw_name(path) {
+        Some(name) => {
+            let settled = app.resolved.items.len() <= crate::later::IN_FRAME
+                || !ui.ctx().input(|i| i.pointer.any_down());
+            let content = app.content();
+            let (consoles, project) = (&app.console_models.1, &app.project);
+            app.texel.reading(
+                &app.project.assets_dir(),
+                (app.project.generation, content),
+                &name,
+                settled,
+                (&app.doc.scene, &app.lib),
+                &|platform, id| match consoles.get(&(platform.into(), id.0)) {
+                    Some(own) => own.as_deref(),
+                    None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
+                },
+            )
+        }
+        None => Vec::new(),
+    };
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
@@ -429,6 +451,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             if let Some(paths) = &render_paths {
                 render_path_row(ui, paths);
             }
+            texel_density_rows(ui, &texel_rows);
             // Color slots (issue #96): a semantic color or a literal one
             // per slot the mesh uses.
             let used = asset
@@ -3651,6 +3674,39 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
             Some(egui::Align::TOP),
         );
     }
+}
+
+/// The Model component's "Texel density" reading (issue #363): a line per
+/// platform the project targets, the surface furthest from it; every surface
+/// and the resizing help on hover. Nothing without `[art] texel_density`.
+fn texel_density_rows(ui: &mut egui::Ui, rows: &[crate::texel::Row]) {
+    use trino_core::texel_density::Verdict;
+    if rows.is_empty() {
+        return;
+    }
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: 64,
+            ..Default::default()
+        })
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("Texel density")
+                    .size(11.5)
+                    .color(c::TEXT_FAINT),
+            );
+            for row in rows {
+                let color = match row.verdict {
+                    Some(Verdict::Ok) => c::OK,
+                    Some(_) => c::WARN,
+                    None => c::TEXT_FAINT,
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(&row.text).size(11.5).color(color)).truncate(),
+                )
+                .on_hover_text(&row.detail);
+            }
+        });
 }
 
 /// The Model component's "Render path" row: per platform, whether the

@@ -586,3 +586,46 @@ fn inspector_rows_fit_the_window_with_every_card_open() {
         leave_temp_project(&repo);
     }
 }
+
+/// The Model component's texel density reading (issue #363): a line per
+/// platform the project targets for the selected entity, and nothing in a
+/// project without `[art] texel_density`.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_inspector_reads_the_selections_texel_density() {
+    use crate::app::Cmd;
+    let art = |declared: bool| {
+        move |_: &std::path::Path, project: &std::path::Path| {
+            if !declared {
+                return;
+            }
+            let path = project.join("assets/manifest.toml");
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            // 32² bricks over meter-wide faces: on target for the N64, far
+            // under the PC's.
+            text.push_str("\n[art]\ntexel_density = { pc = 512, n64 = 32 }\n");
+            std::fs::write(&path, text).unwrap();
+        }
+    };
+    for declared in [false, true] {
+        let size = egui::vec2(1600.0, 940.0);
+        let Some((mut h, _tmp, repo)) = temp_project_app_with(size, art(declared)) else {
+            return;
+        };
+        let pillar = find(&h.state().doc.scene, "pillar-1");
+        h.state_mut().cmds.push(Cmd::Select(Some(pillar)));
+        h.run_steps(6);
+        assert_eq!(
+            h.query_all_by_label_contains("Texel density").count(),
+            usize::from(declared)
+        );
+        if declared {
+            // The PC, and the Web which follows it; then the N64. The 3DS
+            // has no target in this project, so it has no line.
+            let lines = |text: &str| h.query_all_by_label_contains(text).count();
+            assert_eq!(lines("px/m, target 512: under"), 2);
+            assert_eq!(lines("px/m, target"), 3);
+        }
+        leave_temp_project(&repo);
+    }
+}

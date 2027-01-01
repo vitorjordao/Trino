@@ -17,6 +17,10 @@ pub enum Mutation {
     Foundation,
     /// A panel on the wall whose face lies in the wall's.
     Coplanar,
+    /// The run's cap 10 cm short of a segment at each end.
+    ShortCap,
+    /// The run's end piece starting 20 cm past where the run stops.
+    LooseEnd,
 }
 
 type V = [f32; 3];
@@ -204,6 +208,12 @@ pub fn grey_kit(dir: &Path, mutation: Mutation) {
                 }
             }
             (Mutation::Foundation, "footing") => m.boxes[0].0[1] = -1.0,
+            (Mutation::ShortCap, "rw_cap") => {
+                (m.boxes[0].0[0], m.boxes[0].1[0]) = (-1.4, 1.4);
+            }
+            (Mutation::LooseEnd, "rw_end") => {
+                (m.boxes[0].0[0], m.boxes[0].1[0]) = (0.2, 0.6);
+            }
             (Mutation::Coplanar, "wall_a") => {
                 m.boxes.push(([-0.5, 1.0, 0.2], [0.5, 2.0, 0.25]));
             }

@@ -436,8 +436,12 @@ fn reach(kit: &Kit, part: &Part) -> f32 {
     x.max(z) / 2.0 + part.overhang
 }
 
-/// A run's segments: as long as the run says, and any two of them meet end to
-/// end with the same border and no face in another's.
+/// How far back over the last segment a run's end piece may reach, meters.
+const END_LIP: f32 = 0.05;
+
+/// A run's segments and cap: as long as the run says; any two segments meet
+/// end to end with the same border and no face in another's; an end starts
+/// where the run stops.
 fn runs<'m>(
     kit: &Kit,
     lib: &Library,
@@ -461,14 +465,9 @@ fn runs<'m>(
                 None
             }
         };
-        for prefab in run.cap.iter().chain(&run.ends) {
-            load(prefab, report);
-        }
-        let mut segments = Vec::new();
-        for prefab in &run.segments {
-            let Some(geom) = load(prefab, report) else {
-                continue;
-            };
+        // A segment and the cap over it are placed alike, so both must be
+        // exactly as long as the run's segments: a short one opens every joint.
+        let as_long = |what: &str, prefab: &str, geom: &PartGeom, report: &mut Report| {
             let half = length / 2.0;
             for (end, reach) in [("-x", -geom.min.x), ("+x", geom.max.x)] {
                 if (reach - half).abs() > TOL {
@@ -476,13 +475,44 @@ fn runs<'m>(
                         Level::Error,
                         &run.name,
                         format!(
-                            "{tag}{at} ({prefab}): its {end} end is {reach:.2} m from its origin, \
-                             a segment of {length} m ends {half:.2} m from it"
+                            "{tag}{at} ({prefab}): the {what}'s {end} end is {reach:.2} m from \
+                             its origin, a segment of {length} m ends {half:.2} m from it"
                         ),
                     );
                 }
             }
+        };
+        let mut segments = Vec::new();
+        for prefab in &run.segments {
+            let Some(geom) = load(prefab, report) else {
+                continue;
+            };
+            as_long("segment", prefab, &geom, report);
             segments.push((prefab, geom));
+        }
+        for prefab in &run.cap {
+            if let Some(geom) = load(prefab, report) {
+                as_long("cap", prefab, &geom, report);
+            }
+        }
+        // An end starts where the last segment stops (a lip of a few
+        // centimeters over it is fine) and is no longer than a segment.
+        for prefab in &run.ends {
+            let Some(geom) = load(prefab, report) else {
+                continue;
+            };
+            let (from, to) = (geom.min.x, geom.max.x);
+            if from > TOL || from < -END_LIP || to > length + TOL {
+                report.say(
+                    Level::Error,
+                    &run.name,
+                    format!(
+                        "{tag}{at} ({prefab}): the end reaches from x {from:.2} to {to:.2} m; it \
+                         starts at its origin (at most {END_LIP} m back over the segment) and \
+                         is no longer than a segment of {length} m"
+                    ),
+                );
+            }
         }
         let socket = |x: f32, facing: f32| Socket {
             kind: "run".into(),

@@ -79,7 +79,7 @@
             (name: "ridge_end_b-1", transform: (pos: (0.0, 9.8, -4.9), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_ridge_end_b")), shadow: Some((cast: Mesh)), kit: Some((kit: "kits/old_street", part: "ridge_left"))),
             (name: "ridge_end_a-1", transform: (pos: (0.0, 9.8, 4.1), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_ridge_end_a")), shadow: Some((cast: Mesh)), kit: Some((kit: "kits/old_street", part: "ridge_right"))),
             (name: "chimney-1", transform: (pos: (0.0, 9.8, 1.8), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_chimney", lod: Auto)), shadow: Some((cast: Mesh)), kit: Some((kit: "kits/old_street", part: "chimney"))),
-            (name: "door", transform: (pos: (-2.08, 0.05, -4.33), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_door_leaf", lod: Auto)), shadow: Some((cast: Mesh))),
+            (name: "door", transform: (pos: (-2.105, 0.05, -4.33), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_door_leaf", lod: Auto)), shadow: Some((cast: Mesh))),
         ]),
         (name: "light", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_house_e_low")), platforms: (pc: Some((disabled: true)), web: Some((disabled: true)))),
     ]),

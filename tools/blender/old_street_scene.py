@@ -167,13 +167,18 @@ def house(h):
     door = h["ground"]["front"].index("wall_door")
     dx = -w * HALF + HALF + CELL * door
     front = -d * HALF
-    leaf = 96.0 if h.get("open") else 0.0
-    kit.append(part("door", "door_leaf", dx - 0.58, front + 0.17, 0.05, leaf))
+    tag = f'tags: ["leaf:{DOORWAY}"]' if h.get("open") else ""
+    kit.append(part("door", "door_leaf", dx - HINGE, front + 0.17, 0.05, extra=tag))
     low = ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', ONLY_CONSOLE)
     out = [ent("kit", pose(0, 0, 0), NO_CONSOLE, children=kit), low]
     if h.get("open"):
         out += room(h, dx, front, name)
     return out
+
+
+# House A's doorway (issue #377): the portal's name, and half its shut leaf's width.
+DOORWAY, HINGE = "doorway", 0.605
+STREET_CELL = "street"
 
 
 def room(h, dx, front, name):
@@ -186,7 +191,8 @@ def room(h, dx, front, name):
         for j in range(2):
             x, y = -h["w"] * HALF + HALF + CELL * i, front + HALF + CELL * j
             inside.append(part(name("floor"), "floor", x, y - mid, 0.0))
-            inside.append(part(name("floor"), "floor", x, y - mid, CELL + BAND))
+            # The ceiling shades the room: with the door shut nothing of the house above it is drawn.
+            inside.append(part(name("floor"), "floor", x, y - mid, CELL + BAND, extra=SHADOW))
     for i, kind in enumerate(("wall_a", "wall_c")):
         inside.append(part(name("inner-wall"), kind, -HALF + CELL * i, deep / 2 - 0.02, 0.0))
     inside += [
@@ -197,23 +203,32 @@ def room(h, dx, front, name):
         part("stool-1", "stool", 0.55, -0.85, 0.0, 82.0), part("stool-2", "stool", 1.95, -1.0, 0.0, 91.0),
         part("barrel-1", "barrel", 2.25, 2.0, 0.0, 20.0), part("barrel-2", "barrel", 1.72, 2.25, 0.0, 65.0, size=0.82),
         part("barrel-3", "barrel", -2.2, 2.1, 0.0, 130.0, size=0.9),
-        part("barrel-4", "barrel", -2.42, -0.45, 0.0, 50.0), part("barrel-5", "barrel", -2.5, 0.28, 0.0, 210.0, size=0.8),
+        part("barrel-4", "barrel", -2.42, -0.45, 0.0, 50.0), part("barrel-5", "barrel", -2.3, 0.15, 0.276, 24.0, size=0.8, pitch=90.0),   # on its side
         part("shelf", "plank", 1.0, -2.62, 1.52), part("shelf-high", "plank", 1.0, -2.62, 1.98),
         *(part(f"keg-{i + 1}", "barrel", x, -2.61, z, 40.0 * i, size=k) for i, (x, z, k) in enumerate(
             ((0.25, 1.56, 0.30), (0.52, 1.56, 0.24), (1.30, 1.56, 0.33), (1.62, 1.56, 0.26), (0.62, 2.02, 0.27), (1.10, 2.02, 0.22), (1.72, 2.02, 0.30)))),
-        *(ent(f"lean-{i + 1}", f"transform: (pos: ({n(-2.55 + 0.02 * i)}, 1.09, {n(-1.42 + 0.26 * i)}), rot: (0.0, 0.0, {n(95 + i)}), scale: (1.0, 1.0, 1.0))",
-              'model: Some((path: "models/street_plank"))') for i in range(2)),
-        lantern("wall-lantern", -0.42, -2.74, 2.0, 180.0),
+        # Two boards leant on the wall, not alike: the second is turned and leans further.
+        *(ent(f"lean-{i + 1}", f"transform: (pos: ({n(x)}, {n(up)}, {n(y)}), rot: (0.0, {n(yaw)}, {n(roll)}), scale: (1.0, 1.0, 1.0))",
+              'model: Some((path: "models/street_plank"))')
+          for i, (x, up, y, yaw, roll) in enumerate(((-2.53, 1.09, -1.45, 0.0, 95.0), (-2.43, 1.06, -1.02, 14.0, 102.0)))),
+        lantern("wall-lantern", -0.22, -2.72, 2.0, 180.0),
         ent("candle", pose(1.25, -0.9, 1.10), "light: Some((color: (255, 204, 150), intensity: 1.1, radius: 4.0))"),
+        part("walls", "room_walls", 0.0, 0.0, 0.0),
     ]
-    room_low = ent("room-light", pose(0, mid, 0), 'model: Some((path: "models/street_room_low"))', ONLY_CONSOLE)
-    cell = ent("room", pose(0, mid, 1.55), "vis: Some(Cell(size: (6.0, 3.1, 6.0)))",
-               children=[ent("inside", pose(0, 0, -1.55), NO_CONSOLE, children=inside)])
-    porch = ent("porch", pose(dx, front - 0.9, 1.2), "vis: Some(Cell(size: (1.6, 2.6, 1.8)))")
-    way = ent("doorway", pose(dx, front + 0.17, 1.12), 'vis: Some(Portal(size: (1.24, 2.3, 0.5), a: "room", b: "porch"))')
+    # The shut door's face from the room, tagged as the street's leaf is.
+    leaf_in = part("leaf-in", "door_leaf_in", dx - HINGE, front + 0.29 - mid, 0.05, extra=f'tags: ["leaf:{DOORWAY}"]')
+    # The consoles' light room and the same leaf as outside, turned to face it.
+    low = [ent("room-light", pose(0, 0, 0), 'model: Some((path: "models/street_room_low"))', ONLY_CONSOLE),
+           ent("leaf-low-in", pose(dx, front + 0.345 - mid, 0, 180.0, size=1.02), f'tags: ["leaf:{DOORWAY}"]', 'model: Some((path: "models/street_door_low"))', ONLY_CONSOLE)]
+    cell = ent("room", pose(0, mid, 1.55), 'vis: Some(Cell(size: (6.0, 3.1, 6.2), groups: ["old_street_room"], environment: Some((exposure: 0.25))))',
+               children=[ent("inside", pose(0, 0, -1.55), NO_CONSOLE, children=inside + [leaf_in]),
+                         ent("light-room", pose(0, 0, -1.55), ONLY_CONSOLE, children=low)])
+    leaf_low = ent("leaf-low", pose(dx, front + 0.001, 0), f'tags: ["leaf:{DOORWAY}"]', 'model: Some((path: "models/street_door_low"))', ONLY_CONSOLE)
+    way = ent(DOORWAY, pose(dx, front + 0.17, 1.12), 'model: Some((path: "models/street_door_dark"))',
+              f'vis: Some(Portal(size: (1.24, 2.3, 0.5), a: "room", b: "{STREET_CELL}", open: false, preload: 4.0, limit: 2.0, stand_in: true))')
     lamp = lantern("lantern", dx + 1.02, front - 0.02, 2.05, 0.0)
     steps_ = part("steps", "stair", dx, front - 0.06 - 2.4 + 0.36, -1.5 + 0.02, 0.0, extra=NO_CONSOLE)
-    return [cell, porch, way, room_low, lamp, steps_]
+    return [cell, way, leaf_low, lamp, steps_]
 
 
 def lantern(name, x, y, z, deg):
@@ -371,7 +386,9 @@ def scene():
     sets = [ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
             for name in ("edges", "retaining", "garden", "planting", "yard")]
     stands = [house_ground(h) for h in HOUSES if not h.get("far")]
-    body = indented(worlds + homes + stands + sets + cameras(), "        ")
+    # The street, the cell of all that stands in no room: seen from indoors only through a door.
+    outdoors = [ent(STREET_CELL, pose(0, 0, 60.0), "vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))")]
+    body = indented(outdoors + worlds + homes + stands + sets + cameras(), "        ")
     eye, target = on(-9.0, -0.9, 1.65), on(12.0, 0.6, 2.6)
     return f"""// A crooked street in an old town (issue #361, docs/OLD_STREET.md): the reference place of
 // the environment art epic. Seven houses made of the parts in `tools/blender/old_street_kit.py`,
@@ -379,7 +396,7 @@ def scene():
 // pictures -- --ignored`. The consoles draw a light copy of each house and of each stretch of
 // the street. Written by `cargo xtask blender old-street --layout`, then a source like any other.
 (
-    version: 15,
+    version: 18,
     name: "old-street",
     requires: ["boot", "old_street"],
     environment: (

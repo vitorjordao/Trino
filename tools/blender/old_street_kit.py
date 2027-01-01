@@ -124,31 +124,47 @@ def wall_door():
                 tilt=math.degrees(a), col=DRESSED)
     m.stone((0, 0.02, -0.03), (1.42, 0.62, 0.14), bevel=0.03, jitter=0.01, seed=77, col=mul(DRESSED, 0.9))
     sides(m, CELL)
-    m.mark("hinge", (-DOOR_W + 0.02, 0.17, 0.05), 0)
+    m.mark("hinge", (-DOOR_W - 0.005, 0.17, 0.05), 0)
     m.mark("portal", (0, STONE_T / 2, 1.1), 0)
     return m
 
 
+LEAF_W = 2 * DOOR_W + 0.01    # a shut leaf meets both jambs and the arch
+
+
+def leaf_top(x):
+    """The shut leaf's height at x, from its hinge: under the arch."""
+    return arch_top(x - DOOR_W - 0.005, DOOR_W + 0.005) - 0.055
+
+
+def backing(m, y, out):
+    """Dark wood inside a shut leaf, seen only in the gaps between its boards."""
+    xs = steps(0.01, LEAF_W - 0.01, 6)
+    m.sheet(xs, [0.0, 1.0], lambda x, v: (x, y, -0.005 + v * (leaf_top(x) - 0.005)), "planks",
+            col=lambda x, v: (0.22, 0.17, 0.13), flip=out > 0)
+
+
 def door_leaf():
-    """Six boards, two iron straps, a ring. It turns about its origin, the hinge at its foot."""
+    """Six boards, two iron straps, a ring. Its origin is the hinge at its foot, the leaf shut."""
     m = Mesh("door_leaf")
-    W, t = 2 * DOOR_W - 0.05, 0.055
+    W, t = LEAF_W, 0.055
     n = 6
     for i in range(n):
         x0, x1 = W * i / n + 0.004, W * (i + 1) / n - 0.004
-        top = lambda x: arch_top(x - DOOR_W + 0.02, DOOR_W - 0.02) - 0.07
+        top = leaf_top
         k = spread(0.72, 1.0, i, 301)
         c = mul((0.80, 0.66, 0.52), k)
         xs = steps(x0, x1, 2)
         for y, flip in ((0.0, False), (t, True)):
             off = spread(0, 0.006, i, 302)
-            m.sheet(xs, [0.0, 1.0], lambda x, v: (x, y + (off if y == 0 else -off), 0.02 + v * (top(x) - 0.02)), "planks",
+            m.sheet(xs, [0.0, 1.0], lambda x, v: (x, y + (off if y == 0 else -off), -0.01 + v * (top(x) + 0.01)), "planks",
                     uv=lambda x, v: (v * 1.4 + rnd(i, 4), (x - x0) / (x1 - x0) / 12 + i / 12), col=lambda x, v: c, flip=flip)
         m.face([(x0, 0, top(x0)), (xs[1], 0, top(xs[1])), (x1, 0, top(x1)), (x1, t, top(x1)), (xs[1], t, top(xs[1])),
                 (x0, t, top(x0))], "planks", col=mul(c, 0.7), out=(0, 0, 1))
+    backing(m, t / 2, out=-1)
     for x, out in ((0.004, (-1, 0, 0)), (W - 0.004, (1, 0, 0))):
-        z = 0.02 + top(x)
-        m.face([(x, 0, 0.02), (x, t, 0.02), (x, t, z), (x, 0, z)], "planks", col=(0.5, 0.42, 0.34), out=out)
+        z = leaf_top(x)
+        m.face([(x, 0, -0.01), (x, t, -0.01), (x, t, z), (x, 0, z)], "planks", col=(0.5, 0.42, 0.34), out=out)
     for z in (0.42, 1.52):
         m.beam((0.0, -0.012, z), (W * 0.86, -0.012, z), 0.055, 0.022, up=(0, -1, 0), mat="iron", bevel=0.004, seg=2,
                rough=0.001, col=IRON, taper=0.6, seed=int(z * 10))
@@ -161,6 +177,146 @@ def door_leaf():
         m.beam(add(c, (0.055 * math.cos(a), 0, 0.055 * math.sin(a))), add(c, (0.055 * math.cos(b), 0, 0.055 * math.sin(b))),
                0.014, 0.014, up=(0, -1, 0), mat="iron", col=IRON, seg=1, bevel=0.003, rough=0, ends=False)
     m.mark("hinge", (0, 0, 0), 180)
+    return m
+
+
+def door_leaf_in():
+    """The shut leaf from the room: its boards and the two ledges. The room's own face of the
+    door (issue #377), drawn while the street is not."""
+    m = Mesh("door_leaf_in")
+    n = 6
+    for i in range(n):
+        # The end boards run into the reveal: no slit of light round the shut door.
+        x0, x1 = LEAF_W * i / n + (0.004 if i else -0.012), LEAF_W * (i + 1) / n - (0.004 if i < n - 1 else -0.012)
+        c = mul((0.80, 0.66, 0.52), spread(0.72, 1.0, i, 303))
+        m.sheet(steps(x0, x1, 2), [0.0, 1.0], lambda x, v: (x, 0.0, -0.05 + v * (leaf_top(x) + 0.08)), "planks",
+                uv=lambda x, v: (v * 1.4 + rnd(i, 5), (x - x0) / (x1 - x0) / 12 + i / 12), col=lambda x, v: c, flip=True)
+    backing(m, -0.008, out=1)
+    for z in (0.42, 1.52):
+        m.beam((0.05, 0.022, z), (LEAF_W - 0.05, 0.022, z), 0.13, 0.04, up=(0, -1, 0), mat="timber", col=OAK, seg=1, seed=9)
+    return m
+
+
+def arch(r, n=8):
+    """The outline of a round-headed doorway of half width r, from its left foot to its right:
+    (x, z) on the doorway's middle."""
+    return [(-r, 0.0)] + [(-r * math.cos(math.pi * i / n), DOOR_SPRING + r * math.sin(math.pi * i / n)) for i in range(n + 1)] + [(r, 0.0)]
+
+
+def door_dark():
+    """What fills a shut doorway while the room behind it loads: the portal's stand-in. Its
+    origin is the portal's middle, 1.12 m up."""
+    m = Mesh("door_dark")
+    m.face([(x, 0.0, z - 1.12) for x, z in arch(DOOR_W, 6)], "low_flat", col=(0.0, 0.0, 0.0), out=(0, -1, 0), smooth=False)
+    return m
+
+
+ROOM_TOP = CELL + BAND      # the room's walls reach the boards over them
+REVEAL = DOOR_W + 0.005     # half the doorway's width from inside: hidden behind the street's jambs from outside
+
+
+PROUD = 0.10                # how deep a room's surround stones are: 7 cm of it before the plaster
+SURROUND = (DRESSED[0] * 0.80, DRESSED[1] * 0.78, DRESSED[2] * 0.76)
+
+
+def room_wall(window=False, doorway=False):
+    """One cell of the room's own wall, in the frame of the stone wall it lines (x along it, y
+    into the house): plaster 2 cm inside that wall's inner face, so neither is drawn for the
+    other, and what the room shows of its window or door."""
+    m = Mesh("room_wall")
+    y = STONE_T + 0.02
+    wx, w0, w1 = 0.40, 1.15, 2.10
+
+    def soot(x, z):
+        k = 0.72 + 0.28 * smooth(0, 0.5, z) * smooth(0, 0.7, CELL - z)
+        return tuple(c * k for c in INSIDE)
+
+    # Each face has a twin behind it that looks out: a shadow map takes a face from the
+    # side it looks to, and the sun comes from the street.
+    behind = y - 0.008
+
+    def plaster(xs, keep=None):
+        for at, flip in ((y, True), (behind, False)):
+            m.sheet(xs, zs, lambda x, z: (x, at, z), "plaster", keep, uv=lambda x, z: (x / 3, z / 3), col=soot, flip=flip)
+    # One list of heights for every cell, so neighbours share their edges' corners.
+    zs = [0.0, 0.3, 0.6, 0.9, 1.1, DOOR_SPRING, 2.15, 2.4, 2.7, CELL, ROOM_TOP]
+    if doorway:
+        plaster(steps(-HALF, -REVEAL, 4))
+        plaster(steps(REVEAL, HALF, 4))
+        xs = [-REVEAL * math.cos(math.pi * i / 8) for i in range(9)]
+        over = lambda x: arch_top(x, REVEAL)
+        levels = [z for z in zs if z > arch_top(0.0, REVEAL)]
+        rise = lambda x, j: over(x) if j == 0 else levels[j - 1]
+        for at, flip in ((y, True), (behind, False)):
+            m.sheet(xs, list(range(len(levels) + 1)), lambda x, j: (x, at, rise(x, j)), "plaster",
+                    uv=lambda x, j: (x / 3, rise(x, j) / 3), col=lambda x, j: soot(x, rise(x, j)), flip=flip)
+        # The reveal, from the wall's face back to the leaf.
+        line = arch(REVEAL)
+        for (ax, az), (bx, bz) in zip(line, line[1:]):
+            inward = (-(ax + bx) / 2, 0.0, min(0.0, DOOR_SPRING - (az + bz) / 2))
+            m.face([(ax, 0.28, az), (bx, 0.28, bz), (bx, y, bz), (ax, y, az)], "dressed", col=mul(DRESSED, 0.85), out=inward)
+        # Cut stone round it, as the street side has: the jambs in turn long and short, the arch.
+        z = 0.0
+        for i, h in enumerate((0.34, 0.27, 0.36, 0.30, 0.33)):
+            for s in (-1, 1):
+                w = [0.36, 0.24][(i + (s > 0)) % 2]
+                m.stone((s * (REVEAL + w / 2), y + 0.025, z + h / 2), (w, PROUD, h - 0.012), bevel=0.022, jitter=0.006,
+                        seed=400 + i * 2 + (s > 0), col=SURROUND, skip="-y")
+            z += h
+        for i in range(9):
+            a = math.pi * (i + 0.5) / 9
+            ring = 0.27 + (0.07 if i == 4 else 0.0)
+            R = REVEAL + ring / 2
+            m.stone((math.cos(a) * R, y + 0.025, DOOR_SPRING + math.sin(a) * R), (ring, PROUD, math.pi * (REVEAL + 0.13) / 9 - 0.012),
+                    bevel=0.022, jitter=0.006, seed=420 + i, tilt=math.degrees(a), col=SURROUND, skip="-y")
+    elif window:
+        x, z0, z1 = wx + 0.02, w0 - 0.05, w1 + 0.05
+        keep = hole(-x, x, z0, z1)
+        plaster([-HALF, -1.0, -x, 0.0, x, 1.0, HALF], keep)
+        for s in (-1, 1):
+            m.face([(s * x, 0.22, z0), (s * x, y, z0), (s * x, y, z1), (s * x, 0.22, z1)], "plaster", col=mul(INSIDE, 0.9), out=(-s, 0, 0))
+        for z, up in ((z0, 1), (z1, -1)):
+            m.face([(-x, 0.22, z), (x, 0.22, z), (x, y, z), (-x, y, z)], "plaster", col=mul(INSIDE, 0.9), out=(0, 0, up))
+        glass = Mesh("glass")
+        panes(glass, -wx, wx, w0, w1, 0.0, 4, 5, inside=False)
+        m.join(glass, Place(0.0, 0.20, 0.0, 180.0, mirror=True))
+        m.stone((0, y + 0.025, w0 - 0.10), (1.16, PROUD, 0.18), bevel=0.022, jitter=0.006, seed=440, col=SURROUND, skip="-y")
+        m.stone((0, y + 0.025, w1 + 0.15), (1.30, PROUD, 0.26), bevel=0.022, jitter=0.006, seed=441, col=SURROUND, skip="-y")
+        for s in (-1, 1):
+            for i in range(3):
+                w = [0.27, 0.17][(i + (s > 0)) % 2]
+                h = (w1 - w0) / 3
+                m.stone((s * (x + w / 2), y + 0.025, w0 + h * (i + 0.5)), (w, PROUD, h - 0.012), bevel=0.022, jitter=0.006,
+                        seed=442 + i * 2 + (s > 0), col=SURROUND, skip="-y")
+    else:
+        plaster(steps(-HALF, HALF, 8))
+    return m
+
+
+def room_walls():
+    """House A's room from inside (issue #377): with the door shut the street is not drawn, so
+    the room has its own front and side walls. Its origin is the room's middle, on its floor."""
+    m = Mesh("room_walls")
+    m.join(room_wall(doorway=True), Place(-HALF, -CELL, 0.0, 0.0))
+    m.join(room_wall(), Place(HALF, -CELL, 0.0, 0.0))
+    for i, y in enumerate((-HALF, HALF)):
+        m.join(room_wall(window=i == 1), Place(CELL, y, 0.0, 90.0))
+        m.join(room_wall(window=i == 0), Place(-CELL, -y, 0.0, 270.0))
+    # A lid over the ceiling, inside the storey above, where nothing sees it: boards alone are
+    # too thin a caster at their edges, and the low sun came in under them.
+    top, r = ROOM_TOP + 0.6, CELL - STONE_T - 0.03
+    corners = [(-r, -r), (r, -r), (r, CELL), (-r, CELL)]
+    m.face([(x, y, top) for x, y in corners], "timber", col=mul(OAK, 0.35), out=(0, 0, 1))
+    for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
+        m.face([(ax, ay, CELL), (bx, by, CELL), (bx, by, top), (ax, ay, top)], "timber", col=mul(OAK, 0.35),
+               out=((ax + bx) / 2, (ay + by) / 2, 0))
+    # Under the floor's boards: with the street not drawn, their gaps would show the sky.
+    m.face([(-CELL, -CELL, -0.06), (CELL, -CELL, -0.06), (CELL, CELL, -0.06), (-CELL, CELL, -0.06)], "timber",
+           col=mul(OAK, 0.35), out=(0, 0, 1))
+    # Over the back wall's two timber panels, up to the boards.
+    for x in (-HALF, HALF):
+        m.face([(x - HALF, CELL - 0.02, CELL - 0.02), (x + HALF, CELL - 0.02, CELL - 0.02), (x + HALF, CELL - 0.02, ROOM_TOP),
+                (x - HALF, CELL - 0.02, ROOM_TOP)], "timber", col=mul(OAK, 0.7), out=(0, -1, 0))
     return m
 
 
@@ -1102,7 +1258,7 @@ def embers():
 PARTS = {
     "foundation": foundation, "foundation_corner": foundation_corner,
     "wall_stone_a": wall_stone, "wall_stone_b": lambda: wall_stone(6, "wall_stone_b"), "wall_stone_window": wall_stone_window, "wall_door": wall_door,
-    "door_leaf": door_leaf, "corner_stone": corner_stone,
+    "door_leaf": door_leaf, "door_leaf_in": door_leaf_in, "door_dark": door_dark, "room_walls": room_walls, "corner_stone": corner_stone,
     "wall_a": wall, "wall_b": wall_b, "wall_c": wall_c, "wall_window": wall_window, "corner_timber": corner_timber,
     "beams": beams, "band": band, "floor": floor, "gable": gable,
     "roof_a": roof, "roof_b": lambda: roof(2, "roof_b"), "roof_edge": roof_edge, "roof_verge_a": lambda: verge("roof_verge_a", False), "roof_verge_b": lambda: verge("roof_verge_b", True), "roof_ridge": roof_ridge, "ridge_end_a": lambda: ridge_end("ridge_end_a", False), "ridge_end_b": lambda: ridge_end("ridge_end_b", True), "chimney": chimney,

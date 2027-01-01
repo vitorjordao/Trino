@@ -61,8 +61,44 @@ The PC renderer's console profiles, not ares or Azahar frames. Two rows each: `s
 
 ![consoles](media/old-street/consoles.jpg)
 
-The consoles' door is painted shut in their light copy of house A: `threshold` looks at it from
-outside, `inside` shows a light room with the street in the doorway.
+On the consoles too, house A's doorway is an opening: their light copy of the house is cut round
+it, with a leaf model that wears the painted door and a light room behind (next section).
+
+## House A's doorway (issue #377)
+
+The street is a cell of its own (`exterior: true`), the room another, and the portal `doorway`
+joins them, shut (`open: false`, `preload: 4.0`, `limit: 2.0`, `stand_in: true` with a black
+`street_door_dark`). The leaf is tagged `leaf:doorway` on both sides: the kit's `street_door_leaf`
+outside and `street_door_leaf_in` in the room; the consoles draw `street_door_low` for both, and
+hide all four while the door is open. The room has its own walls (`street_room_walls`: plaster
+2 cm inside the stone, the doorway's reveal, cut stone round it and round both windows), and what
+only it draws is in the asset group `old_street_room`, which its cell streams. Each room wall has
+a second face that looks out, or the shadow map, which takes a face from the side it looks to,
+would let the sun in while the street is not drawn; a hidden lid over the ceiling stops the low
+sun at the boards' edges. Its one setting is
+`environment: (exposure: 0.25)`.
+
+The engine moves no leaf: the scene player and the editor hide a door's leaves as it opens. These
+pictures swing the street's leaf 96 degrees into the room, as a game would (`old_street_shots`).
+
+House A's two ground floor windows are leaded glass, not openings:
+nothing is seen through them, so they have no portal. The other houses' doors are shut models.
+
+`scene budget`, from the scene's `street`, `threshold` and `inside` cameras, the door shut and open
+("models" is what the scene asks for before culling and instancing):
+
+| Camera, door | PC and Web: models / triangles | N64: draws / triangles | 3DS: draws / triangles |
+|---|---|---|---|
+| `street`, shut | 1,491 / 124,712 | 45 / 3,839 | 45 / 4,126 |
+| `street`, open | 1,558 / 131,568 | 49 / 3,993 | 49 / 4,280 |
+| `threshold`, shut | 1,491 / 27,390 | 45 / 2,741 | 45 / 2,933 |
+| `threshold`, open | 1,558 / 36,194 | 49 / 3,021 | 49 / 3,204 |
+| `inside`, shut | 67 / 6,828 | 4 / 179 | 4 / 214 |
+| `inside`, open | 1,558 / 106,426 | 49 / 2,773 | 49 / 3,032 |
+
+RAM (`assets report`): the room's group is 21 KB on the N64 and the 3DS; with the boot assets and
+the street's group it is 402 KB of the base N64's 1.8 MB for assets, and 1.6 MB of the 3DS's 58 MB.
+The two tiers of each console draw the same models.
 
 ## Numbers
 
@@ -186,7 +222,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #374 foliage | 210 tufts of grass, 5 ivies and 126 trees and bushes are entities of their own, placed by the script; nothing moves. Cards needed normals of a ball each to not turn black in the shade. |
 | #375 ground | The round trip above. The near ground and the hills are two meshes, and the seam between them still shows a little in `birdseye`. |
 | #376, #378 detail and merging | No level of detail and nothing merged: 433,001 triangles in the street view from 1,428 pieces. Only house G, far off, is a light copy (94 triangles), made by hand in the same script. The draw calls fit only because equal parts are instanced. How much of the frame this costs was not measured. |
-| #377 doors | Cells do not turn with a prefab and a portal needs a cell on each side, so the room has a small `porch` cell outside its door. What stands in no cell is always drawn: `inside` costs more draw calls than the street view. The door does not open or close anything. |
+| #377 doors | The kit's walls belong to the street, so the room needs its own front and side walls to be there with the door shut. A room's box must reach the outer face of its doorway (`scene check` says by how much). The room's opening must be a hair wider than the street's jambs, or it shows as a second frame from outside. |
 | #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
 | #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
 | Scene player | It does not load the asset groups a scene requires, so a scene with its own group is empty in `TRINO_SCENE`. Nobody can walk here on the PC before that (#361, #377). |

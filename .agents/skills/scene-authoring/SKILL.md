@@ -168,8 +168,8 @@ instance (palette entry, dirt, occlusion, wet). The mesh stays shared.
     auto_masks: [
         Ground(height: 0.6),                  // dirt rising from the ground under it
         Occlusion(strength: 0.5, distance: 1.0), // darker against neighbours
-        Wet(height: 0.3),                     // below a world height
-        Moss(up: 0.7, north: 0.3, value: 0.6), // faces up and north (-Z)
+        Wet(below: 0.3),                      // below a world height
+        Moss(up: 0.7, north: 0.3, strength: 0.6), // faces up and north (-Z)
     ],
     // Hand or agent paint, over them (without `.tpnt`).
     paint: Some("paint/town/house-3"),

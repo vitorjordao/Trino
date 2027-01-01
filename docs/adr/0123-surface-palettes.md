@@ -135,6 +135,25 @@ The first surface pays for what the one-texture wall does not do at all (the map
 normal, the height blend's weights); the second blended surface added 0.25 ms and the
 third 0.46 ms. Timings of one machine, not gates.
 
+Ten houses with ten tints, against ten materials:
+
+- Draw calls: 1 with the palette, 10 with ten materials (ten textures over ten instanced
+  copies; `tinted_copies_are_one_draw_and_a_33rd_set_is_counted`).
+- Texture memory on the PC, three surfaces of 512 × 512 with their chains
+  (`palette inspect`, `texture report`):
+
+  | | bytes |
+  |---|---|
+  | three materials: BC1 color, BC5 normal, BC1 ORM | 2 097 120 |
+  | palette, BC7 color (the default) | 2 097 120 |
+  | palette, `color_format: "BC1"` | 1 572 840 |
+
+  The palette holds no metalness or occlusion texture: metal is none, and occlusion is
+  per vertex.
+- Pipelines (`pipes=`, everything warmed): 240 on the base and on this branch without a
+  palette, 360 once a palette is loaded; drawing it then builds none
+  (`a_palettes_pipelines_are_built_once_one_is_loaded`).
+
 ## Limits
 
 - A palette draw does not dither while a level of detail changes (ADR 0132): the cut rides

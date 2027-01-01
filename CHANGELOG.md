@@ -324,6 +324,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Surface palettes: one material for a district** ([ADR 0123](docs/adr/0123-surface-palettes.md), GitHub
+  #367). `assets/surfaces/<name>.palette.ron` names up to 16 surfaces; each vertex picks one (`_ENTRY`, `_SURF`
+  or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
+  tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
+  `cargo xtask palette list|inspect|check`. A model without a palette bakes byte for byte as before.
+- **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
+  in a material's `layers`.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

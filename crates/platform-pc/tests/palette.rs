@@ -13,8 +13,8 @@ use trino_core::palette::{
 };
 use trino_core::render3d::Camera3;
 use trino_core::{
-    Color, DebugView, Instance, Light, LodFade, Mat34, Material, ModelParams, Renderer, Shading,
-    Vec2, Vec3,
+    Color, DebugView, Instance, Light, LodFade, Mat34, Material, ModelParams, PrecompileRequest,
+    Renderer, Shading, Vec2, Vec3,
 };
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
@@ -375,6 +375,34 @@ fn tinted_copies_are_one_draw_and_a_33rd_set_is_counted() {
     draw(&mut r, 10);
     assert_eq!(r.frame_times().draw_calls, one, "ten tints, one draw");
     assert_eq!(r.frame_times().palette_tints_refused, 0);
+    // Against ten materials (issue #367): ten textures over the same ten
+    // copies are a draw a texture.
+    let (instances, _) = copies(10);
+    let materials: Vec<_> = (0..10u32)
+        .map(|i| {
+            let texture = trino_core::SpriteId(7000 + i);
+            r.upload_sprite(texture, SIDE, SIDE, &[128; (SIDE * SIDE * 4) as usize]);
+            // A house of ten materials is a part a material, with no palette
+            // in it (the `SURF` section is the mesh's last 28 bytes).
+            let mesh_id = model(&format!("models/material-{i}"));
+            let mut plain = mesh([1, 1, 1]);
+            plain.truncate(plain.len() - 28);
+            r.upload_mesh(mesh_id, plain);
+            (mesh_id, texture)
+        })
+        .collect();
+    frame(&mut r, |r| {
+        for (mesh_id, texture) in &materials {
+            let p = ModelParams {
+                texture: Some(*texture),
+                ..params()
+            };
+            r.draw_model_instances(*mesh_id, &instances, &p);
+        }
+    });
+    let ten = r.frame_times().draw_calls;
+    eprintln!("ten tinted copies: {one} draw with a palette, {ten} with ten materials");
+    assert_eq!(ten, one * 10);
     for i in [0u8, 9] {
         let p = ModelParams {
             palette: Some(tint(i)),
@@ -560,4 +588,41 @@ fn golden(frame: &[u8], name: &str) {
         .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 2))
         .count();
     assert!(far <= 120, "{name}: {far} pixels off the golden");
+}
+
+/// What `TRINO_FRAME pipes=` counts: a renderer without a palette builds none
+/// of a palette's pipelines, and warming up after one is loaded builds them,
+/// so the frame that draws it builds none.
+#[test]
+fn a_palettes_pipelines_are_built_once_one_is_loaded() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let total = |r: &PcRenderer| {
+        let c = r.pipeline_counts();
+        c.render_thread + c.precompiled
+    };
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    frame(&mut r, |_| {});
+    let without = total(&r);
+    upload(&mut r);
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    let warmed = total(&r);
+    let id = model("models/warmed");
+    r.upload_mesh(id, mesh([0, 1, 2]));
+    frame(&mut r, |r| {
+        r.draw_model_matrix(id, &Mat34::IDENTITY, Material::VertexLit, &params());
+    });
+    eprintln!(
+        "pipes without a palette {without}, warmed with one {warmed}, after its frame {}",
+        total(&r)
+    );
+    assert!(warmed > without, "no palette pipeline was warmed");
+    assert_eq!(
+        total(&r),
+        warmed,
+        "the palette's first frame built pipelines"
+    );
 }

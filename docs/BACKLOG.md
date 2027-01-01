@@ -228,7 +228,7 @@ shipping a 3D game first**, then by cost:
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
   `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
-  usage doesn't name `--camera`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
+  usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
   leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
   warning out.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC

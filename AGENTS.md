@@ -2616,7 +2616,7 @@ cargo test --workspace
 - **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
   Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
   A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
-  and `physics query` look at no platform, so nothing said so. Put the collider on an entity without a model.
+  and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
 - **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge

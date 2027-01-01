@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use trino_core::{Mat34, ModelId, Vec3};
+use trino_scene::clip::top_level;
 use trino_scene::kit::geom::{PartGeom, part_geom};
 use trino_scene::kit::place::{Placement, placed};
 use trino_scene::kit::snap::{Snapped, Standing, snap_to};
@@ -113,7 +114,9 @@ pub fn apply(app: &mut App, cmd: KitCmd) {
         }
         KitCmd::Replace => {
             if let Some((part, logical)) = armed_prefab(app) {
-                let paths = replaceable(app, &part.name);
+                // (What is under another one goes with it, and stays what it
+                // was.)
+                let paths = top_level(&replaceable(app, &part.name));
                 if !paths.is_empty() {
                     // Now, not as a command of the next frame: the prefab and
                     // what each is a part of are one step of undo.

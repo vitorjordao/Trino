@@ -9046,6 +9046,14 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
         platform.log("TRINO_STEP:physics cells\n");
     }
     physics_cells(host)?;
+    host.parts().1.log("TRINO_STEP:decals\n");
+    match decals(host)? {
+        true => host.parts().1.log("TRINO_STEP:decals ok\n"),
+        false => host
+            .parts()
+            .1
+            .log("TRINO_STEP:decals skipped (no read_pixel)\n"),
+    }
     // Frames for the backends to free what the RSP or the GPU may still
     // read (the N64's grave keeps an unloaded mesh's copies 4 frames).
     for _ in 0..8 {
@@ -9068,6 +9076,82 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
     );
     host.parts().1.log(line.as_str());
     Ok(frames)
+}
+
+/// The group of the `decals` step's scene.
+pub const DECALS_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("decals");
+
+/// The `decals` step (issue #373): the wall of `scenes/selftest-decals` and
+/// the mesh the bake cut out of it for its mark, drawn as the scene's node
+/// draws it. Red where the mark is, the wall's gray above it. `false` where
+/// the frame can't be read back.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals(host: &mut dyn GroupHost) -> Result<bool, &'static str> {
+    load_until_ready(host, DECALS_GROUP)?;
+    let read = decal_probe(host.parts().0);
+    host.parts().1.unload_group(DECALS_GROUP);
+    read
+}
+
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn decal_probe(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    // The bake's name for the mesh cut for `materials/selftest-decal` in the
+    // cell `out` at order 0 (`products::gen_name`), written out: no
+    // formatting in the base N64's image.
+    let mark = ModelId::from_path("scenes/selftest_decals/gen/decal-8e5075d4");
+    let wall = ModelId::from_path("models/selftest_decal_wall");
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, 3.0),
+        ..probe_camera()
+    };
+    let scene = ProbeScene {
+        camera,
+        light: &DEFAULT_LIGHT,
+        post: None,
+    };
+    // The node's place: the middle of the mesh, on whole sixteenths.
+    let at = Transform3 {
+        position: Vec3::new(0.0, 0.0, 0.0625),
+        ..Transform3::default()
+    };
+    let params = ModelParams {
+        tint: Color::rgb(220, 30, 30),
+        texture: Some(SpriteId::from_path("sprites/decals")),
+        flags: trino_core::DrawFlags::DECAL.with(trino_core::DrawFlags::BLEND),
+        ..ModelParams::DEFAULT
+    };
+    let still = Transform3::default();
+    let draws = [
+        ProbeDraw {
+            model: wall,
+            at: &still,
+            params: &ModelParams::DEFAULT,
+        },
+        ProbeDraw {
+            model: mark,
+            at: &at,
+            params: &params,
+        },
+    ];
+    // The mark's middle, and the wall 40 cm above it (0.12 of the height
+    // through this camera; the sheet is clear there).
+    let (cx, cy) = (screen.x * 0.5, screen.y * 0.5);
+    let probes = [(cx, cy), (cx, cy - screen.y * 0.12)];
+    let mut seen = [Color::BLACK; 2];
+    if !probe_frames(renderer, &scene, &draws, &probes, &mut seen) {
+        return Ok(false);
+    }
+    let [on, off] = seen;
+    if !(on.r as i32 > on.g as i32 + 40) {
+        return Err("decals: the mark does not show on the wall");
+    }
+    if (off.r as i32 - off.g as i32).abs() > 24 || off.g < 40 {
+        return Err("decals: the wall beside the mark is not the wall's");
+    }
+    Ok(true)
 }
 
 /// The `asset groups` step's log line.

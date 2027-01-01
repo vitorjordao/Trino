@@ -287,6 +287,20 @@ identical UVs and PNG bytes).
   --time 0.3 --name x-pose` (or Animation › Console pose) bakes a static glTF of that
   pose and declares it; point the entity's N64 variant at it (`platforms`).
 
+## Relief edges: let the bake break the outline (#368, ADR 0124)
+
+A stone or brick model keeps straight corners however good its normal map is. Add to its
+manifest entry `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6,
+angle = 40 }`: the bake cuts the edges sharper than `angle` and pushes them in by the
+material's `maps.height` over `relief_mm`.
+
+- Model **plain boxes with UVs**; don't model the notches. The height must tile with the
+  same UVs the surface uses, or the notches and the painted joints part.
+- A kit part keeps its open edges and `snap.*` socket outlines (`lock = "sockets"` moves the
+  open ones). A closed part without sockets has every edge cut, ends included.
+- Check the cost: `cargo xtask model inspect models/x` prints `relief edges: +N triangles`.
+  The N64 has none unless `divisions = { pc = 6, n64 = 2 }`.
+
 ## Buildings
 
 Houses, walls, roofs and stone work follow their own path: **`references/buildings.md`**

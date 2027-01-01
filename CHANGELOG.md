@@ -284,6 +284,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
+  GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`
+  on a `[models.*]` entry has the bake cut a strip along the model's sharp edges and push it in by
+  the material's height (`maps.height`, `relief_mm`): mesh data, so shadows, ambient occlusion and
+  picking see it. The middle of a face stays flat (that is parallax's), kit borders and `snap.*`
+  sockets stay put, levels of detail are cut without it, and the N64 has no strip unless `divisions`
+  names `n64`. `model inspect` and the editor (Model › Relief edges) count the triangles. A project
+  without the key bakes the same bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
+  have new fields (`relief_edges`, `relief_source`, `relief`).
+
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

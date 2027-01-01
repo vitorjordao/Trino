@@ -11,6 +11,11 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
+- **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
+  bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
+  the march of parallax faded on the strip (a per-vertex weight); the shell on edges and
+  screen-space displacement prototypes, measured against the strip.
+
 - **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
   shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
   named by materials so scenes can have them (#188), trim strip names (#369).

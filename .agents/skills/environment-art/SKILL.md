@@ -80,8 +80,15 @@ Grade each **surface**, not each house: the wall by the road is near, its back i
 
 The full tables, with the reasons and the consoles: `references/decisions.md`.
 
-- **Does it break the outline, or cast a shadow you'd miss?** Geometry. Otherwise it is
-  texture or vertex color: Trino has no normal map or parallax today.
+- **Does it break the outline, or cast a shadow you'd miss?** Geometry, or relief edges
+  for a stone or brick surface. Otherwise it is texture or vertex color.
+- **Flat, hybrid or modeled?** Per surface (#368, ADR 0124):
+
+  | Surface | Choose | How |
+  |---|---|---|
+  | Where nobody looks (backs, tops out of reach, far walls) | flat | texture, normal map |
+  | Where the edge is read against the sky or the ground (corners, wall tops, column sides) | hybrid | flat middle + `relief_edges` on the model (PC, Web, 3DS) |
+  | Where the player stands against it (door frame, steps, the table) | modeled | real geometry |
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique
   texture is for what the player reads: a sign, a door.
@@ -94,7 +101,8 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 |---|---|---|
 | Several materials on one house | `submeshes = true`: up to 8 parts, **one texture and one draw each** | — |
 | Normal, roughness, occlusion maps | No. Model it, or paint the shade in the color | #365 |
-| Parallax, displaced edges | No. Model the edge | #366, #368 |
+| Displaced edges | `relief_edges` on the model: the bake cuts the sharp edges and pushes them in by the material's height (ADR 0124). Thousands of triangles a model: for the edges that are read | — |
+| Parallax | No. Model the edge | #366 |
 | Layers of plaster over brick | `ModelParams::layers`, up to 3 textures by mask or vertex weight: **game code only**, PC and Web; the consoles draw the base | #188, #367 |
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | No. Prefabs, snapping and your own measures | #370 |

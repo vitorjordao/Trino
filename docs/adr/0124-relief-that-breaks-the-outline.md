@@ -1,0 +1,130 @@
+# ADR 0124: Relief that breaks the outline: sharp edges cut and displaced by the bake
+
+Status: accepted for the baked strip (approach A of #368, January 2027, part of #381). The
+comparison with a shell on the edges (C) and screen-space displacement (D) comes after parallax
+(ADR 0122) and is not part of this record yet.
+
+## Context
+
+Parallax and normal maps keep the polygon's outline: a stone wall's corner stays a straight line
+and its shadow stays a straight shadow. The choices were geometry or nothing. Geometry over a
+whole wall is too expensive, and it is wasted in the middle, which parallax covers. The outline
+is read at edges: corners, wall tops, column sides.
+
+## Decisions
+
+### 1. The bake makes the strip
+
+```toml
+[models.wall_corner]
+file = "models/wall_corner.glb"
+relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }
+```
+
+The pipeline (`trino_asset_pipeline::relief`) cuts the sharp edges and moves them by the
+material's height. It is mesh data: shadow maps, ambient occlusion, picking, decals cut later,
+merging and foliage rules see it with no code of their own, on every target, in the same frame.
+No format changes: no TMDL section, no scene or prefab version, no shader.
+
+A runtime path (tessellation, a shell, screen-space displacement) would have to be repeated by
+every one of those readers. That is the argument for trying it after this one, not before.
+
+### 2. The height is the surface's
+
+- The picture is the material's `maps.height`, by the model's own UVs, wrapped or clamped as the
+  material says, bilinear as the renderer reads it (red channel).
+- The span is `Surface::height_span`: parallax's depth where it marches (ADR 0122), else the
+  layers' `relief_mm`, else the maps'.
+- `trino_core::surface_set::below_face(h, span) = (1 - h) · span`: height 1 is on the polygon,
+  0.5 half the span under it. Displacement is **inward only**, so a model never leaves its
+  box, its collision, or the space a kit part was placed in.
+
+A material that has no height, no span or no such sprite fails the model's bake with the line to
+write. A material with a normal map may still give `maps.relief_mm`: `scene check` reports it as
+doing nothing only when no model's `relief_edges` uses that material.
+
+### 3. Which edges, and what stays
+
+- **Sharp:** a convex edge whose faces turn more than `angle` degrees. Inside corners are not
+  read against anything and stay.
+- **`lock = "borders"` (default):** open edges and the outline in the plane of a `snap.*`
+  socket stay, and so does every point cut on them. This is the rule of `lods` (ADR 0132): an
+  open edge is where the next kit part starts. An open edge gets no strip: cutting beside a
+  joint that can't move would draw a groove along it.
+- **`lock = "sockets"`:** only the sockets' outlines stay; other open edges move (a broken wall,
+  a card, a ruin with no neighbors).
+- A mesh with nothing to break fails the bake: a silent no-op would read as a working strip.
+
+Two parts side by side meet: the joint's points do not move, and both parts cut it the same way
+because they cut the same edges.
+
+### 4. Cutting, welding, moving
+
+- Positions are welded (0.1 mm), whatever the normals and UVs. Cutting bisects a triangle's
+  longest edge, its neighbor's first when that one is longer, until the edges within `width` of
+  a sharp edge are at most `width / divisions`. Every split cuts all the triangles of the edge,
+  so there is never a point left on an edge.
+- One move per welded point. The faces that meet there (grouped by `angle`) each ask to sink by
+  the mean height of their own vertices, and the move is the least squares of those asks, so a
+  box's corner goes back along both faces and a seam never opens. The move is held to twice the
+  span.
+- The move fades with the distance from the sharp edge: whole within half the width, none at the
+  width. The middle of a face is untouched, so the strip has no step against what parallax draws
+  there.
+- Colors, UVs, slots, toon data, the `_LOD` mask, joints and blend weights are the mean of the
+  two ends. Submeshes keep their ranges. Markers, collision (which is the file's) and the
+  outline are unchanged.
+
+### 5. Normals: the face's where the pixel tilts the light
+
+On the PC and the Web a surface with a normal or a height map tilts the light per pixel by the
+same slope the geometry now has (ADR 0121: counting both doubles it), so the vertices keep the
+faces' normals. On the N64 and the 3DS, which draw no maps, the normals turn with the moved
+faces, keeping what the author gave them (a smooth column stays smooth).
+
+The issue asked for normals from the displaced surface everywhere. The maps are why not.
+
+### 6. The parallax meets the strip
+
+The shader's march starts on the face, and the strip's vertices are already under it, so near
+the edge the visible depth is the geometry's plus the march's, up to twice the span. The two
+meet without a step because the strip's move is zero at its inner edge. Turning the march off on
+the strip would need a per-vertex weight (a new stream through every pipeline); not built.
+
+### 7. Levels of detail are cut without it
+
+`lod1` and on come from the model without the strip, and their error includes the span: the
+switch can move the outline by that much, and the distance is worked out from it (ADR 0132).
+
+### 8. Platforms
+
+`divisions` is a number or one per platform. A number applies to the PC, the Web and the 3DS.
+**The N64 has no strip unless `n64` is named**, and its bake is byte for byte what it was. A
+project without `relief_edges` bakes the same bytes for every platform.
+
+### 9. Limits
+
+- 0..=16 divisions, width up to 5 m, angle 1..=179°.
+- 200 000 triangles while cutting; the TMDL's 65 535 vertices at the end.
+- The count is printed by `model inspect` (`relief edges: +N triangles`, `--json`
+  `relief_edges`), the editor's model inspector, and is part of the memory plans and budgets
+  because those count the baked mesh.
+- The material file and the height picture are inputs of the model's bake unit (incremental
+  bakes and hot reload).
+
+## Alternatives not taken
+
+- **A structured strip** (quads along each edge) gives fewer triangles on boxes, and needs the
+  faces' polygons and a corner case per meeting of edges. The bisection takes any mesh. If the
+  triangle counts hurt, that is the place to look.
+- **Outward displacement** breaks the bounds and pushes kit parts into each other.
+- **A `depth` key on the model** would be a second height to keep equal to the material's.
+- **The layers' height (slot alphas)** as the source: the mask weighs it per vertex and per
+  pixel; left for later (`docs/BACKLOG.md`).
+
+## Consequences
+
+- A corner, a wall top or a column costs thousands of triangles (a 1 m block with
+  `divisions = 4`: a few thousand), so it is for the edges the player reads.
+- Parallax and the strip are tuned by the same `height` and `relief_mm`.
+- The outline is broken on every target that has the strip, without a line of renderer code.

@@ -65,6 +65,7 @@ pub mod steam;
 pub mod tags;
 pub mod tally;
 pub mod toon;
+pub mod trim;
 pub mod tuning;
 pub mod ui;
 

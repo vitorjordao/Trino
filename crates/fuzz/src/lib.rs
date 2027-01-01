@@ -342,6 +342,7 @@ pub const TARGETS: &[Target] = &[
             "i18n RON",
             "achievements RON",
             "tuning RON",
+            "trim RON",
         ],
         run: host_targets::ron,
         max_len: 1 << 15,

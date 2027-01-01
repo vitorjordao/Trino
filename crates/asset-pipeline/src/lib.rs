@@ -63,6 +63,7 @@ pub mod stamp;
 pub mod texture;
 pub mod tier;
 pub mod topology;
+pub mod trim;
 pub mod tuning;
 pub mod ui;
 #[cfg(feature = "watch")]

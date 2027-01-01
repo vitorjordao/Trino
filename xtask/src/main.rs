@@ -58,6 +58,7 @@ mod standalone;
 mod texture;
 mod threads;
 mod trace;
+mod trim;
 mod tuning;
 mod ui;
 mod ui_render;
@@ -226,6 +227,11 @@ commands:
                        the identity grading LUT as a strip PNG to edit
   lut inspect <file.png|file.cube|luts/name> [--json]
                        a LUT's size and how far it moves colors
+  trim check [--platform pc|n64|3ds|web] [--lines N] [--fov deg] [--dir <project>] [--json]
+                       trim sheets against assets/trims/*.trim.ron: strips,
+                       maps, tiling, where a mip bleeds, console survival
+  trim template <layout> --out <file.png>
+                       a labelled guide to paint a sheet over
   post check [--json]  LUTs bake, scenes name declared LUTs, graded scenes
                        draw models graded the same on the consoles
   ui check [screen..] [--platform n64|3ds|pc|web] [--lang <lang>] [--json]
@@ -783,6 +789,15 @@ fn main() -> ExitCode {
             }
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             post::run_lut(&project.root, &rest)
+        }
+        (Some("trim"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`trim template`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            trim::run(&project.root, &rest)
         }
         (Some("post"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

@@ -46,6 +46,8 @@ type V3 = [f64; 3];
 
 /// How near a sharp edge a point is on it, metres (the welding's step).
 const ON: f64 = 1e-4;
+/// The most times [`Strip::unfold`] goes over the triangles.
+const ROUNDS: usize = 256;
 type Edge = (u32, u32);
 
 /// The most `divisions` may ask for.
@@ -424,30 +426,23 @@ impl Heights {
 
 /// What is wrong with `bake`'s strip on a piece of a kit: a closed model
 /// with no socket, whose ends move in.
-pub fn grooves(mesh: &MeshData, lock: ReliefLock) -> Option<&'static str> {
-    if lock != ReliefLock::Borders || mesh.markers.iter().any(|m| m.name.starts_with(SOCKET)) {
+pub fn grooves(mesh: &MeshData, bake: &ReliefBake) -> Option<&'static str> {
+    let socket = mesh.markers.iter().any(|m| m.name.starts_with(SOCKET));
+    if bake.lock != ReliefLock::Borders || socket {
         return None;
     }
-    let mut seen: BTreeMap<[i64; 3], u32> = BTreeMap::new();
-    let mut edges: BTreeMap<Edge, u32> = BTreeMap::new();
-    let mut of = |p: [f32; 3]| {
-        let key = p.map(|c| (f64::from(c) * 10_000.0).round() as i64);
-        let next = seen.len() as u32;
-        *seen.entry(key).or_insert(next)
-    };
-    for t in mesh.indices.as_chunks::<3>().0 {
-        let p = t.map(|i| of(mesh.positions[i as usize]));
-        for k in 0..3 {
-            let (a, b) = (p[k], p[(k + 1) % 3]);
-            if a != b {
-                *edges.entry(edge(a, b)).or_default() += 1;
-            }
-        }
-    }
-    edges.values().all(|&users| users > 1).then_some(
-        "relief_edges: closed and with no `snap.*` socket, so its ends move in and two pieces \
+    // Joined as the bake joins it: a corner on another face's side does not
+    // leave the model open.
+    let mut mesh = mesh.clone();
+    let strip = Strip::joined(&mut mesh, bake);
+    strip
+        .edges
+        .values()
+        .all(|users| users.len() != 1)
+        .then_some(
+            "relief_edges: closed and with no `snap.*` socket, so its ends move in and two pieces \
          side by side leave a groove; put sockets on the ends that join",
-    )
+        )
 }
 
 /// What the strip added.
@@ -480,7 +475,7 @@ pub fn relieve(
     }
     let mut strip = Strip::new(mesh, bake)?;
     strip.cut()?;
-    let stats = strip.push(heights, f64::from(span));
+    let stats = strip.push(heights, f64::from(span))?;
     strip.write();
     Ok(stats)
 }
@@ -641,6 +636,14 @@ struct Strip<'a> {
 
 impl<'a> Strip<'a> {
     fn new(mesh: &'a mut MeshData, bake: &ReliefBake) -> Result<Strip<'a>, String> {
+        let mut strip = Strip::joined(mesh, bake);
+        strip.lock(bake.lock);
+        strip.find_sharp(bake.lock)?;
+        Ok(strip)
+    }
+
+    /// `mesh` welded by position, its faces sharing their edges.
+    fn joined(mesh: &'a mut MeshData, bake: &ReliefBake) -> Strip<'a> {
         let mut seen: BTreeMap<[i64; 3], u32> = BTreeMap::new();
         let mut points = Vec::new();
         let mut of = Vec::with_capacity(mesh.positions.len());
@@ -707,9 +710,7 @@ impl<'a> Strip<'a> {
             mesh,
         };
         strip.join();
-        strip.lock(bake.lock);
-        strip.find_sharp(bake.lock)?;
-        Ok(strip)
+        strip
     }
 
     /// A corner on another face's side (kit art has them): cut that side
@@ -729,6 +730,13 @@ impl<'a> Strip<'a> {
             let mut on: Vec<(f64, u32)> = ends
                 .iter()
                 .filter(|&&p| p != a && p != b)
+                // (Right beside an end it would cut a sliver that may face
+                // backwards before anything moves.)
+                .filter(|&&p| {
+                    let q = self.points[p as usize];
+                    let (f, t) = (sub(q, from), sub(q, to));
+                    dot(f, f) >= ON * ON && dot(t, t) >= ON * ON
+                })
                 .filter(|&&p| to_segment(self.points[p as usize], from, to) < ON * ON)
                 .map(|&p| (along_segment(self.points[p as usize], from, to), p))
                 .filter(|&(t, _)| t > 0.0 && t < 1.0)
@@ -736,6 +744,11 @@ impl<'a> Strip<'a> {
             on.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
             let (mut start, mut done) = (a, 0.0);
             for (t, p) in on {
+                // (Nor right beside the corner cut just before.)
+                let d = sub(self.points[p as usize], self.points[start as usize]);
+                if dot(d, d) < ON * ON {
+                    continue;
+                }
                 // The share of what is left of the side.
                 let t_left = (t - done) / (1.0 - done);
                 self.split(edge(start, b), (p, start, t_left), &mut queue);
@@ -986,7 +999,7 @@ impl<'a> Strip<'a> {
     }
 
     /// Move every point of the strip in by the height under it.
-    fn push(&mut self, heights: &Heights, span: f64) -> ReliefStats {
+    fn push(&mut self, heights: &Heights, span: f64) -> Result<ReliefStats, String> {
         let mut around: Vec<Vec<u32>> = vec![Vec::new(); self.points.len()];
         for (t, tri) in self.tris.iter().enumerate() {
             if tri.alive && tri.normal != [0.0; 3] {
@@ -1065,11 +1078,11 @@ impl<'a> Strip<'a> {
             }
         }
         self.squeeze(&mut moved, &around, span);
-        self.unfold(&mut moved);
+        self.unfold(&mut moved)?;
         stats.moved_points = moved.iter().filter(|m| **m != [0.0; 3]).count();
         stats.largest = moved.iter().map(|&m| dot(m, m)).fold(0.0, f64::max).sqrt() as f32;
         self.moved = moved;
-        stats
+        Ok(stats)
     }
 
     /// How far behind point `p` the model's other side is, looking against
@@ -1209,21 +1222,22 @@ impl<'a> Strip<'a> {
 
     /// What two noisy edges of a corner can still fold: move the points of a
     /// triangle that turned its back, or nearly closed, half as far, then not
-    /// at all, until none is left. (A model that has not moved has none.)
-    fn unfold(&self, moved: &mut [V3]) {
+    /// at all, until none is left. A sliver that faced backwards before
+    /// anything moved is left as it is.
+    fn unfold(&self, moved: &mut [V3]) -> Result<(), String> {
         let mut bad = vec![false; moved.len()];
-        for round in 0.. {
+        for round in 0..ROUNDS {
             for t in self.tris.iter().filter(|t| t.alive && t.normal != [0.0; 3]) {
                 let p = t.w.map(|w| self.of[w as usize] as usize);
                 let [a, b, c] = p.map(|p| self.points[p]);
                 let [x, y, z] = p.map(|p| add(self.points[p], moved[p]));
                 let was = dot(cross(sub(b, a), sub(c, a)), t.normal);
-                if dot(cross(sub(y, x), sub(z, x)), t.normal) < FOLD * was {
+                if was > 0.0 && dot(cross(sub(y, x), sub(z, x)), t.normal) < FOLD * was {
                     p.iter().for_each(|&p| bad[p] = true);
                 }
             }
             if !bad.contains(&true) {
-                break;
+                return Ok(());
             }
             let keep = if round < 4 { 0.5 } else { 0.0 };
             for (m, bad) in moved.iter_mut().zip(&mut bad) {
@@ -1232,6 +1246,11 @@ impl<'a> Strip<'a> {
                 }
             }
         }
+        Err(
+            "relief_edges: its triangles still fold after the moves were taken back: weld the \
+             model's corners, or lower width or relief_mm"
+                .into(),
+        )
     }
 
     /// The face of `faces` that looks as `normal` does, made if none.
@@ -1541,6 +1560,34 @@ mod tests {
     }
 
     #[test]
+    fn a_corner_a_hair_from_another_ends_the_bake() {
+        // A face, and another's open corner 0.09 mm off one of its own, just
+        // past its diagonal: a cut there faced backwards, and the moves were
+        // taken back forever.
+        let mut m = MeshData::default();
+        for p in [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.00006, 0.00007, 0.0],
+            [-1.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ] {
+            m.positions.push(p);
+            m.normals.push([0.0, 0.0, 1.0]);
+            m.colors.push([255; 4]);
+            m.uvs.push([p[0], p[1]]);
+        }
+        m.indices = (0..6).collect();
+        relieve(&mut m, &strip(ReliefLock::Sockets), &black(), 0.04).unwrap();
+        for t in m.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
+            let up = cross(sub(b, a), sub(c, a))[2];
+            assert!(up > 0.0, "{a:?} {b:?} {c:?} faces backwards");
+        }
+    }
+
+    #[test]
     fn a_socket_keeps_its_outline_and_lets_open_edges_move() {
         let mut m = wall(0.0);
         // A socket on the end at x = 1, facing +X.
@@ -1762,11 +1809,31 @@ mod tests {
             }
         };
         let open = closed(2.0, 1.0, 0.4);
-        assert!(grooves(&open, ReliefLock::Borders).is_some());
-        assert!(grooves(&wall(0.0), ReliefLock::Borders).is_none());
+        let warns = |m: &MeshData| grooves(m, &strip(ReliefLock::Borders)).is_some();
+        assert!(warns(&open));
+        assert!(!warns(&wall(0.0)));
+        // A kit's piece is still closed when its top is two faces, whose
+        // corners lie on the front's and the back's sides.
+        let mut halves = open.clone();
+        let normals = halves.normals.clone();
+        let top = |t: &&[u32; 3]| normals[t[0] as usize][1] > 0.5;
+        let indices = halves.indices.as_chunks::<3>().0.iter();
+        halves.indices = indices.filter(|t| !top(t)).flatten().copied().collect();
+        for (x0, x1) in [(-1.0, 0.0), (0.0, 1.0)] {
+            let first = halves.positions.len() as u32;
+            for p in [[x0, 0.2], [x1, 0.2], [x1, -0.2], [x0, -0.2]] {
+                halves.positions.push([p[0], 1.0, p[1]]);
+                halves.normals.push([0.0, 1.0, 0.0]);
+                halves.colors.push([255; 4]);
+                halves.uvs.push(p);
+            }
+            let quad = [0, 1, 2, 0, 2, 3].map(|k| first + k);
+            halves.indices.extend(quad);
+        }
+        assert!(warns(&halves));
         let mut piece = open.clone();
         piece.markers.extend([socketed(1.0), socketed(-1.0)]);
-        assert!(grooves(&piece, ReliefLock::Borders).is_none());
+        assert!(!warns(&piece));
         relieve(&mut piece, &strip(ReliefLock::Borders), &black(), 0.04).unwrap();
         // Its ends still meet the next piece's, corner and all.
         for corner in [[1.0, 1.0, 0.2], [-1.0, 1.0, -0.2], [1.0, 0.0, 0.2]] {

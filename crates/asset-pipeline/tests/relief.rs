@@ -150,8 +150,11 @@ fn the_strip_breaks_the_blocks_edges_without_opening_it() {
 
 #[test]
 fn two_bakes_give_the_same_bytes() {
-    let dir = project(LINE);
-    for platform in [Platform::Pc, Platform::Web, Platform::N3ds] {
+    // (Named on the 3DS, so a console's strip, normals turned, is baked too.)
+    let named = "relief_edges = { material = \"materials/stone\", width = 0.2, \
+                 divisions = { pc = 4, n64 = 2, 3ds = 2 } }";
+    let dir = project(named);
+    for platform in [Platform::Pc, Platform::N64, Platform::N3ds] {
         assert_eq!(
             models(dir.path(), platform),
             models(dir.path(), platform),
@@ -367,4 +370,78 @@ fn a_console_profile_draws_the_consoles_strip() {
             assert_eq!(count(&all.models[0].tmdl), twin, "{platform:?}");
         }
     }
+}
+
+#[test]
+fn the_3ds_twin_outlives_a_bake_that_reuses_its_model() {
+    let line = "relief_edges = { material = \"materials/stone\", divisions = { pc = 4, 3ds = 2 } }";
+    for group in ["", "groups = [\"level\"]\n"] {
+        let dir = project(line);
+        let assets = dir.path().join("assets");
+        let manifest = assets.join("manifest.toml");
+        let mut text = std::fs::read_to_string(&manifest).unwrap();
+        // A sprite beside the model, and in its group.
+        text += &format!("{group}[sprites.other]\nfile = \"sprites/other.png\"\n{group}");
+        if !group.is_empty() {
+            text += "[groups.level]\n";
+        }
+        std::fs::write(&manifest, text).unwrap();
+        let other = assets.join("shared/sprites/other.png");
+        height_png(&other);
+        let out = tempfile::tempdir().unwrap();
+        let bake = || bake_recorded(&assets, Platform::Pc, out.path(), 2, BakeMode::Changed);
+        bake().unwrap();
+        // Another asset changes: the model's bake is taken from the record.
+        png_of(&other, 90);
+        let report = bake().unwrap();
+        let model = report
+            .entries
+            .iter()
+            .find(|e| e.logical == "models/block")
+            .unwrap();
+        assert!(!model.changed, "the model baked again");
+        let all = if group.is_empty() {
+            load_dir(out.path(), None).unwrap()
+        } else {
+            level(out.path())
+        };
+        assert!(all.models[0].graded_3ds.is_some(), "{group:?}");
+    }
+}
+
+/// A 4 x 4 picture of one grey.
+fn png_of(path: &Path, grey: u8) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 4, 4);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[grey; 16]).unwrap();
+}
+
+#[test]
+fn a_levels_error_includes_how_far_the_strip_moved() {
+    let lods = "lods = { error = [0.01] }";
+    let error = |more: &str| {
+        let dir = project(more);
+        let out = tempfile::tempdir().unwrap();
+        bake_all(&dir.path().join("assets"), Platform::Pc, out.path()).unwrap();
+        let levels = trino_asset_pipeline::generated_lods(out.path()).unwrap();
+        levels[0].2
+    };
+    let (plain, cut) = (error(lods), error(&format!("{LINE}\n{lods}")));
+    // The stones' joints are 40 mm deep, and a corner of three faces moves
+    // further than one of them.
+    assert!(cut > plain + 0.03, "{plain} {cut}");
+}
+
+/// The same bytes on every system, which CI shows: Linux, Windows and macOS
+/// run this. A change of the strip's code moves the number on purpose.
+#[test]
+fn a_strip_bakes_the_pinned_bytes() {
+    let blob = &models(project(LINE).path(), Platform::Pc)["models/block"];
+    let hash = blob.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    assert_eq!(hash, 0x1880_3562_2491_18e5, "{hash:#018x}");
 }

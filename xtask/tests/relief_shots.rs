@@ -391,4 +391,9 @@ fn model_inspect_counts_the_strip() {
     let flat = inspect(&["models/block_flat", "--json"]);
     let flat: serde_json::Value = serde_json::from_str(&flat).unwrap();
     assert!(flat["relief_edges"].is_null(), "{flat}");
+    // The N64's line is the N64's mesh, which has no strip unless named.
+    assert_eq!(r["n64_draw_us"], flat["n64_draw_us"], "{r}");
+    // A closed box with no socket: `model inspect` says its ends move in.
+    let warnings = r["warnings"].to_string();
+    assert!(warnings.contains("groove"), "{warnings}");
 }

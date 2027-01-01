@@ -8292,6 +8292,49 @@ mod tests {
         assert_eq!(m.len(), 11);
     }
 
+    /// The consoles' budgets count their own strip (issue #368): none on the
+    /// N64 unless named, the 3DS's cuts on the 3DS.
+    #[test]
+    fn console_models_count_each_consoles_relief_strip() {
+        use trino_scene::Target;
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        for d in ["shared/models", "shared/sprites", "materials"] {
+            std::fs::create_dir_all(assets.join(d)).unwrap();
+        }
+        std::fs::write(
+            assets.join("shared/models/block.prim.ron"),
+            "(shape: Box(size: (1.0, 1.0, 1.0)), color: (180, 170, 160, 255), pivot: Bottom)",
+        )
+        .unwrap();
+        // Any picture does for a height.
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/sprites/brick.png"),
+            assets.join("shared/sprites/stone_h.png"),
+        )
+        .unwrap();
+        std::fs::write(
+            assets.join("materials/stone.material.ron"),
+            "(version: 1, maps: (height: \"sprites/stone_h\", relief_mm: 40))",
+        )
+        .unwrap();
+        std::fs::write(
+            assets.join("manifest.toml"),
+            "version = 1\n[sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n\
+             [models.block]\nfile = \"models/block.prim.ron\"\n\
+             relief_edges = { material = \"materials/stone\", divisions = { pc = 6, 3ds = 2 } }\n",
+        )
+        .unwrap();
+        let m = console_models(&assets);
+        let block = trino_core::asset_id("models/block");
+        let tris = |t| {
+            let blob = m[&(t, block)].as_deref().expect("its own strip");
+            trino_core::Mesh::from_tmdl(blob).unwrap().index_count / 3
+        };
+        assert_eq!(tris(Target::N64), 12);
+        assert!(tris(Target::N3ds) > 100);
+    }
+
     /// A level starts on a platform with a master of its own by how far it is
     /// from that one (#376): what `model inspect` says there.
     #[test]

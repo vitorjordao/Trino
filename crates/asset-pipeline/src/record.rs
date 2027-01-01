@@ -589,6 +589,7 @@ impl<'a> Session<'a> {
                     e.compressed.as_ref(),
                     e.ktx2.as_ref(),
                     e.graded.as_ref(),
+                    e.graded_3ds.as_ref(),
                 ]
                 .into_iter()
                 .flatten()

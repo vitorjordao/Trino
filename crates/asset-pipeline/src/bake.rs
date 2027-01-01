@@ -789,7 +789,9 @@ fn bake_in(
                     None => None,
                 };
                 let [n64, n3ds] = [Platform::N64, Platform::N3ds].map(|p| decl.relief_on(p));
-                let own_3ds = n3ds != n64;
+                // (A level is cut without the strip, whatever the console.)
+                let level = decl.generated.is_some();
+                let own_3ds = !level && n3ds != n64;
                 let mut twin = |strip, suffix: &str| -> Result<String, String> {
                     let mut twin_opts = decl.options_for(platform, name);
                     twin_opts.grading = lut.clone();
@@ -799,7 +801,7 @@ fn bake_in(
                     changed |= session.write(&file, &twin)?;
                     Ok(file)
                 };
-                if lut.is_some() || own_3ds || n64 != model_opts.relief {
+                if lut.is_some() || own_3ds || (!level && n64 != model_opts.relief) {
                     graded = Some(twin(n64, "graded")?);
                 }
                 // (Never alone: a bundle tells the two apart by their order.)

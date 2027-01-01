@@ -93,30 +93,48 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 continue;
             }
         };
+        // A model its manifest keeps off this target is not planted there,
+        // as the author asked; any other without a mesh is a mistake.
+        let absent: Vec<bool> = rules
+            .species
+            .iter()
+            .map(|s| {
+                let name = s.model.strip_prefix("models/").unwrap_or(&s.model);
+                input
+                    .req
+                    .manifest
+                    .models
+                    .get(name)
+                    .is_some_and(|d| !d.bakes_for(target))
+            })
+            .collect();
         let mut missing = false;
-        for s in &rules.species {
-            if meshes.get(input, &s.model).is_none() {
-                problem(format!(
-                    "no mesh of `{}` on {}: add `{}` to the model's `platforms`, \
-                     or give this entity `platforms: ({}: (foliage: 0.0))`",
+        for (s, &absent) in rules.species.iter().zip(&absent) {
+            if absent {
+                let said = format!(
+                    "`{}` is not baked for {}: not planted",
                     s.model,
-                    target.label(),
-                    target.key(),
-                    target.key()
-                ));
+                    target.label()
+                );
+                if !report.decisions.contains(&said) {
+                    report.decisions.push(said);
+                }
+            } else if meshes.get(input, &s.model).is_none() {
+                problem(format!("no mesh of `{}` on {}", s.model, target.label()));
                 missing = true;
             }
         }
         if missing {
             continue;
         }
-        let planted = match plant(input, item, asked.def, rules, &rooms) {
+        let mut planted = match plant(input, item, asked.def, rules, &rooms) {
             Ok(planted) => planted,
             Err(e) => {
                 problem(e);
                 continue;
             }
         };
+        planted.retain(|p| !absent[p.species as usize]);
         let of_area: u64 = planted
             .iter()
             .map(|p| meshes.tris(&rules.species[p.species as usize].model))

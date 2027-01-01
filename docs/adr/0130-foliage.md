@@ -99,8 +99,9 @@ These are estimates, not measured on hardware. Past it the products report a pro
 `scene check` and the bake fail and name the field to lower: a silent cap would leave a
 garden half empty without a word. On the base N64 nothing grows and the report says so. The
 design named it `max_foliage`; the unit is in the name because merged meshes cost triangles,
-not plants. The engine's four plants are PC and Web only, so a console scene that draws them
-gets a problem naming the model, not a quietly grown ROM.
+not plants. A species whose model the manifest keeps off a target (`platforms`) is not planted
+there and the report says so; the engine's four plants are PC and Web only, so a console scene
+using them grows nothing and no ROM changes.
 
 ### 8. A view thins with distance
 

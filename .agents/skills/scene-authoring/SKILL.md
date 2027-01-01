@@ -510,7 +510,8 @@ An entity scatters them (scene v18; the editor's Inspector › Add component ›
 - The ground and `keep_off` come from the scene's solid items: tags or collider layers.
 - PC and Web draw every plant instanced; consoles draw merged patches and count their
   triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
-  PC and Web only: a console scene sets `foliage: 0.0` for them or brings its own models.
+  PC and Web only, so they don't grow on consoles: name models baked for them (the manifest's
+  `platforms`) in a console game's rules.
 - `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
   `scene check` fails past the ceiling.
 

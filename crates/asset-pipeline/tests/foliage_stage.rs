@@ -346,3 +346,16 @@ fn a_street_on_a_slope_grows_ten_thousand_plants_around_its_house() {
         );
     }
 }
+
+#[test]
+fn a_model_the_manifest_keeps_off_a_console_is_not_planted_there() {
+    let mut yard = Yard::new();
+    // The engine's grass is PC only; the yard's tuft takes its declaration.
+    let grass = yard.manifest.models.remove("foliage_grass").unwrap();
+    yard.manifest.models.insert("tuft".into(), grass);
+    let (_, made) = yard.make(SCENE, Target::N3ds);
+    assert_eq!(made.problems, []);
+    assert!(made.models.is_empty() && made.nodes.is_empty() && made.blobs.is_empty());
+    let (_, made) = yard.make(SCENE, Target::Pc);
+    assert_eq!(made.blobs.len(), 1);
+}

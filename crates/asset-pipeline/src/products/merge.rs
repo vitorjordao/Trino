@@ -10,6 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use trino_core::math3d::sqrt;
+use trino_core::quality::QualitySettings;
+use trino_core::scene::LOD_RETURN;
 use trino_core::shadow::{ShadowCast, ShadowTier};
 use trino_core::{
     Blend, LayersId, Mat34, Mesh, ModelParams, NO_CELL, SpriteAlpha, SpriteId, Surface, Vec3,
@@ -242,6 +244,24 @@ pub(super) fn surface_of(item: &DrawItem, sub: Option<usize>) -> Option<Surface>
 /// The place of the item, what LOD distances are measured from.
 pub(super) fn origin(m: &Mat34) -> Vec3 {
     Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3])
+}
+
+/// A level measured from a cluster's or a proxy's pivot, `away` metres from
+/// the origin it was measured from, so that it never starts before the one it
+/// stands for. An automatic level (`reach` > 0) takes the metres in its reach,
+/// which nothing scales; one placed by hand takes them in its distance, which
+/// the quality's LOD bias does (down to Low's where a player picks the
+/// quality). Both by [`LOD_RETURN`], at which a level already taken comes back.
+pub(super) fn farther(distance: f32, reach: f32, away: f32, target: Target) -> (f32, f32) {
+    let away = away / LOD_RETURN;
+    if reach > 0.0 {
+        return (distance, reach + away);
+    }
+    let bias = match target.base() {
+        Target::N64 | Target::N3ds => 1.0,
+        _ => QualitySettings::LOW.lod_bias,
+    };
+    (distance + away / bias, reach)
 }
 
 /// Whether the target draws a mirrored or stretched mesh with its normals
@@ -858,13 +878,9 @@ fn build(
             let at = &p.levels[l];
             // How far the item stands from where the cluster is measured.
             let d = origin(&resolved.items[p.item as usize].matrix) - pivot;
-            let away = sqrt(d.dot(d));
-            if level.auto {
-                distance = distance.max(at.distance);
-                reach = reach.max(at.reach + away);
-            } else {
-                distance = distance.max(at.distance + away);
-            }
+            let (d, r) = farther(at.distance, at.reach, sqrt(d.dot(d)), req.target);
+            distance = distance.max(d);
+            reach = reach.max(r);
         }
         let mesh = match &level.mesh {
             Some(_) => Some(mesh_of(l + 1, level.texture)?),

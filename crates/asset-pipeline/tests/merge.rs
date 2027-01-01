@@ -9,6 +9,7 @@ use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::MeshData;
 use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
 use trino_core::BakedScene;
+use trino_core::scene::{lod_start, lod_view};
 use trino_scene::bake::to_tscn_of;
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
@@ -503,6 +504,78 @@ fn a_room_under_a_proxy_keeps_its_own_clusters() {
         let mut cells: Vec<u8> = under_a_proxy(&made).iter().map(|n| n.cell).collect();
         cells.sort_unstable();
         assert_eq!(cells, [cell, trino_core::NO_CELL], "{target:?}");
+    }
+}
+
+#[test]
+fn a_proxy_leaves_no_hole_on_a_small_picture() {
+    let cast = r#"shadow: Some((cast: Mesh))"#;
+    let far = r#"lod: [(distance: 12.0, path: Some("models/a"))]"#;
+    let parts = [
+        // What stays unmerged: casters on the consoles, `merge: Never`.
+        upright("north", "a", [0.0, 1.0, -4.0], cast),
+        upright("south", "b", [0.0, 1.0, 4.0], cast),
+        upright("never", "a", [3.0, 1.0, 0.0], "merge: Never"),
+        // Merged, with a level placed by hand, away from the house's origin.
+        upright("m0", "a", [-3.0, 0.5, 0.0], far),
+        upright("m1", "b", [-3.0, 0.5, 1.0], far),
+    ]
+    .concat();
+    let models = models();
+    for proxy in ["Auto", "At(30.0)"] {
+        let scene = a_house(0.0, &format!("proxy: {proxy}"), &parts);
+        // (The bias each picks with: the PC's Low and High, a console's one.)
+        for (target, bias) in [(Target::N64, 1.0), (Target::Pc, 0.6), (Target::Pc, 1.0)] {
+            let resolved = resolve_for(&scene, &Library::default(), 0.0, target);
+            let made = run(&resolved, target, &models, &repo());
+            let node = made
+                .nodes
+                .iter()
+                .find(|n| n.root.is_none() && n.model.is_none());
+            let (d, r, _) = node.expect("the proxy").lod[0];
+            let away = |m: &trino_core::Mat34| {
+                let (x, y, z) = (m.m[0][3], m.m[1][3], m.m[2][3]);
+                (x * x + y * y + z * z).sqrt()
+            };
+            let mut left = 0;
+            for lines in [240.0, 1080.0] {
+                let scales = (bias, lod_view(lines, 60f32.to_radians()));
+                for drawn in [false, true] {
+                    let proxy_at = lod_start(d, r, scales, drawn);
+                    for (i, edit) in &made.edits {
+                        let Edit::Cull { distance, reach } = *edit else {
+                            continue;
+                        };
+                        let item = &resolved.items[*i as usize];
+                        left += 1;
+                        // Seen from its far side, the proxy's pivot is that
+                        // much farther than the piece.
+                        let member = lod_start(distance, reach, scales, drawn);
+                        let need = proxy_at + away(&item.matrix);
+                        assert!(
+                            member >= need - 1e-3,
+                            "{proxy} {target:?} {lines} bias {bias}: {} leaves at {member}, {need}",
+                            item.name
+                        );
+                    }
+                    // No merged level comes before its members' own.
+                    for n in under_a_proxy(&made) {
+                        for &(cd, cr, level) in n.lod.iter().filter(|l| l.2.is_some()) {
+                            assert!(level.is_some());
+                            let cluster = lod_start(cd, cr, scales, drawn);
+                            let member = lod_start(12.0, 0.0, scales, drawn);
+                            let need = member + (10.0f32).sqrt();
+                            assert!(
+                                cluster >= need - 1e-3,
+                                "{proxy} {target:?} bias {bias}: {} at {cluster}, {need}",
+                                n.name
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(left > 0, "{proxy} {target:?}: nothing left unmerged");
+        }
     }
 }
 

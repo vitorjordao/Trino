@@ -16,7 +16,7 @@ use trino_scene::art::ProxyDef;
 use trino_scene::{DrawItem, LodDraw};
 
 use super::merge::{
-    Sources, baked, drawn_subs, origin, range, surface_of, texture_source, translation,
+    Sources, baked, drawn_subs, farther, origin, range, surface_of, texture_source, translation,
 };
 use super::{
     Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name, groups_for, key,
@@ -465,7 +465,8 @@ fn leave_at(input: &Input<'_, '_>, out: &mut Products, root: u32, (distance, rea
         // Measured from its own origin: never gone before the proxy is
         // there.
         let away = origin(&item.matrix) - pivot;
-        let distance = distance + sqrt(away.dot(away));
+        let away = sqrt(away.dot(away));
+        let (distance, reach) = farther(distance, reach, away, input.req.target);
         out.edits.push((i, Edit::Cull { distance, reach }));
     }
 }

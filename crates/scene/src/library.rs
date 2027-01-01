@@ -54,6 +54,10 @@ pub struct Library {
     pub kits: BTreeMap<String, crate::kit::Kit>,
     /// `models/<name>` -> local AABB (see [`ModelBounds`]).
     pub model_bounds: BTreeMap<String, ModelBounds>,
+    /// The id of `collision/<name>` -> its `TCOL`, of the models with a
+    /// `collision` key: the meshes a run stands on (issue #370). Filled with
+    /// `model_bounds`; without it a mesh collider is no ground.
+    pub collision: BTreeMap<u32, std::sync::Arc<[u8]>>,
     /// `models/<name>` -> how many submeshes it has (TMDL `SUBM`, issue
     /// #177), for the models that have any. Filled with `model_bounds` by tools that bake
     /// models; with no bounds known the check that an entity's `materials` has one

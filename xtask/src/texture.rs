@@ -21,7 +21,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use trino_asset_pipeline::texture::{self, Candidate, N3dsFormat, TextureReport, db};
-use trino_asset_pipeline::{Manifest, Platform};
+use trino_asset_pipeline::{Manifest, Platform, texel};
 
 const USAGE: &str = "xtask: usage:
   cargo xtask texture inspect <sprites/x|fonts/x> [--platform pc|n64|3ds|web] [--json]
@@ -161,9 +161,19 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
     };
     let mut entries = entries;
     entries.sort_by(|a, b| size(b).cmp(&size(a)).then(a.logical.cmp(&b.logical)));
-    let failed = entries
-        .iter()
-        .any(|e| e.platforms.iter().any(|(_, r)| r.is_err()));
+    // `[art]` (issue #363): the largest textures and the budget.
+    let manifest = Manifest::load(&root.join("assets/manifest.toml"));
+    let art = manifest
+        .ok()
+        .filter(|m| m.art.is_some())
+        .map(|m| texel::art_report(root, &m, platforms, &entries));
+    let over_budget = art
+        .as_ref()
+        .is_some_and(|a| a.totals.iter().any(texel::Total::over));
+    let failed = over_budget
+        || entries
+            .iter()
+            .any(|e| e.platforms.iter().any(|(_, r)| r.is_err()));
     // Per-platform totals: bytes, bytes as RGBA8, textures `auto` picked.
     let totals: Vec<serde_json::Value> = platforms
         .iter()
@@ -205,7 +215,10 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
                 serde_json::json!({ "texture": e.logical, "platforms": per })
             })
             .collect();
-        let doc = serde_json::json!({ "textures": list, "totals": totals });
+        let mut doc = serde_json::json!({ "textures": list, "totals": totals });
+        if let Some(a) = &art {
+            doc["art"] = art_json(a);
+        }
         println!("{}", serde_json::to_string_pretty(&doc).unwrap());
     } else {
         println!("{} textures, biggest first", entries.len());
@@ -215,12 +228,13 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
                 .iter()
                 .map(|(p, r)| match r {
                     Ok(r) => format!(
-                        "{} {}{} {} B {}",
+                        "{} {}{} {} B {}{}",
                         p.key(),
                         r.format,
                         if r.auto { "*" } else { "" },
                         r.bytes,
-                        db(r.psnr)
+                        db(r.psnr),
+                        chain(r)
                     ),
                     Err(_) => format!("{} FAILS", p.key()),
                 })
@@ -245,12 +259,113 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
                 t["formats"]
             );
         }
+        if let Some(a) = &art {
+            print_art(a);
+        }
     }
     if failed {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// ` (10920 B, 5 mips)` for a sprite with a chain.
+fn chain(r: &TextureReport) -> String {
+    if r.levels > 1 {
+        format!(" ({} B, {} mips)", r.memory_bytes, r.levels)
+    } else {
+        String::new()
+    }
+}
+
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
+fn print_art(a: &texel::ArtReport) {
+    for o in &a.over_max {
+        println!(
+            "  over max_texture: {} {} is {}x{}, the limit is {}",
+            o.platform.key(),
+            o.texture,
+            o.size.0,
+            o.size.1,
+            o.limit
+        );
+    }
+    for u in &a.unseen {
+        println!(
+            "  larger than seen: {} {} {}x{}: no camera of the scenes samples its top mip \
+             ({:.2} px per texel at most); {}x{} would do",
+            u.platform.key(),
+            u.texture,
+            u.size.0,
+            u.size.1,
+            u.px_per_texel,
+            u.enough.0,
+            u.enough.1
+        );
+    }
+    for t in &a.totals {
+        println!(
+            "  budget {:<4} {:<32} {:.2} of {:.0} MiB{}",
+            t.platform.key(),
+            t.name,
+            mib(t.bytes),
+            mib(t.budget),
+            if t.over() { "  OVER" } else { "" }
+        );
+    }
+}
+
+fn art_json(a: &texel::ArtReport) -> serde_json::Value {
+    let over: Vec<serde_json::Value> = a
+        .over_max
+        .iter()
+        .map(|o| {
+            serde_json::json!({
+                "platform": o.platform.key(),
+                "texture": o.texture,
+                "width": o.size.0,
+                "height": o.size.1,
+                "max_texture": o.limit,
+            })
+        })
+        .collect();
+    let unseen: Vec<serde_json::Value> = a
+        .unseen
+        .iter()
+        .map(|u| {
+            serde_json::json!({
+                "platform": u.platform.key(),
+                "texture": u.texture,
+                "width": u.size.0,
+                "height": u.size.1,
+                "px_per_texel": u.px_per_texel,
+                "enough_width": u.enough.0,
+                "enough_height": u.enough.1,
+            })
+        })
+        .collect();
+    let totals: Vec<serde_json::Value> = a
+        .totals
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "platform": t.platform.key(),
+                "name": t.name,
+                "bytes": t.bytes,
+                "budget": t.budget,
+                "over": t.over(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "over_max_texture": over,
+        "larger_than_seen": unseen,
+        "budgets": totals,
+    })
 }
 
 fn candidate_json(c: &Candidate) -> serde_json::Value {
@@ -267,7 +382,7 @@ fn candidate_json(c: &Candidate) -> serde_json::Value {
 /// JSON numbers can't be infinite: lossless is `"psnr": null, "lossless": true`.
 fn to_json(r: &TextureReport, tex3ds: Option<f64>) -> serde_json::Value {
     let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
-    serde_json::json!({
+    let mut out = serde_json::json!({
         "platform": r.platform.key(),
         "format": r.format,
         "width": r.width,
@@ -286,7 +401,12 @@ fn to_json(r: &TextureReport, tex3ds: Option<f64>) -> serde_json::Value {
         "threshold": r.threshold,
         "content": r.content,
         "candidates": r.candidates.iter().map(candidate_json).collect::<Vec<_>>(),
-    })
+    });
+    // Only a sprite with a mip chain says how many levels it counts.
+    if r.levels > 1 {
+        out["levels"] = r.levels.into();
+    }
+    out
 }
 
 /// PSNR of the real `tex3ds` output, when devkitPro is installed and the

@@ -9189,6 +9189,17 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
 /// The group of the `decals` step's scene.
 pub const DECALS_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("decals");
 
+/// The groups the check loads inside one call, where a browser answers no
+/// request: its page downloads every one of them before it starts.
+pub const DOWNLOADED_GROUPS: [trino_core::GroupId; 6] = [
+    LEVEL,
+    LEVEL2,
+    STRIDER_GROUP,
+    REPLAY_GROUP,
+    PHYSICS_GROUP,
+    DECALS_GROUP,
+];
+
 /// The `decals` step (issue #373): the wall of `scenes/selftest-decals` and
 /// the mesh the bake cut out of it for its mark, drawn as the scene's node
 /// draws it. Red where the mark is, the wall's gray above it. `false` where

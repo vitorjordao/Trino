@@ -390,3 +390,52 @@ fn the_web_resolves_like_the_pc_unless_it_has_its_own_variant() {
     let old = Scene::from_ron(&v3).unwrap();
     assert_eq!(old.version, SCENE_VERSION);
 }
+
+/// Issue #381: a variant that hides an entity takes its look there, not what
+/// a game simulates (ADR 0009 §1: only `disabled` removes that). The eye
+/// (`visible: false`) leaves it out everywhere, as before.
+#[test]
+fn a_hidden_variant_keeps_what_a_game_simulates() {
+    let s = Scene::from_ron(
+        r#"(version: 11, name: "yard", entities: [
+            (name: "ground", model: Some((path: "models/tree")),
+             collider: Some((shape: Box(size: (8.0, 0.2, 8.0)))),
+             platforms: (n64: Some((visible: Some(false)))),
+             children: [
+                (name: "rim", model: Some((path: "models/tree")),
+                    collider: Some((shape: Box(size: (1.0, 1.0, 1.0))))),
+                (name: "tuft", model: Some((path: "models/tree"))),
+             ]),
+            (name: "door", collider: Some((shape: Box(size: (1.0, 2.0, 0.2)), trigger: true)),
+             props: Some((kind: "door", fields: [])),
+             model: Some((path: "models/tree")),
+             platforms: (n64: Some((visible: Some(false))))),
+            (name: "off", visible: false, collider: Some(())),
+            (name: "gone", collider: Some(()), platforms: (n64: Some((disabled: true)))),
+        ])"#,
+    )
+    .unwrap();
+    let lib = common::library();
+    let pc = resolve(&s, &lib, 0.0);
+    assert_eq!(
+        names(&s, &lib, Target::Pc),
+        ["ground", "ground/rim", "ground/tuft", "door", "gone"]
+    );
+    for t in [Target::N64, Target::N64Expanded] {
+        let r = resolve_for(&s, &lib, 0.0, t);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert_eq!(names(&s, &lib, t), ["ground", "ground/rim", "door"]);
+        for item in &r.items {
+            let there = pc.items.iter().find(|i| i.name == item.name).unwrap();
+            assert_eq!(item.collider, there.collider, "{}", item.name);
+            assert_eq!(item.matrix, there.matrix, "{}", item.name);
+            assert_eq!(item.props, there.props, "{}", item.name);
+            assert!(item.model.is_none() && item.lod.is_empty(), "{}", item.name);
+        }
+        // The exported level has the nodes, with their colliders.
+        let (code, _) = codegen::to_rust_of(&s, &lib, &r, t);
+        assert_eq!(code.matches("collider: Some(").count(), 3, "{code}");
+    }
+    // The 3DS has no variant: as the PC.
+    assert_eq!(names(&s, &lib, Target::N3ds), names(&s, &lib, Target::Pc));
+}

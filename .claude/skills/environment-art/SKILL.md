@@ -26,10 +26,9 @@ materials as text), `add-asset` (textures, manifest), `n64-performance` and `pro
 
 1. **Which targets, which cameras.** `trino.toml` `[project] platforms` names the targets;
    the N64 is the ceiling of the design. Write down where the player stands and how near.
-   (`scene check` asks for a model on every console all the same. A model with
-   `platforms = ["pc"]` needs `platforms: (n64: Some((disabled: true)), n3ds: Some((disabled:
-   true)))` on its entity, which takes its collider away there too:
-   a floor's collider goes on an entity of its own.)
+   (`scene check` asks for the models of those platforms only. A model with `platforms = ["pc"]`
+   in a project that builds the N64 needs `platforms: (n64: Some((visible: Some(false))))` on
+   its entity: it keeps its collider there. `disabled` takes the collider away too.)
 2. **What Trino cannot do yet** (table below). Do not plan a wall on a normal map.
 3. **Measure what is there:** `cargo xtask scene budget <scene>` and
    `cargo xtask texture report`. The same numbers at the end say what you spent.

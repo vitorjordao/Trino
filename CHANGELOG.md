@@ -92,6 +92,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   draws none.
 - **The scene player (`TRINO_SCENE`) loads the scene's asset groups** (GitHub #381): what it
   `requires`, and its cells' as they come into view. A grouped model drew nothing there.
+- **A variant's `visible: Some(false)` takes an entity's look, not its collider** (GitHub #381,
+  [ADR 0009](docs/adr/0009-platform-aware-authoring.md) §1: only `disabled` removes gameplay).
+  Until now the platform lost the collider, character, props and cells too, and a floor hidden on
+  the N64 let the player fall. What is hidden there now stays as a node without a model. To take
+  it all away as before, use `disabled: true`. An entity's own `visible: false` is unchanged: it
+  is out everywhere.
 - **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
   `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
   the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no
@@ -287,6 +293,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
+  #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
+  collider is on the PC and not on a console the project builds.
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the
   cells of portals, in one undo step, with the count in the log. An edit that would change what a

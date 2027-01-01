@@ -1,7 +1,11 @@
 //! `cargo xtask physics <check|query|layers>` (issue #66): a scene's
 //! collision as an agent sees it, without the editor.
 //!
-//! - `physics check [scene.ron ...] [--json]` — every scene (default: all
+//! - `--platform pc|n64|3ds|web|n64_expanded|n3ds_new` (check and query):
+//!   the scene as that platform resolves and bakes it (default `pc`).
+//!   `check` names an entity whose collider is on the PC and not on a
+//!   console the project builds.
+//! - `physics check [scene.ron ...] [--platform p] [--json]` — every scene (default: all
 //!   of `scenes/`): its solids, one-way platforms, ramps, mesh colliders,
 //!   triggers and characters; problems (overlapping static solids, mesh
 //!   colliders with no baked `collision`, degenerate collision triangles,
@@ -43,12 +47,12 @@ use trino_core::vis::NO_CELL;
 use trino_scene::physics::PhysicsSettings;
 use trino_scene::{Scene, Target, resolve_for};
 
-const USAGE: &str = "xtask: usage:\n  cargo xtask physics check [scene.ron ...] [--json]\n  \
+const USAGE: &str = "xtask: usage:\n  cargo xtask physics check [scene.ron ...] [--platform p] [--json]\n  \
      cargo xtask physics query <scene.ron> (--ray x,y,z dx,dy,dz [--max m] | \
      --cast sphere:r|capsule:r,h|box:hx,hy,hz x,y,z x,y,z | --overlap x,y,z hx,hy,hz | \
      --penetration sphere:r|capsule:r,h|box:hx,hy,hz x,y,z | \
      --drop x,y,z [--character r,h,slope,step] [--fixed]) [--mask bits] [--cells bits] \
-     [--json]\n  \
+     [--platform p] [--json]\n  \
      cargo xtask physics layers [--json] | layers add <name> | layers remove <name> | \
      layers set <a> <b> on|off";
 
@@ -64,8 +68,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     }
 }
 
-/// A scene's collision, resolved like the bake does (PC: variants are a
-/// look, colliders stay the PC ones).
+/// A scene's collision as one platform resolves and bakes it.
 pub struct Level {
     /// Sorted by cell (the order of the scene's global indices).
     pub solids: Vec<Solid>,
@@ -86,14 +89,14 @@ pub struct Level {
 }
 
 impl Level {
-    pub fn load(root: &Path, scene: &Scene) -> Result<Level, String> {
+    pub fn load(root: &Path, scene: &Scene, target: Target) -> Result<Level, String> {
         let lib = crate::scene::load_library(root);
-        let r = resolve_for(scene, &lib, 0.0, Target::Pc);
+        let r = resolve_for(scene, &lib, 0.0, target);
         let manifest = trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml"))?;
         let baked = trino_asset_pipeline::collision::bake_all(
             &root.join("assets"),
             &manifest,
-            trino_asset_pipeline::Platform::Pc,
+            trino_asset_pipeline::Platform::of(target),
         )
         .unwrap_or_default();
         let mut level = Level {
@@ -306,6 +309,49 @@ fn turned_overlap(a: &Solid, b: &Solid) -> Option<f32> {
     (depth > 0.0).then_some(depth)
 }
 
+/// The value of `--platform`.
+fn platform(v: Option<&str>) -> Result<Target, String> {
+    v.and_then(Target::parse)
+        .ok_or_else(|| "--platform needs pc, n64, 3ds, web, n64_expanded or n3ds_new".into())
+}
+
+/// The entities whose collider is on the PC and not on one of `targets`
+/// (left out there: `disabled`, or shown on the PC by a variant alone), each
+/// with where it is missing.
+fn missing_colliders(
+    root: &Path,
+    scene: &Scene,
+    targets: &[Target],
+) -> Vec<(String, Vec<&'static str>)> {
+    let lib = crate::scene::load_library(root);
+    let names = |t: Target| {
+        let items = resolve_for(scene, &lib, 0.0, t).items.into_iter();
+        items
+            .filter(|i| i.collider.is_some())
+            .map(|i| i.name)
+            .collect::<Vec<_>>()
+    };
+    let pc = names(Target::Pc);
+    let mut missing: Vec<(String, Vec<&'static str>)> = Vec::new();
+    for &t in targets {
+        let mut there = std::collections::BTreeMap::<String, usize>::new();
+        for name in names(t) {
+            *there.entry(name).or_default() += 1;
+        }
+        for name in &pc {
+            match there.get_mut(name) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => match missing.iter_mut().find(|m| &m.0 == name) {
+                    Some(m) if !m.1.contains(&t.label()) => m.1.push(t.label()),
+                    Some(_) => {}
+                    None => missing.push((name.clone(), vec![t.label()])),
+                },
+            }
+        }
+    }
+    missing
+}
+
 /// The path's name in the report.
 fn path_name(p: ColliderPath) -> &'static str {
     match p {
@@ -356,12 +402,34 @@ fn turn_text(authored: f32, y: &physics::Yaw) -> String {
 }
 
 fn check(root: &Path, args: &[&str]) -> ExitCode {
-    let json = args.contains(&"--json");
-    let files: Vec<&str> = args
-        .iter()
-        .copied()
-        .filter(|a| !a.starts_with("--"))
-        .collect();
+    let mut json = false;
+    let mut only = None;
+    let mut files = Vec::new();
+    let mut it = args.iter().copied();
+    while let Some(a) = it.next() {
+        match a {
+            "--json" => json = true,
+            "--platform" => match platform(it.next()) {
+                Ok(t) => only = Some(t),
+                Err(e) => {
+                    eprintln!("xtask: {e}\n{USAGE}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            other if !other.starts_with("--") => files.push(other),
+            _ => {}
+        }
+    }
+    let shown = only.unwrap_or(Target::Pc);
+    // Where a collider is looked for besides the PC.
+    let built = trino_asset_pipeline::ship::built_platforms(root);
+    let others: Vec<Target> = match only {
+        Some(t) => vec![t],
+        None => Target::EVERY
+            .into_iter()
+            .filter(|t| built.contains(&trino_asset_pipeline::Platform::of(*t)))
+            .collect(),
+    };
     let mut report = Vec::new();
     let mut failed = false;
     let layer_problems = match PhysicsSettings::load(root) {
@@ -393,7 +461,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                 continue;
             }
         };
-        let level = match Level::load(root, &scene) {
+        let level = match Level::load(root, &scene, shown) {
             Ok(l) => l,
             Err(e) => {
                 failed = true;
@@ -412,6 +480,17 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                 Severity::Warning
             };
             issues.push((sev, w.clone()));
+        }
+        for (name, on) in missing_colliders(root, &scene, &others) {
+            issues.push((
+                Severity::Warning,
+                format!(
+                    "`{name}`: its collider is on the PC and not on {}: the entity is left \
+                     out there (a variant's `visible: Some(false)` keeps the collider, \
+                     `disabled` does not)",
+                    on.join(", ")
+                ),
+            ));
         }
         // Overlapping static solids (a ramp into a deck, a box inside a
         // wall: usually a typo in a size).
@@ -554,6 +633,10 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
             ("pc", trino_core::Caps::PC),
             ("web", trino_core::Caps::WEB),
         ] {
+            let of = trino_asset_pipeline::Platform::of(shown).key();
+            if only.is_some() && target != of {
+                continue;
+            }
             let over = tris as u32 > caps.max_collision_tris;
             if over {
                 issues.push((
@@ -653,6 +736,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
         }
         report.push(json!({
             "scene": rel,
+            "platform": shown.key(),
             "solids": boxes,
             "one_way": one_way,
             "ramps": ramps,
@@ -774,12 +858,14 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
     let mut cells = u64::MAX;
     let mut fixed = false;
     let mut character = Character::DEFAULT;
+    let mut target = Target::Pc;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut next = || it.next().copied().ok_or(format!("`{a}` needs a value"));
         match *a {
             "--json" => json = true,
             "--fixed" => fixed = true,
+            "--platform" => target = platform(Some(next()?))?,
             "--cells" => {
                 let v = next()?;
                 cells = if let Some(h) = v.strip_prefix("0x") {
@@ -831,7 +917,7 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
     }
     let file = file.ok_or("which scene?")?;
     let scene = Scene::load(&root.join(file))?;
-    let level = Level::load(root, &scene)?;
+    let level = Level::load(root, &scene, target)?;
     let trig = level.trigger_solids();
     let (mut u16s, mut parts) = (Vec::new(), Vec::new());
     let parts = level.parts(&trig, &mut u16s, &mut parts);

@@ -351,9 +351,9 @@ cargo xtask physics query scenes/hill.scene.ron --cast capsule:0.3,1.7 -4,1.95,1
   on its entity. Put grid lines under the house's walls, and no ground under its floor. The engine's
   own river (`scenes/showcase.scene.ron`) uses tiles of 8 m, split down to 2 m near the camera. Tiles
   are for the N64; on the PC each one is a draw. So: one mesh on the PC, tiles on the N64, and the PC's
-  hidden there with `visible: Some(false)`. **Hidden or disabled, its collider goes too,** and the
-  player falls through the ground on that console alone. Nothing warns you: `physics check` and
-  `physics query` read the PC's version only. Put the collider on an entity of its own, with no model: `(name: "ground-solid", collider: Some(..))`.
+  hidden there with `visible: Some(false)`, which keeps its collider. `disabled: true` takes the
+  collider too, and the player falls through the ground on that console alone: `physics check` names
+  such an entity, and `physics query --platform n64` asks the N64's version.
 - **The sky is one flat color** (`clear`). A horizon is a far mesh in an `Unlit` material with no
   shadow: hills, a shore, a dome. On the N64 a mesh all around the camera always crosses the near plane:
   leave the dome out there, and keep the hills in pieces.

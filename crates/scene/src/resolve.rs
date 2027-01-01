@@ -486,6 +486,9 @@ struct Ctx<'a> {
     around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
+    /// A platform's variant hides what is being visited: its look is left
+    /// out, what it does stays.
+    unseen: bool,
     /// What the entities being visited inherit (issue #381).
     art: Inherited,
     /// Where `out.items` begins in the scene's list ([`resolve_part`]).
@@ -531,6 +534,7 @@ impl<'a> Ctx<'a> {
             out: Resolved::default(),
             around: Around::default(),
             cell: NO_CELL,
+            unseen: false,
             art: Inherited::default(),
             base: 0,
             cells: Vec::new(),
@@ -768,11 +772,13 @@ pub fn resolve_part(
     let mut list = &scene.entities;
     let (mut parent, mut p2, mut name) = (Mat34::IDENTITY, Parent2D::ROOT, String::new());
     let mut art = Inherited::default();
+    let mut unseen = false;
     for &i in above {
         let e = list.get(i)?;
         parent = parent.mul(&e.transform.matrix());
         p2 = p2.place(&e.transform);
         art = art.with(e, e.platforms.get(target));
+        unseen |= !Variant::shows(e.platforms.get(target), e.visible);
         if !name.is_empty() {
             name.push('/');
         }
@@ -784,6 +790,7 @@ pub fn resolve_part(
     // (A proxy's root above is left unknown: its items then differ, and all
     // is resolved again.)
     ctx.art = art;
+    ctx.unseen = unseen;
     ctx.base = range.start;
     ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
@@ -890,6 +897,15 @@ impl DrawItem {
             && (vis, &new.vis) == (&None, &None)
             && self.exported() == new.exported()
             && self.casts() == new.casts()
+    }
+
+    /// Is there something here for a game, seen or not: a collider, a
+    /// character, props, a cell or a portal?
+    fn plays(&self) -> bool {
+        self.collider.is_some()
+            || self.character.is_some()
+            || self.props.is_some()
+            || self.vis.is_some()
     }
 
     /// Does its light throw shadows?
@@ -1199,9 +1215,16 @@ fn visit(
     from_prefab: bool,
 ) {
     let variant = e.platforms.get(ctx.target);
-    if !Variant::shows(variant, e.visible) {
+    // The eye and `disabled` leave an entity out. A platform's `visible:
+    // Some(false)` takes away its look alone: what a game simulates stays
+    // (ADR 0009 §1), for the entity and what it holds.
+    let shown = Variant::shows(variant, e.visible);
+    if !shown && (!e.visible || variant.is_some_and(|v| v.disabled)) {
         return;
     }
+    let outer_unseen = ctx.unseen;
+    let unseen = outer_unseen || !shown;
+    ctx.unseen = unseen;
     let mut transform = e.transform;
     if let Some(scale) = variant.and_then(|v| v.scale) {
         transform.scale = scale;
@@ -1222,6 +1245,7 @@ fn visit(
         }
         (m, _) => m.as_ref(),
     };
+    let model_c = model_c.filter(|_| !unseen);
     // A scale variant changes this entity's own model (or instanced
     // prefab) only; its children and cells/portals keep the base transform.
     let base_matrix = parent.mul(&e.transform.matrix());
@@ -1416,7 +1440,7 @@ fn visit(
         }
         params.palette = Some(palette);
     }
-    let outline = match (&e.outline, &model) {
+    let outline = match (e.outline.as_ref().filter(|_| !unseen), &model) {
         (Some(o), Some((_, path))) => {
             let bounds = ctx.lib.model_bounds.get(path);
             let (center, radius) = match (o.radius, bounds) {
@@ -1450,7 +1474,7 @@ fn visit(
         }
         _ => None,
     };
-    let sprite = e.sprite.as_ref().map(|s| SpriteDraw {
+    let sprite = e.sprite.as_ref().filter(|_| !unseen).map(|s| SpriteDraw {
         id: s.sprite_id(),
         path: s.path.clone(),
         pos: own.pos,
@@ -1489,8 +1513,8 @@ fn visit(
     }
     lod.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     // Variants are a look, not gameplay: the collider stays the PC one
-    // (the base model's bounds, the base scale), so a game's simulation is
-    // the same on every target. Only `disabled` removes it.
+    // (the base model's bounds, the base scale), hidden or not, so a game's
+    // simulation is the same on every target. Only `disabled` removes it.
     let collider = e.collider.as_ref().map(|c| {
         let c = resolve_collider(ctx, &name, e.model.as_ref(), c);
         let s = |i: usize| e.transform.scale[i] / transform.scale[i];
@@ -1499,7 +1523,7 @@ fn visit(
     // A receiver's box: its collider (where things stand), else its
     // model's bounds as drawn.
     let receiver = match &e.shadow {
-        Some(s) if s.receive => {
+        Some(s) if s.receive && !unseen => {
             let bounds = model_c.and_then(|m| ctx.lib.model_bounds.get(&m.path));
             let world = match (&collider, bounds) {
                 (Some(c), _) => Some(c.world_aabb(&base_matrix)),
@@ -1593,8 +1617,13 @@ fn visit(
     ctx.out.warnings.extend(crate::carried_problems(e, &name));
     let outer_art = ctx.art;
     ctx.art = outer_art.with(e, variant);
-    let art = art_of(ctx, e, &name, variant, outer_art);
-    ctx.out.items.push(DrawItem {
+    let mut art = art_of(ctx, e, &name, variant, outer_art);
+    if unseen {
+        // (Nothing of it is merged, painted or stood in for.)
+        art = None;
+        ctx.art.proxy_root = outer_art.proxy_root;
+    }
+    let item = DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
         tags: e.tags.clone(),
@@ -1605,18 +1634,22 @@ fn visit(
         sprite,
         collider,
         lod,
-        sound: e.sound.as_ref().map(|s| trino_core::SoundSource {
-            sound: trino_core::SoundId::from_path(&s.path),
-            radius: s.radius,
-            volume: s.volume,
-        }),
+        sound: e
+            .sound
+            .as_ref()
+            .filter(|_| !unseen)
+            .map(|s| trino_core::SoundSource {
+                sound: trino_core::SoundId::from_path(&s.path),
+                radius: s.radius,
+                volume: s.volume,
+            }),
         cell: ctx.cell,
         vis,
         receiver,
-        glow: e.glow.as_ref().map(|g| g.core()),
-        light: e.light.as_ref().map(|l| l.core()),
-        particles: e.particles.clone(),
-        camera: e.camera.map(|c| c.core(0)),
+        glow: e.glow.as_ref().filter(|_| !unseen).map(|g| g.core()),
+        light: e.light.as_ref().filter(|_| !unseen).map(|l| l.core()),
+        particles: e.particles.clone().filter(|_| !unseen),
+        camera: e.camera.filter(|_| !unseen).map(|c| c.core(0)),
         character: e.character.as_ref().map(|c| c.to_core()),
         anim_graph,
         from_prefab,
@@ -1630,7 +1663,11 @@ fn visit(
         toon,
         alpha_cutoff,
         art,
-    });
+    };
+    // (What is not seen is an item only for what it does.)
+    if !unseen || item.plays() {
+        ctx.out.items.push(item);
+    }
 
     if let Some(inst) = &e.prefab {
         if ctx.around.is_circle(&inst.path) {
@@ -1712,6 +1749,7 @@ fn visit(
     }
     ctx.cell = outer_cell;
     ctx.art = outer_art;
+    ctx.unseen = outer_unseen;
 }
 
 /// Undo a variant's scale on a collider: `ratio` is base scale / variant

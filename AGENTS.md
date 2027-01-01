@@ -2455,8 +2455,8 @@ cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
 cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
-cargo xtask physics check [scene.ron ..] [--json]                    # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
-cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
+cargo xtask physics check [scene.ron ..] [--platform p] [--json]     # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
+cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--platform p] [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
 cargo xtask physics layers [add|remove <name> | set <a> <b> on|off] [--json]   # assets/physics.ron (the editor's Project › Physics)
 cargo xtask texture inspect <sprites/x> [--platform pc|n64|3ds] [--json]   # format (auto: why), candidates, bytes, PSNR, memory share
 cargo xtask texture report [--platform pc|n64|3ds] [--json]                # every texture, biggest first, totals vs RGBA8
@@ -2658,10 +2658,11 @@ cargo test --workspace
 - **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
   review found by running the helpers in the documented order on walls with a thickness,
   aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
-- **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
-  Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
-  A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
-  and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
+- **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
+  Some((visible: Some(false))))` leaves a node with its collider, character, props and cell and
+  nothing drawn; `disabled` leaves nothing. Anything new that `resolve.rs::visit` puts on a
+  `DrawItem` is a look or something a game simulates: gate a look on `unseen`, and add the rest to
+  `DrawItem::plays`, or a hidden entity draws it or loses it.
 - **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge

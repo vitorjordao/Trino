@@ -351,7 +351,7 @@ fn a_change_of_level_shares_the_pixels_with_a_palette_draw() {
     };
     for (hw, linear) in [(false, false), (true, false), (false, true), (true, true)] {
         r.set_hw_tnl(hw);
-        let light = linear.then(|| LinearLight::DEFAULT);
+        let light = linear.then_some(LinearLight::DEFAULT);
         for to in ["a palette", "no palette", "an impostor"] {
             for instanced in [false, true] {
                 // The palette draw is the level that goes, `to` the one that
@@ -721,6 +721,38 @@ fn a_palettes_pipelines_are_built_once_one_is_loaded() {
     );
 }
 
+/// A palette loaded after the first data map (a group, later) has its
+/// pipelines warmed too: what was asked is asked again, with no new request.
+#[test]
+fn a_palette_loaded_after_a_data_map_is_warmed_too() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let total = |r: &PcRenderer| {
+        let c = r.pipeline_counts();
+        c.render_thread + c.precompiled
+    };
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    r.note_data_map();
+    frame(&mut r, |_| {});
+    let before = total(&r);
+    upload(&mut r);
+    let warmed = total(&r);
+    assert!(warmed > before, "no palette pipeline was warmed");
+    let id = model("models/late");
+    r.upload_mesh(id, mesh([0, 1, 2]));
+    frame(&mut r, |r| {
+        r.draw_model_matrix(id, &Mat34::IDENTITY, Material::VertexLit, &params());
+    });
+    assert_eq!(
+        total(&r),
+        warmed,
+        "the palette's first frame built pipelines"
+    );
+}
+
 /// A palette's two arrays are video memory (`PcRenderer::video_memory`).
 #[test]
 fn a_palettes_arrays_are_in_the_video_memory() {
@@ -732,7 +764,8 @@ fn a_palettes_arrays_are_in_the_video_memory() {
     upload(&mut r);
     let layers = array_layers(COLORS.len()) as u64;
     let held = r.video_memory().textures - before;
-    assert_eq!(held, 2 * layers * u64::from(SIDE * SIDE) * 4);
+    // The arrays, and the white texel the first palette makes sure of.
+    assert_eq!(held, 2 * layers * u64::from(SIDE * SIDE) * 4 + 4);
 }
 
 /// Entries 0 and 3 meeting on an edge (issue #367): the pixels between them

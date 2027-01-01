@@ -35,7 +35,7 @@ use trino_core::surface_set::below_face;
 
 use crate::manifest::{PerPlatform, Platform, SpriteDecl};
 use crate::model::MeshData;
-use crate::simplify::{SOCKET, SOCKET_PLANE, marker_facing, marker_place};
+use crate::simplify::{SOCKET, held_by_socket, marker_facing, marker_place};
 
 type V3 = [f64; 3];
 type Edge = (u32, u32);
@@ -650,19 +650,17 @@ impl<'a> Strip<'a> {
             else {
                 continue;
             };
-            let on = |p: u32| dot(sub(self.points[p as usize], at), n).abs() < SOCKET_PLANE;
+            // What the levels of detail hold there, the strip holds too.
             for t in &self.tris {
                 let p = t.w.map(|w| self.of[w as usize]);
-                if p.iter().all(|&p| on(p)) {
-                    continue;
-                }
+                let held = held_by_socket(p.map(|p| self.points[p as usize]), at, n);
                 for k in 0..3 {
-                    let (a, b) = (p[k], p[(k + 1) % 3]);
-                    if on(a) {
-                        self.locked[a as usize] = true;
+                    let next = (k + 1) % 3;
+                    if held[k] {
+                        self.locked[p[k] as usize] = true;
                     }
-                    if on(a) && on(b) {
-                        locked.insert(edge(a, b));
+                    if held[k] && held[next] {
+                        locked.insert(edge(p[k], p[next]));
                     }
                 }
             }

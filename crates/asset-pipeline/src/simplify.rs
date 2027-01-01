@@ -454,12 +454,12 @@ const PARTS_SHARE: f64 = 0.25;
 pub(crate) const SOCKET: &str = "snap.";
 
 /// How far off a socket's plane a point still lies on it, metres.
-pub(crate) const SOCKET_PLANE: f64 = 1e-3;
+const SOCKET_PLANE: f64 = 1e-3;
 
 /// Which corners of a triangle the socket at `at`, facing `n`, holds: the ones
 /// in its plane, of a triangle that is not all in it (the cap of an end keeps
 /// its outline and may lose what is inside).
-fn held_by_socket(corners: [V3; 3], at: V3, n: V3) -> [bool; 3] {
+pub(crate) fn held_by_socket(corners: [V3; 3], at: V3, n: V3) -> [bool; 3] {
     let on = corners.map(|p| dot(sub(p, at), n).abs() < SOCKET_PLANE);
     match on {
         [true, true, true] => [false; 3],

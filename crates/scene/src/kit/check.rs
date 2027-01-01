@@ -380,6 +380,11 @@ fn pair(
                     }
                     (true, false) => no_border = Some(who(a)),
                     (false, true) => no_border = Some(who(b)),
+                    // Neither has an edge there: fine for two that reach the
+                    // plane (a face against a face), a hole for one that
+                    // stops short of it.
+                    (true, true) if !touches(&a.geom, sa) => no_border = Some(who(a)),
+                    (true, true) if !touches(&other, &sb_world) => no_border = Some(who(b)),
                     (true, true) => {}
                 }
             }
@@ -563,6 +568,12 @@ fn runs<'m>(
             }
         }
     }
+}
+
+/// Does `geom` come to the plane of `socket`?
+fn touches(geom: &PartGeom, socket: &Socket) -> bool {
+    let on = |v: &Vec3| (*v - socket.pos).dot(socket.facing).abs() <= TOL;
+    geom.tris.iter().any(|t| t.0.iter().any(on))
 }
 
 /// A border edge of a part in the plane of a socket, in that plane: `u` along
@@ -928,6 +939,61 @@ mod tests {
                 .any(|p| p.message.contains("borders do not match")),
             "{:?}",
             report.problems
+        );
+    }
+
+    #[test]
+    fn two_walls_that_both_stop_short_of_their_sockets_are_said() {
+        let kit = Kit::from_ron(
+            "(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0, parts: [\
+             (name: \"wall\", kind: \"wall\", prefabs: [\"p\"])], \
+             joins: [(\"wall.side\", \"wall.side\")])",
+        )
+        .unwrap();
+        // A wall face `half` to each side, its sockets at 1.5.
+        let check = |half: f32| {
+            let v = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+            let socket = |x: f32, facing: f32| Socket {
+                kind: "side".into(),
+                name: "snap.side".into(),
+                pos: Vec3::new(x, 0.0, 0.0),
+                facing: Vec3::new(facing, 0.0, 0.0),
+            };
+            let made = || Made {
+                part: &kit.parts[0],
+                prefab: "p",
+                geom: PartGeom {
+                    tris: vec![
+                        Tri([v(-half, 0.0), v(half, 0.0), v(half, 3.0)]),
+                        Tri([v(-half, 0.0), v(half, 3.0), v(-half, 3.0)]),
+                    ],
+                    sockets: vec![socket(1.5, 1.0), socket(-1.5, -1.0)],
+                    min: Vec3::ZERO,
+                    max: Vec3::ZERO,
+                    draws: 1,
+                    materials: BTreeSet::new(),
+                    textures: BTreeSet::new(),
+                },
+            };
+            let mut report = Report::default();
+            pair(
+                &kit,
+                &made(),
+                "side",
+                &made(),
+                "side",
+                "",
+                "wall.side",
+                "wall.side",
+                &mut report,
+            );
+            report.problems
+        };
+        assert!(check(1.5).is_empty(), "{:?}", check(1.5));
+        let short = check(1.45);
+        assert!(
+            short.iter().any(|p| p.message.contains("stops short")),
+            "{short:?}"
         );
     }
 

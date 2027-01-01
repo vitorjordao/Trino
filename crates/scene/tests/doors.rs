@@ -3,6 +3,7 @@
 //! and inside another prefab.
 
 use trino_core::math::{Vec2, Vec3};
+use trino_core::render3d::Fog;
 use trino_core::scene::{BakedScene, TSCN_CHUNKS_VERSION};
 use trino_core::{Camera3, Cells, VisFlags, VisVolume};
 use trino_scene::{
@@ -355,4 +356,72 @@ fn a_change_of_the_scenes_light_reaches_the_cells_that_take_from_it() {
     // scene: updating the settings alone would leave the old color in it.
     scene.environment.light.ambient_color = [1, 2, 3];
     assert!(!trino_scene::resolve_environment(&mut out, &scene));
+}
+
+/// The environment a camera is in: the scene's in the street, the room's
+/// inside, and between the two across an open doorway.
+#[test]
+fn a_camera_takes_the_environment_of_where_it_is() {
+    let r = resolved(Target::Pc);
+    let (scene, _) = level();
+    let scene = scene.environment.cell_env();
+    let (at, turn) = HOUSES[1];
+    let eye = |z: f32| in_house(at, turn, 0.0, 1.0, z);
+    assert_eq!(r.env_at(&scene, eye(10.0), 1.0), scene);
+    let room = r.env_at(&scene, eye(0.0), 1.0);
+    assert_eq!((room.ambient, room.exposure), (0.25, -0.5));
+    assert_eq!(room.fog, Fog::NONE, "a room says its fog, or has none");
+    // The front door starts shut: nothing is blended through it.
+    assert_eq!(r.env_at(&scene, eye(2.3), 1.0), scene);
+    let mut cells = r.cells();
+    for door in &r.doors {
+        cells.set_open(door.portal, 1.0);
+    }
+    let across = r.env_in(&cells, &scene, eye(2.0), 1.0);
+    let half = (scene.ambient + 0.25) * 0.5;
+    assert!((across.ambient - half).abs() < 1e-4, "{}", across.ambient);
+}
+
+/// What the bake cannot hold is said, not silently clamped: a preload or a
+/// limit out of range, and a door past the 256th portal.
+#[test]
+fn a_door_that_does_not_fit_the_bake_is_said() {
+    let cell = |name: &str, extra: &str| {
+        format!("(name: \"{name}\", vis: Some(Cell(size: (4, 3, 4){extra})))")
+    };
+    let portal = |name: String, fields: &str| {
+        format!(
+            "(name: \"{name}\", vis: Some(Portal(size: (1, 2, 1), a: \"a\", b: \"b\"{fields})))"
+        )
+    };
+    let warnings = |portals: Vec<String>| {
+        let mut all = vec![cell("a", ""), cell("b", "")];
+        all.extend(portals);
+        let text = format!("(version: 18, name: \"s\", entities: [{}])", all.join(","));
+        let scene = Scene::from_ron(&text).unwrap();
+        let r = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+        (r.warnings.clone(), r.doors.len())
+    };
+    let (said, doors) = warnings(vec![portal("d".into(), ", preload: -1.0, limit: 100.0")]);
+    assert_eq!(doors, 1);
+    assert_eq!(
+        said,
+        [
+            "d: preload -1 is outside 0 to 63.75 m — it is baked as 0",
+            "d: limit 100 is outside 0 to 25.5 s — it is baked as 25.5",
+        ]
+    );
+    assert!(
+        warnings(vec![portal("d".into(), ", preload: 63.75, limit: 0.0")])
+            .0
+            .is_empty()
+    );
+    let mut many: Vec<String> = (0..256).map(|i| portal(format!("w{i}"), "")).collect();
+    many.push(portal("late".into(), ", open: false"));
+    let (said, doors) = warnings(many);
+    assert_eq!(doors, 0);
+    assert_eq!(
+        said,
+        ["late: portal 256 of the scene is past the 256 a door can name — it is no door"]
+    );
 }

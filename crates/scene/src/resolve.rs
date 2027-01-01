@@ -1069,6 +1069,8 @@ fn cells_named(cells: &[CellAt], within: &[u32], name: &str) -> Vec<usize> {
 /// Resolve portal cell names to indices (cells may come after portals).
 fn link_portals(ctx: &mut Ctx) {
     let portals = std::mem::take(&mut ctx.portals);
+    // Of a door the bake cannot hold as written: said after the loop.
+    let mut unfit = Vec::new();
     for portal in portals {
         let found = portal
             .ends
@@ -1104,12 +1106,33 @@ fn link_portals(ctx: &mut Ctx) {
             (*a, *b) = (ia as u8, ib as u8);
         }
         if let (Some((preload, limit)), Some(index)) = (portal.door, index) {
-            ctx.out.doors.push(trino_core::DoorDef {
-                item: portal.item as u32,
-                portal: index.min(u8::MAX as usize) as u8,
-                preload,
-                limit,
-            });
+            let mut said = Vec::new();
+            for (what, value, max, unit) in [
+                ("preload", preload, 63.75, "m"),
+                ("limit", limit, 25.5, "s"),
+            ] {
+                if !(0.0..=max).contains(&value) {
+                    let kept = value.clamp(0.0, max);
+                    said.push(format!(
+                        "{}: {what} {value} is outside 0 to {max} {unit} — it is baked as {kept}",
+                        item.name
+                    ));
+                }
+            }
+            match u8::try_from(index) {
+                Ok(number) => ctx.out.doors.push(trino_core::DoorDef {
+                    item: portal.item as u32,
+                    portal: number,
+                    preload,
+                    limit,
+                }),
+                Err(_) => said.push(format!(
+                    "{}: portal {index} of the scene is past the 256 a door can name — it is \
+                     no door",
+                    item.name
+                )),
+            }
+            unfit.extend(said.into_iter().map(|w| (w, item.owner.clone())));
         }
         for (name, found) in portal.ends.iter().zip(&found) {
             let joined = &ctx.cells[found[0]];
@@ -1145,6 +1168,10 @@ fn link_portals(ctx: &mut Ctx) {
             ctx.out.notes.push(note);
             ctx.out.noted.push(item.owner.clone());
         }
+    }
+    for (warning, owner) in unfit {
+        ctx.out.warnings.push(warning);
+        ctx.out.warn_of(&owner);
     }
     // (A door may be in what is away.)
     if !ctx.away.is_empty() {

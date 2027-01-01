@@ -1072,6 +1072,8 @@ pub struct App {
     pub pending_particles: HashSet<String>,
     /// The particle inspector's live preview.
     pub particles_view: crate::panels::particles::ParticlesView,
+    /// A material at its real size (issue #362).
+    pub material_preview: crate::material_preview::MaterialPreview,
     /// The texture inspector's measurements and the budget's texture
     /// memory (worker threads, keyed on the manifest).
     pub textures: crate::textures::Textures,
@@ -1351,6 +1353,11 @@ impl App {
             .and_then(|v| trino_platform_pc::ShadowView::parse(&v))
         {
             scene_view.shadow_view = view;
+        }
+        // Dev hook: TRINO_EDITOR_VIEW=<view>[:near,far], what both views show
+        // of the surfaces (issue #362).
+        if let Some(view) = crate::viewport::SurfaceView::from_env() {
+            (scene_view.surface, game_view.surface) = (view, view);
         }
         let cam = doc.scene.environment.core_camera();
         scene_view.cam.look_from(cam.eye, cam.target);
@@ -1632,6 +1639,7 @@ impl App {
             budget_job: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
+            material_preview: Default::default(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
             particles_view: crate::panels::particles::ParticlesView {
                 platform: match open.rsplit_once('@').map(|(_, p)| p) {
@@ -4692,6 +4700,12 @@ impl App {
                 if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
                     self.save_snap_steps();
                 }
+                ui.menu_button("Surface view", |ui| {
+                    self.scene_view.surface_menu(ui);
+                });
+                ui.menu_button("Surface view in the Game view", |ui| {
+                    self.game_view.surface_menu(ui);
+                });
                 ui.menu_button("Ambient occlusion", |ui| {
                     crate::viewport::ao_menu(ui, &mut self.scene_view.ao_view);
                 });
@@ -7200,6 +7214,7 @@ impl eframe::App for App {
         }
         self.shortcuts_window(&ctx);
         self.unity_window(&ctx);
+        crate::material_preview::window(self, &ctx);
         self.palette_window(&ctx);
         self.scene_picker_window(&ctx);
         crate::update::frame(self, &ctx);

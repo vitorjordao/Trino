@@ -52,6 +52,33 @@ impl SpriteAsset {
             r.upload_sprite(id, self.width, self.height, &self.rgba);
         }
     }
+
+    /// Upload what `target` samples of it in its own format, where that
+    /// shows: the PC's blocks decoded, the 3DS's preview.
+    fn upload_look(&self, r: &mut PcRenderer, target: trino_scene::Target) {
+        let id = trino_core::SpriteId(self.id);
+        let (w, h) = (self.width, self.height);
+        match target {
+            trino_scene::Target::Pc => {
+                let Some(c) = &self.compressed else { return };
+                let levels = c.format.levels(w, h, &c.data);
+                let Some(px) = levels.and_then(|l| c.format.decode(w, h, l[0])) else {
+                    return;
+                };
+                if self.mipmaps {
+                    r.upload_sprite_mipmapped_with(id, w, h, &px, self.mip_alpha);
+                } else {
+                    r.upload_sprite(id, w, h, &px);
+                }
+            }
+            trino_scene::Target::N3ds => {
+                if let Some(p) = &self.preview_3ds {
+                    r.upload_sprite(id, w, h, p);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct ModelAsset {
@@ -440,32 +467,8 @@ impl Project {
     /// each sprite's 3DS format (ETC1 blocks, 4-bit banding); on the PC,
     /// the BCn blocks decoded. Every other sprite keeps the master.
     pub fn upload_platform_sprites(&self, r: &mut PcRenderer, target: trino_scene::Target) {
-        if target == trino_scene::Target::Pc {
-            for s in self.sprites.values() {
-                let level0 = s
-                    .compressed
-                    .as_ref()
-                    .and_then(|c| Some((c, c.format.levels(s.width, s.height, &c.data)?[0])));
-                if let Some((c, l0)) = level0
-                    && let Some(px) = c.format.decode(s.width, s.height, l0)
-                {
-                    let id = trino_core::SpriteId(s.id);
-                    if s.mipmaps {
-                        r.upload_sprite_mipmapped_with(id, s.width, s.height, &px, s.mip_alpha);
-                    } else {
-                        r.upload_sprite(id, s.width, s.height, &px);
-                    }
-                }
-            }
-            return;
-        }
-        if target == trino_scene::Target::N3ds {
-            for s in self.sprites.values() {
-                if let Some(p) = &s.preview_3ds {
-                    r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, p);
-                }
-            }
-            return;
+        for s in self.sprites.values() {
+            s.upload_look(r, target);
         }
         if target != trino_scene::Target::N64 {
             return;
@@ -477,6 +480,19 @@ impl Project {
                     trino_core::SpriteId::from_path(&pipeline::impostor::sprite_logical(&name));
                 r.upload_sprite(id, w, h, &rgba);
             }
+        }
+    }
+
+    /// [`upload_platform_sprites`](Self::upload_platform_sprites) for the
+    /// sprites `logicals` alone.
+    pub fn upload_platform_some(
+        &self,
+        r: &mut PcRenderer,
+        target: trino_scene::Target,
+        logicals: &[String],
+    ) {
+        for s in logicals.iter().filter_map(|l| self.sprites.get(l)) {
+            s.upload_look(r, target);
         }
     }
 

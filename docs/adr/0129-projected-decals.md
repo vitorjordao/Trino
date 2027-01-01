@@ -131,6 +131,7 @@ on 9,900 static posts.
 `main` before the products stage, on the epic before this branch and with it; the
 differences are within the runs' spread.
 
-The base N64's image grows by 1,424 bytes (1,248 of `.text`), all of it the self-test step;
-its slack there is 36,864 bytes against a gate of 32,768. No GPU, N64 or 3DS frame time was
+The base N64's image grows by 600 bytes (320 of `.text`, 280 of `.rodata`) over the branch
+it started from: the self-test step and the two flag bits a baked node now reads. Its slack
+there is 40,960 bytes against a gate of 32,768. No GPU, N64 or 3DS frame time was
 measured: a decal is an ordinary blended draw of its target.

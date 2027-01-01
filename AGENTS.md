@@ -2356,8 +2356,10 @@ since #122.
 - **Projected decals (2027-01, ADR 0129, GitHub #373):** `decal: Some((material: .., size:
   ..))` on an entity cuts the static triangles in its box into one mesh per (order,
   material, cell), a scene product (`products/decals.rs`, `cut_one` public), on every
-  target; `platforms.*.decal: Burn` paints the receivers' vertex colors instead. Materials
-  with `decal: true` dropped on a wall in the editor make a projector. Starter sheet
+  target; `platforms.*.decal: Burn` paints the receivers' vertex colors instead. The mesh
+  takes its receiver's cell; baked scenes keep its blend and order (TSCN node flag bits 20
+  to 25). Materials with `decal: true` dropped on a wall in the editor make a projector and
+  the wall `static` (Shift: the material goes on the model). Starter sheet
   `sprites/decals` (`tools/decal_sheet.py`, four strips picked by `rect`), material
   `materials/grime`; self-test step `decals`. Not done: run-time decals, characters,
   receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and

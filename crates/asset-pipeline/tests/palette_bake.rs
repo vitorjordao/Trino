@@ -684,6 +684,47 @@ fn scene_check_names_what_a_palette_model_lacks() {
     assert!(has(&all, "wall", "index 1 (3 vertices)"), "{all}");
 }
 
+/// An entity's tints are those of the palette its model is drawn with, which
+/// the manifest alone or a submesh's material may name.
+#[test]
+fn a_models_tints_need_no_material_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "assets/materials/town.material.ron",
+        r#"(version: 1, palette: (set: "surfaces/town"))"#,
+    );
+    let scene = trino_scene::Scene::from_ron(
+        r##"(version: 18, name: "street", entities: [
+            (name: "bare", model: Some((path: "models/wall",
+                palette_tint: [(tint: "walls", color: "#204060")]))),
+            (name: "submesh", model: Some((path: "models/plain",
+                materials: ["materials/town"],
+                palette_tint: [(tint: "walls", color: "#204060")]))),
+            (name: "left alone", model: Some((path: "models/wall"))),
+        ])"##,
+    )
+    .unwrap();
+    let mut lib = trino_scene::Library::load(dir.path());
+    trino_asset_pipeline::manifest_model_facts(&root).fill(&mut lib);
+    let found = trino_scene::resolve(&scene, &lib, 0.0);
+    let first_tint = |name: &str| {
+        let item = found.items.iter().find(|i| i.name == name);
+        item.expect("drawn").params.palette.map(|p| p[0])
+    };
+    let blue = Some(Color::rgb(0x20, 0x40, 0x60));
+    assert_eq!(first_tint("bare"), blue, "{:?}", found.warnings);
+    assert_eq!(first_tint("submesh"), blue, "{:?}", found.warnings);
+    // The file's own tint, with nothing said: a console's colors take it too.
+    let own = Some(Color::rgb(0xe8, 0xd9, 0xb0));
+    assert_eq!(first_tint("left alone"), own, "{:?}", found.warnings);
+}
+
 /// A DirectX normal map is turned as its sprite says, and a map's smaller
 /// levels are the plain mean of the stored values: a height of 0 and 255 by
 /// turns is 128 from far, not the linear-light mean of two colors.
@@ -693,7 +734,7 @@ fn the_maps_take_flip_green_and_linear_mips() {
     let root = project(dir.path());
     let text = manifest("").replace(
         "file = \"sprites/flat_n.png\"\n",
-        "file = \"sprites/flat_n.png\"\nflip_green = true\n",
+        "file = \"sprites/flat_n.png\"\nkind = \"normal\"\nflip_green = true\n",
     );
     std::fs::write(root.join("manifest.toml"), text).unwrap();
     write_png_with(&root.join("shared/sprites/h.png"), SIDE, SIDE, |x, y| {

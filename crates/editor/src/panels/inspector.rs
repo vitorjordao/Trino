@@ -405,19 +405,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         },
     );
 
-    // The tint groups of the palettes this entity's materials name.
+    // The tint groups of the surface palette this entity's model is drawn with.
     let tint_groups = e.model.as_ref().map_or_else(Vec::new, |m| {
-        let mut groups: Vec<(String, String)> = Vec::new();
-        for name in m.material.iter().chain(&m.materials) {
-            let def = lib.materials.get(name);
-            let file = def.and_then(|d| lib.material_palette(d));
-            for t in file.iter().flat_map(|f| &f.tints) {
-                if !groups.iter().any(|(n, _)| *n == t.name) {
-                    groups.push((t.name.clone(), t.color.clone()));
-                }
-            }
-        }
-        groups
+        let tints = lib.entity_palette(m).into_iter().flat_map(|f| &f.tints);
+        tints.map(|t| (t.name.clone(), t.color.clone())).collect()
     });
 
     // Model.
@@ -4576,12 +4567,13 @@ pub(crate) fn palette_tints(
             .size(12.0)
             .color(c::TEXT_WEAK),
     );
-    for (i, (group, file)) in rows.iter().enumerate() {
+    for (group, file) in &rows {
         let at = m.palette_tint.iter().position(|t| t.tint == *group);
         let now = at.map_or(file.as_str(), |k| m.palette_tint[k].color.as_str());
         let mut rgb = trino_scene::toon::parse_hex_rgb(now).unwrap_or([255; 3]);
         let name = format!("model.palette_tint.{group}");
-        let row = marks.row("model.palette_tint").index(i, &name);
+        // (One list, edited and reset whole: every row is that field.)
+        let row = marks.row("model.palette_tint").named(&name);
         row.prop(ui, group, |ui| {
             let picked = ui.color_edit_button_srgb(&mut rgb);
             let picked = picked.on_hover_text(if file.is_empty() {

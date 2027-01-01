@@ -3601,6 +3601,8 @@ pub struct ModelFacts {
     /// The maps the manifest gives their glTF materials (issue #365, ADR
     /// 0121). None on a console, which draws no surface with maps.
     pub maps: ModelMapsMap,
+    /// The surface palette each palette model is baked with (issue #367).
+    pub palettes: std::collections::BTreeMap<String, String>,
     tris: std::collections::BTreeMap<String, usize>,
     /// A level to the model it is of and its error.
     levels: std::collections::BTreeMap<String, (String, f32)>,
@@ -3621,6 +3623,9 @@ impl ModelFacts {
             self.submeshes.insert(logical.into(), made.submeshes);
         }
         self.tris.insert(logical.into(), made.tris);
+        if let Some(palette) = &decl.palette {
+            self.palettes.insert(logical.into(), palette.clone());
+        }
         if let (Some(g), Some(error)) = (&decl.generated, made.lod_error) {
             let of = format!("models/{}", g.of);
             self.lods
@@ -3682,6 +3687,7 @@ impl ModelFacts {
         lib.model_submeshes = self.submeshes;
         lib.model_lods = self.lods;
         lib.model_maps = self.maps;
+        lib.model_palettes = self.palettes;
     }
 }
 

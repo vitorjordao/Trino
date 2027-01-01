@@ -68,6 +68,9 @@ pub struct Library {
     /// `surfaces/<name>` -> the surface palette's file
     /// (`assets/surfaces/<name>.palette.ron`, issue #367).
     pub surface_palettes: BTreeMap<String, crate::PaletteDef>,
+    /// `models/<name>` -> the `surfaces/<name>` the manifest bakes it with
+    /// (`[models.x] palette`). Filled like `model_submeshes`.
+    pub model_palettes: BTreeMap<String, String>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the
@@ -127,6 +130,18 @@ impl Library {
     /// The palette file `def` names.
     pub fn material_palette(&self, def: &MaterialDef) -> Option<&crate::PaletteDef> {
         self.surface_palettes.get(&def.palette.as_ref()?.set)
+    }
+
+    /// The surface palette an entity's model is drawn with (issue #367): the
+    /// one its material or a submesh's names, else the one the manifest bakes
+    /// the model with.
+    pub fn entity_palette(&self, model: &crate::ModelComponent) -> Option<&crate::PaletteDef> {
+        let mut materials = model.material.iter().chain(&model.materials);
+        let named = materials.find_map(|m| self.material_palette(self.materials.get(m)?));
+        named.or_else(|| {
+            let baked = self.model_palettes.get(&model.path)?;
+            self.surface_palettes.get(baked)
+        })
     }
 
     /// Load every material and prefab under the project root.

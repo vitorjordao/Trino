@@ -1831,6 +1831,17 @@ impl App {
         if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
             self.lib.model_maps = maps;
         }
+        // And the surface palettes the manifest bakes them with.
+        let palettes = manifest.map(|m| {
+            let named = m
+                .models
+                .iter()
+                .filter_map(|(name, decl)| Some((format!("models/{name}"), decl.palette.clone()?)));
+            named.collect()
+        });
+        if let Some(palettes) = palettes.filter(|p| *p != self.lib.model_palettes) {
+            self.lib.model_palettes = palettes;
+        }
     }
 
     /// What is made from the scene depends on: the document, the library and

@@ -122,7 +122,9 @@ pub struct ShadowSettings {
     /// ([`crate::shadow_cascades`], ADR 0135): 1 (the default) is one map
     /// over all of it; 2 to 4 give the ground near the camera a map of its
     /// own; 0 takes the quality preset's count. The preset caps it
-    /// ([`cascade_count`](Self::cascade_count)). The other tiers ignore it.
+    /// ([`cascade_count`](Self::cascade_count)). With more than one, each map
+    /// is at most the quality preset's size, whatever
+    /// [`map_size`](Self::map_size) asks. The other tiers ignore it.
     pub cascades: u8,
     /// Where the cascades end, between evenly spaced (0) and logarithmic (1):
     /// more gives the near ones less ground and so smaller texels.

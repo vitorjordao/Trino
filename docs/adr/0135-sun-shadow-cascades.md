@@ -21,12 +21,12 @@ Consoles keep blobs and planar shadows: this is the PC and the Web only.
 - `ShadowSettings::cascade_count(preset)` is the count drawn.
 - The default of 1 means no existing game changes. A game opts in with 2 to 4, or with 0
   to follow the player's preset.
-- Scenes: `environment.shadows.cascades` and `cascade_split` (scene v18). TSCN does not
-  carry them: a `BakedScene` on the PC and the Web draws one map, unless the game sets
-  `ShadowSettings::cascades` itself. `cargo xtask scene check` says so for a scene that
-  `[scenes.*]` bakes (a warning: the bake takes any warning of its own for a refusal), and
-  the editor's Play here copies the count from the scene, as it does AO and linear light.
-  Prefabs have no shadow settings, so the prefab version does not change.
+- Scenes: `environment.shadows.cascades` and `cascade_split` (scene v18). A baked scene
+  carries them (TSCN v28, a `CASC` chunk, written only for a scene that asks for more than
+  one map, so every other blob keeps its bytes): `BakedScene::shadows` returns them on the
+  PC and the Web, and the consoles, which draw no shadow map, leave the chunk alone. The
+  exported code (`scene export`) names them too. Prefabs have no shadow settings, so the
+  prefab version does not change.
 
 ### 2. One cascade is the old path
 
@@ -55,7 +55,10 @@ in one warm-up and its WebGPU run passed its time limit.
 
 One `Depth32Float` texture holds the maps as tiles: 2 side by side, 3 or 4 in a 2 x 2.
 No new bind group, no new binding in the linear tier, and no texture array (WebGL2's
-cube trap, ADR 0084 §2). A tile is the map size, clamped so the atlas fits the device.
+cube trap, ADR 0084 §2). A tile is the map size, at most the quality preset's (2048;
+1024 on Low) and clamped so the atlas fits the device: a game's own 4096 would take an
+8192² atlas, 256 MB. The atlas goes when a frame's shadows are off or on a tier without
+a map.
 
 ### 5. The maps are kept
 
@@ -64,13 +67,16 @@ cube trap, ADR 0084 §2). A tile is the map size, clamped so the atlas fits the 
   path).
 - It is **lost**, and drawn at once, when the box no longer holds the slice, the sun turned
   about 3 degrees, or the settings changed. Every map is lost when the frame before planned
-  no cascades, or when more than half of the casters are gone with no successor: one of the
-  same model within two radii of where it was. A caster that moves or animates has one, so
-  a crowd does not read as another level.
+  no cascades, when more than half of the casters are gone with no successor (one of the
+  same model within two radii of where it was), or when more than half of those that stood
+  still are gone. A caster that moves or animates has a successor, so a crowd does not read
+  as another level; the next level built from the same pieces pairs up too, and what stood
+  still leaving tells it. (A single still caster that starts to move draws every map once.)
 - The first two maps are **drawn at once** as well when a changed caster casts into their
-  box and lies in or near their slice (within two radii of it, along the view): a runner's
-  shadow stays under its feet. Farther maps wait their turn: there a walker moves less than
-  a texel a frame.
+  box and lies in or near their slice (within two radii of it, along the view), or its
+  shadow, swept along the light, crosses the slice's part of the view: a runner's shadow
+  stays under its feet, and so does that of a bird or a companion behind the camera under a
+  low sun. Farther maps wait their turn.
 - A map is **stale** when the camera used half the margin, the sun turned at all, or a
   caster over its box changed (the casters' state hash, as the lamps' maps do). At most one
   stale map is drawn a frame, the oldest first; none in the frame of a lost far one, and
@@ -84,7 +90,9 @@ cube trap, ADR 0084 §2). A tile is the map size, clamped so the atlas fits the 
   zone (`cascade 0` to `cascade 3`).
 
 A moving caster therefore updates at once the shadow that falls in the first two slices; a
-shadow it throws far past them may follow a frame or two later. The first rule was added in
+shadow it throws far past them may follow a frame or two later. The third review found the
+movers behind the camera: by their own depth alone their shadows moved at a third of the
+frame rate (`a_mover_behind_the_camera_casts_where_it_is`). The first rule was added in
 review: the first version let a runner 6 to 10 m away trail 10 to 20 cm
 (`a_runner_keeps_its_shadow_at_its_feet`: 4310 pixels past 8/255 without the rule, 0 with
 it). The first map was redrawn whenever its box moved until the second review: any step
@@ -110,8 +118,10 @@ is 20 % larger for the same margin, still far below one map's.
   cutout read from a render target counts as changed every frame.
 - A caster no drawn map needs is still counted as still (`SunCasters::see`, under each
   map's pull with a normal bias), so the kept triangles survive.
-- Issue #370 will mark underground faces in the bake. `world_triangles` is where they are
-  left out.
+- The buried faces of #370's foundations cast like any other. #370 checks that no
+  foundation floats but marks no face in the bake, and no other data says which faces are
+  under the ground (a receiver plane is not the ground). Once a bake marks them,
+  `world_triangles` is where they are left out.
 
 ### 7. Reading them
 

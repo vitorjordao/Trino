@@ -8272,6 +8272,13 @@ impl PcRenderer {
     /// composite's parameters for a `size` picture (its focal length set by
     /// the caller). `None` without a mapped caster.
     fn shadow_map_frame(&mut self, size: (u32, u32)) -> Option<shadow_map::MapUniform> {
+        // Shadows off, or on a tier without a map: the atlas (up to 64 MB)
+        // goes; the next frame that reads cascades draws a new one.
+        if self.shadows.tier() != ShadowTier::Map
+            && let Some(atlas) = &mut self.cascade_atlas
+        {
+            atlas.release();
+        }
         if self.map_casters.is_empty() || self.shadows.tier() != ShadowTier::Map {
             return None;
         }
@@ -8280,7 +8287,10 @@ impl PcRenderer {
         let map_size = self.fit_map(shadow_map::map_size(s.map_size, self.quality.shadows, max));
         let count = s.cascade_count(self.quality.shadow_cascades.unwrap_or(0));
         if count > 1 {
-            return self.cascade_frame(size, &s, count, map_size);
+            // Each cascade is at most the preset's map: four of a game's own
+            // 4096 would take an 8192² atlas, 256 MB.
+            let most = shadow_map::map_size(0, self.quality.shadows, max);
+            return self.cascade_frame(size, &s, count, map_size.min(most));
         }
         if let Some(atlas) = &mut self.cascade_atlas {
             atlas.release();
@@ -13858,7 +13868,7 @@ fn own_triangles(
 /// `world` (scratch): a triangle list names one about six times. `pull`: as
 /// [`own_triangles`]'.
 //
-// (Issue #370: the faces a bake marks as underground cast nothing; they are
+// (Issue #370: no bake marks underground faces yet; one that does has them
 // left out here, which every map of the sun and the lamps' reads.)
 fn world_triangles(
     mesh: &Mesh,

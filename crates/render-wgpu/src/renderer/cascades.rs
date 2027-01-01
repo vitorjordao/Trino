@@ -10,10 +10,12 @@
 //! What would show a wrong shadow is drawn at once: a map whose box no longer
 //! holds its part of the view (a jump of the camera, a new setting), and one
 //! of the first two over a changed caster that is in or near its own part (a
-//! runner's shadow stays under its feet; farther away it moves less than a
-//! texel a frame). A stale map waits a frame after the last one beside such a
-//! draw. Every map is drawn when most casters are gone, none of their model
-//! near where they were (another level), or the frame before planned none.
+//! runner's shadow stays under its feet) or whose shadow, swept along the
+//! light, crosses that part (a bird behind the camera under a low sun). A
+//! stale map waits a frame after the last one beside such a draw. Every map is
+//! drawn when most casters are gone, none of their model near where they were,
+//! or most of those that stood still are (another level, even of the same
+//! pieces), or the frame before planned none.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -103,6 +105,9 @@ pub(super) struct Cache {
     rotated: u64,
     /// That plan's casters, by state.
     last: Vec<Seen>,
+    /// The states of those that were in the plan before it too: what stands
+    /// still.
+    still: Vec<u64>,
 }
 
 /// The casters that are in one list and not in the other (both sorted by
@@ -165,6 +170,42 @@ fn near_slice(splits: &Splits, i: usize, z: f32, r: f32) -> bool {
     z + 2.0 * r >= splits.start[i] && z - 2.0 * r <= splits.end[i]
 }
 
+/// Whether the shadow of the caster sphere `(p, r)`, swept along the light
+/// `d`, crosses cascade `i`'s part of the view: the frustum between the
+/// part's depths, each face `r` farther out. `view` is the camera's, `tan`
+/// the tangents of its half angles.
+fn falls_in_slice(
+    view: &Mat34,
+    (tx, ty): (f32, f32),
+    splits: &Splits,
+    i: usize,
+    (p, r): (Vec3, f32),
+    d: Vec3,
+) -> bool {
+    let (o, v) = (view.transform_point(p), view.transform_dir(d));
+    let (sx, sy) = (r * (1.0 + tx * tx).sqrt(), r * (1.0 + ty * ty).sqrt());
+    // Each face as `a + b·t >= 0` along the shadow's path.
+    let faces = [
+        (o.z - splits.start[i] + r, v.z),
+        (splits.end[i] + r - o.z, -v.z),
+        (o.z * tx - o.x + sx, v.z * tx - v.x),
+        (o.z * tx + o.x + sx, v.z * tx + v.x),
+        (o.z * ty - o.y + sy, v.z * ty - v.y),
+        (o.z * ty + o.y + sy, v.z * ty + v.y),
+    ];
+    let (mut from, mut to) = (0.0f32, f32::INFINITY);
+    for (a, b) in faces {
+        if b > 0.0 {
+            from = from.max(-a / b);
+        } else if b < 0.0 {
+            to = to.min(-a / b);
+        } else if a < 0.0 {
+            return false;
+        }
+    }
+    from <= to
+}
+
 /// Whether the caster sphere `(p, pr)` is over the box `fit` of light axes
 /// `axes`, and not wholly past it along the light: its shadow could land
 /// inside.
@@ -207,6 +248,7 @@ impl Cache {
         self.key = None;
         self.kept = [None; MAX_CASCADES];
         self.last.clear();
+        self.still.clear();
     }
 
     /// The frame's maps for `camera` under `light` with the casters `seen`:
@@ -231,8 +273,20 @@ impl Cache {
         let mut now = seen.to_vec();
         now.sort_unstable_by_key(|s| s.state);
         let (left, mut came) = changes(&self.last, &now);
+        // Another level of the same pieces pairs up: most of what stood still
+        // leaving tells it from a crowd that walks.
+        let stood = left
+            .iter()
+            .filter(|s| self.still.binary_search(&s.state).is_ok())
+            .count();
+        let stayed = now
+            .iter()
+            .map(|s| s.state)
+            .filter(|state| came.binary_search_by_key(state, |c| c.state).is_err())
+            .collect();
+        let still = std::mem::replace(&mut self.still, stayed);
         let (gone, new) = unpaired(&left, &mut came);
-        if 2 * gone.max(new) > self.last.len().max(now.len()) {
+        if 2 * stood > still.len() || 2 * gone.max(new) > self.last.len().max(now.len()) {
             self.kept = [None; MAX_CASCADES];
         }
         self.last = now;
@@ -240,6 +294,9 @@ impl Cache {
         let view = (camera.target - camera.eye).normalized();
         let spheres: Vec<_> = seen.iter().map(|s| s.sphere).collect();
         let splits = key.splits;
+        let world = camera.view();
+        let ty = (camera.fov_y * 0.5).tan();
+        let tan = (ty * key.aspect, ty);
         let mut redraw = 0u8;
         // The maps that no longer hold the view: costly frames, which the
         // stale ones stay out of.
@@ -265,7 +322,8 @@ impl Cache {
             } else if i <= 1
                 && changed.iter().any(|&(p, r)| {
                     casts_into(&k.fit, (p, r))
-                        && near_slice(&splits, i, view.dot(p - camera.eye), r)
+                        && (near_slice(&splits, i, view.dot(p - camera.eye), r)
+                            || falls_in_slice(&world, tan, &splits, i, (p, r), forward))
                 })
             {
                 redraw |= 1 << i;
@@ -825,6 +883,12 @@ mod tests {
     fn a_changed_caster_far_from_a_part_waits_its_turn() {
         let mut cache = Cache::default();
         // It moves 8 m ahead, in the first part alone; the far boxes hold it.
+        // (Small: a big one's path, which no ground stops, would reach under
+        // the second part of the view.)
+        let small = |x: f32, state| Seen {
+            sphere: (Vec3::new(x, 2.0, 8.0), 0.5),
+            ..caster(x, 8.0, state)
+        };
         let drawn = run(
             &mut cache,
             9,
@@ -833,7 +897,7 @@ mod tests {
                 vec![
                     caster(0.0, 60.0, 1),
                     caster(6.0, 90.0, 2),
-                    caster(f as f32 * 0.1, 8.0, 10 + f as u64),
+                    small(f as f32 * 0.1, 10 + f as u64),
                 ]
             },
         );
@@ -844,6 +908,55 @@ mod tests {
         assert!(drawn.iter().all(|r| r & 1 != 0), "the first map: {drawn:?}");
         assert!(drawn.iter().skip(1).any(|r| *r == 0b011));
         assert!(drawn.iter().skip(1).any(|r| *r == 0b101));
+    }
+
+    #[test]
+    fn a_mover_behind_whose_shadow_falls_in_front_draws_the_near_maps() {
+        // A sun 45 degrees high behind the camera: a bird 12 m up, 6 m behind,
+        // casts 6 m ahead. And one 8 degrees high: a companion 4 m behind
+        // casts past 6 m ahead.
+        for (sin, cos, height, back, r) in [
+            (0.707, 0.707, 12.0, -6.0, 0.3),
+            (0.139, 0.990, 0.9, -4.0, 0.9),
+        ] {
+            let light = Vec3::new(0.0, -sin, cos);
+            let mut cache = Cache::default();
+            let drawn: Vec<u8> = (0..9)
+                .map(|f| {
+                    let mover = Seen {
+                        sphere: (Vec3::new(f as f32 * 0.15, height, back), r),
+                        model: 1,
+                        state: 100 + f,
+                    };
+                    let seen = [caster(3.0, 30.0, 1), caster(6.0, 90.0, 2), mover];
+                    let plan = cache.plan(key(3), &camera(0.0, 0.0), light, &seen, f + 1);
+                    plan.unwrap().redraw
+                })
+                .collect();
+            assert!(drawn.iter().all(|r| r & 1 != 0), "{height}: {drawn:?}");
+        }
+    }
+
+    #[test]
+    fn another_level_of_the_same_pieces_draws_every_map() {
+        // Walls of one model on a grid, then each half a piece aside: every
+        // one has a successor near it.
+        let level = |aside: f32| {
+            (0..6)
+                .map(|i| {
+                    let (x, z) = (3.0 * (i % 3) as f32 - 3.0, 8.0 + 30.0 * i as f32);
+                    caster(x + aside, z, (aside as u64) * 100 + i)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut cache = Cache::default();
+        let drawn = run(
+            &mut cache,
+            4,
+            |_| camera(0.0, 0.0),
+            |f| level(if f < 2 { 0.0 } else { 2.0 }),
+        );
+        assert_eq!(drawn, [0b111, 0, 0b111, 0]);
     }
 
     #[test]

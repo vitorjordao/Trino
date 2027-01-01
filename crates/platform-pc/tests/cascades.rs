@@ -1195,6 +1195,92 @@ fn a_runner_keeps_its_shadow_at_its_feet() {
     assert!(worst <= 20, "{worst} pixels differ");
 }
 
+/// Movers behind the camera whose shadows fall in front of it, under a sun
+/// from behind: a bird 45 degrees high, a companion 8 degrees. Their shadows
+/// are where maps drawn anew have them, every frame.
+#[test]
+fn a_mover_behind_the_camera_casts_where_it_is() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    for (name, elevation, size, home) in [
+        ("bird", 45f32, [0.9, 0.2, 0.6], [-1.5, 12.0, -8.0]),
+        ("companion", 8.0, [0.6, 1.8, 0.6], [-1.0, 0.9, -6.0]),
+    ] {
+        let mut blocks = street();
+        let mover = blocks.len();
+        blocks.push(Block::new(home, size, STONE, true));
+        for r in [&mut kept, &mut fresh] {
+            r.set_internal_size(960, 540);
+            upload(r, &blocks);
+        }
+        let (sin, cos) = elevation.to_radians().sin_cos();
+        let mut worst = 0;
+        for f in 0..24u32 {
+            // 9 m/s across at 60 frames a second.
+            let d = Vec3::new(f as f32 * 0.15, 0.0, 0.0);
+            let from = Block::new(home, size, STONE, true);
+            (blocks[mover].min, blocks[mover].max) = (from.min + d, from.max + d);
+            let shot = |shadows| Shot {
+                sun: [0.0, -sin, cos],
+                ..Shot::with(shadows)
+            };
+            let a = frame(&mut kept, &blocks, shot(Some(&s)));
+            frame(&mut fresh, &blocks, shot(Some(&one)));
+            let b = frame(&mut fresh, &blocks, shot(Some(&s)));
+            worst = worst.max(past_8(&a, &b));
+            if f == 11 {
+                shot_out(&kept, &a, &format!("cascades_behind_{name}"));
+            }
+        }
+        eprintln!("{name}: worst {worst} pixels past 8/255");
+        assert!(worst <= 20, "{name}: {worst} pixels differ");
+    }
+}
+
+/// The atlas is counted once, is at most the preset's maps, and goes when the
+/// shadows do.
+#[test]
+fn the_atlas_is_counted_once_and_goes_with_the_shadows() {
+    let _gpu = gpu();
+    let (Some(mut one), Some(mut three)) = (headless(), headless()) else {
+        return;
+    };
+    let blocks = street();
+    for r in [&mut one, &mut three] {
+        upload(r, &blocks);
+    }
+    // A map of 4 bytes a texel.
+    let map = |side: u64| side * side * 4;
+    let s = ShadowSettings {
+        map_size: 1024,
+        distance: 60.0,
+        ..settings(3)
+    };
+    let single = ShadowSettings { cascades: 1, ..s };
+    draw(&mut one, &blocks, Shot::with(Some(&single)));
+    draw(&mut three, &blocks, Shot::with(Some(&s)));
+    // Three maps in two by two tiles against one.
+    let with = three.video_memory().targets;
+    assert_eq!(with - one.video_memory().targets, map(2048) - map(1024));
+    draw(&mut three, &blocks, Shot::with(None));
+    assert_eq!(with - three.video_memory().targets, map(2048));
+    // A game's own 4096 takes the preset's 2048 a cascade.
+    let wide = ShadowSettings {
+        map_size: 4096,
+        ..s
+    };
+    let off = three.video_memory().targets;
+    draw(&mut three, &blocks, Shot::with(Some(&wide)));
+    assert_eq!(three.video_memory().targets - off, map(4096));
+}
+
 /// Another level under the same camera and sun: its first frame shows its
 /// own shadows.
 #[test]

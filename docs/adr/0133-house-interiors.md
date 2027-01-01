@@ -86,7 +86,9 @@ A point in no box is the street's, and a portal's box starts the search from bot
 its cells. The wall beside a doorway is in neither, so adjoining rooms' boxes meet
 inside the wall: in a level with an exterior `scene check` refuses two rooms a portal
 joins whose boxes are more than 1 cm apart, and a portal that stops short of a room it
-joins. Seeding the search from rooms near the eye instead was not done: it would draw
+joins. It warns of a room that stops short of the outer face of its doorway to the
+street. The street's models inside a room are warned of only past the wall's thickness
+(what that doorway spans), so the shell of a house says nothing. Seeding the search from rooms near the eye instead was not done: it would draw
 rooms through a wall from the street.
 
 ## Consequences

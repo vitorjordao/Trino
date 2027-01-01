@@ -242,13 +242,18 @@ See `scenes/interior.scene.ron` for a working portal example.
    its children. A house turned about Y turns its cell with it; any other tilt is said by
    `scene check`. More than 64 cells in a scene: give a house that is placed often one cell.
 3. **Two sides of a wall are two things.** The inner faces are the room's children, the
-   outer faces (the shell) are the street's. Make the shell at least 10 cm thick and
-   overlap it so no light or shadow shows through a crack.
+   outer faces (the shell) are the street's. A house is closed from both sides: the room
+   has its own floor, every wall, its ceiling and the door leaf's inner face, or indoors
+   with the door shut they are not there. Make the shell at least 10 cm thick and overlap
+   it so no light or shadow shows through a crack. The engine moves no leaf: the game
+   swings or hides both faces as its `Door` opens.
 4. **Boxes leave no gap.** Two rooms a doorway joins meet inside the wall between them,
    and a room's box reaches the outer face of its walls to the street: a point in no box is
    the street's, so an eye (an orbit camera) in a gap beside a doorway sees neither room.
    `scene check` refuses rooms that do not meet and a doorway that stops short of a room,
-   and warns of a doorway under 10 cm and of a street model inside a room.
+   and warns of a room whose box stops short of the outer face of its doorway to the
+   street, of a doorway under 10 cm and of a street model inside a room by more than the
+   wall's thickness.
 5. **The front door is a portal** that starts shut: `Portal(size: (1.2, 2.2, 0.4),
    a: "inside", b: "street", open: false, preload: 4.0, limit: 2.0, stand_in: true)`.
    `size` spans the whole thickness of the wall (a portal also covers the gap between two

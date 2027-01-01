@@ -2,8 +2,10 @@
 // exterior cell, the house is one cell turned 30 degrees, and its front door
 // starts shut. With the door shut nothing of the room is drawn or loaded; it
 // starts loading within 4 m of the door (`preload`), and the door opens once
-// it is there. The walls are thick, and each side of one belongs to the cell
-// it faces: the outer shell to the street, the inner one to the house.
+// it is there. Each side of a wall is its own model, of the cell it faces:
+// the room has its own floor, walls, ceiling and door leaf, and the shell
+// outside is the street's. The room's box reaches the shell's outer faces.
+// (A game swings or hides the two leaves as its `Door` opens.)
 // Baked as `[scenes.door]` for the self-test's `door` step.
 (
     version: 18,
@@ -47,7 +49,7 @@
                     name: "inside",
                     transform: (pos: (0.0, 1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
                     vis: Some(Cell(
-                        size: (5.0, 3.0, 4.0),
+                        size: (5.5, 3.4, 4.5),
                         groups: ["selftest_level"],
                         environment: Some((
                             ambient: 0.3,
@@ -77,6 +79,32 @@
                             model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
                         ),
                         (
+                            name: "ceiling",
+                            transform: (pos: (0.0, 1.4, 0.0), rot: (0.0, 0.0, 0.0), scale: (5.0, 0.1, 4.0)),
+                            model: Some((path: "models/wall", tint: Some((235, 225, 210, 255)))),
+                        ),
+                        (
+                            name: "front-left-in",
+                            transform: (pos: (-1.55, -1.5, 1.95), rot: (0.0, 0.0, 0.0), scale: (1.9, 2.9, 0.1)),
+                            model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
+                        ),
+                        (
+                            name: "front-right-in",
+                            transform: (pos: (1.55, -1.5, 1.95), rot: (0.0, 0.0, 0.0), scale: (1.9, 2.9, 0.1)),
+                            model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
+                        ),
+                        (
+                            name: "lintel-in",
+                            transform: (pos: (0.0, 0.7, 1.95), rot: (0.0, 0.0, 0.0), scale: (1.2, 0.7, 0.1)),
+                            model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
+                        ),
+                        // The door's inner face.
+                        (
+                            name: "leaf-in",
+                            transform: (pos: (0.0, -1.5, 1.925), rot: (0.0, 0.0, 0.0), scale: (1.2, 2.2, 0.05)),
+                            model: Some((path: "models/wall", tint: Some((140, 90, 60, 255)))),
+                        ),
+                        (
                             name: "crate",
                             transform: (pos: (-1.0, -1.5, -1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
                             model: Some((path: "models/crate")),
@@ -88,49 +116,54 @@
                         ),
                     ],
                 ),
-                // The outer shell, of the street: 0.1 m out of the room, so no
-                // crack shows between the two sides.
+                // The outer shell, of the street.
                 (
                     name: "shell-back",
-                    transform: (pos: (0.0, 0.0, -2.15), rot: (0.0, 0.0, 0.0), scale: (5.4, 3.2, 0.2)),
+                    transform: (pos: (0.0, 0.0, -2.15), rot: (0.0, 0.0, 0.0), scale: (5.5, 3.0, 0.2)),
                     model: Some((path: "models/wall")),
                 ),
                 (
                     name: "shell-left",
-                    transform: (pos: (-2.65, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.2, 3.2, 4.1)),
+                    transform: (pos: (-2.65, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.2, 3.0, 4.1)),
                     model: Some((path: "models/wall")),
                 ),
                 (
                     name: "shell-right",
-                    transform: (pos: (2.65, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.2, 3.2, 4.1)),
+                    transform: (pos: (2.65, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.2, 3.0, 4.1)),
                     model: Some((path: "models/wall")),
                 ),
                 (
                     name: "front-left",
-                    transform: (pos: (-1.6, 0.0, 2.1), rot: (0.0, 0.0, 0.0), scale: (2.0, 3.2, 0.2)),
+                    transform: (pos: (-1.675, 0.0, 2.15), rot: (0.0, 0.0, 0.0), scale: (2.15, 3.0, 0.2)),
                     model: Some((path: "models/wall")),
                 ),
                 (
                     name: "front-right",
-                    transform: (pos: (1.6, 0.0, 2.1), rot: (0.0, 0.0, 0.0), scale: (2.0, 3.2, 0.2)),
+                    transform: (pos: (1.675, 0.0, 2.15), rot: (0.0, 0.0, 0.0), scale: (2.15, 3.0, 0.2)),
                     model: Some((path: "models/wall")),
                 ),
                 (
                     name: "lintel",
-                    transform: (pos: (0.0, 2.2, 2.1), rot: (0.0, 0.0, 0.0), scale: (1.2, 1.0, 0.2)),
+                    transform: (pos: (0.0, 2.2, 2.15), rot: (0.0, 0.0, 0.0), scale: (1.2, 0.8, 0.2)),
                     model: Some((path: "models/wall")),
                 ),
                 (
                     name: "roof",
-                    transform: (pos: (0.0, 3.05, 0.0), rot: (0.0, 0.0, 0.0), scale: (5.6, 0.2, 4.6)),
+                    transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (5.6, 0.2, 4.6)),
                     model: Some((path: "models/wall", tint: Some((150, 80, 70, 255)))),
+                ),
+                // The door's outer face.
+                (
+                    name: "leaf-out",
+                    transform: (pos: (0.0, 0.0, 2.2), rot: (0.0, 0.0, 0.0), scale: (1.2, 2.2, 0.05)),
+                    model: Some((path: "models/wall", tint: Some((120, 75, 50, 255)))),
                 ),
                 // The doorway: it covers the opening, through both sides.
                 (
                     name: "front-door",
-                    transform: (pos: (0.0, 1.1, 2.05), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                    transform: (pos: (0.0, 1.1, 2.075), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
                     vis: Some(Portal(
-                        size: (1.2, 2.2, 0.4),
+                        size: (1.2, 2.2, 0.35),
                         a: "inside",
                         b: "street",
                         open: false,

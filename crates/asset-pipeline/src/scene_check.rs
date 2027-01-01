@@ -823,8 +823,10 @@ impl<'a> Checker<'a> {
 /// a level with an exterior cell. Refused: a doorway that stops short of a
 /// room it joins, and two rooms a doorway joins whose boxes do not meet (an
 /// eye in that gap is in no room, so it sees only the street). Said: a
-/// doorway thinner than 10 cm, and a model of the street inside a room
-/// (indoors it would be drawn only through a door or a window).
+/// doorway thinner than 10 cm, a room whose box stops short of the outer face
+/// of its doorway to the street, and a model of the street inside a room
+/// (indoors it would be drawn only through a door or a window) by more than
+/// the wall's thickness, which that doorway spans.
 fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
     use trino_core::vis::{NO_TURN, turn_of};
     use trino_core::{Vec3, VisFlags};
@@ -879,6 +881,19 @@ fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
                 (apart.x * n.0 + apart.z * n.1).abs() <= reach(ha, ta, n) + reach(hb, tb, n) + GAP
             })
     };
+    // How thick each room's wall to the street is: its thickest doorway there.
+    let mut walls = vec![GAP; cells.len()];
+    for v in r.items.iter().filter_map(|i| i.vis) {
+        if let Some((a, b)) = v.ends() {
+            let (a, b, h) = (usize::from(a), usize::from(b), v.half());
+            let thick = h.x.min(h.y).min(h.z) * 2.0;
+            for (room, other) in [(a, b), (b, a)] {
+                if other == exterior && room < cells.len() {
+                    walls[room] = walls[room].max(thick);
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for item in &r.items {
         let origin = item.matrix.transform_point(Vec3::ZERO);
@@ -912,6 +927,45 @@ fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
                     }
                 }
                 let (a, b) = (usize::from(a), usize::from(b));
+                // The face of a doorway to the street that is away from
+                // its room: the outer face of the wall.
+                let room = match (a == exterior, b == exterior) {
+                    (false, true) => Some(a),
+                    (true, false) => Some(b),
+                    _ => None,
+                };
+                if let Some(room) = room.filter(|&c| c < cells.len())
+                    && past(room, origin) <= thin + GAP
+                {
+                    let turn = if v.flags().has(VisFlags::TURNED) {
+                        turn_of(&item.matrix)
+                    } else {
+                        NO_TURN
+                    };
+                    let axis = if thin == h.y {
+                        Vec3::new(0.0, 1.0, 0.0)
+                    } else if thin == h.x {
+                        Vec3::new(turn[0], 0.0, turn[1])
+                    } else {
+                        Vec3::new(-turn[1], 0.0, turn[0])
+                    };
+                    let away = origin - cells[room].0.matrix.transform_point(Vec3::ZERO);
+                    let along = away.x * axis.x + away.y * axis.y + away.z * axis.z;
+                    let face = origin + axis * if along < 0.0 { -thin } else { thin };
+                    let short = past(room, face);
+                    if short > GAP {
+                        out.push((
+                            Level::Warning,
+                            item.owner.clone(),
+                            format!(
+                                "{}: the room `{}` stops {short:.2} m short of the doorway's \
+                                 outer face: an eye in the wall beside it is in the street — \
+                                 make the room's box reach the outer face of its walls",
+                                item.name, cells[room].0.name
+                            ),
+                        ));
+                    }
+                }
                 let rooms = a != exterior && b != exterior && a.max(b) < cells.len();
                 if rooms && !meet(a, b) {
                     out.push((
@@ -927,7 +981,7 @@ fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
                 }
             }
             _ if item.model.is_some() && usize::from(item.cell) == exterior => {
-                let room = (0..cells.len()).find(|&c| c != exterior && past(c, origin) < -0.01);
+                let room = (0..cells.len()).find(|&c| c != exterior && past(c, origin) < -walls[c]);
                 if let Some(room) = room {
                     out.push((
                         Level::Warning,

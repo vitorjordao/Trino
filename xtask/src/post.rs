@@ -25,9 +25,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 use trino_asset_pipeline::{Manifest, Platform};
-use trino_core::{
-    Color, DebugProbe, DebugView, Family, LodPick, LodTag, Lut, LutId, ModelId, Renderer,
-};
+use trino_core::{Color, DebugProbe, DebugView, Family, LodTag, Lut, LutId, ModelId, Renderer};
 use trino_render_wgpu::{PcRenderer, PostView};
 use trino_scene::level::{real_files, without_parts};
 

@@ -4276,12 +4276,11 @@ fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
     let physics = input.index.cell_physics();
     for item in &input.resolved.items {
-        let (half, color) = match item.vis {
-            Some(trino_core::VisVolume::Cell { half }) => (half, c::CELL),
-            Some(trino_core::VisVolume::Portal { half, .. }) => (half, c::PORTAL),
-            None => continue,
+        let Some(volume) = item.vis else {
+            continue;
         };
-        let is_cell = matches!(item.vis, Some(trino_core::VisVolume::Cell { .. }));
+        let (half, is_cell) = (volume.half(), volume.is_cell());
+        let color = if is_cell { c::CELL } else { c::PORTAL };
         let loaded = !is_cell || cell_loaded(input.physics_cells, item.cell);
         let p = gizmo::translation(&item.matrix);
         let color = if loaded { color } else { c::UNLOADED };

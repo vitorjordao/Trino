@@ -866,7 +866,7 @@ pub fn files_ending(dir: &Path, suffix: &str) -> Vec<PathBuf> {
 pub struct Transfer {
     /// Vertices of the new mesh.
     pub vertices: usize,
-    /// Found at the same place, with the same normal, as one of the old.
+    /// Found at the same place, facing the same way, as one of the old.
     pub exact: usize,
     /// Painted vertices that took their paint from somewhere else on the old
     /// surface.
@@ -917,15 +917,19 @@ pub fn transfer(old: &Paint, new: &PaintMesh) -> (Paint, Transfer) {
     let size = old_mesh.diagonal().max(new.diagonal());
     let reach = (size * 0.1).max(0.05);
     let near = (size * 0.002).max(1e-4);
-    // A mesh without normals of its own takes its triangles', as the old did.
+    // Both meshes' normals from their triangles: the file keeps no others.
+    let normals = vertex_normals(&new.positions, &new.indices);
     let grid = Grid::new(&old_mesh, reach);
     let same = places(&old_mesh.positions);
     let painted = |v: usize| old.channels().any(|(_, t)| t[v].cover > 0);
-    for (v, (&p, &n)) in new.positions.iter().zip(&new.normals).enumerate() {
+    for (v, (&p, &n)) in new.positions.iter().zip(&normals).enumerate() {
+        // The same vertex: at the same place and within 60 degrees of it. A
+        // face added behind a wall is not the wall.
         let twin = same
             .get(&place(p))
             .into_iter()
             .flatten()
+            .filter(|&&u| same_side(old_mesh.normals[u], n, 0.5))
             .map(|&u| (u, dot(old_mesh.normals[u], n)))
             .max_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((u, _)) = twin {
@@ -999,6 +1003,12 @@ fn blend(texels: [Texel; 3], weights: [f32; 3], channel: Channel) -> Texel {
     }
 }
 
+/// Do two unit normals look the same way, their cosine over `least`? One that
+/// is none (a degenerate triangle's) says nothing against it.
+fn same_side(a: [f32; 3], b: [f32; 3], least: f32) -> bool {
+    dot(a, a) < 0.5 || dot(b, b) < 0.5 || dot(a, b) > least
+}
+
 /// A place rounded to a tenth of a millimeter, to find a vertex again.
 fn place(p: [f32; 3]) -> [i64; 3] {
     p.map(|x| (x as f64 * 1e4).round() as i64)
@@ -1059,8 +1069,8 @@ impl Grid {
         Grid { cell, cells }
     }
 
-    /// The nearest point within `reach` of `p`; among equally near ones the
-    /// face that looks most like `normal`.
+    /// The nearest point within `reach` of `p` on a face that looks the way
+    /// `normal` does; among equally near ones the one that looks most like it.
     fn nearest(&self, mesh: &PaintMesh, p: [f32; 3], normal: [f32; 3], reach: f32) -> Option<Hit> {
         let lo: [i32; 3] = core::array::from_fn(|k| ((p[k] - reach) / self.cell).floor() as i32);
         let hi: [i32; 3] = core::array::from_fn(|k| ((p[k] + reach) / self.cell).floor() as i32);
@@ -1086,6 +1096,9 @@ impl Grid {
                             continue;
                         }
                         let face = unit(cross(sub(b, a), sub(c, a)));
+                        if !same_side(face, normal, 0.0) {
+                            continue;
+                        }
                         // A thousandth of the reach at most: a tie break.
                         let score = distance + (1.0 - dot(face, normal)) * reach * 5e-4;
                         if best.as_ref().is_none_or(|(s, _)| score < *s) {

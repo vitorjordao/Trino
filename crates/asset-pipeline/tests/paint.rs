@@ -349,3 +349,28 @@ fn a_painted_file_is_the_same_everywhere() {
     });
     assert_eq!(hash, 7_816_030_027_029_883_656, "{} bytes", all.len());
 }
+
+/// A back face added behind a painted wall is not the wall: it is at the same
+/// places and takes none of the paint.
+#[test]
+fn a_face_added_behind_takes_no_paint() {
+    let front = grid(2, 2.0, 0.0);
+    let n = front.positions.len();
+    let mut paint = Paint::new(&front);
+    fill(&mut paint, &front, Channel::Dirt, full(200), None);
+    let mut both = front.clone();
+    both.positions.extend_from_slice(&front.positions);
+    both.normals.extend(std::iter::repeat_n([0.0, -1.0, 0.0], n));
+    // The same triangles wound the other way.
+    let behind = front.indices.as_chunks::<3>().0.iter();
+    both.indices.extend(behind.flat_map(|t| {
+        let [a, b, c] = t.map(|i| i + n as u16);
+        [a, c, b]
+    }));
+    let (carried, report) = transfer(&paint, &both);
+    for v in 0..n {
+        assert_eq!(carried.texel(Channel::Dirt, v), full(200), "front {v}");
+        assert_eq!(carried.texel(Channel::Dirt, v + n).cover, 0, "back {v}");
+    }
+    assert_eq!((report.exact, report.unreached, report.lost), (n, n, 0));
+}

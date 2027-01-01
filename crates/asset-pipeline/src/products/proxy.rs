@@ -473,8 +473,13 @@ fn generate_one(
         params.shading = Shading::Unlit;
     }
     if soup.casts {
+        // (A blob as wide as the building stands, not as its farthest corner.)
+        let span = |k: usize| {
+            let v = data.positions.iter().map(|p| p[k]);
+            v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min)
+        };
         params.shadow = ShadowCast::Auto {
-            blob_radius: radius,
+            blob_radius: (span(0) + span(2)) * 0.25,
         };
     }
     params.tint = Color::WHITE;

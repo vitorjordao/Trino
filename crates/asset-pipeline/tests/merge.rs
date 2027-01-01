@@ -722,3 +722,25 @@ fn a_caster_under_a_proxy_leaves_on_its_frame() {
         assert_ne!(n.params.shadow, trino_core::shadow::ShadowCast::None);
     }
 }
+
+#[test]
+fn a_tall_house_casts_a_blob_as_wide_as_it_stands() {
+    let cast = r#"model: Some((path: "models/b")), shadow: Some((cast: Mesh))"#;
+    let parts = [
+        ("s", [0.0, 5.0, 2.0], [90.0, 0.0, 0.0], [4.0, 1.0, 10.0]),
+        ("n", [0.0, 5.0, -2.0], [-90.0, 0.0, 0.0], [4.0, 1.0, 10.0]),
+        ("e", [2.0, 5.0, 0.0], [0.0, 0.0, -90.0], [10.0, 1.0, 4.0]),
+        ("w", [-2.0, 5.0, 0.0], [0.0, 0.0, 90.0], [10.0, 1.0, 4.0]),
+    ]
+    .map(|(name, pos, rot, scale)| entity(name, pos, rot, scale, cast))
+    .concat();
+    let scene = a_house(0.0, "proxy: At(30.0)", &parts);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let made = run(&resolved, Target::N64, &models(), &repo());
+    let proxy = made.nodes.iter().find(|n| n.root.is_none());
+    let shadow = proxy.expect("the proxy").params.shadow;
+    let trino_core::shadow::ShadowCast::Auto { blob_radius } = shadow else {
+        panic!("{shadow:?}");
+    };
+    assert!((blob_radius - 2.0).abs() < 0.1, "{blob_radius}");
+}

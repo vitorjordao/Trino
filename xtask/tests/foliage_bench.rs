@@ -181,7 +181,11 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
     let mut said = vec![String::new(); cells.len()];
     for round in 0..ROUNDS {
         for k in 0..cells.len() {
-            let k = if round % 2 == 0 { k } else { cells.len() - 1 - k };
+            let k = if round % 2 == 0 {
+                k
+            } else {
+                cells.len() - 1 - k
+            };
             r.apply_quality(&settings[cells[k].0].1);
             let mut sent = 0;
             for f in 0..WARM + MEASURED {
@@ -215,9 +219,8 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         }
         let (with, without) = (means[k], means[k - 1]);
         let of = |part: fn([f64; 2]) -> f64, m: [[f64; 2]; ROUNDS]| m.map(part);
-        let cost = |part: fn([f64; 2]) -> f64| {
-            core::array::from_fn(|i| part(with[i]) - part(without[i]))
-        };
+        let cost =
+            |part: fn([f64; 2]) -> f64| core::array::from_fn(|i| part(with[i]) - part(without[i]));
         println!(
             "{}, {}: {}\n  frame ms: ground {}, with plants {}\n  plants' cost ms: {}; CPU \
              {}; GPU {}",

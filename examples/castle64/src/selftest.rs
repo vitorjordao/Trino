@@ -9336,6 +9336,10 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
         platform.log("TRINO_STEP:physics cells\n");
     }
     physics_cells(host)?;
+    {
+        host.parts().1.log("TRINO_STEP:door\n");
+    }
+    door(host)?;
     // Frames for the backends to free what the RSP or the GPU may still
     // read (the N64's grave keeps an unloaded mesh's copies 4 frames).
     for _ in 0..8 {
@@ -9358,6 +9362,138 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
     );
     host.parts().1.log(line.as_str());
     Ok(frames)
+}
+
+/// The house with an interior (`[scenes.door]`, issue #377).
+pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
+/// `[groups.selftest_door]`: that scene's blob.
+pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("selftest_door");
+/// Every asset group the steps of this module load. A host that can't wait
+/// for one inside a step (the browser answers no request during a task)
+/// downloads them all first.
+pub const STEP_GROUPS: [trino_core::GroupId; 6] = [
+    LEVEL,
+    LEVEL2,
+    STRIDER_GROUP,
+    REPLAY_GROUP,
+    PHYSICS_GROUP,
+    DOOR_GROUP,
+];
+
+/// A house with an interior (issue #377, ADR 0133): the street is the
+/// exterior cell, the house one turned cell whose group is
+/// `selftest_level`, its front door shut. From far off nothing of the room
+/// is drawn or loaded; near the shut door it loads and still does not draw;
+/// the door opens once it is there and the room draws; shut again it does
+/// not.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
+    use trino_core::{CellGroups, Door, DoorEvent};
+    const DT: f32 = 1.0 / 30.0;
+    host.parts().1.unload_group(LEVEL);
+    host.pump();
+    load_until_ready(host, DOOR_GROUP)?;
+    // A `BakedScene` borrows `'static` bytes: keep a copy (a few KB, once,
+    // in the last step) and give the group back.
+    let bytes: &'static [u8] = match host.parts().1.group_blob(DOOR_SCENE) {
+        Some(blob) => alloc::boxed::Box::leak(alloc::boxed::Box::from(blob)),
+        None => return Err("door: scene blob missing"),
+    };
+    host.parts().1.unload_group(DOOR_GROUP);
+    let baked = BakedScene::parse(bytes).map_err(|_| "door: scene does not parse")?;
+    // (The capacities and the `EntityStore` draw below are the ones other
+    // steps use: the base N64 has no room for a second copy of the code.)
+    let mut cells: Cells<4> = Cells::from_nodes(baked.nodes());
+    if (cells.cell_count(), cells.portal_count()) != (2, 1) || cells.exterior() != Some(0) {
+        return Err("door: expected the street, one room and one door");
+    }
+    let def = baked.doors().next().ok_or("door: no door in the blob")?;
+    cells.set_preload(def.portal, def.preload);
+    let mut groups = CellGroups::<4>::new(0);
+    groups.add(1, LEVEL);
+    let mut door = Door::new(def.portal, false, def.limit);
+    let caps = *host.parts().0.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = |eye: Vec3| Camera3 {
+        eye,
+        target: Vec3::new(0.0, 1.4, -2.0),
+        fov_y: 1.05,
+        ..Camera3::DEFAULT
+    };
+    let mut world: EntityStore<32> = EntityStore::new();
+    if world.spawn_iter(baked.nodes()) != baked.nodes().count() {
+        return Err("door: the scene has more nodes than the step holds");
+    }
+    // Models drawn from `eye` under the mask `visible`.
+    let draws = |host: &mut dyn GroupHost, eye: Vec3, visible: u64| {
+        let renderer = host.parts().0;
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&camera(eye));
+        renderer.set_light(&DEFAULT_LIGHT);
+        world.draw_in(renderer, &trino_core::Mat34::IDENTITY, 0.0, eye, visible);
+        renderer.end_frame();
+        renderer.stats().models
+    };
+    let far = Vec3::new(0.0, 1.6, 9.0);
+    let near = Vec3::new(2.3, 1.6, 2.5);
+    for (eye, loads) in [(far, false), (near, true)] {
+        door.update(DT, &mut cells, &groups, host.parts().1);
+        let visible = cells.visible(&camera(eye), screen);
+        if visible != 0b01 {
+            return Err("door: a shut door shows the room");
+        }
+        let shut = draws(host, eye, visible);
+        if shut >= draws(host, eye, u64::MAX) {
+            return Err("door: the room of a shut door is drawn");
+        }
+        groups.stream_at(host.parts().1, &cells, visible, eye);
+        let unloaded = host.parts().1.group_state(LEVEL) == trino_core::LoadState::Unloaded;
+        if unloaded == loads {
+            return Err("door: the room loads with the door far, or not when near");
+        }
+    }
+    load_until_ready(host, LEVEL)?;
+    door.ask(true);
+    let mut opened = false;
+    for _ in 0..60 {
+        let event = door.update(DT, &mut cells, &groups, host.parts().1);
+        let visible = cells.visible(&camera(near), screen);
+        groups.stream_at(host.parts().1, &cells, visible, near);
+        loading_frame(host, 100);
+        if event == DoorEvent::Opened {
+            opened = true;
+            break;
+        }
+    }
+    let visible = cells.visible(&camera(near), screen);
+    if !opened || door.covered() || visible != 0b11 {
+        return Err("door: the open door does not show the room");
+    }
+    let open = draws(host, near, visible);
+    let shut = draws(host, near, 0b01);
+    if open <= shut {
+        return Err("door: the room of an open door is not drawn");
+    }
+    door.ask(false);
+    for _ in 0..60 {
+        if door.update(DT, &mut cells, &groups, host.parts().1) == DoorEvent::Closed {
+            break;
+        }
+    }
+    let visible = cells.visible(&camera(near), screen);
+    if visible != 0b01 || draws(host, near, visible) != shut {
+        return Err("door: shut again, the room still draws");
+    }
+    let mut line = TextBuf::<96>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!("TRINO_STEP:door ok draws_shut={shut} draws_open={open}\n"),
+    );
+    host.parts().1.log(line.as_str());
+    groups.release(host.parts().1);
+    host.pump();
+    Ok(())
 }
 
 /// The `asset groups` step's log line.

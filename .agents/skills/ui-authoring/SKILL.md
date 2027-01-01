@@ -129,6 +129,59 @@ match self.strings.table() {
 | PC | the window (1080p ×4, 4K ×9) | 0 | 512 / 16384 | pad, keyboard (Enter/Escape), mouse |
 | Web | the canvas | CSS `env(safe-area-inset-*)` | 512 / 16384 | pad, keyboard, mouse, touch |
 
+## Story scenes (`stories/*.story.ron`, ADR 0136)
+
+Painted panels with camera moves, captions, voice and music. Same shape as a screen: RON
+→ `stories/<name>` blob on every target, no manifest entry. Art and voices are ordinary
+manifest assets.
+
+```
+cargo xtask story check [name..] [--platform p] [--json]
+cargo xtask story shot <name> [--platform p --lang l --panel n --at s --captions --reduce-motion --out x.png]
+cargo xtask story play <name> [--lang l]          # a window, with sound
+cargo xtask story play <name> --headless --json   # the timeline and its hash
+```
+
+A caption is drawn in `fonts/trino5x7` unless the story names a `font`; the demo uses
+`fonts/i18n` (`chars = "auto"`), which has the glyphs of every string table.
+
+The editor's Story tab (Window menu, or `TRINO_EDITOR_TAB=story`) has the panel list, a
+time bar and the picture per platform. The demo is `stories/lamplighter.story.ron`.
+
+```ron
+(
+    music: Some("music/theme"), skippable: true,
+    panels: [(
+        layers: [(image: "sprites/street", depth: 1.0), (image: "sprites/man", depth: 0.2)],
+        camera: [(t: 0.0, at: (0.0, 0.0), zoom: 1.0), (t: 6.0, at: (0.05, 0.0), zoom: 1.15)],
+        text: "story.lamp.p1", voice: Some("sounds/p1"), voices: [("pt-BR", "sounds/p1_pt")],
+        hold: Voice, enter: Fade(0.6), group: Some("story_p1"),
+    )],
+)
+```
+
+- `depth` 1.0 is far, 0.0 near. The first layer must cover the screen at every camera key
+  (`check` warns).
+- `hold`: `Voice` (default with a voice), `Time(s)` (default 5 s without), `Input`.
+- `voice_language: "en-US"` says what the default `voice`s speak (left out: the project's
+  default language). A player whose language has no recording hears the default one and
+  reads the caption, whatever the caption setting says.
+- One asset group per panel, holding its images and voices.
+- The N64 draws two layers (its bake and `check` refuse more): give it a merged one with
+  `visible_on: [N64]` and keep the others off it. Layers are `CI8` there, about 160×120.
+- Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
+  load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
+  draw of that frame.
+- The engine's `story` self-test step runs on the N64 only with
+  `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on` (its golden too).
+- The panels' groups are asked with `Platform::load_group_first`: the loader sets a level
+  aside, keeps what it read and takes it up after. Ask your own level with `load_group`.
+- The timeline is `dt` only. Don't read the audio clock; replacing a voice means a rebake.
+- A recording is exact only over the same loads. How many frames a panel or the level
+  takes differs by machine, and A or skip pressed during a load is part of the replay, so
+  a replay on a slower disk can end at another step. Record a story from `start(None)`
+  with its groups already loaded when that matters.
+
 ## Verifying engine-side UI changes
 
 - Core: `cargo test -p trino-core --test ui`; formats and audit: `cargo test -p

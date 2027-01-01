@@ -369,7 +369,8 @@ impl Cmd {
             | Cmd::SelectChildren
             | Cmd::Align(..)
             | Cmd::Distribute(_)
-            | Cmd::DropToSurface => top_level(&doc.selection()),
+            | Cmd::DropToSurface
+            | Cmd::WrapInCell => top_level(&doc.selection()),
             // These are of the active one, whatever else is selected. (Create
             // Empty is not here: it asks for a `Create`, which opens its own.)
             Cmd::CopyValues(_)

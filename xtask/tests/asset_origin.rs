@@ -650,9 +650,16 @@ fn repository_outside_assets_have_origins_and_credits() {
     for (dir, expected) in [
         (
             "",
+            // The story's narration is synthesized speech (issue #380).
             &[
                 "fonts/i18n",
                 "models/c64_door",
+                "sounds/story_p1",
+                "sounds/story_p1_pt",
+                "sounds/story_p2",
+                "sounds/story_p2_pt",
+                "sounds/story_p3",
+                "sounds/story_p3_pt",
                 "sprites/street_brick",
                 "sprites/street_cobbles",
                 "sprites/street_grass",

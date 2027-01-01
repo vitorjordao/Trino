@@ -606,6 +606,11 @@ impl Platform for PcPlatform {
         self.groups.request_load(group)
     }
 
+    fn load_group_first(&mut self, group: GroupId) -> LoadState {
+        self.load_group(group);
+        self.groups.request_load_first(group)
+    }
+
     fn unload_group(&mut self, group: GroupId) {
         self.groups.request_unload(group);
     }

@@ -453,6 +453,8 @@ fn marks_and_the_collision_line_follow_what_they_are_of() {
     room.vis = Some(VisComponent::Cell {
         size: [8.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     room.children = vec![solid("a"), solid("b")];
     let Some((mut h, _tmp, repo)) = editor(vec![room, solid("c")]) else {

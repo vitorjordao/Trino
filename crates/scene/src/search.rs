@@ -649,6 +649,10 @@ mod tests {
             size: [1.0; 3],
             a: String::new(),
             b: String::new(),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
         let some = HAS.into_iter().filter(|w| has(&full, w));
         let want = ["model", "material", "portal", "effect", "tags", "children"];

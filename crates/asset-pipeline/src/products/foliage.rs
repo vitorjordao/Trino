@@ -10,13 +10,15 @@ use std::path::Path;
 
 use trino_core::math3d::Quat;
 use trino_core::physics::Aabb;
-use trino_core::{Color, Mat34, ModelId, ModelParams, NO_CELL, Vec3, VisFlags, VisVolume, asset_id};
-use trino_scene::{DrawItem, Target};
+use trino_core::{
+    Color, Mat34, ModelId, ModelParams, NO_CELL, Vec3, VisFlags, VisVolume, asset_id,
+};
 use trino_scene::art::{FoliageArea, FoliageDef};
 use trino_scene::foliage::{
     Area, DensityMap, FoliageRules, Hit, MAP_REACH, Plant, ScatterWorld, encode, foli_chunk,
     rules_path, scatter,
 };
+use trino_scene::{DrawItem, Target};
 
 use super::{GenBlob, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, World};
 use crate::model::MeshData;
@@ -718,7 +720,7 @@ fn merged(
                     double_sided: true,
                     ..ModelParams::DEFAULT
                 },
-                lod: vec![(CONSOLE_FAR, None)],
+                lod: vec![(CONSOLE_FAR, 0.0, None)],
                 blob: None,
             });
             out.models.push(GenModel {

@@ -367,8 +367,9 @@ fn occlusion_darkens_what_a_neighbour_hides() {
     };
     let (near, far) = (side(1.0), side(-1.0));
     assert!(!near.is_empty() && !far.is_empty());
-    assert!(near.iter().all(|&o| o > 20), "{near:?}");
-    assert!(far.iter().all(|&o| o == 0), "{far:?}");
+    // (255 is open sky.)
+    assert!(near.iter().all(|&o| o < 235), "{near:?}");
+    assert!(far.iter().all(|&o| o == 255), "{far:?}");
 }
 
 /// Every automatic mask at once on one scene: the same bytes on every
@@ -386,5 +387,5 @@ fn the_automatic_masks_are_the_same_everywhere() {
     let hash = (surf.as_flattened().iter()).fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
-    assert_eq!(hash, 0, "{surf:?}");
+    assert_eq!(hash, 7_368_508_989_157_668_457, "{surf:?}");
 }

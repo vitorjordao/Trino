@@ -633,9 +633,9 @@ fn an_msaa_switch_leaves_no_stale_depth() {
     }
 }
 
-/// Above 540 lines with MSAA the gather and the blur read a copy of the
-/// depth at the occlusion's own size (ADR 0137): the same contacts darken,
-/// the sky and the open floor don't, the picture stays near the
+/// Above 540 lines (the occlusion at half size) with MSAA, every pass reads
+/// a copy of the depth of the picture's size (ADR 0137): the contacts
+/// darken, the sky and the open floor don't, the picture stays near the
 /// single-sampled one, and the copy is counted while MSAA is on.
 #[test]
 fn msaa_at_half_resolution_reads_the_copy() {
@@ -649,7 +649,7 @@ fn msaa_at_half_resolution_reads_the_copy() {
     assert!(r.msaa() > 1);
     let off = frame(&mut r, None, false);
     let on = frame(&mut r, Some(Some(AO)), false);
-    assert_eq!(r.scene_memory().ao_depth, 640 * 480 * 4);
+    assert_eq!(r.scene_memory().ao_depth, 1280 * 960 * 4);
     shots(&r, "ao_msaa_half_res", &on);
     for (name, p, min) in [("contact", CONTACT, 18), ("crease", CREASE, 25)] {
         let (a, b) = (px(&r, &off, p), px(&r, &on, p));
@@ -692,7 +692,7 @@ fn msaa_at_half_resolution_reads_the_copy() {
     assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
     r.set_internal_size(800, 600);
     let _ = frame(&mut r, Some(Some(AO)), false);
-    assert_eq!(r.scene_memory().ao_depth, 400 * 300 * 4);
+    assert_eq!(r.scene_memory().ao_depth, 800 * 600 * 4);
     r.set_internal_size(1280, 960);
     assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
 }

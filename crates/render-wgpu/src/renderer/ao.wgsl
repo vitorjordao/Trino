@@ -2,9 +2,9 @@
 //
 // Four fullscreen passes over the frame's depth buffer, after the 3D and
 // before the 2D drawn on top of it (five with MSAA, ADR 0137):
-//   fs_depth    MSAA only: the first sample of each occlusion texel's pixel,
-//               copied once to a single-sampled R32Float at the occlusion's
-//               size, which fs_ao and the blur read in place of the target;
+//   fs_depth    MSAA only (ao.rs has it): every pixel's first sample, copied
+//               once to a single-sampled R32Float, which the passes below
+//               read as the depth in place of the target;
 //   fs_ao       depth -> raw occlusion (R8): view-space position from the
 //               depth `1 - NEAR/z`, the normal rebuilt from the nearer
 //               neighbor on each axis, a hemisphere of samples around it;
@@ -67,17 +67,10 @@ fn ao_top() -> vec2<i32> {
     return (vec2<i32>(P.size) + vec2<i32>(k - 1, k - 1)) / k - vec2<i32>(1, 1);
 }
 
-// The depth at pixel `p` (the one read of the depth target: WebGL2 reads it
-// as a float texture, `depth_as_float` in mod.rs). Reading the occlusion's
-// copy instead, ao.rs replaces this line and the three marked below.
+// The depth at pixel `p` (the one read of it: ao.rs and mod.rs replace this
+// line where it is a float texture, the MSAA copy and WebGL2's).
 fn load_depth(p: vec2<i32>) -> f32 {
     return textureLoad(t_depth, p, 0);
-}
-
-// Pixels between two depths next to each other: 1 in the depth target, an
-// occlusion texel in the copy.
-fn reach() -> i32 {
-    return 1;
 }
 
 fn depth_at(p: vec2<i32>) -> f32 {
@@ -97,7 +90,6 @@ fn view_pos(p: vec2<i32>, d: f32) -> vec3<f32> {
     return vec3<f32>((s.x - P.center.x) * z / P.focal, -(s.y - P.center.y) * z / P.focal, z);
 }
 
-// A neighbor's position.
 fn pos_at(p: vec2<i32>) -> vec3<f32> {
     let q = clamp(p, vec2<i32>(0, 0), hi());
     return view_pos(q, depth_at(q));
@@ -129,11 +121,10 @@ fn fs_ao(in: FullOut) -> @location(0) vec4<f32> {
     let c = view_pos(p, d);
     // The normal from the neighbor nearer in depth on each axis, so a
     // silhouette doesn't bend the normals of the surface behind it.
-    let k = reach();
-    let l = pos_at(p - vec2<i32>(k, 0));
-    let r = pos_at(p + vec2<i32>(k, 0));
-    let u = pos_at(p - vec2<i32>(0, k));
-    let b = pos_at(p + vec2<i32>(0, k));
+    let l = pos_at(p - vec2<i32>(1, 0));
+    let r = pos_at(p + vec2<i32>(1, 0));
+    let u = pos_at(p - vec2<i32>(0, 1));
+    let b = pos_at(p + vec2<i32>(0, 1));
     var dx = r - c;
     if abs(c.z - l.z) < abs(r.z - c.z) {
         dx = c - l;

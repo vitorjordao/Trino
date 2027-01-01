@@ -470,6 +470,27 @@ props: Some((
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
 
+## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
+
+Which plants grow, how many per m² and what they keep off. Validate with
+`cargo xtask foliage check [--json]`.
+
+```ron
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 6.0, scale: (0.7, 1.2), slope: (0.0, 35.0),
+            align: 0.3, wind: 1.0, tint: ((255, 255, 255), (225, 240, 180))),
+    ],
+    keep_off: ["wall", "road", "door"], margin: 0.15, seed: 7,
+)
+```
+
+- `per_m2` is before the area's density; raising either only adds plants.
+- `align`: 0 stands upright, 1 lies on the surface (ivy on a wall: `slope: (0.0, 120.0)`).
+- The same rules and seed give the same plants on every host. A painted density map or a
+  changed wall moves only what it touches.
+- Scenes can't place them yet: the entity's `foliage` field comes with the products stage.
+
 ## Prefab
 
 ```ron

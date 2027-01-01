@@ -224,6 +224,12 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
+- **Foliage: what is left** (L, GitHub #374, ADR 0130). The rules, the scatter, the `TFOL`
+  patches, the wind on the PC and the Web and four plants are in. Left: the entity's
+  `foliage` field (scene v18), the bake of patches into a scene (TSCN v26), instanced
+  drawing with distance thinning, the console patches under a `Caps::max_foliage` budget (0
+  on the base N64), the editor's brush, a sway mask read from `SURF`, and wind from the
+  scene's environment.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC
   and the Web; the N64 and the 3DS take the trait's default (nothing) and
   `Caps::max_dynamic_vertices` is 0 there. The way in: the console renderers' CPU T&L over a

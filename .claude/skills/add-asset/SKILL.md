@@ -293,9 +293,10 @@ lods = { levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }   # metres
   4 mm and three times more per level; up to 6 levels.
 - `cargo xtask model inspect models/hut` lists them: triangles, bytes, measured error, where each
   platform starts to draw it, and a warning for a level that is never drawn because it is no lighter
-  than the one before.
+  than the one before. Consoles' images leave such a level out. `assets check` names models whose
+  levels no scene asks for.
 - `lock`: `borders` keeps open edges and the points around markers, so parts of a kit at different
-  levels show no gap; `all` also every hard edge and seam; `sockets` only the markers; `none`.
+  levels show no gap, and the outline around a `snap.*` marker in the plane it faces out of; `all` also every hard edge and seam; `sockets` only the markers; `none`.
 - In a scene: `lod: Auto` (`scene-authoring`). In the editor: the model's Inspector › Levels of
   detail; an entity's LOD section shows the made levels beside those written by hand.
 - Name no model `<x>.lod1` yourself: the manifest refuses it when `<x>` has `lods`.

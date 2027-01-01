@@ -282,8 +282,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a
   scene draws each from where its error is one pixel, for the object's scale, the picture's lines and
   the camera's angle. On the PC and the Web the change takes a quarter of a second, in the shadow
-  maps too: `Renderer::set_lod_fade`, `draw_nodes_opts` with a `LodState` a node, or an
-  `EntityStore`, which keeps its own. A project without `lods` bakes the same bytes.
+  maps too: `Renderer::set_lod_fade`, then `draw_nodes_opts` with a `LodState` a node, or
+  `EntityStore::draw_in_opts` with a `LodStates`, one set for each view. `EntityStore::draw` and `draw_in`
+  remember nothing: they pick by the distance alone, as before. A project without `lods` bakes the
+  same bytes. For a tool that builds consoles' images: `console_models::bake` gives the models and the
+  facts `console_scene` now takes, and `bake_console_scene` takes a `ModelFacts` too.
 - **Impostors are drawn with their model's texture** (same ADR), the one baked into the model
   (`texture` in the manifest), its holes cut out. `cargo xtask impostor check` calls one of a textured
   model stale once: bake it again.

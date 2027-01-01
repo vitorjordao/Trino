@@ -2233,14 +2233,18 @@ since #122.
   - `Lods::Auto(&[(LodLevel, reach)])` (TSCN v27: a negative distance, the reach in the record's word 4)
     starts where the error is a pixel of 1080 lines at 60°; `Renderer::lod_view` moves it with the picture's
     lines and the camera's angle. `scene::lod_start` is the one rule; a level once drawn starts 10 %
-    nearer (`LodState`, in `NodeOpts::lod` or the `EntityStore`'s slots: presentation, never hashed).
+    nearer (`LodState`, in `NodeOpts::lod` or for `EntityStore::draw_in_opts`, one set a view: presentation, never
+    hashed).
+  - A model and its levels read their master once (`model::ModelSources`); a console's image bakes each model
+    once and gives its scenes the facts (`console_models::bake`): never ask `platform_model_facts` in a
+    loop over scenes, it bakes every model. Levels nothing would draw are not in the image.
   - `Renderer::set_lod_fade(Some(LodFade))` answers true on the PC native profile and the Web: both levels
     are drawn 0.25 s, each pixel of one of them (`renderer/cut.rs`, `cut.wgsl`), the maps of the sun and
     of the lamps too; what blends fades by its opacity. Consoles change at once.
   - `model inspect` lists the levels; the editor: `panels/levels.rs`. Impostors are drawn with their
     model's baked texture.
   - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
-    `crates/asset-pipeline/tests/generated_lods.rs`.
+    `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and

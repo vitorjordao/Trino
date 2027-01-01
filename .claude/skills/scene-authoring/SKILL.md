@@ -212,7 +212,8 @@ rules in mind:
   keeps its distances.
 - A level once drawn stays until the camera is 10 % nearer than its start, and on the PC and the
   Web it comes in over 0.25 s. Code that walks nodes itself keeps a `LodState` per node
-  (`draw_nodes_opts` with `NodeOpts::lod`); `EntityStore` has its own.
+  (`draw_nodes_opts` with `NodeOpts::lod`), or one per slot for `EntityStore::draw_in_opts`: one set for
+  each view. `EntityStore::draw` and `draw_in` remember nothing and change at once.
 - **LOD levels resolve per platform** (`LodDef::distance_on`): `At(d)` moves a level,
   `Never` skips it (the previous level keeps drawing). An impostor level needs the
   impostor baked; otherwise `scene check` warns and that level draws nothing. Games draw a

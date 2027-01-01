@@ -346,7 +346,10 @@ what is seen near.
   torch and takes them away.
 - **Parts that meet** keep their open edges (`lock = "borders"`, the default), so neighbors at
   different levels show no gap. That needs the edge to *be* open: a part closed with a cap where it
-  meets the next one has no border there. Use `lock = "all"` for it.
+  meets the next one has no border there. Put a `snap.*` marker on that face, its +Z out of it
+  (the kit's socket): the outline in its plane stays. Without one, use `lock = "all"`.
+- **Gravel, leaves, shingles:** loose parts under the error go a few at a time, never the heap. A heap
+  still costs its triangles far away: end its chain in an impostor or a flat piece by hand.
 - **Still model by hand** a level whose shape is another one: a tree that becomes two crossed cards,
   a rig with fewer parts. Write it in the scene's `lod` list, or let an impostor end the chain.
 - `model inspect models/x` prints each level: triangles, error and where it starts. A level that

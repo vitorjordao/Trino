@@ -35,6 +35,13 @@ they did before there were levels.
   one radian counts 5 cm and a color channel's full range 25 cm, never more than the width of the
   patch that has them. So a 1 cm chamfer lost is a 1 cm error however far it is turned, and a
   wall's painted band is not lost for nothing.
+- **A skin slides too, and the slides add up.** What each corner's weights change by, times how far apart
+  the two places are, is summed over the collapses a point goes through, held to the error and told with
+  it. Corners are compared, not points: where an arm and a torso share a place, no triangle of the one
+  takes a corner of the other. A rigid joint is never changed for another.
+- **A heap of small parts stays a heap.** A loose part smaller than the error may go, the smallest first,
+  up to a quarter of its submesh's surface and no more than four squares of the error in any place
+  four errors wide. One pebble lost is a pixel; the gravel of a path is the path.
 - **Order of sacrifice.** It follows from that: chamfers are small and go first, displaced edges
   next, and the outline last, since it is the surface itself that moves.
 
@@ -51,12 +58,21 @@ lods = { levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }   # metres
 The manifest's loader puts `models/wall_a.lod1..3` beside the model (`simplify::expand`), entries
 like any other with a mark of what they come from. Every bake, group, memory plan, tier, report and
 live reload therefore has them with no case of its own. `error` left out is 4 mm and three times
-more per level. `lock` is `borders` (the default: open edges and the points around markers stay),
+more per level. `lock` is `borders` (the default: open edges and the points around markers stay, and
+the outline in the plane of a marker named `snap.*`, a kit's socket, facing its +Z),
 `all` (also where normals, colors or the texture break), `sockets` (the markers alone) or `none`.
 A per-vertex `_LOD` (0..1) locks a point at 1 and makes it cost more below.
 
-A level that is no lighter than the one before it is baked and never drawn (`useful_levels`), and
-`model inspect` warns of it.
+A wall with thickness has no open edge. Two of them at different levels meet without a gap where
+each has a `snap.*` marker on the face they share, or under `lock = "all"`, or with `_LOD` at 1
+there. A capped part with none of the three may part from its neighbor by the error, about a pixel.
+
+A level that is no lighter than the one before it is never drawn (`useful_levels`). `model inspect`
+warns of it, and a console's image leaves it out (`console_models`); a scene that names it by hand
+fails the build. A level no scene asks for stays in, since code may draw it: `assets check` tells.
+
+A model and its levels are units of the bake record of their own, so an edited error bakes one level
+again. They read their master and trace its occlusion once (`ModelSources`).
 
 The bake's index keeps each level's measured error, so a level the bake record kept still says it.
 
@@ -73,7 +89,10 @@ distance = error · scale · 1080 / (2 · tan 30°) / pixels,  start = distance 
 error shows. `Renderer::lod_view()` is 1 for the nominal picture and follows the picture's lines and
 the camera's angle (`trino_core::scene::lod_view`): an N64's 240 lines draw a level from two ninths
 of the distance, and a narrow lens from farther. The distance in the file is the same for every
-platform; the renderer that draws moves it.
+platform that bakes the same mesh; the renderer that draws moves it. Where a console has a master of
+its own, its levels and their errors are that mesh's (`platform_model_facts`), while the boxes that
+colliders take stay the PC's, the same on every platform. No level starts before the one it follows:
+an impostor's reach is not its mesh's, and in a small picture it came first.
 
 In a scene, `lod: Auto` (or `Auto(pixels: 2.0, cull: 300.0, impostor: "impostors/x")`) asks for it.
 Levels written by hand keep their distances, moved by `lod_bias` alone as before. A generated level
@@ -88,9 +107,11 @@ reach takes the place a mesh level leaves empty in the record.
 The picker knows which level it drew: a level once drawn starts 10 % nearer (`LOD_RETURN`). A
 camera oscillating by 1 % changes level at most once. Inside that band the error may be up to 1.11
 pixels. `SceneNode::lod_from` and the other pickers that ask nothing of the past stay as they were,
-for a game that wants them. What a picker remembers is a `LodState` (two bytes): `NodeOpts::lod` for
-`draw_nodes_opts`, and each slot of an `EntityStore`. It is presentation: never hashed, never
-in a snapshot's decisions.
+for a game that wants them. What a picker remembers is a `LodState` (four bytes: two of them say
+whose it is, so an entity born in a dead one's slot starts anew): `NodeOpts::lod` for
+`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. It is presentation: never hashed, never
+in a snapshot's decisions. One set serves one view: a mirror drawn with the screen's would take it
+for a camera that jumps.
 
 The editor's views keep no such state: they draw the same picture whatever was drawn before.
 
@@ -104,6 +125,7 @@ and of the marked lamps are cut the same way.
 
 - A draw that blends, water and a liquid fade by their opacity instead: dither over a blend shows.
 - An outline hull is drawn whole by the level that leads, and a blob shadow by the one that comes.
+- A level reached while two others change waits for them: a fast camera crosses one pair at a time.
 - Nothing is fading in most frames, and then nothing is different: the same draws, the same pipelines.
 
 The consoles change at once, with the same 10 %.
@@ -138,4 +160,5 @@ of a model without any keeps its bytes.
 
 - A project without `lods` bakes the same bytes, and a scene without `Auto` keeps its version.
 - A level costs its bytes on every target that loads the model: on the N64, in its group, in RAM.
+  A level of a model with a skeleton repeats the skeleton and the clips.
 - Double draws last a quarter of a second for each object that changes.

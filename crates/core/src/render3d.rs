@@ -2686,7 +2686,7 @@ impl Default for Camera3 {
 /// Focal length in pixels for a vertical field of view on a picture
 /// `screen_h` pixels tall: the one expression [`TnlContext::new`] and
 /// [`Camera3::world_to_screen`] share.
-fn focal_length(fov_y: f32, screen_h: f32) -> f32 {
+pub(crate) fn focal_length(fov_y: f32, screen_h: f32) -> f32 {
     let half_fov = fov_y * 0.5;
     crate::math3d::cos(half_fov) / crate::math3d::sin(half_fov) * screen_h * 0.5
 }

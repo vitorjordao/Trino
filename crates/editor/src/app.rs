@@ -6782,7 +6782,7 @@ impl App {
                         continue;
                     }
                     left.models -= 1;
-                    let img = self.thumbs.model(m);
+                    let img = self.thumbs.model(m, &self.project);
                     let filter = egui::TextureOptions::LINEAR;
                     let tex = ctx.load_texture(format!("thumb:{l}"), img, filter);
                     self.project.models.get_mut(&l).unwrap().thumb = Some(tex);

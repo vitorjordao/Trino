@@ -297,6 +297,7 @@ fn scene_shot(
     for m in assets.models {
         r.upload_mesh(ModelId(m.id), m.tmdl);
     }
+    crate::post::upload_blobs(&mut r, &assets.blobs)?;
     if let Some(mode) = opts.simulate() {
         r.set_cvd_view(mode);
     }

@@ -1052,8 +1052,16 @@ impl Thumbnailer {
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
     }
 
-    pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
+    /// The palette a model is drawn with, if any (issue #367).
+    fn dress(&mut self, tmdl: &[u8], project: &Project) {
+        if let Some(id) = Mesh::from_tmdl(tmdl).ok().and_then(|m| m.surf_palette()) {
+            project.upload_palettes(self.renderer(), &[id.0]);
+        }
+    }
+
+    pub fn model(&mut self, m: &ModelAsset, project: &Project) -> egui::ColorImage {
         let id = ModelId(m.id);
+        self.dress(&m.tmdl, project);
         self.renderer().upload_mesh(id, m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
         let picture = self.render(id, c, m.radius.max(0.01), &ModelParams::DEFAULT);
@@ -1107,6 +1115,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
+            self.dress(&m.tmdl, project);
             self.renderer().upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {

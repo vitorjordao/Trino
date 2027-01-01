@@ -2,13 +2,15 @@
 //! ui shot`, the UI goldens): the PC renderer at the target's profile and
 //! size, the project's fonts, the sprites and models the screen names.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use trino_asset_pipeline::{Manifest, Platform, resolve_source};
+use trino_asset_pipeline::{Manifest, Platform, palette, resolve_source};
+use trino_core::palette::PaletteId;
 use trino_core::{
     Color, Family, FontId, InputState, ModelId, Renderer, SpriteId, Ui, UiEnv, UiStats,
 };
-use trino_render_wgpu::{PcRenderer, SimProfile};
+use trino_render_wgpu::{PaletteArray, PcRenderer, SimProfile};
 use trino_scene::ui::{Flat, Kind, Langs, ScreenDef, apply_access_preview, apply_preview};
 
 /// What to render.
@@ -102,7 +104,9 @@ pub fn upload(
         let (w, h, rgba) = trino_asset_pipeline::decode_png(&source)?;
         r.upload_sprite(SpriteId::from_path(&logical), w, h, &rgba);
     }
-    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+    let palettes = palette::PaletteMemo::default();
+    // The palettes the screen's models are drawn with, and their textures.
+    let mut drawn = BTreeSet::new();
     for logical in models {
         let Some(decl) = logical
             .strip_prefix("models/")
@@ -115,6 +119,67 @@ pub fn upload(
         let opts = manifest.model_options(&assets, platform, short, decl, &palettes)?;
         let tmdl = trino_asset_pipeline::bake_model(&source, &opts)?;
         r.upload_mesh(ModelId::from_path(&logical), tmdl);
+        drawn.extend(decl.palette.clone());
+    }
+    // The consoles draw a palette model's baked colors.
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        bake_palettes(r, &assets, manifest, platform, &drawn)?;
+    }
+    Ok(())
+}
+
+/// Bake the palettes `logicals` (`surfaces/<name>`) and upload them.
+fn bake_palettes(
+    r: &mut PcRenderer,
+    assets: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    logicals: &BTreeSet<String>,
+) -> Result<(), String> {
+    let mut blobs = HashMap::new();
+    for logical in logicals {
+        let (def, _) = palette::load_def(assets, manifest, logical)?;
+        for b in palette::bake_blobs(assets, manifest, (platform, 1), logical, &def)? {
+            blobs.insert(trino_core::asset_id(&b.logical), b.bytes);
+        }
+    }
+    let blobs = blobs.iter().map(|(&id, b)| (id, b.as_slice())).collect();
+    upload_palettes(r, &blobs)
+}
+
+/// Upload the surface palettes among a bake's `blobs` (issue #367), with
+/// their textures: every shot's renderer takes them here. (xtask does not
+/// link the runner, whose hosts do the same.)
+pub fn upload_palettes(r: &mut PcRenderer, blobs: &HashMap<u32, &[u8]>) -> Result<(), String> {
+    let blob = |id| blobs.get(&id).copied();
+    let ids: Vec<u32> = blobs.keys().copied().collect();
+    for id in palette::tables_of(&blob, &ids, []) {
+        let failed = |e: String| format!("palette {id:#010x}: {e}");
+        let baked = palette::baked(&blob, id).map_err(failed)?;
+        let id = PaletteId(id);
+        r.upload_palette(id, baked.table)
+            .map_err(|e| failed(format!("{e:?}")))?;
+        for (which, array) in [
+            (PaletteArray::Color, &baked.color),
+            (PaletteArray::Maps, &baked.maps),
+        ] {
+            let decoded = array
+                .decoded()
+                .ok_or_else(|| failed("a layer does not decode".into()))?;
+            let layers: Vec<Vec<&[u8]>> = decoded
+                .iter()
+                .map(|l| l.iter().map(Vec::as_slice).collect())
+                .collect();
+            let layers: Vec<&[&[u8]]> = layers.iter().map(Vec::as_slice).collect();
+            if !r.upload_palette_layers(id, which, None, &layers) {
+                return Err(failed("its layers are not the size its table says".into()));
+            }
+        }
+        if let Some(d) = baked.dirt {
+            let pixels = d.format.decode(d.width, d.height, d.levels[0]);
+            let pixels = pixels.ok_or_else(|| failed("the dirt does not decode".into()))?;
+            r.upload_sprite(d.id, d.width, d.height, &pixels);
+        }
     }
     Ok(())
 }

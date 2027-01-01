@@ -1545,22 +1545,14 @@ fn bake_palette(
         }
     }
     let unit = session.unit(logical, &settings, inputs, || {
-        let textures = palette::textures(assets_root, manifest, platform, logical, &def)?;
-        let layers = palette::layers(logical, &textures);
-        let encoded = crate::par::map_ordered(threads, &layers, |layer| {
-            palette::encode_layer(platform, &def, layer)
-        });
-        let mut entries = Vec::with_capacity(layers.len() + 1);
-        for (layer, encoded) in layers.iter().zip(encoded) {
-            let (bytes, format) = encoded.map_err(|e| format!("`{}`: {e}", layer.logical))?;
-            let file = format!("{:08x}.blob", asset_id(&layer.logical));
-            let changed = session.write(&file, &bytes)?;
-            entries.push(blob_entry(layer.logical.clone(), file, format, changed));
+        let how = (platform, threads);
+        let blobs = palette::bake_blobs(assets_root, manifest, how, logical, &def)?;
+        let mut entries = Vec::with_capacity(blobs.len());
+        for b in blobs {
+            let file = format!("{:08x}.blob", asset_id(&b.logical));
+            let changed = session.write(&file, &b.bytes)?;
+            entries.push(blob_entry(b.logical, file, b.format, changed));
         }
-        let table = palette::blob(logical, &def, &textures);
-        let file = format!("{:08x}.blob", asset_id(logical));
-        let changed = session.write(&file, &table)?;
-        entries.push(blob_entry(logical.to_string(), file, "TPAL", changed));
         Ok(UnitBake {
             entries,
             bounds: None,

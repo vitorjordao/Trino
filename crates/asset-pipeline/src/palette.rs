@@ -535,6 +535,44 @@ pub fn encode_layer(
     Ok((sprite.write(), "TBCS"))
 }
 
+/// One blob of a baked palette: its logical name, bytes and the format the
+/// index gives it.
+pub struct Blob {
+    pub logical: String,
+    pub bytes: Vec<u8>,
+    pub format: &'static str,
+}
+
+/// What the palette `logical` (`def`) is on `platform` (PC or Web): its
+/// layers, the dirt and, last, its table.
+pub fn bake_blobs(
+    assets_root: &Path,
+    manifest: &Manifest,
+    (platform, threads): (Platform, u32),
+    logical: &str,
+    def: &PaletteDef,
+) -> Result<Vec<Blob>, String> {
+    let textures = textures(assets_root, manifest, platform, logical, def)?;
+    let layers = layers(logical, &textures);
+    let encoded =
+        crate::par::map_ordered(threads, &layers, |layer| encode_layer(platform, def, layer));
+    let mut blobs = Vec::with_capacity(layers.len() + 1);
+    for (layer, encoded) in layers.iter().zip(encoded) {
+        let (bytes, format) = encoded.map_err(|e| format!("`{}`: {e}", layer.logical))?;
+        blobs.push(Blob {
+            logical: layer.logical.clone(),
+            bytes,
+            format,
+        });
+    }
+    blobs.push(Blob {
+        logical: logical.to_string(),
+        bytes: blob(logical, def, &textures),
+        format: "TPAL",
+    });
+    Ok(blobs)
+}
+
 /// GPU bytes of a palette: the two arrays (every layer and mip level) and
 /// the dirt.
 pub fn texture_bytes(

@@ -289,6 +289,8 @@ fn one(
         gen_name(req.scene, Kind::Paint, &identity)
     };
     if matches!(req.target, Target::Pc | Target::Web) {
+        // (Its model is drawn as it was: a mask changes no triangle.)
+        report.tris_out += tris;
         let bytes = mask_blob(ModelId(model.0), &surf);
         let made = named(&bytes);
         let blob = match out.blobs.iter().position(|b| b.name == made) {

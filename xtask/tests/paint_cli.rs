@@ -55,7 +55,7 @@ fn fill_info_and_transfer_follow_a_changed_model() {
     );
     write(
         "assets/manifest.toml",
-        "[models.box]\nfile = \"models/box.prim.ron\"\n",
+        "version = 1\n\n[models.box]\nfile = \"models/box.prim.ron\"\n",
     );
     write("assets/shared/models/box.prim.ron", &prim(1.0));
     write("scenes/yard.scene.ron", SCENE);

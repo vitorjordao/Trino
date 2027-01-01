@@ -49,6 +49,8 @@ pub struct ScenePlayer {
     access_data: trino_core::access::AccessBlob,
     /// The scene's lights in the frame (issue #176).
     lamps: trino_core::LightPicker,
+    /// The level of detail each item drew last (ADR 0132).
+    levels: Vec<trino_core::LodState>,
     /// The entities' particle effects (issue #339), and the project's.
     effects: EffectPlayback,
     defs: std::collections::BTreeMap<String, ParticlesDef>,
@@ -145,12 +147,13 @@ fn read_stamped(
     }
 }
 
-/// Materials + prefabs + baked model bounds (for `Auto` colliders) and
-/// submesh counts (for a model's `materials`).
+/// Materials + prefabs + what the baked models tell a scene: their boxes (for
+/// `Auto` colliders), submesh counts (for a model's `materials`) and levels
+/// of detail (for `lod: Auto`), and the baked impostors.
 fn load_library(root: &Path) -> Library {
     let mut lib = Library::load(root);
-    (lib.model_bounds, lib.model_submeshes) =
-        trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
+    lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
 
@@ -211,6 +214,7 @@ impl ScenePlayer {
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
+            levels: Vec::new(),
             effects: EffectPlayback::default(),
             defs: particles::load_all(&root.join("assets")),
             through: None,
@@ -260,6 +264,7 @@ impl ScenePlayer {
                 self.defs = particles::load_all(&self.root.join("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
+                self.levels.clear();
                 println!("scene reloaded ({})", self.path.display());
                 self.report();
             }
@@ -287,6 +292,7 @@ impl ScenePlayer {
             self.through = Some(self.through.map_or(0, |i| i + 1));
             // (Another view: the lamps of the last one do not fade in it.)
             self.lamps.clear();
+            self.levels.clear();
         }
         self.select = select;
         self.yaw += d.x * 1.6 * dt;
@@ -372,24 +378,26 @@ impl ScenePlayer {
         let sources = resolved.light_sources(visible);
         self.lamps.pick(&view, caps, dt, sources);
         self.lamps.apply(r);
-        for item in &resolved.items {
+        // The quality preset's LOD bias (#55) moves the LOD starts, and the
+        // picture's size and lens those of `lod: Auto` (ADR 0132).
+        let scales = (r.lod_bias(), r.lod_view());
+        let fades = r.set_lod_fade(None);
+        let fresh = trino_core::LodState::NEW;
+        self.levels.resize(resolved.items.len(), fresh);
+        for (item, level) in resolved.items.iter().zip(&mut self.levels) {
             if !trino_core::vis::in_view(item.cell, visible)
                 || through
                     .as_ref()
                     .is_some_and(|(from, view)| !item.shown_by(from, view, &self.lib.model_bounds))
             {
+                *level = fresh;
                 continue;
             }
-            // The quality preset's LOD bias (#55) moves the LOD starts.
-            if let Some(id) = item.lod_from_biased(camera.eye, r.lod_bias()).model() {
-                let access = trino_core::NodeAccess::new(
-                    self.access_data.data(),
-                    &self.access,
-                    Some(&camera),
-                );
-                let params = item.params_for(&access);
-                item.draw_with(r, id, &item.matrix, &params, &access);
-            }
+            let now = item.lod_step(Some((level, dt)), camera.eye, scales, fades);
+            let access =
+                trino_core::NodeAccess::new(self.access_data.data(), &self.access, Some(&camera));
+            let params = item.params_for(&access);
+            item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
             }

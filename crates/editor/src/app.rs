@@ -234,6 +234,9 @@ pub enum Cmd {
     /// Bake (`Some`) or stop baking (`None`) ambient occlusion into a
     /// model's vertex colors: the manifest's `ao` (the watcher rebakes).
     SetModelAo(String, Option<pipeline::AoBake>),
+    /// The levels of detail the bake makes of a model (`[models.*] lods`), or
+    /// none. Name without `models/`.
+    SetModelLods(String, Option<pipeline::simplify::LodGenDecl>),
     /// A texture's manifest `formats` entry for one platform (`None`: the
     /// platform's default).
     SetTextureFormat(String, pipeline::Platform, Option<String>),
@@ -1145,6 +1148,7 @@ impl App {
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
         lib.model_submeshes = project.model_submeshes();
+        lib.model_lods = project.model_lods();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -2000,6 +2004,7 @@ impl App {
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
         self.lib.model_submeshes = self.project.model_submeshes();
+        self.lib.model_lods = self.project.model_lods();
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -2352,6 +2357,7 @@ impl App {
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
                     self.lib.model_submeshes = self.project.model_submeshes();
+                    self.lib.model_lods = self.project.model_lods();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -3450,6 +3456,19 @@ impl App {
                             "models/{name}: baking ambient occlusion into its vertex colors"
                         ),
                         None => format!("models/{name}: baked ambient occlusion removed"),
+                    },
+                );
+            }
+            Cmd::SetModelLods(name, lods) => {
+                self.project.set_model_lods(&name, lods.as_ref())?;
+                if let Some(m) = self.project.models.get_mut(&format!("models/{name}")) {
+                    m.lods = lods.clone();
+                }
+                self.log.toast(
+                    Level::Ok,
+                    match lods {
+                        Some(_) => format!("models/{name}: making its levels of detail"),
+                        None => format!("models/{name}: no levels of detail made any more"),
                     },
                 );
             }

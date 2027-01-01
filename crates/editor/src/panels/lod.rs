@@ -13,6 +13,8 @@ use eframe::egui::{self, RichText};
 use trino_core::perf::N64_COST;
 use trino_scene::{LodAt, LodDef, Target};
 
+use trino_asset_pipeline::lods::LevelReport;
+
 use crate::panels::platforms::ModelInfo;
 use crate::theme::{self, c, icon};
 
@@ -23,6 +25,10 @@ pub struct Choices<'a> {
     pub impostors: &'a [String],
     /// The entity's own model (the level before the first one).
     pub base: Option<&'a ModelInfo>,
+    /// The levels the bake made of it (the manifest's `lods`).
+    pub made: &'a [LevelReport],
+    /// The largest of the entity's axes in the world.
+    pub scale: f32,
 }
 
 const CULL: &str = "Nothing (cull)";
@@ -176,6 +182,18 @@ pub fn ui(
         changed = true;
     }
     ui.horizontal_wrapped(|ui| {
+        // (Beside levels written by hand they are only shown.)
+        let drawn = choices.made.iter().any(|l| l.drawn);
+        if lod.is_empty()
+            && drawn
+            && ui
+                .small_button(format!("{} Use the made levels", icon::STACK))
+                .on_hover_text("The bake's levels, each from where its error is a pixel")
+                .clicked()
+        {
+            *lod = crate::panels::levels::by_hand(choices.made, choices.scale);
+            changed = true;
+        }
         if ui
             .small_button(format!("{} Add level", icon::PLUS))
             .on_hover_text(
@@ -192,6 +210,8 @@ pub fn ui(
             changed = true;
         }
     });
+    let full = choices.base.map_or(0, |b| b.tris);
+    crate::panels::levels::beside(ui, choices.made, full, choices.scale);
 
     // Live preview: draw this entity as if the camera were `d` away.
     if !lod.is_empty() {

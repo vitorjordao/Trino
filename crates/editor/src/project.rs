@@ -74,6 +74,9 @@ pub struct ModelAsset {
     pub max: [f32; 3],
     /// What each joint moves (`Mesh::joint_reach`): a bound in any pose.
     pub reach: Vec<Option<(Vec3, Vec3)>>,
+    /// The model it is a generated level of (the manifest's `lods`, issue
+    /// #376), and how far from it, in metres.
+    pub lod: Option<(String, f32)>,
     /// Bounding sphere (covers animation).
     pub center: [f32; 3],
     pub radius: f32,
@@ -84,6 +87,8 @@ pub struct ModelAsset {
     /// Ambient occlusion baked into its vertex colors (the manifest's
     /// `ao`).
     pub ao: Option<pipeline::AoBake>,
+    /// Manifest `lods` (the levels of detail the bake makes of it).
+    pub lods: Option<pipeline::simplify::LodGenDecl>,
     /// The LUT the consoles' bake grades its colors through (the manifest's
     /// `grading`, issue #64), and that graded twin: what the Game view's
     /// console profiles draw.
@@ -198,6 +203,28 @@ impl Project {
         self.models.values().map(count).collect()
     }
 
+    /// The generated levels of each model that has any, as `lod: Auto`
+    /// draws them (`Library::model_lods`).
+    pub fn model_lods(&self) -> BTreeMap<String, Vec<trino_scene::ModelLod>> {
+        let mut out = BTreeMap::<String, Vec<_>>::new();
+        for m in self.models.values() {
+            if let Some((of, error)) = &m.lod {
+                out.entry(of.clone())
+                    .or_default()
+                    .push(trino_scene::ModelLod {
+                        path: m.logical.clone(),
+                        error: *error,
+                        tris: m.tris,
+                    });
+            }
+        }
+        for (of, levels) in &mut out {
+            let full = self.models.get(of).map_or(usize::MAX, |m| m.tris);
+            *levels = pipeline::model::useful_levels(full, std::mem::take(levels));
+        }
+        out
+    }
+
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).
     pub fn model_bounds(&self) -> BTreeMap<String, trino_scene::ModelBounds> {
         self.models
@@ -270,6 +297,9 @@ impl Project {
         if let Ok(formats) = pipeline::texture_formats(&self.baked_dir()) {
             self.n64_formats = formats.into_iter().collect();
         }
+        let lods = pipeline::generated_lods(&self.baked_dir()).unwrap_or_default();
+        let mut lods: BTreeMap<String, (String, f32)> =
+            lods.into_iter().map(|(l, of, e)| (l, (of, e))).collect();
         let mut n = 0;
         for s in assets.sprites {
             n += 1;
@@ -300,6 +330,7 @@ impl Project {
             let source = decl.map(|d| d.file.clone()).unwrap_or_default();
             let opts = decl.map(|d| d.options()).unwrap_or_default();
             let ao = opts.ao.clone();
+            let asked = decl.and_then(|d| d.lods.clone());
             let grading = decl.and_then(|d| d.grading.clone());
             let src_path = self.resolve_source(&source);
             let proxy = if source.ends_with(".prim.ron") {
@@ -356,12 +387,14 @@ impl Project {
                 min,
                 max,
                 reach,
+                lod: lods.remove(&m.logical),
                 center,
                 radius,
                 clips,
                 source,
                 proxy,
                 ao,
+                lods: asked,
                 grading,
                 graded: m.graded,
                 root_motion: opts.root_motion,
@@ -663,6 +696,24 @@ impl Project {
         self.edit_manifest(&[("models", name)], |t| {
             edit::set_model_ao(t, name, value.as_deref())
         })
+    }
+
+    /// Have the bake make levels of detail of a model (`Some`) or none: its
+    /// manifest `lods` line (live: the watcher rebakes).
+    pub fn set_model_lods(
+        &self,
+        name: &str,
+        lods: Option<&pipeline::simplify::LodGenDecl>,
+    ) -> Result<(), String> {
+        let value = lods.map(|l| l.to_toml());
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_lods(t, name, value.as_deref())
+        })
+    }
+
+    /// The models somebody made: without the levels of detail the bake did.
+    pub fn own_models(&self) -> impl Iterator<Item = &ModelAsset> {
+        self.models.values().filter(|m| m.lod.is_none())
     }
 
     /// A clip's timeline events (Animation tab): its manifest

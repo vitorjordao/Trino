@@ -178,9 +178,10 @@ impl Problems {
         }
         // The files as they are, like the command; what the models are like
         // is known already.
-        let (bounds, submeshes, impostors) = (
+        let (bounds, submeshes, lods, impostors) = (
             lib.model_bounds.clone(),
             lib.model_submeshes.clone(),
+            lib.model_lods.clone(),
             lib.impostors.clone(),
         );
         let (say, done) = channel();
@@ -189,6 +190,7 @@ impl Problems {
             let mut lib = Library::load(&root);
             lib.model_bounds = bounds;
             lib.model_submeshes = submeshes;
+            lib.model_lods = lods;
             lib.impostors = impostors;
             let mut check = Checker::new(&root, &lib);
             for s in &scenes {

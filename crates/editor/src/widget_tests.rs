@@ -575,6 +575,8 @@ struct LodState {
     preview: Option<f32>,
     changes: usize,
     fonts: bool,
+    /// What the bake made of the tree.
+    made: Vec<trino_asset_pipeline::lods::LevelReport>,
 }
 
 fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, LodState> {
@@ -605,6 +607,8 @@ fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, Lo
                     models,
                     impostors,
                     base: models.first(),
+                    made: &s.made,
+                    scale: 2.0,
                 };
                 if crate::panels::lod::ui(ui, &mut s.lod, &choices, &mut s.preview) {
                     s.changes += 1;
@@ -615,10 +619,48 @@ fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, Lo
                 preview: None,
                 changes: 0,
                 fonts: false,
+                made: Vec::new(),
             },
         );
     h.run();
     h
+}
+
+/// The levels the bake made stand beside the ones written by hand, and an
+/// empty chain takes them as they are (issue #376).
+#[test]
+fn the_levels_the_bake_made_are_shown_and_become_a_chain() {
+    use trino_asset_pipeline::lods::{LevelReport, starts};
+    let made = |k: usize, error: f32, tris: usize| LevelReport {
+        path: format!("models/tree.lod{k}"),
+        allowed: error,
+        error,
+        tris,
+        verts: tris,
+        bytes: tris * 20,
+        drawn: true,
+        starts: starts(error, &([-1.0, 0.0, 0.0], [0.0; 3])),
+    };
+    for width in [260.0, 480.0] {
+        let mut h = lod_harness(width, Vec::new());
+        assert!(h.query_by_label_contains("Use the made levels").is_none());
+        h.state_mut().made = vec![made(1, 0.01, 300), made(2, 0.04, 90)];
+        h.run();
+        assert!(h.query_by_label_contains("lod1: 300 tris (50 %)").is_some());
+        assert!(h.query_by_label_contains("lod2: 90 tris (15 %)").is_some());
+        let size = eframe::egui::vec2(width, 700.0);
+        crate::layout_audit::assert_clean(&mut h, size, false, "the made levels");
+        h.get_by_label_contains("Use the made levels").click();
+        h.run();
+        let s = h.state();
+        assert_eq!((s.lod.len(), s.changes), (2, 1));
+        assert_eq!(s.lod[1].path.as_deref(), Some("models/tree.lod2"));
+        // Twice the size, twice as far (`beside` says the same).
+        assert!((s.lod[0].distance - 2.0 * (9.353 + 1.0)).abs() < 0.11);
+        // A chain of its own stays as it is: they are only shown.
+        assert!(h.query_by_label_contains("Use the made levels").is_none());
+        assert!(h.query_by_label_contains("lod1: 300 tris").is_some());
+    }
 }
 
 /// The LOD chain editor: add levels, make one an impostor, skip it on the

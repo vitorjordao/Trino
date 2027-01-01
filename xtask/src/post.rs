@@ -584,7 +584,8 @@ pub fn shot_scenes(
             r.take_lut_blob(b.id, &b.bytes);
         }
         let mut lib = trino_scene::Library::load(root);
-        lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+        trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
+        lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
         let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
         (lib, defs)
     } else {
@@ -666,7 +667,11 @@ pub fn shot_scenes(
                 if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
                     continue;
                 }
-                if let Some(id) = item.model_from(cam.eye) {
+                let pick = item.lod_in(cam.eye, (r.lod_bias(), r.lod_view()));
+                if let trino_core::LodPick::Impostor(imp) = pick {
+                    imp.draw(&mut r, &item.matrix, cam.eye, item.params.tint);
+                }
+                if let Some(id) = pick.model() {
                     if let Some(c) = item.alpha_cutoff {
                         r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
                     }

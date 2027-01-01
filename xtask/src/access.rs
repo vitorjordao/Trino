@@ -302,7 +302,7 @@ fn scene_shot(
     }
     let scene = trino_scene::Scene::load(file)?;
     let mut lib = trino_scene::Library::load(root);
-    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
     let env = &scene.environment;
     let target = match family {
         Family::N64 => trino_scene::Target::N64,

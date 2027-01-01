@@ -86,8 +86,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
 /// colliders resolve against them).
 pub fn load_library(root: &Path) -> Library {
     let mut lib = Library::load(root);
-    (lib.model_bounds, lib.model_submeshes) =
-        trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
     lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
@@ -414,7 +413,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     s.receivers
                 );
                 format!(
-                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}}}",
+                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}}}",
                     b.target.key(),
                     b.target.hw_tier().key(),
                     b.model_bytes,
@@ -428,6 +427,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     b.tnl.culled,
                     b.billboards,
                     b.lod,
+                    b.lod_tris,
                     b.rsp_draws,
                     b.rsp_tris,
                     b.cpu_draws,
@@ -475,6 +475,9 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b.billboards,
             b.lod
         );
+        if let Some(line) = trino_scene::budget::lod_line(b) {
+            println!("       {line}");
+        }
         // The tier's hardware and the models' share of its RAM (#54).
         if let Some(line) = trino_scene::budget::hardware_line(b.target) {
             println!("       {line}");

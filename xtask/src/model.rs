@@ -155,6 +155,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         if compressed {
             r.add_compression(&path, &opts);
         }
+        r.add_levels(root, file);
         r
     }) {
         Ok(report) => {
@@ -256,6 +257,9 @@ pub struct Report {
     pub show_topology: bool,
     /// Topology errors fail the gate (`--strict`).
     pub strict: bool,
+    /// The levels of detail the bake makes of it (the manifest's `lods`,
+    /// issue #376). Empty for a file, and for a model without any.
+    pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -331,6 +335,27 @@ fn pose(root: &Path, model: &str, rest: &[&str]) -> ExitCode {
 }
 
 impl Report {
+    /// The levels the manifest asks for of `models/<name>`.
+    pub fn add_levels(&mut self, root: &Path, file: &str) {
+        let Some(name) = file.strip_prefix("models/") else {
+            return;
+        };
+        if Path::new(file).exists() || !root.join("assets/manifest.toml").exists() {
+            return;
+        }
+        match trino_asset_pipeline::lods::report(&root.join("assets"), name) {
+            Ok(levels) => self.levels = levels,
+            Err(e) => self.errors.push(format!("lods: {e}")),
+        }
+        for l in self.levels.iter().filter(|l| !l.drawn) {
+            self.warnings.push(format!(
+                "{} is never drawn: another level has no more triangles and is no farther \
+                 from the model (give it a larger error, or ask for fewer levels)",
+                l.path
+            ));
+        }
+    }
+
     /// `--compressed`: every clip as `ANMC` would be (bytes, keys, worst error).
     pub fn add_compression(&mut self, path: &Path, opts: &ModelOptions) {
         let bounds = opts.anim_compression.unwrap_or_default();
@@ -401,6 +426,25 @@ impl Report {
                 )
             })
             .collect();
+        let levels: Vec<String> = self
+            .levels
+            .iter()
+            .map(|l| {
+                let starts = l.starts.iter().map(|(t, d)| format!("\"{}\":{d}", t.key()));
+                format!(
+                    "{{\"path\":{},\"triangles\":{},\"vertices\":{},\"bytes\":{},\"error_m\":{},\"allowed_m\":{},\"drawn\":{},\"starts_m\":{{{}}}}}",
+                    quote(&l.path),
+                    l.tris,
+                    l.verts,
+                    l.bytes,
+                    l.error,
+                    l.allowed,
+                    l.drawn,
+                    starts.collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
+        let levels = levels.join(",");
         let boxes: Vec<String> = self
             .joint_bounds
             .iter()
@@ -544,7 +588,7 @@ impl Report {
             )
         };
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -631,6 +675,31 @@ impl Report {
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
             }
+        }
+        if !self.levels.is_empty() {
+            s += "  levels of detail (`lod: Auto` in a scene; from where, at the model's own \
+                  size and 60 degrees of view):\n";
+        }
+        for l in &self.levels {
+            let from = l
+                .starts
+                .iter()
+                .map(|(t, d)| format!("{} {d:.1} m", t.label()));
+            s += &format!(
+                "    {}: {} triangles ({:.0}%), {} vertices, {:.1} KB, {:.1} mm off of the {:.1} \
+                 allowed; {}\n",
+                l.path,
+                l.tris,
+                100.0 * l.tris as f32 / self.tris.max(1) as f32,
+                l.verts,
+                l.bytes as f32 / 1024.0,
+                l.error * 1000.0,
+                l.allowed * 1000.0,
+                match l.drawn {
+                    true => from.collect::<Vec<_>>().join(", "),
+                    false => "never drawn".to_string(),
+                }
+            );
         }
         if !self.submeshes.is_empty() {
             s += &format!(
@@ -944,6 +1013,7 @@ pub fn inspect_with_topology(
         topology,
         show_topology,
         strict,
+        levels: Vec::new(),
     })
 }
 

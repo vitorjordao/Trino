@@ -161,6 +161,9 @@ Frame of the street camera, `scene budget`:
   merges whatever has two meshes and no more than eight copies of one, with no
   cost measured; it wants revisiting before the street is marked (the Web, where
   a draw costs more, was not timed).
+- The consoles' looks are not exact to the bit: a vertex placed at the bake can
+  round the other way from the one the node's matrix places, which on CI's
+  driver is 8 pixels of 76 800 by one level in one view of the tests.
 - Pictures at that camera: the consoles' looks are the same to the pixel, the PC
   0.018/255 apart in the mean (58 pixels of 307 200 by more than 8/255).
 - Not measured: ares, Azahar and WebGL2 times.

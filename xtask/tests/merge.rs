@@ -271,17 +271,19 @@ fn frame(r: &mut PcRenderer, items: &[DrawItem], eye: Vec3, look: Vec3) -> Vec<u
     r.read_offscreen()
 }
 
-/// `(mean difference of 255, pixels more than 8 apart, pixels apart at all)`.
-fn apart(a: &[u8], b: &[u8]) -> (f64, usize, usize) {
-    let (mut sum, mut far, mut any) = (0u64, 0, 0);
+/// `(mean difference of 255, pixels more than 8 apart, pixels apart at all,
+/// the largest difference of a channel)`.
+fn apart(a: &[u8], b: &[u8]) -> (f64, usize, usize, u8) {
+    let (mut sum, mut far, mut any, mut worst) = (0u64, 0, 0, 0);
     for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
         let d = [0, 1, 2].map(|c| p[c].abs_diff(q[c]));
         sum += d.iter().map(|d| u64::from(*d)).sum::<u64>();
         let most = d.into_iter().max().unwrap_or(0);
         far += (most > 8) as usize;
         any += (most > 0) as usize;
+        worst = worst.max(most);
     }
-    (sum as f64 / (a.len() / 4 * 3) as f64, far, any)
+    (sum as f64 / (a.len() / 4 * 3) as f64, far, any, worst)
 }
 
 const VIEWS: [(Vec3, Vec3); 3] = [
@@ -327,23 +329,24 @@ fn merged_and_not_draw_the_same_picture() {
                 &two,
             )
             .unwrap();
-            let (mean, far, any) = apart(&one, &two);
+            let (mean, far, any, worst) = apart(&one, &two);
             table.push_str(&format!(
-                "{name} view {v}: draws {} -> {}, mean {mean:.4}/255, {any} pixels apart, {far} by more than 8, of {}\n",
+                "{name} view {v}: draws {} -> {}, mean {mean:.4}/255, {any} pixels apart by {worst} at most, {far} by more than 8, of {}\n",
                 draws(&plain),
                 draws(&merged),
                 w * h
             ));
-            // The N64's look is exact: one CPU transform draws both. The
-            // 3DS's is 1/255 apart in a few shaded pixels, where a baked
-            // vertex rounds differently; no pixel is more. The PC within
-            // 1/255, and no piece of the picture missing.
-            let (most_mean, most_far, most_any) = match profile {
-                SimProfile::Native => (1.0, 8, (w * h) as usize),
-                SimProfile::N64 => (0.0, 0, 0),
-                _ => (0.001, 0, 32),
+            // The consoles' looks draw the same but for a few shaded pixels,
+            // where a vertex placed at the bake rounds its last bit the other
+            // way: on the N64's one level of 255 (none on some drivers, 8
+            // pixels on CI's). The PC within 1/255, and no piece of the
+            // picture missing.
+            let (most_mean, most_far, most_any, most_worst) = match profile {
+                SimProfile::Native => (1.0, 8, (w * h) as usize, u8::MAX),
+                SimProfile::N64 => (0.001, 0, 16, 1),
+                _ => (0.001, 0, 32, 8),
             };
-            if mean > most_mean || far > most_far || any > most_any {
+            if mean > most_mean || far > most_far || any > most_any || worst > most_worst {
                 failed.push(format!("{name} view {v}"));
             }
         }

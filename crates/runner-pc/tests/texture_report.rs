@@ -1,0 +1,102 @@
+//! `texture report`'s bytes against what the renderer counts at run time
+//! (`TRINO_TEXTURES`, issue #363): the same project baked, uploaded by the
+//! runner and measured by the report, mip chains included.
+
+use std::path::{Path, PathBuf};
+
+use trino_asset_pipeline::{Platform, bake_all, texture};
+use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
+
+fn write_png(path: &Path, w: u32, h: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let rgba: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            [(x * 4) as u8, (y * 4) as u8, ((x ^ y) * 4) as u8, 255]
+        })
+        .collect();
+    let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+}
+
+/// A bitmap font of the engine, a BC1, a BC3 and a BC7 chain, a non-square
+/// RGBA8 chain and a sprite without one.
+fn project(root: &Path) -> PathBuf {
+    let assets = root.join("assets");
+    for (name, w, h) in [
+        ("bc1", 128, 128),
+        ("bc3", 64, 32),
+        ("bc7", 32, 32),
+        ("rgba", 64, 16),
+        ("plain", 20, 12),
+    ] {
+        write_png(&assets.join(format!("shared/sprites/{name}.png")), w, h);
+    }
+    let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/fonts/trino5x7.png");
+    std::fs::create_dir_all(assets.join("shared/fonts")).unwrap();
+    std::fs::copy(font, assets.join("shared/fonts/small.png")).unwrap();
+    let sprite = |name: &str, format: &str, mips: bool| {
+        format!(
+            "[sprites.{name}]\nfile = \"sprites/{name}.png\"\nmipmaps = {mips}\n\
+             formats = {{ n64 = \"RGBA5551\", pc = \"{format}\" }}\n"
+        )
+    };
+    std::fs::write(
+        assets.join("manifest.toml"),
+        format!(
+            "version = 1\n{}{}{}{}{}[fonts.small]\nfile = \"fonts/small.png\"\ncell = [6, 10]\n",
+            sprite("bc1", "BC1", true),
+            sprite("bc3", "BC3", true),
+            sprite("bc7", "BC7", true),
+            sprite("rgba", "RGBA8", true),
+            sprite("plain", "RGBA8", false),
+        ),
+    )
+    .unwrap();
+    assets
+}
+
+/// `bytes=` of a `TRINO_TEXTURES:` line.
+fn counted(renderer: &PcRenderer) -> u64 {
+    let line = trino_runner_pc::texture_line(renderer);
+    let field = line.split(" bytes=").nth(1).unwrap();
+    field.split(' ').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn the_report_counts_what_trino_textures_counts() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let assets = project(dir.path());
+    let out = dir.path().join("baked");
+    bake_all(&assets, Platform::Pc, &out).unwrap_or_else(|e| panic!("{e}"));
+    let mut renderer = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => r,
+        Err(e) => return eprintln!("skipping: no GPU ({e})"),
+    };
+    if !renderer.supports_bc() {
+        return eprintln!("skipping: this GPU samples no BC, the runner uploads decoded pixels");
+    }
+    // What the renderer holds of its own before the project's textures.
+    let before = counted(&renderer);
+    let mut audio = PcAudio::new_offline(48_000);
+    let mut platform = PcPlatform::new(&SimProfile::Native.caps());
+    trino_runner_pc::upload_assets(&out, &mut renderer, &mut audio, &mut platform, None).unwrap();
+
+    let entries = texture::report_project(&assets, &[Platform::Pc]).unwrap();
+    assert_eq!(entries.len(), 6);
+    let mut reported = 0;
+    for e in &entries {
+        let r = e.platforms[0].1.as_ref().unwrap();
+        let chained = !matches!(e.logical.as_str(), "sprites/plain" | "fonts/small");
+        assert_eq!(r.levels > 1, chained, "{}: {r:?}", e.logical);
+        if chained {
+            assert!(r.memory_bytes > r.bytes, "{}: {r:?}", e.logical);
+        }
+        let id = trino_core::SpriteId::from_path(&e.logical);
+        assert_eq!(renderer.sprite_bytes(id), r.memory_bytes, "{}", e.logical);
+        reported += r.memory_bytes;
+    }
+    assert_eq!(counted(&renderer) - before, reported);
+}

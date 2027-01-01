@@ -1,0 +1,143 @@
+// A house with an interior (issue #377, ADR 0133): the street is the
+// exterior cell, the house is one cell turned 30 degrees, and its front door
+// starts shut. With the door shut nothing of the room is drawn or loaded; it
+// starts loading within 4 m of the door (`preload`), and the door opens once
+// it is there. The walls are thick, and each side of one belongs to the cell
+// it faces: the outer shell to the street, the inner one to the house.
+// Baked as `[scenes.door]` for the self-test's `door` step.
+(
+    version: 18,
+    name: "door",
+    environment: (
+        clear: (120, 170, 220),
+        camera: (
+            eye: (0.0, 1.6, 9.0),
+            target: (0.0, 1.4, 0.0),
+            fov: 60.0,
+        ),
+        light: (
+            dir: (0.4, -0.8, 0.45),
+            color: (255, 244, 224),
+            ambient: 0.55,
+            ambient_color: (190, 210, 240),
+        ),
+    ),
+    entities: [
+        (
+            name: "street",
+            transform: (pos: (0.0, 2.0, 12.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true)),
+        ),
+        (
+            name: "ground",
+            transform: (pos: (0.0, -0.2, 0.0), rot: (0.0, 0.0, 0.0), scale: (16.0, 0.2, 16.0)),
+            model: Some((path: "models/wall", tint: Some((150, 140, 120, 255)))),
+        ),
+        (
+            name: "street-crate",
+            transform: (pos: (3.5, 0.0, 4.0), rot: (0.0, 20.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/crate")),
+        ),
+        // The house, 5 x 3 x 4 m inside, turned 30 degrees about its middle.
+        (
+            name: "house",
+            transform: (pos: (0.0, 0.0, -2.0), rot: (0.0, 30.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            children: [
+                (
+                    name: "inside",
+                    transform: (pos: (0.0, 1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                    vis: Some(Cell(
+                        size: (5.0, 3.0, 4.0),
+                        groups: ["selftest_level"],
+                        environment: Some((
+                            ambient: 0.3,
+                            ambient_color: (255, 220, 180),
+                            exposure: -0.5,
+                        )),
+                    )),
+                    children: [
+                        (
+                            name: "floor",
+                            transform: (pos: (0.0, -1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (5.0, 0.05, 4.0)),
+                            model: Some((path: "models/wall", tint: Some((230, 190, 160, 255)))),
+                        ),
+                        (
+                            name: "back",
+                            transform: (pos: (0.0, -1.5, -1.95), rot: (0.0, 0.0, 0.0), scale: (5.0, 3.0, 0.1)),
+                            model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
+                        ),
+                        (
+                            name: "left",
+                            transform: (pos: (-2.45, -1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.1, 3.0, 3.8)),
+                            model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
+                        ),
+                        (
+                            name: "right",
+                            transform: (pos: (2.45, -1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.1, 3.0, 3.8)),
+                            model: Some((path: "models/wall", tint: Some((210, 170, 150, 255)))),
+                        ),
+                        (
+                            name: "crate",
+                            transform: (pos: (-1.0, -1.5, -1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                            model: Some((path: "models/crate")),
+                        ),
+                        (
+                            name: "pillar",
+                            transform: (pos: (1.5, -1.5, -1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                            model: Some((path: "models/pillar", material: Some("materials/stone"))),
+                        ),
+                    ],
+                ),
+                // The outer shell, of the street: 0.1 m out of the room, so no
+                // crack shows between the two sides.
+                (
+                    name: "shell-back",
+                    transform: (pos: (0.0, 0.0, -2.15), rot: (0.0, 0.0, 0.0), scale: (5.4, 3.2, 0.2)),
+                    model: Some((path: "models/wall")),
+                ),
+                (
+                    name: "shell-left",
+                    transform: (pos: (-2.65, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.2, 3.2, 4.1)),
+                    model: Some((path: "models/wall")),
+                ),
+                (
+                    name: "shell-right",
+                    transform: (pos: (2.65, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.2, 3.2, 4.1)),
+                    model: Some((path: "models/wall")),
+                ),
+                (
+                    name: "front-left",
+                    transform: (pos: (-1.6, 0.0, 2.1), rot: (0.0, 0.0, 0.0), scale: (2.0, 3.2, 0.2)),
+                    model: Some((path: "models/wall")),
+                ),
+                (
+                    name: "front-right",
+                    transform: (pos: (1.6, 0.0, 2.1), rot: (0.0, 0.0, 0.0), scale: (2.0, 3.2, 0.2)),
+                    model: Some((path: "models/wall")),
+                ),
+                (
+                    name: "lintel",
+                    transform: (pos: (0.0, 2.2, 2.1), rot: (0.0, 0.0, 0.0), scale: (1.2, 1.0, 0.2)),
+                    model: Some((path: "models/wall")),
+                ),
+                (
+                    name: "roof",
+                    transform: (pos: (0.0, 3.05, 0.0), rot: (0.0, 0.0, 0.0), scale: (5.6, 0.2, 4.6)),
+                    model: Some((path: "models/wall", tint: Some((150, 80, 70, 255)))),
+                ),
+                // The doorway: it covers the opening, through both sides.
+                (
+                    name: "front-door",
+                    transform: (pos: (0.0, 1.1, 2.05), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                    vis: Some(Portal(
+                        size: (1.2, 2.2, 0.4),
+                        a: "inside",
+                        b: "street",
+                        open: false,
+                        preload: 4.0,
+                    )),
+                ),
+            ],
+        ),
+    ],
+)

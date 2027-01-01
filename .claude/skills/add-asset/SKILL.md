@@ -280,6 +280,26 @@ file = "scenes/level1.scene.ron"   # path from the PROJECT ROOT; bakes to a TSCN
 - **Baked scenes**: load with `BakedScene::parse(platform.blob(BlobId::from_path("scenes/level1"))?)`
   (see `scene-authoring`).
 
+## Levels of detail (lighter meshes, made by the bake)
+
+```toml
+[models.hut]
+file = "models/hut.glb"
+lods = { levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }   # metres (ADR 0132)
+```
+
+- Bakes `models/hut.lod1`, `.lod2`, `.lod3` beside it, in its groups, on every platform it bakes
+  for. Each differs from the model by at most its `error`, shading included. `error` left out is
+  4 mm and three times more per level; up to 6 levels.
+- `cargo xtask model inspect models/hut` lists them: triangles, bytes, measured error, where each
+  platform starts to draw it, and a warning for a level that is never drawn because it is no lighter
+  than the one before.
+- `lock`: `borders` keeps open edges and the points around markers, so parts of a kit at different
+  levels show no gap; `all` also every hard edge and seam; `sockets` only the markers; `none`.
+- In a scene: `lod: Auto` (`scene-authoring`). In the editor: the model's Inspector › Levels of
+  detail; an entity's LOD section shows the made levels beside those written by hand.
+- Name no model `<x>.lod1` yourself: the manifest refuses it when `<x>` has `lods`.
+
 ## Impostors (a model as a far-away billboard)
 
 A model pre-rendered from N yaws into one atlas, drawn as **one billboard, 2 triangles**
@@ -309,9 +329,10 @@ pitch, tiles and Bake). Both write:
 - The view shown is the rendered yaw nearest to the camera's direction in model space
   (`Impostor::view_for`, deterministic). The quad covers the bounding sphere; the light is
   baked in (billboards are unlit) and turns with the object.
-- Each `.timp` records a hash of the model it came from: `impostor check` (and the
-  editor's "stale" badge) catch a model edit that wasn't re-baked.
-- Textured models render with their vertex colors only (the bake ignores textures).
+- Each `.timp` records a hash of the model and its textures: `impostor check` (and the
+  editor's "stale" badge) catch an edit of either that wasn't re-baked.
+- A model is drawn under the textures baked into it (its manifest `texture`, its submeshes'
+  `textures`), holes cut out. A texture that only a material names is not there.
 - **N64 cost:** textured triangles are CPU-submitted (~44 µs a billboard,
   `N64_COST.us_per_billboard`). Most static meshes run on the RSP for less, so an impostor
   can make the N64 *slower* — give the N64 its own distance or `Never` in the LOD level.

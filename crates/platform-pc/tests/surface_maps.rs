@@ -18,12 +18,14 @@ use std::path::PathBuf;
 
 use common::{headless, model, sprite, write_png};
 use surface_ref::{Panel, Picture, RefScene, blob_of, compare};
+use trino_asset_pipeline::rig::{Binding, chain};
 use trino_core::lit::{Ambient, LinearLight, Reflection};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Color, DEFAULT_LIGHT, DetailTexture, LayerBlend, LocalLight, Mat34, Material, ModelParams,
-    QualitySettings, Renderer, SpriteId, SubmeshSurface, Surface, SurfaceLayer, SurfaceLayers,
-    SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
+    Blend, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh, Instance,
+    LayerBlend, LayersId, LocalLight, Mat34, Material, ModelParams, QualitySettings, RenderTarget,
+    Renderer, SpriteId, SubmeshSurface, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps,
+    SurfaceSetting, TexFilter, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -306,6 +308,159 @@ fn the_gpu_matches_the_reference() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The wall as a skin of two joints that `place` puts where the panel is.
+fn skinned(p: &Panel, place: &Mat34) -> Vec<u8> {
+    let mut skin = chain(2, 2, 3, 1.0, Binding::Rigid, 2);
+    let back = place.inverse();
+    let (o, n) = (back.transform_point(Vec3::ZERO), p.normal());
+    let n = (back.transform_point(n) - o).normalized();
+    let rest = p.p.map(|q| back.transform_point(q));
+    skin.positions = rest.map(|q| [q.x, q.y, q.z]).to_vec();
+    skin.normals = vec![[n.x, n.y, n.z]; 4];
+    skin.colors = vec![[255; 4]; 4];
+    skin.uvs = p.uv.map(|t| [t.x, t.y]).to_vec();
+    skin.indices = vec![0, 1, 2, 0, 2, 3];
+    skin.texture = Some(p.base.0);
+    skin.skeleton.as_mut().unwrap().joint_of_vertex = vec![0, 1, 1, 0];
+    skin.encode().unwrap()
+}
+
+/// Whatever way the wall is drawn it is the reference's wall, on both paths
+/// and both tiers: a copy of several, a skin, a mesh of this frame, a blended
+/// draw, light added to a black frame, a render target.
+#[test]
+fn every_way_to_draw_matches_the_reference() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let surface = Surface::of(maps()).with_layers(layers().with_relief(25));
+    let mut scene = one(surface, UPRIGHT);
+    scene.upload(&mut r);
+    let skin = model("models/skin");
+    let place = Mat34::from_rotation_scale_translation(
+        Vec3::new(0.4, 1.1, -0.3),
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(0.5, -0.7, 0.2),
+    );
+    r.upload_mesh(skin, skinned(&scene.panels[0], &place));
+    let screen = RenderTarget::new("targets/wall", SIZE.0, SIZE.1);
+    let ways = [
+        "instances",
+        "skin",
+        "dynamic",
+        "blended",
+        "additive",
+        "target",
+    ];
+    let mut failed = Vec::new();
+    for linear in [None, Some(linear())] {
+        scene.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for way in ways {
+                r.begin_frame(Color::BLACK);
+                if way == "target" {
+                    assert!(r.begin_target(&screen, Color::BLACK));
+                }
+                scene.light(&mut r);
+                let p = &scene.panels[0];
+                let mut params = p.params_in(&mut r);
+                let (id, lit) = (p.model, Material::VertexLit);
+                match way {
+                    "instances" => {
+                        let copies = [Instance::new(Mat34::IDENTITY)];
+                        r.draw_model_instances(id, &copies, &params);
+                    }
+                    "skin" => {
+                        let up = Mat34::from_rotation_scale_translation(
+                            Vec3::ZERO,
+                            Vec3::new(1.0, 1.0, 1.0),
+                            Vec3::new(0.0, 1.0, 0.0),
+                        );
+                        let pose = [place, place.mul(&up)];
+                        params.anim = r.push_joint_pose(skin, &pose, None);
+                        assert!(params.anim.is_some());
+                        r.draw_model_matrix(skin, &Mat34::IDENTITY, lit, &params);
+                    }
+                    "dynamic" => {
+                        let v = [0, 1, 2, 3].map(|k| DynVertex {
+                            uv: p.uv[k],
+                            ..DynVertex::new(p.p[k], p.normal(), Color::WHITE)
+                        });
+                        let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(p.base);
+                        r.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+                    }
+                    _ => {
+                        match way {
+                            "blended" => params.flags = params.flags.with(DrawFlags::BLEND),
+                            "additive" => params.blend = Blend::Add,
+                            _ => {}
+                        }
+                        r.draw_model_matrix(id, &Mat34::IDENTITY, lit, &params);
+                    }
+                }
+                if way == "target" {
+                    r.end_target();
+                }
+                r.end_frame();
+                let frame = match way {
+                    "target" => r.read_target(&screen).unwrap(),
+                    _ => r.read_offscreen(),
+                };
+                let what = format!("{way}, linear {}, gpu {hw}", linear.is_some());
+                let off = compare(&scene, r.internal_size(), &frame, 1);
+                eprintln!("{what}: {off:?}");
+                save(&format!("{what}.png"), &frame);
+                assert!(off.pixels > 20_000, "{what}: {off:?}");
+                if off.over as f32 > FEW * off.pixels as f32 || off.worst > 4.0 {
+                    failed.push(format!("{what}: {off:?}"));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Water takes no set, and a console's look none at all: byte for byte the
+/// draw without one.
+#[test]
+fn water_and_the_console_looks_ignore_the_set() {
+    let _g = gpu();
+    let profiles = [SimProfile::Native, SimProfile::N64, SimProfile::N3ds];
+    for profile in profiles {
+        let Some(mut r) = headless(profile) else {
+            return;
+        };
+        let scene = one(Surface::of(maps()), UPRIGHT);
+        scene.upload(&mut r);
+        let p = &scene.panels[0];
+        let native = profile == SimProfile::Native;
+        assert_eq!(r.surface(&p.surface) != LayersId::NONE, native);
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut frame = |set: bool, water: bool| {
+                scene.draw_by(&mut r, |r| {
+                    let mut params = p.params_in(r);
+                    if !set {
+                        params.layers = LayersId::NONE;
+                    }
+                    params.water = water.then_some(Water::DEFAULT);
+                    r.draw_model_matrix(p.model, &Mat34::IDENTITY, Material::VertexLit, &params);
+                })
+            };
+            let empty = {
+                let bare = frame(false, false);
+                assert_eq!(frame(true, false) != bare, native, "{profile:?}, gpu {hw}");
+                bare
+            };
+            let water = frame(false, true);
+            assert!(water != empty, "the water shows");
+            assert!(frame(true, true) == water, "{profile:?}, gpu {hw}: water");
+        }
+    }
 }
 
 /// The same hills on the wall, whatever way its picture is laid: the picture

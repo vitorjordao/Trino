@@ -209,13 +209,18 @@ impl RefScene {
         })
     }
 
-    /// The frame `draws` makes of this camera and light.
-    pub fn draw_by(&self, r: &mut PcRenderer, draws: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
-        r.begin_frame(Color::rgb(12, 20, 40));
+    /// Set the camera and the lights.
+    pub fn light(&self, r: &mut PcRenderer) {
         r.set_camera(&self.camera);
         r.set_light(&self.light);
         r.set_local_lights(&self.lamps);
         r.set_linear_light(self.linear.as_ref());
+    }
+
+    /// The frame `draws` makes of this camera and light.
+    pub fn draw_by(&self, r: &mut PcRenderer, draws: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
+        r.begin_frame(Color::rgb(12, 20, 40));
+        self.light(r);
         draws(r);
         r.end_frame();
         r.read_offscreen()

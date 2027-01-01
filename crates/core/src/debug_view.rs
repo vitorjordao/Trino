@@ -858,7 +858,8 @@ mod tests {
         let names: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(names, ["16 px/m", "64 px/m", "256 px/m", "no texture"]);
         for (px, row) in [16.0, 64.0, 256.0].into_iter().zip(&rows) {
-            let value = [px, 1.0, 0.0, 1.0];
+            let [x, y, z] = density_value(Some(px));
+            let value = [x, y, z, 1.0];
             let seen = view_color(DebugView::Density, value, (64.0, 0.25), LIT);
             assert_eq!(row.1, to_bytes(seen));
         }
@@ -918,7 +919,10 @@ mod tests {
         assert_eq!(read(DebugView::Overdraw), DebugProbe::Count(3));
         assert_eq!(read(DebugView::Wire), DebugProbe::Edge(1.0));
         assert_eq!(read(DebugView::Steps), DebugProbe::Steps(24));
-        assert_eq!(read(DebugView::Density), DebugProbe::Density(Some(307.5)));
+        let DebugProbe::Density(Some(px)) = read(DebugView::Density) else {
+            panic!()
+        };
+        assert!((px - 307.5).abs() < 1e-3, "{px}");
         let bare = DebugSample::default();
         let value = sample_value(DebugView::Density, &bare);
         assert_eq!(

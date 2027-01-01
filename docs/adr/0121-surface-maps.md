@@ -188,8 +188,21 @@ T&L paths, 40 106 pixels or more each), 82 have no pixel past 2 of 255 and the w
 Against the relief of the height it was made from, a normal map's wall differs by 0.148 of 255 on average
 and 3 at most, where that relief moves the picture by 1.691 (base tier).
 
-**The cost at 1080p is not measured yet** (`surface_maps.rs::surface_maps_cost_at_1080p`; the issue asks for
-at most 1.0 ms on the integrated GPU).
+The cost of a wall that fills 1080p, with 4x MSAA and 1024 textures, on the integrated GPU (Renoir, RADV;
+`surface_maps.rs::surface_maps_cost_at_1080p`): the scene pass by the GPU's own timer, medians, both tiers
+in every round. The issue asks for at most 1.0 ms over the same draw without maps.
+
+| Surface | base, ms | linear, ms |
+|---|---|---|
+| no maps | 2.11 | 2.44 |
+| normal | 2.27 (+0.15) | 2.87 (+0.43) |
+| normal + orm | 2.27 (+0.15) | 2.88 (+0.44) |
+| 2 layers, untiled | 2.26 | 3.14 |
+| the same + normal + orm | 2.84 (+0.58 over the layers) | 3.63 (+0.49) |
+
+The GPU ran at 1.2 to 1.5 GHz of its 2.0 meanwhile, on a machine with other work. A slower clock makes all
+of it dearer: in an earlier run that measured one tier after the other, the base tier without maps took 3.09 ms
+and normal + orm 1.34 ms more, past the limit, while the linear tier took 0.67 ms more.
 
 ## Consequences
 

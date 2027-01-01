@@ -1293,64 +1293,70 @@ fn surface_maps_cost_at_1080p() {
     let mut table = String::from(
         "| Tier | Surface | scene pass, GPU ms | over no maps | frame ms |\n|---|---|---|---|---|\n",
     );
-    for tier in [false, true] {
-        for (_, s) in cases {
+    // (Both tiers in every round: a GPU that changes its clock halfway would
+    // otherwise make one of them look dearer.)
+    let both: Vec<_> = [false, true]
+        .into_iter()
+        .flat_map(|tier| cases.map(|(name, s)| (tier, name, s)))
+        .collect();
+    for &(tier, _, s) in &both {
+        for _ in 0..30 {
+            frame(&mut r, tier, s);
+            r.wait_gpu();
+        }
+    }
+    let mut wall_ms = vec![Vec::new(); both.len()];
+    for _ in 0..16 {
+        for (ms, &(tier, _, s)) in wall_ms.iter_mut().zip(&both) {
+            let t = std::time::Instant::now();
             for _ in 0..10 {
                 frame(&mut r, tier, s);
                 r.wait_gpu();
             }
+            ms.push(t.elapsed().as_secs_f64() * 100.0);
         }
-        let mut wall_ms = vec![Vec::new(); cases.len()];
-        for _ in 0..16 {
-            for (ms, (_, s)) in wall_ms.iter_mut().zip(cases) {
-                let t = std::time::Instant::now();
-                for _ in 0..10 {
-                    frame(&mut r, tier, s);
+    }
+    let mut gpu_ms = vec![Vec::new(); both.len()];
+    for round in 0..if zoned { 6 } else { 0 } {
+        for (k, (ms, &(tier, _, s))) in gpu_ms.iter_mut().zip(&both).enumerate() {
+            let lines = Rc::new(RefCell::new(String::new()));
+            let sink = lines.clone();
+            let name = format!("maps-{round}-{k}");
+            let push = Box::new(move |l: &str| sink.borrow_mut().push_str(l));
+            let mut host = TraceHost::start(TracePlatform::Pc, &name, push).unwrap();
+            // (A wait every third frame: a GPU that idles drops its clock.)
+            for i in 0..34 {
+                frame(&mut r, tier, s);
+                if i % 3 == 2 || i >= 30 {
                     r.wait_gpu();
                 }
-                ms.push(t.elapsed().as_secs_f64() * 100.0);
+                host.frame();
             }
+            host.finish();
+            let t = trino_trace::collect(&lines.borrow()).unwrap();
+            let session = t.session(&name).unwrap();
+            let zones = session.zones.iter();
+            let zones = zones
+                // (In microseconds.)
+                .filter(|z| z.track == track::GPU && session.name_of(z.name) == "scene")
+                .map(|z| z.dur as f64 / 1e3);
+            ms.extend(zones);
         }
-        let mut gpu_ms = vec![Vec::new(); cases.len()];
-        for round in 0..if zoned { 4 } else { 0 } {
-            for (k, (ms, (_, s))) in gpu_ms.iter_mut().zip(cases).enumerate() {
-                let lines = Rc::new(RefCell::new(String::new()));
-                let sink = lines.clone();
-                let name = format!("maps-{tier}-{round}-{k}");
-                let push = Box::new(move |l: &str| sink.borrow_mut().push_str(l));
-                let mut host = TraceHost::start(TracePlatform::Pc, &name, push).unwrap();
-                // (A wait every third frame: a GPU that idles drops its clock.)
-                for i in 0..34 {
-                    frame(&mut r, tier, s);
-                    if i % 3 == 2 || i >= 30 {
-                        r.wait_gpu();
-                    }
-                    host.frame();
-                }
-                host.finish();
-                let t = trino_trace::collect(&lines.borrow()).unwrap();
-                let session = t.session(&name).unwrap();
-                let zones = session.zones.iter();
-                let zones = zones
-                    // (In microseconds.)
-                    .filter(|z| z.track == track::GPU && session.name_of(z.name) == "scene")
-                    .map(|z| z.dur as f64 / 1e3);
-                ms.extend(zones);
+    }
+    for (k, (tier, name, _)) in both.iter().enumerate() {
+        // (The tier's own row without maps comes first.)
+        let none = k / cases.len() * cases.len();
+        let pass = match zoned {
+            true => {
+                let mut of = |k: usize| median(&mut gpu_ms[k]);
+                let (own, none) = (of(k), of(none));
+                format!("{own:.3} | {:+.3}", own - none)
             }
-        }
-        let first = gpu_ms[0].clone();
-        for (k, (name, _)) in cases.iter().enumerate() {
-            let tier = if tier { "linear" } else { "base" };
-            let pass = match zoned {
-                true => {
-                    let (own, none) = (median(&mut gpu_ms[k]), median(&mut first.clone()));
-                    format!("{own:.3} | {:+.3}", own - none)
-                }
-                false => "- | -".into(),
-            };
-            let all = median(&mut wall_ms[k]);
-            table += &format!("| {tier} | {name} | {pass} | {all:.2} |\n");
-        }
+            false => "- | -".into(),
+        };
+        let all = median(&mut wall_ms[k]);
+        let tier = if *tier { "linear" } else { "base" };
+        table += &format!("| {tier} | {name} | {pass} | {all:.2} |\n");
     }
     let adapter = r.adapter_info();
     let text = format!("Adapter: {adapter}\n1920x1080, 4x MSAA\n\n{table}");

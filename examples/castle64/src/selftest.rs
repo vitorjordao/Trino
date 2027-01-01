@@ -9076,6 +9076,8 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
 
 /// The house with an interior (`[scenes.door]`, issue #377).
 pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
+/// `[groups.selftest_door]`: that scene's blob.
+pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("selftest_door");
 
 /// A house with an interior (issue #377, ADR 0133): the street is the
 /// exterior cell, the house one turned cell whose group is
@@ -9090,11 +9092,14 @@ pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
     const DT: f32 = 1.0 / 30.0;
     host.parts().1.unload_group(LEVEL);
     host.pump();
-    let bytes = host
-        .parts()
-        .1
-        .blob(DOOR_SCENE)
-        .ok_or("door: scene blob missing")?;
+    load_until_ready(host, DOOR_GROUP)?;
+    // A `BakedScene` borrows `'static` bytes: keep a copy (a few KB, once,
+    // in the last step) and give the group back.
+    let bytes: &'static [u8] = match host.parts().1.group_blob(DOOR_SCENE) {
+        Some(blob) => alloc::boxed::Box::leak(alloc::boxed::Box::from(blob)),
+        None => return Err("door: scene blob missing"),
+    };
+    host.parts().1.unload_group(DOOR_GROUP);
     let baked = BakedScene::parse(bytes).map_err(|_| "door: scene does not parse")?;
     // (The capacities and the `EntityStore` draw below are the ones other
     // steps use: the base N64 has no room for a second copy of the code.)

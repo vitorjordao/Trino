@@ -105,6 +105,19 @@ Python console or `blender --background file.blend --python script.py`.
 - Scale: real meters (`proxies/hero-capsule` is 1.7 m). Root origin at the base (y = 0).
 - Budget gate: `report` triangles; keep repeated props small.
 
+### Texel density before unwrapping (issue #363, ADR 0120)
+
+Read the project's `[art] texel_density` first: it fixes the size of the UVs. A face
+`L` metres long that should get `d` px/m with an `S`-pixel texture covers `L * d / S`
+repeats (a 2 m wall at 256 px/m with a 512² texture: UVs 0..1; with a 256² tile: 0..2).
+
+- **Tile instead of enlarging.** Walls, floors and roofs repeat a small tile; only what
+  a player looks at closely gets unique UVs.
+- Keep U and V even (`cargo xtask model inspect models/x` prints the stretch; 1 is
+  none) and the densities of neighboring parts alike (median, 5th, 95th percentile).
+- The texture table and its costs are in `add-asset`. Run `model inspect` after
+  exporting, before dressing the scene: it is the gate between modeling and dressing.
+
 ### Pay only for faces a camera can see (N64)
 
 The CPU T&L transforms and tests every triangle you ship, including:

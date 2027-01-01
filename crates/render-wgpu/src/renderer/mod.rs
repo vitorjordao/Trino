@@ -8259,6 +8259,14 @@ impl PcRenderer {
         Some(Cut::at(first).with_share(share))
     }
 
+    /// Is this the level with the smaller share of a change of detail, whose
+    /// palette draw is left out? Its pixels can't be shared (the palette's
+    /// number rides where the cut does): the two levels would fight over the
+    /// depth.
+    fn yields(&self) -> bool {
+        self.fading.share().is_some_and(|s| !s.leads())
+    }
+
     /// `params` of a draw in a change of detail that has no pixels to share
     /// out, since it blends: the level fades by its opacity.
     fn faded(
@@ -12150,6 +12158,9 @@ impl Renderer for PcRenderer {
                     material_layers,
                 )
             });
+        if palette.is_some() && self.yields() {
+            return;
+        }
         // A surface's maps are read by the mesh's coordinates, over the white
         // texel where the draw has no texture.
         let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
@@ -13138,6 +13149,13 @@ impl Renderer for PcRenderer {
                             material_layers,
                         )
                     });
+                if palette.is_some() && self.yields() {
+                    // Its shadow's half still falls.
+                    if p.shadow.casts() {
+                        cast.push(i);
+                    }
+                    continue;
+                }
                 let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
                 let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);

@@ -136,7 +136,8 @@ third 0.46 ms. Timings of one machine, not gates.
 ## Limits
 
 - A palette draw does not dither while a level of detail changes (ADR 0132): the cut rides
-  the number the palette uses. It changes at once.
+  the number the palette uses. Only the level with the larger share is drawn, so the
+  change is one step at its half; its shadow still dithers.
 - The consoles and the PC's console profiles draw the mean colors: no blend between
   surfaces beyond the vertex colors', no dirt pattern, no maps.
 

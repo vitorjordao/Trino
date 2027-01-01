@@ -12,7 +12,9 @@ use trino_core::palette::{
     ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
 };
 use trino_core::render3d::Camera3;
-use trino_core::{Color, Instance, Mat34, Material, ModelParams, Renderer, Shading, Vec2, Vec3};
+use trino_core::{
+    Color, Instance, LodFade, Mat34, Material, ModelParams, Renderer, Shading, Vec2, Vec3,
+};
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
 const SIZE: (u32, u32) = (240, 160);
@@ -240,6 +242,41 @@ fn every_pixel_is_the_reference_on_both_paths() {
                 assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw);
                 check(&f, entries, tints, &format!("{entries:?}, hardware {hw}"));
             }
+        }
+    }
+}
+
+#[test]
+fn one_level_draws_a_palette_mesh_while_the_detail_changes() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let tri = model("models/tri");
+    r.upload_mesh(tri, mesh([1, 1, 1]));
+    let whole = inside().len();
+    for amount in [40, 128, 220] {
+        for instanced in [false, true] {
+            let mut drawn = [false, true].map(|out| {
+                let f = frame(&mut r, |r| {
+                    assert!(r.set_lod_fade(Some(LodFade { amount, out })));
+                    if instanced {
+                        let one = [Instance::new(Mat34::IDENTITY)];
+                        r.draw_model_instances_with(tri, &one, &[], &params());
+                    } else {
+                        let at = Mat34::IDENTITY;
+                        r.draw_model_matrix(tri, &at, Material::VertexLit, &params());
+                    }
+                });
+                inside()
+                    .iter()
+                    .filter(|&&(x, y, _)| px(&f, SIZE.0, x, y)[..3] != [0, 0, 0])
+                    .count()
+            });
+            // One of the two levels draws it whole, the other not at all:
+            // two opaque meshes would fight over the depth.
+            drawn.sort_unstable();
+            assert_eq!(drawn, [0, whole], "amount {amount}, instanced {instanced}");
         }
     }
 }

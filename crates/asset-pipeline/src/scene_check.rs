@@ -867,9 +867,13 @@ impl<'a> Checker<'a> {
 /// A `relief_mm` beside a normal map that no model's `relief_edges` reads
 /// (issue #368): it does nothing.
 fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> Vec<String> {
+    // A manifest that does not load says so itself, and then nobody knows
+    // which materials a strip reads.
+    let Some(manifest) = manifest else {
+        return Vec::new();
+    };
     let read = |logical: &str| {
-        let mut models = manifest.iter().flat_map(|m| m.models.values());
-        models.any(|d| {
+        manifest.models.values().any(|d| {
             let edges = d.relief_edges.as_ref();
             edges.is_some_and(|r| {
                 Library::material_file(root, &r.material) == Library::material_file(root, logical)

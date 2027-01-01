@@ -25,7 +25,8 @@ materials as text), `add-asset` (textures, manifest), `n64-performance` and `pro
 ## Before anything
 
 1. **Which targets, which cameras.** `trino.toml` `[project] platforms` names the targets;
-   the N64 is the ceiling of the design. Write down where the player stands and how near.
+   the N64 is the ceiling of the design. (`scene check` asks for a model on every console all the
+   same: a model with `platforms = ["pc"]` needs `n3ds: Some((disabled: true))` on its entity.) Write down where the player stands and how near.
 2. **What Trino cannot do yet** (table below). Do not plan a wall on a normal map.
 3. **Measure what is there:** `cargo xtask scene budget <scene>` and
    `cargo xtask texture report`. The same numbers at the end say what you spent.
@@ -44,7 +45,7 @@ In a project outside the engine every `cargo xtask` here is `cargo trino`, and
 | 4. Blockout | The whole street in grey: proportion, sight lines, light | `scene shot` from three player cameras |
 | 5. Surfaces | Few materials that repeat; pixels per metre | `texture inspect`, `texture report` |
 | 6. Model | The outline first; crooked at the foot, straighter above | `model inspect`, the black silhouette sheet |
-| 7. Assemble | Vary, loosen, no two equal neighbours, nothing floats | `scene check`, `physics query --drop` at the corners |
+| 7. Assemble | Vary, loosen, no two equal neighbours, nothing floats | `scene check`; `physics query`: the ground at the corners, a body through the door |
 | 8. Tie together | Dirt, leaks, cracks over seams, small things with a story | The same camera before and after |
 | 9. Light | A sun that shows the relief; the inside apart | The same camera at two hours |
 | 10. Measure | Draws, triangles, memory, milliseconds per target | `scene budget`, `assets report`, `TRINO_FRAME` |
@@ -95,7 +96,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | Pixels per metre, measured | No. Compute it (`references/stages.md`, stage 5) | #363 |
 | Views of depth, normals, density in the game | No. Blender's `view_mode`; `TRINO_SHADOWS=debug` with `scene shot`; `TRINO_AO=mask` in the scene player | #362 |
 | Grass, ivy, scattered plants, wind | No. Place models by hand | #374 |
-| Terrain | No. A ground mesh from Blender, cut in tiles | #375 |
+| Terrain | No. A ground mesh from Blender in tiles, `collision = "visual"` (stage 7) | #375 |
 | Lighter copies for distance | `lod`: meshes **you** make, a hard switch; an impostor (`cargo xtask impostor`, no textures) | #376 |
 | Far houses merged | No. Draws of one mesh in one state already share a call on the PC and the Web | #378 |
 | Rooms hidden behind a closed door | Cells and portals; a portal has no open or closed, and from outside every room is drawn | #377 |
@@ -128,9 +129,11 @@ cargo xtask texture report --platform pc
 
 One scene, reduced by `platforms` on its entities; never a second scene.
 
-- **N64:** it pays per vertex and per draw (`model inspect` prints the time of one). The
-  cottage of `cottage.py` is estimated at 19.4 ms whole and 2.3 ms in its light version, which
-  keeps the outline and drops the openings. A texture has 4 KB, 2 KB for a `CI4`/`CI8` one.
+- **N64:** it pays per vertex and per draw, and a draw its RSP can't take costs the CPU much
+  more. `scene budget` says which and why (stage 10 has the cures); `model inspect` prices a model as if
+  the CPU drew it: 19.4 ms for the cottage of `cottage.py`, 5.1 ms for its light version, which
+  keeps the outline and drops the openings. A house the player comes near on the N64 wants a third
+  one: light, with a door. A texture has 4 KB, 2 KB for a `CI4`/`CI8` one.
 - **3DS:** every textured mesh is transformed by the CPU. What is far goes without a texture.
 - **Both:** the roof's outline and two values of light and dark carry the place. If the N64
   shot doesn't read as the same street, the blockout was wrong, not the console.
@@ -139,6 +142,10 @@ One scene, reduced by `platforms` on its entities; never a second scene.
 
 - **The house floated and nothing said so.** The camera was under the slope: the ground is
   culled from below. Ask the ground its height first: `physics query --drop` (stage 7).
+- **The player fell through the floor, and every gate had passed.** The house was a model with no
+  collider. A body dropped inside and one pushed through the door are part of stage 7 now.
+- **The door hung 1.5 m over the ground.** On a slope the floor is level with the highest corner.
+  Decide where the door looks in the drawing, not at the end (stage 7).
 - **The silhouette sheet showed a tower.** The foundation was in the picture. Judge the
   outline from the floor up.
 - **`scene shot` ignored the colors of `materials: [..]`** (2027-01-01): it draws an entity's

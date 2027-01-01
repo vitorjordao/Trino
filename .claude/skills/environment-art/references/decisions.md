@@ -26,7 +26,7 @@ Ask the two questions in order: does it change the outline, and how many pixels 
 |---|---|---|
 | Wall, kerb, fence, retaining wall, ridge tiles | A segment of 2 to 4 m, an end and a corner | One mesh drawn many times shares a call on the PC and the Web; what is out of view is dropped whole; the curve is free |
 | A wall with one special place (a gate, a breach) | The same segments and **one** special part | The special part is what people remember |
-| Ground, river | Tiles of 10 to 30 m | A mesh is culled by its whole sphere, and on the N64 a mesh that crosses the camera leaves the fast path |
+| Ground, river | Tiles: 8 m far off, down to 2 m where the camera goes (the showcase's river) | A mesh is culled by its whole sphere, and on the N64 a mesh that crosses the camera leaves the fast path whole |
 | A house | Shell, room, and the few things that move | The room has its own cell and light |
 | A tower seen from everywhere | One model, its own light version | It is the landmark: spend here |
 
@@ -59,7 +59,7 @@ segment along a path yet (#370).
 |---|---|---|
 | The same mesh many times | Nothing: draw it many times | PC and Web share the call when mesh, texture and light agree; on the consoles each copy is a draw |
 | Twenty small things that never move, near each other | One model made in Blender | By hand; the engine merges nothing (#378) |
-| A house past 40 m | A light version in `lod`: outline, no openings | You make it (`shell(lite=True)` in `cottage.py`); the switch is hard, so put it where the change is under a few pixels (#376) |
+| A house past 40 m | A light version in `lod`: outline, no openings, faces under 3 m for the N64 | You make it (`shell(lite=True)` in `cottage.py`); the switch is hard, so put it where the change is under a few pixels (#376) |
 | A group of houses on the far hill | One model of the whole group, vertex color only | By hand (#378) |
 | A tree or a house past 100 m | An impostor | `cargo xtask impostor new <name> --model models/x`: bakes vertex colors, **loses textures**; on the N64 a billboard is two textured triangles on the CPU: measure it, it can cost more than the mesh |
 | What is behind a wall | Cells and portals | Inside a cell, only what the portals show. From outside every cell is drawn (#377) |

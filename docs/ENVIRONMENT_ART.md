@@ -74,7 +74,9 @@ textures. Each of its materials is a draw, so three or four are plenty.
 
 **In the editor:**
 
-1. Make a prefab: the outside, and the room as a child with **Add component › Cell (room)**.
+1. Make a prefab: the outside, and the room as a child with **Add component › Cell (room)**. Add
+   colliders, or the player falls through the floor: a box for the foundation, one for each wall, two
+   beside the door and one over it.
 2. Put it on the ground by its height: drag the Move tool's Y arrow until the floor is just over
    the ground at the highest corner. Not with **Drop to surface** nor with the surface snap (Ctrl +
    Shift): both stand the *lowest* point of a thing on the ground, which is right for a barrel, and
@@ -100,6 +102,8 @@ cargo trino scene shot scenes/village.scene.ron --camera street --out target/str
 | One wall sharp, the next one blurred | Different pixels per metre: fix the UVs |
 | A flat wall, however good the texture | The sun is behind the camera. Turn it to come from the side |
 | A house in the air | The camera may be under the ground (it is not drawn from below), or the foundation is short |
+| A door high over the grass | The floor is level with the highest corner of the slope. Put the door on the uphill side, or build steps |
+| The grass lit from inside the house | A lamp shines through walls: make its radius smaller |
 | A mark that vanished from a crooked wall | A flat decal inside a wall that bends. Cut the mark from the wall's own faces |
 | Dull, though nothing is wrong | No difference of height, of light, or no reason for the place to be there |
 

@@ -8,13 +8,14 @@ in a project of their own, where `cargo xtask` is `cargo trino`.
 The scene of the examples, to start one of your own (scene v15):
 
 ```ron
+// A cottage on an 18 degree slope, its door on the uphill half of a side wall, seen from where a player walks.
 (
     version: 15,
     name: "hill",
     environment: (
         clear: (168, 190, 214),
-        camera: (eye: (7.0, -1.9, -11.0), target: (0.0, 1.9, 0.0), fov: 50.0),
-        light: (dir: (-0.75, -0.55, 0.45), color: (255, 224, 178), ambient: 0.42, ambient_color: (150, 168, 205)),
+        camera: (eye: (-9.0, -0.4, -6.0), target: (0.0, 2.2, 0.0), fov: 50.0),
+        light: (dir: (0.75, -0.55, 0.45), color: (255, 224, 178), ambient: 0.42, ambient_color: (150, 168, 205)),
         shadows: Some((distance: 40.0)),
     ),
     entities: [
@@ -25,15 +26,31 @@ The scene of the examples, to start one of your own (scene v15):
             collider: Some((shape: Ramp(size: (2.0, 1.0, 3.0), dir: PosZ), offset: (0.0, 0.5, 0.0))),
             shadow: Some((cast: None, receive: true)),
         ),
-        (name: "cottage", transform: (pos: (0.0, 0.9, 0.0), rot: (0.0, 180.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/cottage"))),
-        (name: "player", transform: (pos: (7.0, -1.9, -11.0), rot: (-14.0, -32.5, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 50.0))),
+        (name: "cottage", transform: (pos: (0.0, 1.05, 0.0), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/cottage"))),
+        (
+            name: "step-1",
+            transform: (pos: (-2.27, 0.34, 1.22), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/step", material: Some("materials/stone"))),
+            collider: Some((shape: Box(size: (0.35, 1.0, 1.3)))),
+        ),
+        (
+            name: "step-2",
+            transform: (pos: (-2.62, 0.13, 1.22), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/step", material: Some("materials/stone"))),
+            collider: Some((shape: Box(size: (0.35, 1.0, 1.3)))),
+        ),
+        (name: "player", transform: (pos: (-9.0, -0.4, -6.0), rot: (-13.5, 56.3, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 50.0))),
+        (name: "door", transform: (pos: (-6.0, 1.9, 0.4), rot: (3.0, 84.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0))),
+        (name: "inside", transform: (pos: (1.2, 2.65, 1.6), rot: (8.0, -140.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 70.0, near: 0.1))),
         (name: "plan", transform: (pos: (0.0, 40.0, 0.0), rot: (90.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 30.0))),
+        (name: "uphill", transform: (pos: (-6.0, 4.6, 9.0), rot: (14.0, 146.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 50.0))),
     ],
 )
 ```
 
-`models/slope` is a fake object, `(shape: Ramp(size: (2.0, 1.0, 3.0)), color: (170, 170, 180, 255), pivot: Bottom)`
-in a `.prim.ron`. A camera looks along +Z at `rot: (0, 0, 0)`; a positive X turn looks down.
+`models/slope` and `models/step` are fake objects, `.prim.ron` files: `(shape: Ramp(size: (2.0, 1.0,
+3.0)), color: (170, 170, 180, 255), pivot: Bottom)` and `(shape: Box(size: (0.35, 1.0, 1.3)), color:
+(255, 255, 255, 255), pivot: Center)`. A camera looks along +Z at `rot: (0, 0, 0)`; a positive X turn looks down.
 
 ## 0. Study
 
@@ -64,7 +81,7 @@ Trap: a camera under the ground draws the world without the ground, and the hous
 fly. Ask for the height there first; the answer's second number is the ground:
 
 ```sh
-cargo xtask physics query scenes/hill.scene.ron --drop 7.0,20,-11.0
+cargo xtask physics query scenes/hill.scene.ron --drop -9.0,20,-6.0
 ```
 
 It needs a collider on the ground.
@@ -82,16 +99,19 @@ ns["elevation"]("front.png", height_m=4.7, name="front", figure_m=1.8)          
 ns["elevation"]("side.png", height_m=4.7, yaw=90.0, name="side")
 ```
 
-- `height_m` is the drawing's own height, lowest to highest pixel: crop nothing off it.
+- `height_m` is the drawing's own height, lowest to highest pixel, chimney included: crop nothing
+  off it. It is `TOP` in `cottage.py`.
+- **Two drawings that disagree** (an eave lower in one, a shed in only one of them): the front
+  wins for heights and openings, the side for depths. Write down what you chose.
 - The paper's color must not be used inside the drawing (it would be a hole). A PNG with a
   transparent background is safest.
 - Frame: Blender is Z up, the front looks at **−Y**, the floor inside is z = 0.
 - No drawing was given? Draw one. Plain rectangles at 1 px = 1 cm are enough to find a wrong
   proportion, and a script can write them.
 
-Gate: the openings and the ridge of the model fall on the drawing's. `cottage.py` given a
-drawing as its third argument puts both side by side at one scale in `target/art/drawing.png`
-(the openings are red there). A person says yes.
+Gate: the openings and the ridge of the model fall on the drawing's. `cottage.py` takes the
+front and the side as its third and fourth arguments and puts each beside the house at one
+scale in `target/art/drawing.png` (the openings are red there). A person says yes.
 
 ## 3. Kit
 
@@ -139,6 +159,10 @@ look the same in grey will look the same with textures.
 
 ## 5. Surfaces
 
+- **Fix the formats while you work.** Every `scene shot` bakes what changed, and a format left to
+  `auto` is measured again: with five textures of 256 to 1024 pixels one picture took 136 s on a
+  busy machine, and 22 to 28 s with `formats = { pc = "BC1", 3ds = "RGB565", n64 = "CI8" }`. Go back to
+  `auto` at stage 10.
 - **Pixels per metre** = the texture's width ÷ the metres one repeat covers. A 512 texture
   over 2 m is 256 px/m: one texture pixel per screen pixel at 4.5 m on a 1080-line PC.
   Choose one number for the place and hold every surface within half and twice of it. It is
@@ -153,7 +177,7 @@ look the same in grey will look the same with textures.
 - **Consoles:** 64×64 or less on the N64; the format decides (`texture inspect` says why).
 
 ```sh
-cargo xtask texture inspect sprites/brick
+cargo xtask texture inspect sprites/stone
 cargo xtask texture report --platform n64
 ```
 
@@ -202,6 +226,13 @@ textures = { stone = "sprites/stone", plaster = "sprites/plaster", timber = "spr
 - **Give the roof a thickness** and let it stand 30 to 40 cm past the wall. Its edge is what
   the eye reads.
 - **Posts and beams stand proud** of the plaster by 5 cm or more, for the shadow they throw.
+- **For the N64, no textured edge over 3 m.** A longer one that runs away from the camera has to
+  be split, and that takes the whole draw from the RSP to the CPU. The light cottage cut every
+  2.8 m has 98 triangles in place of 42, and the frame's estimate fell from 6.2 to 5.2 ms.
+- **Cut walls that meet at the same heights.** `age` moves vertices: a corner with a vertex on one
+  side only opens a crack of light.
+- **Glass** is yours to add: `cottage.py` leaves windows open. A pane 5 cm inside, dark by day; at
+  night the same pane in an unlit material.
 - **Leave out what nobody sees:** the face of a beam against its wall, the underside of the
   floor. It still costs N64 time.
 
@@ -224,6 +255,7 @@ except through an opening and from below.
 The house is a prefab, and the street is instances of it:
 
 ```ron
+// A one-room house. Its floor is y = 0 and its foundation goes 3 m down, so it stands on a slope.
 (
     version: 14,
     root: (
@@ -251,6 +283,19 @@ The house is a prefab, and the street is instances of it:
                     ),
                 ],
             ),
+            // What a body touches. Blender (x, y, z) is (-x, z, -y) here: the door is at x 0.75 to 1.7.
+            (
+                name: "solid",
+                children: [
+                    (name: "floor", collider: Some((shape: Box(size: (5.4, 3.0, 4.2)), offset: (0.0, -1.5, 0.0)))),
+                    (name: "back", collider: Some((shape: Box(size: (5.4, 2.5, 0.35)), offset: (0.0, 1.25, -1.925)))),
+                    (name: "left", collider: Some((shape: Box(size: (0.35, 2.5, 3.5)), offset: (-2.525, 1.25, 0.0)))),
+                    (name: "right", collider: Some((shape: Box(size: (0.35, 2.5, 3.5)), offset: (2.525, 1.25, 0.0)))),
+                    (name: "front", collider: Some((shape: Box(size: (3.45, 2.5, 0.35)), offset: (-0.975, 1.25, 1.925)))),
+                    (name: "jamb", collider: Some((shape: Box(size: (1.0, 2.5, 0.35)), offset: (2.2, 1.25, 1.925)))),
+                    (name: "lintel", collider: Some((shape: Box(size: (0.95, 0.55, 0.35)), offset: (1.225, 2.225, 1.925)))),
+                ],
+            ),
         ],
     ),
 )
@@ -258,16 +303,38 @@ The house is a prefab, and the street is instances of it:
 
 - `materials` follows the order `model inspect --submeshes` prints; a part without an entry
   isn't drawn.
-- **Nothing floats.** Ask the ground its height under each corner of the house:
+- **A model stops nobody.** Without `solid` a player falls through the floor, and `scene check` says
+  ok. Boxes are enough: the foundation, each wall, the wall on both sides of the door, the lintel.
+  `physics check` warns that they overlap the slope: that is the foundation, and it is right.
+- **Nothing floats.** Ask the ground its height just outside each corner of the house:
 
 ```sh
-cargo xtask physics query scenes/hill.scene.ron --drop -2.7,20,-2.1
+cargo xtask physics query scenes/hill.scene.ron --ray -2.2,20,2.8 0,-1,0
 ```
 
   The floor must be over the highest answer (or the ground comes in), and floor − foundation
-  under the lowest, with 1 m to spare. Nothing checks this for you yet. The
-  editor's Drop to surface and its surface snap are for small things: they stand the lowest
-  point on the ground, and a house's lowest point is its foundation.
+  under the lowest, with 1 m to spare. Ground with bends needs the same question along the
+  walls. Nothing checks this for you yet. Ask with `--ray` near a wall: `--drop` lets a body fall, as wide as
+  a player, and answers what it lands on. The editor's Drop to surface and its surface snap are for
+  small things: they stand the lowest point on the ground, and a house's lowest point is its
+  foundation.
+- **The door is where the slope costs you.** The floor is level with the highest corner, so a door
+  that looks downhill hangs over the ground: 1.5 m here. Put it on the uphill half of a side wall
+  (this scene: 0.64 m, two steps), or build a landing and stairs, or level a yard with a wall.
+  A player climbs boxes no taller than its `step_height`, which is **0 unless set**
+  (`character` in `scene-authoring`); one `Ramp` collider over the stairs works for everybody.
+- **Walk in before you call it done.** A body dropped inside lands on the floor, and one pushed
+  through the door meets nothing (the two points are its middle, 0.9 m over the floor):
+
+```sh
+cargo xtask physics query scenes/hill.scene.ron --drop 0,2,0
+cargo xtask physics query scenes/hill.scene.ron --cast capsule:0.3,1.7 -4,1.95,1.22 0,1.95,1.22
+```
+
+- **The ground itself**, when a ramp is not enough, is a mesh from Blender in tiles:
+  `collision = "visual"` in its `[models.*]` entry, and `collider: Some((shape: Mesh("models/ground")))`
+  on its entity. Put grid lines under the house's walls, and no ground under its floor. The engine's
+  own river (`scenes/showcase.scene.ron`) uses tiles of 8 m, split down to 2 m near the camera.
 - **Break the copies:** turn a house 3 to 10°, move it off the line, change one thing of each
   neighbour: height (a longer foundation shows), roof color, which side the door is. No two
   equal houses side by side, and no same stain twice in a picture.
@@ -277,7 +344,8 @@ cargo xtask physics query scenes/hill.scene.ron --drop -2.7,20,-2.1
   45° gets a cell bigger than itself, and it can cover the neighbour's. Turn houses with rooms
   by 90°, or make the cell smaller.
 
-Gate: `cargo xtask scene check`, the heights above, and the plan shot: is there a repeat?
+Gate: `cargo xtask scene check`, the heights, the two walks above, and the plan shot: is there a
+repeat?
 
 ## 8. Tie together
 
@@ -320,12 +388,16 @@ Gate: the same camera before and after. If you can't say what got better, take i
 - **The sun's shadow map covers `distance` metres** (40 unless set). Further is blurrier, not
   only farther: 100 m on one map spreads the same pixels over 2.5 times the width.
 - **Inside:** its own lamp (`light` component), darker than the street. From the door the
-  player should see one lit thing in the dark.
+  player should see one lit thing in the dark. A lamp **shines through walls**: keep its `radius`
+  inside the room, or the grass outside lights up. (Only two lamps, on the PC and the Web under
+  `environment.linear_light`, can cast a shadow: `scene-authoring`.)
 
-Two hours with the same camera, without a second scene in the project:
+Two hours with the same camera, without a second scene in the project. An evening is another sun
+**and** another sky and shade:
 
 ```sh
-sed 's/dir: (-0.75, -0.55, 0.45)/dir: (0.85, -0.25, 0.35)/' scenes/hill.scene.ron > target/evening.scene.ron
+sed -e 's/dir: (0.75, -0.55, 0.45)/dir: (0.85, -0.25, -0.35)/' -e 's/clear: (168, 190, 214)/clear: (222, 160, 124)/' \
+  -e 's/color: (255, 224, 178), ambient: 0.42/color: (255, 176, 110), ambient: 0.35/' scenes/hill.scene.ron > target/evening.scene.ron
 cargo xtask scene shot target/evening.scene.ron --camera player --out target/shots/evening.png
 ```
 
@@ -341,7 +413,19 @@ cargo xtask assets report --platform n64
 `scene budget` looks from the scene's own `environment.camera`, not from a camera entity: put
 the worst view there (the longest, over the most roofs). Read, in order: `draws`; on the N64
 the milliseconds and the reasons under `off the RSP fast path`; `sent but unseen`; the
-shadows line.
+shadows line. The reasons, and what to do:
+
+| `off the RSP fast path` | Cure |
+|---|---|
+| `texture needing splits` | Edges under 3 m, or no texture on what is far |
+| `fog needing splits` | The same, or no fog on the N64. In a trial, fog alone took a frame from 17.9 to 34.9 ms |
+| `translucent ..` | Hide smoke, glass and glows there: `platforms: (n64: Some((disabled: true)))` |
+| `needs clipping`, `crosses the near plane` | Ground under the camera does this. Small tiles there, so that few triangles pay |
+| `local light` | Shorter `radius`, or a bright material in place of the lamp |
+| `decal` | Few of them (stage 8) |
+
+`model inspect` prices a model as if the CPU drew it; a draw the RSP takes costs much less. So
+inspect compares two versions of a model, and only `scene budget` says what the frame costs.
 
 Real frames on the PC, in a window:
 

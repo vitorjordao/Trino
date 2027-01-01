@@ -1,5 +1,5 @@
 # A one-room house on a slope, the worked example of `environment-art` (stages 2, 5, 6 and 8).
-#   blender -b --factory-startup --python-exit-code 1 -P cottage.py -- <engine repo> <project dir> [drawing.png]
+#   blender -b --factory-startup --python-exit-code 1 -P cottage.py -- <engine repo> <project dir> [front.png [side.png]]
 # It writes assets/shared/models/cottage{,_room,_lite}.glb and the pictures in <project dir>/target/art/.
 import math, os, sys
 import bpy
@@ -18,7 +18,7 @@ W, D, EAVE, RIDGE, DEEP, THICK = 5.4, 4.2, 2.5, 4.6, 3.0, 0.35  # DEEP: the foun
 DOOR, WINDOW = (-1.7, -0.75, 0.0, 1.95), (0.7, 1.45, 0.95, 1.75)  # x0, x1, z0, z1, off the axis on purpose
 FOOT = 0.95                                                      # stone up to here, plaster above
 SPAN = {"stone": 1.0, "plaster": 2.0, "tiles": 1.0, "timber": 1.0}  # metres one repeat of the texture covers
-HX, HY = W / 2, D / 2
+HX, HY, TOP = W / 2, D / 2, RIDGE + 0.12
 
 
 def age(p):
@@ -111,7 +111,8 @@ class Part:
 
 def shell(name, lite=False):
     p = Part(name)
-    step, holes = (9.0, ()) if lite else (1.4, (DOOR, WINDOW))
+    # The light one is flat, and still cut under 3 m: a longer textured edge leaves the N64's RSP.
+    step, holes = (2.8, ()) if lite else (1.4, (DOOR, WINDOW))
     for z0, z1, mat in ((-DEEP, 0.0, "stone"), (0.0, FOOT, "stone"), (FOOT, EAVE, "plaster")):
         p.wall("y", -HY, -1, -HX, HX, z0, z1, mat, holes, step)
         p.wall("y", HY, +1, -HX, HX, z0, z1, mat, (), step)
@@ -121,7 +122,7 @@ def shell(name, lite=False):
         p.face([(s * HX, -s * HY, EAVE), (s * HX, s * HY, EAVE), (s * HX, 0, RIDGE)], "plaster")
     over, tile = 0.4, 0.12  # the roof stands past the wall and has a thickness: its edge is what the eye reads
     low = EAVE - over * (RIDGE - EAVE) / HY
-    xs = [round(float(x), 3) for x in np.linspace(-HX - 0.3, HX + 0.3, 2 if lite else 7)]
+    xs = [round(float(x), 3) for x in np.linspace(-HX - 0.3, HX + 0.3, 4 if lite else 7)]
     for s in (-1, 1):
         def at(x, t, up):
             return (x, s * (HY + over) * (1 - t), low + (RIDGE - low) * t + up)
@@ -164,16 +165,21 @@ parts = [shell("cottage"), room("cottage_room"), shell("cottage_lite", lite=True
 for o in parts:
     ns["export_glb"]([o.name], f"{OUT}/assets/shared/models/{o.name}.glb", animations=False)
     o.hide_render = True
-ART, VIEW = f"{OUT}/target/art", (0, 0, (0, 0, 2.3), 8.0)
+ART, LOOK = f"{OUT}/target/art", ((0, 0, 2.3), 8.0)
 tiles = []
-if len(ARGS) > 2:  # stage 2: the drawing at true size, then the house seen from the same place
-    plane = ns["elevation"](ARGS[2], height_m=RIDGE + 0.12)["plane"]
-    tiles.append(ns["shot"](f"{ART}/_tile.png", *VIEW, res=520))
-    plane.hide_render = True
+for drawing, yaw in zip(ARGS[2:4], (0, 90)):  # stage 2: each drawing at true size, then the house from the same place
+    # TOP: the drawing's highest pixel over its lowest, in metres. With a chimney it is the chimney's.
+    plane = ns["elevation"](drawing, height_m=TOP, yaw=float(yaw), name=f"drawing{yaw}")["plane"]
+    tiles.append(ns["shot"](f"{ART}/_tile.png", yaw, 0, *LOOK, res=520))
+    plane.hide_render, parts[0].hide_render = True, False
+    ns["orient_mode"](True, "cottage")
+    tiles.append(ns["shot"](f"{ART}/_tile.png", yaw, 0, *LOOK, res=520))
+    ns["orient_mode"](False, "cottage")
+    parts[0].hide_render = True
+if tiles:
+    ns["sheet"](f"{ART}/drawing.png", tiles, 2)
 parts[0].hide_render = False
 ns["orient_mode"](True, "cottage")
-tiles.append(ns["shot"](f"{ART}/_tile.png", *VIEW, res=520))
-ns["sheet"](f"{ART}/drawing.png", tiles, 2)
 ns["turntable"]("orient.png", (0, 0, 0.8), 9.5)
 ns["orient_mode"](False, "cottage")
 ns["view_mode"]("silhouette", parts[0])

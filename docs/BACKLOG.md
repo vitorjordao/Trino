@@ -345,8 +345,7 @@ shipping a 3D game first**, then by cost:
 19. **Shadows follow-ups** (S–M each, from #57, ADR 0025 §10 and Consequences).
     - Baked static shadows into static receivers' vertex colors (with item 15's
       per-instance bake): free at run time on the consoles.
-    - Cascades (done, #379, ADR 0135). Left from it: `BakedScene`/TSCN carries no cascade
-      count (a baked scene draws one map); no row in the in-game `GraphicsOptions` page
+    - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
       (the preset chooses); the linear tier has no contact hardening (as with one map);
       underground foundation faces are left out once #370 marks them in the bake.
     - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's

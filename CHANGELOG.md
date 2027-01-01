@@ -341,7 +341,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
   `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
   shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold.
-  In a scene, `environment.shadows.cascades`. The default of 1 draws as before; a preset caps the count
+  In a scene, `environment.shadows.cascades`, which a baked scene carries too (TSCN v28, written only for a
+  scene that sets it: an older engine refuses that blob). The default of 1 draws as before; a preset caps the count
   (Low 1). Consoles keep their blobs and planar shadows.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`

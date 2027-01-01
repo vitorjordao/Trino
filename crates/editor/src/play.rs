@@ -350,11 +350,6 @@ impl PlaySession {
         game.linear_blend = scene.environment.core_linear_blend();
         game.stereo = scene.environment.core_stereo();
         game.post = scene.environment.core_post();
-        // Nor the sun's cascades (ADR 0135): the scene's own.
-        if let (Some(s), Some(authored)) = (&mut game.shadows, scene.environment.core_shadows()) {
-            s.cascades = authored.cascades;
-            s.cascade_split = authored.cascade_split;
-        }
         // Mesh colliders: their baked triangles (leaked like the scene).
         for (&id, bytes) in collision {
             if game.attach_mesh(id, Box::leak(bytes.clone().into_boxed_slice())) == 0 {
@@ -706,7 +701,7 @@ mod tests {
         PlaySession::start(&scene, &lib, trino_scene::Target::Pc, (320, 240)).unwrap()
     }
 
-    /// TSCN has no cascades (ADR 0135): Play here takes the scene's.
+    /// Play here runs the baked scene, which carries the cascades (TSCN v28).
     #[test]
     fn play_here_keeps_the_scenes_cascades() {
         let mut scene = trino_scene::Scene::new("street");

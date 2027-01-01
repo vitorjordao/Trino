@@ -1332,6 +1332,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
 /// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
 /// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
+/// | shadows that ask for sun cascades (with or without the rest) | v28 ([`TSCN_CASCADES_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -1421,8 +1422,14 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// where no material has maps; an older reader would square the distance and
 /// never move it with the picture. (v24 to v26 are other parts of issue #381.)
 ///
-/// Readers take v8 to v23 and v27; an older reader refuses what is above its
-/// version.
+/// v28 (issue #379, ADR 0135): the scene's shadows ask for sun cascades.
+/// v27's layout, with a chunk [`TSCN_CASCADES_TAG`] of
+/// [`TSCN_CASCADES_BYTES`]: `u8` cascades (0: the quality preset's), 3 zeros,
+/// `f32` cascade split. [`BakedScene::shadows`] reads it on the PC and the
+/// Web; the consoles draw no shadow map and leave it alone.
+///
+/// Readers take v8 to v23, v27 and v28; an older reader refuses what is above
+/// its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -1466,6 +1473,9 @@ pub const TSCN_SURFACE_VERSION: u16 = 23;
 /// The version of a scene where some node has levels of `lod: Auto` (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_LODS_VERSION: u16 = 27;
+/// The version of a scene whose shadows ask for sun cascades (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_CASCADES_VERSION: u16 = 28;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1500,6 +1510,9 @@ pub const TSCN_DOOR_BYTES: usize = 8;
 /// cell, `u8` bit 0 it has fog, 2 zeros, `f32` ambient, its color, `f32` fog
 /// near, `f32` fog far, the fog's color, `f32` exposure.
 pub const TSCN_CELL_ENV_TAG: [u8; 4] = *b"CENV";
+/// The chunk of the sun's cascades (v28, [`TSCN_CASCADES_VERSION`]).
+pub const TSCN_CASCADES_TAG: [u8; 4] = *b"CASC";
+pub const TSCN_CASCADES_BYTES: usize = 8;
 pub const TSCN_CELL_ENV_BYTES: usize = 28;
 /// The effects section's and the cameras section's (offset, length) at the end
 /// of a v19 environment.
@@ -1680,7 +1693,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     let env = match version {
         // (v27 has the environment of the version before it: when one of v24 to
         // v26 adds bytes to it, v27 has them too, at length 0.)
-        TSCN_SURFACE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
+        TSCN_SURFACE_VERSION | TSCN_LODS_VERSION | TSCN_CASCADES_VERSION => TSCN_ENV_V23_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
@@ -2294,7 +2307,7 @@ impl BakedScene {
         tscn_chunk(self.bytes, self.env, self.strings, tag)
     }
 
-    /// The blob's format version (8 to 27: the writer picks the lowest that
+    /// The blob's format version (8 to 28: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -2484,24 +2497,35 @@ impl BakedScene {
         if d[e] == 0 {
             return None;
         }
-        Some(
-            ShadowSettings {
-                tier_max: match d[e + 1] {
-                    0 => ShadowTier::None,
-                    1 => ShadowTier::Blob,
-                    2 => ShadowTier::Planar,
-                    _ => ShadowTier::Map,
-                },
-                map_size: u16::from_le_bytes([d[e + 2], d[e + 3]]),
-                distance: rd_f32(d, e + 4),
-                softness: d[e + 8],
-                color: rd_rgba(d, e + 12),
-                // TSCN v5 predates contact hardening (#86): a baked scene
-                // gets ADR 0025's look; a game sets them over it.
-                ..ShadowSettings::DEFAULT
+        #[cfg_attr(any(target_os = "none", target_os = "horizon"), allow(unused_mut))]
+        let mut s = ShadowSettings {
+            tier_max: match d[e + 1] {
+                0 => ShadowTier::None,
+                1 => ShadowTier::Blob,
+                2 => ShadowTier::Planar,
+                _ => ShadowTier::Map,
+            },
+            map_size: u16::from_le_bytes([d[e + 2], d[e + 3]]),
+            distance: rd_f32(d, e + 4),
+            softness: d[e + 8],
+            color: rd_rgba(d, e + 12),
+            // TSCN v5 predates contact hardening (#86): a baked scene
+            // gets ADR 0025's look; a game sets them over it.
+            ..ShadowSettings::DEFAULT
+        };
+        // The sun's cascades (v28): the consoles draw no shadow map.
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(c) = self
+            .chunk(TSCN_CASCADES_TAG)
+            .and_then(|c| c.first_chunk::<TSCN_CASCADES_BYTES>())
+        {
+            s.cascades = c[0];
+            let split = f32::from_le_bytes([c[4], c[5], c[6], c[7]]);
+            if split.is_finite() {
+                s.cascade_split = split.clamp(0.0, 1.0);
             }
-            .clamped(),
-        )
+        }
+        Some(s.clamped())
     }
 
     /// The top of node `i`'s box, when shadows land on it.

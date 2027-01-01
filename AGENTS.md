@@ -2388,8 +2388,8 @@ since #122.
   (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (every map, the first
   too, 20 % wider than its slice: standing still none is drawn; a changed caster near the
   first or second slice draws its map at once, at most one stale map a frame, any turn of
-  the sun is stale) and the casters per map. A baked scene keeps one map (`scene check`
-  says so; Play here copies the count). Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
+  the sun is stale) and the casters per map. A baked scene carries the count (TSCN v28,
+  a `CASC` chunk, only for a scene that sets it; the consoles leave it). Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
   `cascades_kept`. A warm-up builds them when asked (`PrecompileRequest::with_cascades`, the runner's
   `RunConfig::warm_cascades`) or once a frame asked for cascades. The `cascades` self-test
   step runs on the PC and in the browsers (not in the consoles' images).

@@ -383,7 +383,8 @@ This is where a URP game differs most, so measure it first.
   under `linear_light` (ADR 0089); by default they take the full sun.
 - **Shadow cascades and distance.** URP's Shadow Distance is `environment.shadows.distance`;
   its Cascade Count is `cascades` (1 to 4, or 0 for the player's quality preset) with one
-  `cascade_split` instead of a split per cascade (0 even, 1 logarithmic; ADR 0135). PC and
+  `cascade_split` instead of a split per cascade (0 even, 1 logarithmic; ADR 0135). The
+  scene player, exported code and baked scenes all keep it. PC and
   Web only: the consoles draw blobs and planar shadows.
 - **Point and spot lights** are the `light` component (GameObject › Light, ADR 0088). A frame gets
   8 on the PC and the Web, 4 on the 3DS and 2 on the N64, whatever the scene has: keep a

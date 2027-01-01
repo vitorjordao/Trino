@@ -127,7 +127,7 @@ fn corrupt_tscn_blobs_are_rejected_up_front() {
         SceneError::BadMagic
     );
     let mut bad = blob.clone();
-    let too_new = trino_core::scene::TSCN_LODS_VERSION + 1;
+    let too_new = trino_core::scene::TSCN_CASCADES_VERSION + 1;
     bad[4..6].copy_from_slice(&too_new.to_le_bytes());
     assert_eq!(
         BakedScene::parse(leak(bad)).unwrap_err(),
@@ -493,21 +493,56 @@ fn codegen_and_tscn_carry_post_and_glows() {
     );
 }
 
-/// TSCN has no field for the sun's cascades (ADR 0135): the blob keeps one
-/// map without a warning, which every bake takes for a refusal (`scene check`
-/// says it instead).
+/// A scene that asks for sun cascades is a v28 blob that carries them (ADR
+/// 0135); one that does not keeps the bytes it had.
 #[test]
-fn a_baked_scene_drops_the_cascades_without_a_warning() {
+fn a_baked_scene_carries_the_cascades() {
     let lib = trino_scene::Library::default();
-    for cascades in [1, 3, 0] {
+    let bake_of = |cascades, cascade_split| {
         let mut scene = trino_scene::Scene::new("street");
         scene.environment.shadows = Some(trino_scene::ShadowsDef {
             cascades,
+            cascade_split,
             ..Default::default()
         });
         let (blob, warnings) = trino_scene::bake::to_tscn(&scene, &lib);
         assert_eq!(warnings, Vec::<String>::new(), "{cascades}");
-        let baked = trino_core::BakedScene::parse(blob.leak()).unwrap();
-        assert_eq!(baked.shadows().unwrap().cascades, 1, "{cascades}");
+        blob
+    };
+    let one = bake_of(1, 0.75);
+    assert_eq!(one, bake_of(1, 0.25), "a split alone changes no byte");
+    for (cascades, split) in [(1, 0.75), (3, 0.5), (0, 0.9)] {
+        let blob = bake_of(cascades, split);
+        let baked = trino_core::BakedScene::parse(blob.clone().leak()).unwrap();
+        let shadows = baked.shadows().unwrap();
+        assert_eq!(
+            (shadows.cascades, shadows.cascade_split),
+            (cascades, split),
+            "{cascades}"
+        );
+        assert_eq!(
+            baked.version() == trino_core::scene::TSCN_CASCADES_VERSION,
+            cascades != 1,
+            "{cascades}"
+        );
+        // A damaged split reads as the default, never as not a number.
+        if cascades != 1 {
+            let at = blob
+                .windows(4)
+                .rposition(|w| w == split.to_le_bytes())
+                .unwrap();
+            let mut bad = blob;
+            bad[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+            let read = trino_core::BakedScene::parse(bad.leak()).unwrap();
+            assert_eq!(read.shadows().unwrap().cascade_split, 0.75);
+        }
     }
+    // The fuzz target's seed (`TRINO_BLESS=1` writes it again).
+    let seed =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/tscn/cascades_v28");
+    let blob = bake_of(3, 0.5);
+    if std::env::var_os("TRINO_BLESS").is_some() {
+        std::fs::write(&seed, &blob).unwrap();
+    }
+    assert_eq!(std::fs::read(&seed).ok(), Some(blob), "{}", seed.display());
 }

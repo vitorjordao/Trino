@@ -1206,6 +1206,8 @@ struct SurfTri {
     toon: Option<[f32; 3]>,
     /// Shaded by the linear tier: `set` is a linear set.
     linear: Option<LinearTri>,
+    /// A palette draw's: `gloss` is its flat number.
+    palette: bool,
 }
 
 /// What a linear draw's triangles carry besides (`linear_tri.wgsl`).
@@ -7998,7 +8000,11 @@ impl PcRenderer {
                             v.tex[1] & 255 | (l.emissive.b as u16) << 8,
                         ];
                         v.base[3] = l.strength;
-                        v.gloss += 2.0 * cut.bits() as f32;
+                        v.gloss += match s.palette {
+                            // Over the flat number (`pal_share`).
+                            true => (cut.share_bits() << 17) as f32,
+                            false => 2.0 * cut.bits() as f32,
+                        };
                         // `LinOut::glow`'s fourth number: 22 bits, exact in
                         // f32.
                         let metal = (s.metal as u32) << 14;
@@ -8349,14 +8355,6 @@ impl PcRenderer {
             None => 0,
         };
         Some(Cut::at(first).with_share(share))
-    }
-
-    /// Is this the level with the smaller share of a change of detail, whose
-    /// palette draw is left out? Its pixels can't be shared (the palette's
-    /// number rides where the cut does): the two levels would fight over the
-    /// depth.
-    fn yields(&self) -> bool {
-        self.fading.share().is_some_and(|s| !s.leads())
     }
 
     /// `params` of a draw in a change of detail that has no pixels to share
@@ -12249,9 +12247,6 @@ impl Renderer for PcRenderer {
                     material_layers,
                 )
             });
-        if palette.is_some() && self.yields() {
-            return;
-        }
         // A surface's maps are read by the mesh's coordinates, over the white
         // texel where the draw has no texture.
         let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
@@ -12466,6 +12461,7 @@ impl Renderer for PcRenderer {
                             water: true,
                             toon: None,
                             linear: None,
+                            palette: false,
                         }));
                     },
                 )
@@ -12487,6 +12483,7 @@ impl Renderer for PcRenderer {
                             water: true,
                             toon: None,
                             linear: None,
+                            palette: false,
                         }));
                     },
                 )
@@ -12639,10 +12636,7 @@ impl Renderer for PcRenderer {
             let sprite = texture.and_then(|t| self.sprites.get(&t.0));
             // A masked texture is cut on the GPU, and any one under the
             // game's cutoff on both paths; one that blends stays.
-            // (A palette draw has no cutoff: its number sits where it goes.)
-            let cutoff = self
-                .cut_of(texture, params, pass)
-                .filter(|_| palette.is_none());
+            let cutoff = self.cut_of(texture, params, pass);
             let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
             let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
             let active = self.gpu_tnl_active();
@@ -12926,6 +12920,7 @@ impl Renderer for PcRenderer {
                         water: false,
                         toon: None,
                         linear: None,
+                        palette: false,
                     }));
                 },
             )
@@ -13268,13 +13263,6 @@ impl Renderer for PcRenderer {
                             material_layers,
                         )
                     });
-                if palette.is_some() && self.yields() {
-                    // Its shadow's half still falls.
-                    if p.shadow.casts() {
-                        cast.push(i);
-                    }
-                    continue;
-                }
                 let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
                 let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
@@ -13286,7 +13274,7 @@ impl Renderer for PcRenderer {
                 let painted = whole || layers.is_some_and(|l| l.vertex_weights);
                 let pass = gpu_tnl::MeshPass::of(&mesh, &p);
                 let sprite = texture.and_then(|t| self.sprites.get(&t.0));
-                let cutoff = self.cut_of(texture, &p, pass).filter(|_| palette.is_none());
+                let cutoff = self.cut_of(texture, &p, pass);
                 let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
                 let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
                 // Copies share the call's surface but for tint and palette,

@@ -8,13 +8,14 @@ mod common;
 mod surface_ref;
 
 use common::{headless, model, px};
+use trino_core::lit::LinearLight;
 use trino_core::palette::{
     ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
 };
 use trino_core::render3d::Camera3;
 use trino_core::{
-    Color, DebugView, Instance, Light, LodFade, Mat34, Material, ModelParams, PrecompileRequest,
-    Renderer, Shading, Vec2, Vec3,
+    BillboardParams, Color, DebugView, Instance, Light, LodFade, Mat34, Material, ModelId,
+    ModelParams, PrecompileRequest, Renderer, Shading, Vec2, Vec3,
 };
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
@@ -304,37 +305,96 @@ fn a_debug_view_reads_a_palette_as_the_light_does() {
     }
 }
 
+fn near(a: &[u8], b: &[u8]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2)
+}
+
+/// A change of level between a palette draw and another mesh of the palette,
+/// a mesh without one or an impostor leaves no hole: both dissolve, by the
+/// pattern of `LodFade::has`, on both T&L paths and tiers.
 #[test]
-fn one_level_draws_a_palette_mesh_while_the_detail_changes() {
+fn a_change_of_level_shares_the_pixels_with_a_palette_draw() {
     let _gpu = gpu();
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
-    let tri = model("models/tri");
-    r.upload_mesh(tri, mesh([1, 1, 1]));
-    let whole = inside().len();
-    for amount in [40, 128, 220] {
-        for instanced in [false, true] {
-            let mut drawn = [false, true].map(|out| {
-                let f = frame(&mut r, |r| {
-                    assert!(r.set_lod_fade(Some(LodFade { amount, out })));
-                    if instanced {
-                        let one = [Instance::new(Mat34::IDENTITY)];
-                        r.draw_model_instances_with(tri, &one, &[], &params());
-                    } else {
-                        let at = Mat34::IDENTITY;
-                        r.draw_model_matrix(tri, &at, Material::VertexLit, &params());
+    let [tri, other, plain] = ["models/tri", "models/other", "models/plain"].map(model);
+    r.upload_mesh(tri, mesh([2, 2, 2]));
+    r.upload_mesh(other, mesh([0, 0, 0]));
+    let mut bare = mesh([0, 0, 0]);
+    bare.truncate(bare.len() - 28);
+    r.upload_mesh(plain, bare);
+    let card = trino_core::SpriteId(6000);
+    r.upload_sprite(
+        card,
+        SIDE,
+        SIDE,
+        &[20, 200, 40, 255].repeat((SIDE * SIDE) as usize),
+    );
+    let impostor = BillboardParams {
+        size: Vec2::new(4.0, 4.0),
+        ..BillboardParams::DEFAULT
+    };
+    let lit = ModelParams {
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    for (hw, linear) in [(false, false), (true, false), (false, true), (true, true)] {
+        r.set_hw_tnl(hw);
+        let light = linear.then(|| LinearLight::DEFAULT);
+        for to in ["a palette", "no palette", "an impostor"] {
+            for instanced in [false, true] {
+                // The palette draw is the level that goes, `to` the one that
+                // comes; `None` is no change, each level alone.
+                let mut shot = |go: Option<LodFade>, come: Option<LodFade>| {
+                    frame(&mut r, |r| {
+                        r.set_linear_light(light.as_ref());
+                        let put = |r: &mut PcRenderer, id: ModelId| {
+                            if instanced {
+                                let one = [Instance::new(Mat34::IDENTITY)];
+                                r.draw_model_instances_with(id, &one, &[], &lit);
+                            } else {
+                                let at = Mat34::IDENTITY;
+                                r.draw_model_matrix(id, &at, Material::VertexLit, &lit);
+                            }
+                        };
+                        if let Some(fade) = go {
+                            assert!(r.set_lod_fade(Some(fade)) || fade.amount == 0);
+                            put(r, tri);
+                        }
+                        if let Some(fade) = come {
+                            r.set_lod_fade(Some(fade));
+                            match to {
+                                "a palette" => put(r, other),
+                                "no palette" => put(r, plain),
+                                _ => r.draw_billboard(card, Vec3::ZERO, &impostor),
+                            }
+                        }
+                        r.set_lod_fade(None);
+                    })
+                };
+                let alone = |out| Some(LodFade { amount: 0, out });
+                let whole = |out| Some(LodFade { amount: 255, out });
+                let from = shot(alone(true), None);
+                let onto = shot(None, whole(false));
+                for amount in [40, 128, 220] {
+                    let fade = |out| Some(LodFade { amount, out });
+                    let both = shot(fade(true), fade(false));
+                    let mut counts = [0, 0];
+                    for (x, y, _) in inside() {
+                        let comes = fade(false).is_some_and(|f| f.has(x, y));
+                        let want = px(if comes { &onto } else { &from }, SIZE.0, x, y);
+                        let got = px(&both, SIZE.0, x, y);
+                        assert!(
+                            near(&got[..3], &want[..3]),
+                            "hw {hw}, linear {linear}, to {to}, instanced {instanced}, \
+                             amount {amount} at ({x}, {y}): {got:?} for {want:?}"
+                        );
+                        counts[usize::from(comes)] += 1;
                     }
-                });
-                inside()
-                    .iter()
-                    .filter(|&&(x, y, _)| px(&f, SIZE.0, x, y)[..3] != [0, 0, 0])
-                    .count()
-            });
-            // One of the two levels draws it whole, the other not at all:
-            // two opaque meshes would fight over the depth.
-            drawn.sort_unstable();
-            assert_eq!(drawn, [0, whole], "amount {amount}, instanced {instanced}");
+                    assert!(counts.iter().all(|&n| n > 0), "{counts:?}");
+                }
+            }
         }
     }
 }

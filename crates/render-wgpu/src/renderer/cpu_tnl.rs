@@ -581,6 +581,7 @@ fn run_job(
                 water: false,
                 toon: toon_emissive,
                 linear,
+                palette: false,
             };
             tessellate_surface(
                 ctx,
@@ -605,6 +606,7 @@ fn run_job(
                 water: true,
                 toon: None,
                 linear: None,
+                palette: false,
             };
             if per_pixel {
                 tessellate_surface(
@@ -633,6 +635,7 @@ fn run_job(
         for (s, flat) in out.surf[first..].iter_mut().zip(&scratch.flats) {
             if let Some(s) = s {
                 s.gloss = (flat | set) as f32;
+                s.palette = true;
             }
         }
     }

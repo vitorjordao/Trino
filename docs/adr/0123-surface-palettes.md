@@ -154,11 +154,15 @@ Ten houses with ten tints, against ten materials:
   palette, 360 once a palette is loaded; drawing it then builds none
   (`a_palettes_pipelines_are_built_once_one_is_loaded`).
 
+## Changes of level
+
+A palette draw dissolves in a change of level of detail as any opaque draw does (ADR 0132),
+whatever the other level is. The GPU path and the base tier's CPU path have their own place
+for the cut; in the linear tier the share rides over the triangle's flat number (bits 17 to
+22, `pal_share`), which the surfaces (bits 0 to 11) and the tint set (12 to 16) leave free.
+
 ## Limits
 
-- A palette draw does not dither while a level of detail changes (ADR 0132): the cut rides
-  the number the palette uses. Only the level with the larger share is drawn, so the
-  change is one step at its half; its shadow still dithers.
 - The consoles and the PC's console profiles draw the mean colors: no blend between
   surfaces beyond the vertex colors', no dirt pattern, no maps.
 - A palette draw is not wet below a waterline (`Renderer::set_waterline`), which ground

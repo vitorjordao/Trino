@@ -98,6 +98,19 @@ const BASE: &str = "let base = textureSample(t_sprite, s_sprite, in.uv);";
 const LAYERED: &str = "let surf = layered(in.uv, base, in.weights, in.world);";
 const RELIEF: &str = "layer_relief(in.normal, in.world, surf.w)";
 
+/// `fs_linear_cut` of a palette draw: its share of a change of level is over
+/// the flat number, where the other draws have their gloss and detail.
+fn palette_cut(source: &str) -> String {
+    patched(
+        source,
+        "fs_linear_cut",
+        &[(
+            "let cut = (lin_bits(in.tint.w) >> 13u) | ((lin_bits(in.glow.w) >> 22u) << 11u);",
+            "let cut = (lin_bits(in.tint.w) >> 17u) << 8u;",
+        )],
+    )
+}
+
 /// The linear tier's fragment over the maps or a palette.
 fn linear_patched(source: &str, fill: Fill) -> String {
     let pixel = fill.pixel([
@@ -112,7 +125,7 @@ fn linear_patched(source: &str, fill: Fill) -> String {
     let source = match fill {
         Fill::Maps => source.to_string(),
         Fill::Palette => patched(
-            source,
+            &palette_cut(source),
             "linear_color",
             &[(scale, "let detail_scale = 0.0;")],
         ),
@@ -254,7 +267,7 @@ pub(crate) fn mesh_base_wgsl(fill: Fill) -> String {
             "f32((flags >> 8u) & 255u) / 255.0,",
             &[(
                 "m.out.params.y,\n        m.out.params.z,",
-                "0.0,\n        0.0,",
+                "0.0,\n        m.out.params.z,",
             )],
         ),
     };
@@ -325,7 +338,10 @@ pub(crate) fn mesh_linear_wgsl(terms: Terms, lamps: bool, fill: Fill) -> String 
             &source,
             "vs_mesh_linear",
             "lin_gloss_detail(\n            f32((flags >> 8u) & 255u) / 255.0,\n            m.out.params.y,\n            mesh_cut(inst),\n        ),",
-            &[],
+            &[(
+                "pal_flat(corner.x, inst.palette.x),",
+                "pal_flat(corner.x, inst.palette.x) + pal_share(mesh_cut(inst)),",
+            )],
         );
     }
     linear_patched(&source, fill) + fill.wgsl()

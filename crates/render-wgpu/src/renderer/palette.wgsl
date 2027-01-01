@@ -64,6 +64,12 @@ fn pal_flat(surfaces: u32, first_slot: u32) -> f32 {
     return f32((surfaces & 4095u) | ((first_slot & 31u) << 12u));
 }
 
+// A draw's share of a change of level (`cut_out`'s bits 8..13) over the flat
+// number: bits 17..22, which the linear tier's cut reads back.
+fn pal_share(cut: u32) -> f32 {
+    return f32((cut >> 8u) << 17u);
+}
+
 // A surface's two layers at a pixel, and what it scores in the blend.
 struct PalTap {
     color: vec3<f32>,

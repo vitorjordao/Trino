@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use trino_core::props::NO_NODE;
-use trino_scene::{DrawItem, PropField, PropValue, Resolved};
+use trino_scene::art::{FoliageArea, ProxyDef};
+use trino_scene::{DrawItem, LodDraw, PropField, PropValue, Resolved};
 
 use super::world::{facts, solid_item};
 use super::{PRODUCTS_VERSION, Request, makes, side_files};
@@ -51,6 +52,8 @@ impl std::fmt::Write for Fnv {
 pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     let mut h = Fnv::new();
     h.u32(PRODUCTS_VERSION);
+    // (The products are named after it.)
+    h.str(req.scene);
     h.u32(req.target.index() as u32);
     h.bytes(&[req.stages.0]);
     // The merge's cost model.
@@ -70,6 +73,8 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     // What a prop refers to can't be dropped.
     let referred = referred(resolved);
     let mut models: BTreeMap<&str, Option<(u64, bool)>> = BTreeMap::new();
+    // The other models an item's fields name.
+    let mut others: BTreeMap<String, Option<u64>> = BTreeMap::new();
     for (i, item) in resolved.items.iter().enumerate() {
         let model = item.model.as_ref().and_then(|(_, name)| {
             *models.entry(name.as_str()).or_insert_with(|| {
@@ -86,6 +91,13 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
         // (The edits name items by index.)
         h.u32(i as u32);
         hash_item(&mut h, item, model.map(|m| m.0), referred.contains(&i), req);
+        for name in named_models(item, req) {
+            h.str(&name);
+            let hash = *others
+                .entry(name)
+                .or_insert_with_key(|name| req.meshes.hash(name));
+            h.u64(hash.unwrap_or(0));
+        }
     }
     h.0
 }
@@ -106,7 +118,10 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     let moves = params.anim.take().is_some();
     let _ = write!(
         h,
-        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+        item.toon,
+        item.outline,
+        item.semantic,
         item.surfaces,
         item.alpha_cutoff,
         item.lod,
@@ -149,8 +164,44 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     }
 }
 
+/// The models a stage may read for `item` besides its own: its LOD levels, an
+/// authored proxy, the area and the species of its foliage.
+fn named_models(item: &DrawItem, req: &Request<'_>) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = item
+        .lod
+        .iter()
+        .filter_map(|l| match &l.draw {
+            LodDraw::Model(_, name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    let Some(art) = &item.art else { return out };
+    if let Some(ProxyDef::Model(name, _)) = &art.proxy {
+        out.insert(name.clone());
+    }
+    if let Some(foliage) = &art.foliage {
+        if let FoliageArea::Mesh(name) = &foliage.area {
+            out.insert(name.clone());
+        }
+        // (Read as text: whatever the rules' fields are, a model is a
+        // `"models/..."` string in them.)
+        for path in side_files(art) {
+            if !path.ends_with(".foliage.ron") {
+                continue;
+            }
+            let Some(bytes) = req.meshes.side(&path) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let named = text.split('"').filter(|s| s.starts_with("models/"));
+            out.extend(named.map(str::to_string));
+        }
+    }
+    out
+}
+
 /// The items a prop of some entity refers to.
-fn referred(resolved: &Resolved) -> BTreeSet<usize> {
+pub(crate) fn referred(resolved: &Resolved) -> BTreeSet<usize> {
     let mut nodes = BTreeSet::new();
     for p in &resolved.props {
         walk(&p.fields, &mut nodes);

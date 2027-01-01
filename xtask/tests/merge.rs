@@ -95,10 +95,11 @@ fn models() -> BTreeMap<String, Vec<u8>> {
         [90, 200, 90],
         0,
     );
+    // (No face of one in a plane of the other, which would fight by draw order.)
     cuboid(
         &mut el,
-        [0.15, 0.35, 0.15],
-        [-0.35, 0.15, 0.0],
+        [0.15, 0.35, 0.14],
+        [-0.34, 0.15, 0.0],
         [200, 90, 90],
         0,
     );

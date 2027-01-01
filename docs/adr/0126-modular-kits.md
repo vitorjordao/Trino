@@ -82,9 +82,14 @@ own, `<name>#collider`, turned about Y only and as tall as the segment plus its 
 item keeps the shear. No new field: a collider without a model is what a scene already has.
 
 Casts, rays and overlaps meet that box exactly. The character controller does not: it meets
-every turned box as its world bounds (ADR 0035 §17), so a body is stopped short of a run that
-heads diagonally, by up to about 1 m for a 3 m segment at 45 degrees. `physics check` says so
-per collider. Closing the gap belongs to the controller, not to kits.
+every turned box as its world bounds (ADR 0035 §17), which for a 3 m segment at 45 degrees
+stand 1.5 m past its face. So a turned box is also cut along its length into equal ones until
+its bounds stand at most 0.25 m out (`L / (2N) * sin 2a`, at most 8): six for a 3 m segment
+at 45 degrees, one (no cut) within about 4.8 degrees of an axis. Each carries its own share of
+the slope's rise. The boxes after the first are `<name>#collider-2` and so on; each is one more
+solid and one more collider-only node on every platform (a 40 m quarter circle of the old
+town's garden wall: 58 for its 14 segments). The 0.25 m that is left belongs to the
+controller, not to kits.
 
 The ground a run follows is the scene's own: the solids of the entities tagged `ground`, or on
 the `ground` layer of `assets/physics.ron`. The resolve walks the scene once, collects them, and

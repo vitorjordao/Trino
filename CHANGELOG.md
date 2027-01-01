@@ -330,9 +330,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 - **Static merging and proxies** ([ADR 0134](docs/adr/0134-static-merging-and-proxies.md), GitHub #378):
   `static: true` on an entity (inherited) lets the bake join pieces of one material into one mesh per cell or
-  square of the ground, decided by cost per platform and printed by `scene budget`; `proxy: Auto` draws a
-  building from afar as one light mesh. `merge: Never | Always` overrides, `[products] merge_kb` caps a
-  console's merged meshes. A scene without `static` bakes the same bytes as before. A static piece with
+  square of the ground: on the N64 and the 3DS while the memory budget lasts, on the PC and the Web only small
+  pieces of meshes the scene has at most eight copies of. `scene budget` prints every decision. `proxy: Auto`
+  draws the static pieces of a building as one light mesh from afar. `merge: Never | Always` overrides,
+  `[products] merge_kb` caps the generated meshes of a scene. A scene without `static` bakes the same bytes as
+  before. A static piece with
   nothing else on it leaves the export: a game that finds it by name keeps it not `static`, or tags it.
 - **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by

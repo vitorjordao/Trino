@@ -620,10 +620,16 @@ props: Some((
 - A static piece with nothing else on it leaves the export: a game that finds it by name needs it
   not `static`, or a tag.
 - `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in
-  `trino.toml` is the consoles' memory for merged meshes.
+  `trino.toml` caps a scene's merged meshes and proxies (64 KB N64, 256 with the Expansion Pak, 512
+  3DS, 16 MB PC, 4 MB Web).
 - On the PC and the Web only pieces up to 2 m (half-diagonal of the box) merge, in 6 m clusters: a
   big piece in a cluster loses its place in the front-to-back order, which costs more than the draw
-  it saves (ADR 0134). Use `proxy` for what is big and far.
+  it saves (ADR 0134). A mesh the scene has more than eight copies of stays instanced. Use `proxy`
+  for what is big and far.
+- On the N64 a piece with an edge past 3 m joins nothing (splitting it would take the whole draw off
+  the RSP), and neither do pieces that a scene light reaches with pieces it does not.
+- A proxy holds the static, opaque or glass pieces (glass as an opaque face). What it does not hold
+  (`static: false`, water, additive parts) stays drawn past `D`; sprites, glows and particles too.
 - What does not merge: anything translucent, water, toon, outlines, layers, decals, impostors,
   skeletons, markers other than a kit's `snap.*` sockets, blob casters, and casters on a target with no shadow map (under a proxy a
   one-submesh caster is still moved to the proxy's origin, to leave on its frame).

@@ -1,9 +1,11 @@
 //! Proxies: a building seen from afar is one light mesh (issue #378,
 //! ADR 0134).
 //!
-//! Everything under a `proxy` entity leaves at one distance `D`, and one mesh
-//! takes its place: the static pieces' lightest levels, less the faces nobody
+//! At one distance `D` what is static under a `proxy` entity leaves, and one
+//! mesh takes its place: the pieces' lightest levels, less the faces nobody
 //! can see from afar, simplified, colored by the means of their textures.
+//! Glass is an opaque face in it. What it does not hold (what is not static,
+//! water, additive parts) stays drawn.
 //! Everything is measured from the entity's origin, so the clusters under it
 //! (merge bakes them about that origin) and the proxy switch on one frame.
 
@@ -16,8 +18,8 @@ use trino_scene::art::ProxyDef;
 use trino_scene::{DrawItem, LodDraw};
 
 use super::merge::{
-    Sources, baked, drawn_subs, farther, origin, range, root_name, surface_of, texture_source,
-    translation,
+    Sources, baked, drawn_subs, farther, limits, merge_kb, origin, range, root_name, surface_of,
+    texture_source, translation,
 };
 use super::{
     Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name, groups_for, key,
@@ -139,7 +141,27 @@ fn texture_colors(picture: &Picture, uvs: &[[f32; 2]], indices: &[u32], n: usize
         .collect()
 }
 
-/// Add what a static item shows from afar to the soup.
+/// Whether a proxy can show all that `item` draws, and so stand for it.
+fn holds(input: &Input<'_, '_>, item: &DrawItem, sources: &mut Sources) -> bool {
+    // (A doorway's stand_in is the game's to draw, not the scene's; what is
+    // not static moves, or may.)
+    let fixed = item.art.as_ref().is_some_and(|a| a.fixed);
+    let liquid = item.params.water.is_some() || item.liquid.is_some();
+    let Some((_, model)) = item.model.as_ref() else {
+        return false;
+    };
+    if !fixed || liquid || item.stand_in() {
+        return false;
+    }
+    sources.load(input.req, model);
+    sources.get(model).is_some_and(|source| {
+        drawn_subs(item, &source.data)
+            .iter()
+            .all(|(_, params)| params.blend == Blend::Alpha)
+    })
+}
+
+/// Add what a held item shows from afar to the soup.
 fn gather(
     soup: &mut Soup,
     input: &Input<'_, '_>,
@@ -160,9 +182,6 @@ fn gather(
         Some((id, name)) => (name, item.is_own(id)),
         None => (model, true),
     };
-    if item.params.water.is_some() || item.liquid.is_some() {
-        return;
-    }
     sources.load(input.req, name);
     let Some(source) = sources.get(name) else {
         return;
@@ -173,8 +192,8 @@ fn gather(
         } else {
             sub.filter(|&s| s < source.data.submeshes.len())
         };
-        // (Glass and light from afar show what is behind them.)
-        if params.blend != Blend::Alpha || params.tint.a < 255 {
+        // (A lighter level may name a light shaft the first mesh does not.)
+        if params.blend != Blend::Alpha {
             continue;
         }
         let (_, count) = range(&source.data, sub);
@@ -369,30 +388,29 @@ fn mesh_of(soup: &Soup, keep: &[bool]) -> MeshData {
 /// A level measured from the proxy's pivot: `(distance, reach)`.
 type Switch = (f32, f32);
 
-/// The mesh of the proxy of `root`, and the distance it takes over.
+/// A generated proxy: its mesh, its node, where it takes over and what to say.
+type OneProxy = (GenModel, GenNode, Switch, String);
+
+/// The mesh of the proxy of `root`, of the items `held`, and the distance it
+/// takes over. `Ok(Err(..))`: none fits, so the building keeps its pieces.
 fn generate_one(
     input: &Input<'_, '_>,
     root: u32,
+    held: &[u32],
     wanted: Option<f32>,
     sources: &mut Sources,
     pictures: &mut BTreeMap<u32, Picture>,
-) -> Result<(GenModel, GenNode, Switch, String), String> {
+) -> Result<Result<OneProxy, String>, String> {
     let resolved = input.resolved;
     let req = input.req;
     let under = |i: &DrawItem| i.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
     let item = &resolved.items[root as usize];
     let pivot = origin(&item.matrix);
     let mut soup = Soup::default();
-    let mut members = 0u32;
-    for member in resolved.items.iter().filter(|i| under(i)) {
-        // (A doorway's stand_in is the game's to draw, not the scene's.)
-        if member.art.as_ref().is_some_and(|a| a.fixed)
-            && member.model.is_some()
-            && !member.stand_in()
-        {
-            members += 1;
-            gather(&mut soup, input, member, pivot, sources, pictures);
-        }
+    let members = held.len() as u32;
+    for &i in held {
+        let member = &resolved.items[i as usize];
+        gather(&mut soup, input, member, pivot, sources, pictures);
     }
     let name = &root_name(&resolved.items, root);
     if soup.faces.is_empty() {
@@ -431,18 +449,33 @@ fn generate_one(
     let at = translation(pivot);
     let unit = ([0.0; 3], [0.0; 3]);
     let per_metre = trino_scene::auto_level(&at, &unit, 1.0, 1.0).0;
-    let error = match wanted {
+    let mut error = match wanted {
         Some(d) => (d / per_metre).clamp(0.02, 1.0),
         None => (radius / 50.0).clamp(0.05, 0.5),
     };
-    let made = simplify(
-        &mesh,
-        &SimplifyOptions {
-            max_error: error,
-            lock: LockMode::None,
-            ..SimplifyOptions::default()
-        },
-    );
+    // Coarser until one mesh of the target holds it.
+    let most = limits(req.target).vertices;
+    let first_error = error;
+    let made = loop {
+        let made = simplify(
+            &mesh,
+            &SimplifyOptions {
+                max_error: error,
+                lock: LockMode::None,
+                ..SimplifyOptions::default()
+            },
+        );
+        if made.mesh.positions.len() <= most {
+            break made;
+        }
+        if error >= 16.0 {
+            return Ok(Err(format!(
+                "proxy {name}: {} vertices at {error:.1} m of error, past the {most} one mesh holds, so the building keeps its pieces",
+                made.mesh.positions.len()
+            )));
+        }
+        error *= 2.0;
+    };
     let (distance, reach) = match wanted {
         Some(d) => (d, 0.0),
         None => (error * per_metre, radius.max(1e-3)),
@@ -452,7 +485,7 @@ fn generate_one(
     let logical = gen_name(req.scene, Kind::Proxy, name);
     let mut h = key::Fnv::new();
     h.bytes(&tmdl);
-    let said = format!(
+    let mut said = format!(
         "proxy {name}: {members} entities, {} tris, {} seen, {} simplified ({:.2} m of error), {:.1} KB, from {:.1} m",
         soup.faces.len(),
         mesh.indices.len() / 3,
@@ -461,6 +494,9 @@ fn generate_one(
         tmdl.len() as f64 / 1024.0,
         distance + reach
     );
+    if error > first_error {
+        said += &format!(", coarser than {first_error:.2} m to fit {most} vertices");
+    }
     let scene = format!("scenes/{}", req.scene);
     let model = GenModel {
         id: ModelId(asset_id(&logical)),
@@ -502,25 +538,30 @@ fn generate_one(
         root: None,
         authored: None,
     };
-    Ok((model, node, (distance, reach), said))
+    Ok(Ok((model, node, (distance, reach), said)))
 }
 
-/// Make the proxy of one root leave `switch` to what is under it: the
-/// clusters, and every item merge left as it was.
-fn leave_at(input: &Input<'_, '_>, out: &mut Products, root: u32, (distance, reach): Switch) {
+/// Make what the proxy of one root holds leave at `switch`: the clusters
+/// under it, and every held item merge left as it was.
+fn leave_at(
+    input: &Input<'_, '_>,
+    out: &mut Products,
+    root: u32,
+    held: &[u32],
+    (distance, reach): Switch,
+) {
     for node in out.nodes.iter_mut().filter(|n| n.root == Some(root)) {
         node.lod.retain(|&(d, r, _)| d + r < distance + reach);
         node.lod.push((distance, reach, None));
     }
     let pivot = origin(&input.resolved.items[root as usize].matrix);
-    for (i, item) in input.resolved.items.iter().enumerate() {
-        let under = item.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
-        let i = i as u32;
+    for &i in held {
+        let item = &input.resolved.items[i as usize];
         let gone = out
             .edits
             .iter()
             .any(|(e, edit)| *e == i && matches!(edit, Edit::Drop | Edit::NoModel));
-        if !under || item.model.is_none() || item.stand_in() || gone {
+        if gone {
             continue;
         }
         // Measured from its own origin: never gone before the proxy is
@@ -532,7 +573,29 @@ fn leave_at(input: &Input<'_, '_>, out: &mut Products, root: u32, (distance, rea
     }
 }
 
-pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
+/// The proxy of one root, made before merge so that it is counted first.
+pub(super) struct Prepared {
+    root: u32,
+    /// The items it stands for.
+    held: Vec<u32>,
+    /// The others under the root that draw.
+    kept: u32,
+    said: String,
+    /// The node that draws it, its mesh (none: an authored model) and where
+    /// it takes over. `None`: the building keeps its pieces.
+    made: Option<(GenNode, Option<GenModel>, Switch)>,
+    problem: Option<Problem>,
+}
+
+/// The bytes the meshes of `prepared` take.
+pub(super) fn bytes(prepared: &[Prepared]) -> u64 {
+    let meshes = prepared.iter().filter_map(|p| p.made.as_ref()?.1.as_ref());
+    meshes.map(|m| m.tmdl.len() as u64).sum()
+}
+
+/// Every proxy of the scene, in the order of its roots, as far as the
+/// target's budget goes.
+pub(super) fn prepare(input: &Input<'_, '_>) -> Vec<Prepared> {
     let resolved = input.resolved;
     let roots: Vec<(u32, &ProxyDef)> = resolved
         .items
@@ -544,75 +607,138 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             (art.proxy_root == Some(i as u32)).then_some((i as u32, proxy))
         })
         .collect();
-    if roots.is_empty() {
-        return;
-    }
-    let mut report = StageReport {
-        stage: "proxies".into(),
-        inputs: roots.len() as u32,
-        ..StageReport::default()
-    };
+    // (A bad budget is merge's to report.)
+    let budget = merge_kb(input.req.meshes, input.req.target).unwrap_or(u64::MAX / 1024);
+    let mut used = 0u64;
     let mut sources = Sources::default();
     let mut pictures = BTreeMap::new();
-    let mut nodes = Vec::new();
+    let mut out = Vec::new();
     for (root, proxy) in roots {
         let item = &resolved.items[root as usize];
-        let owner = item.owner.clone();
-        let under = resolved.items.iter().filter(|i| {
-            i.art.as_ref().and_then(|a| a.proxy_root) == Some(root)
-                && i.model.is_some()
-                && !i.stand_in()
-        });
-        report.draws_before += under.count() as u32;
+        let problem = |message| Problem {
+            owner: item.owner.clone(),
+            message,
+        };
+        let mut drawing = 0u32;
+        let mut held = Vec::new();
+        for (i, member) in resolved.items.iter().enumerate() {
+            let under = member.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
+            if under && member.model.is_some() {
+                drawing += 1;
+                if holds(input, member, &mut sources) {
+                    held.push(i as u32);
+                }
+            }
+        }
+        let kept = drawing - held.len() as u32;
+        let mut prepared = Prepared {
+            root,
+            held,
+            kept,
+            said: String::new(),
+            made: None,
+            problem: None,
+        };
         if let ProxyDef::Model(path, distance) = proxy {
             if input.req.meshes.tmdl(path).is_none() {
-                out.problems.push(Problem {
-                    owner,
-                    message: format!("{}: `proxy` names no model `{path}`", item.name),
-                });
-                continue;
+                let message = format!("{}: `proxy` names no model `{path}`", item.name);
+                prepared.problem = Some(problem(message));
+            } else {
+                prepared.said = format!("proxy {}: `{path}` from {distance:.1} m", item.name);
+                let node = GenNode {
+                    name: format!(
+                        "gen/proxy-{:08x}",
+                        asset_id(&root_name(&resolved.items, root))
+                    ),
+                    matrix: item.matrix,
+                    model: None,
+                    cell: item.cell,
+                    material: None,
+                    params: ModelParams::DEFAULT,
+                    lod: Vec::new(),
+                    blob: None,
+                    alpha_cutoff: None,
+                    surface: None,
+                    root: None,
+                    authored: Some((*distance, path.clone())),
+                };
+                prepared.made = Some((node, None, (*distance, 0.0)));
             }
-            report.decisions.push(format!(
-                "proxy {}: `{path}` from {distance:.1} m",
-                item.name
-            ));
-            report.draws_after += 1;
-            nodes.push(GenNode {
-                name: format!(
-                    "gen/proxy-{:08x}",
-                    asset_id(&root_name(&resolved.items, root))
-                ),
-                matrix: item.matrix,
-                model: None,
-                cell: item.cell,
-                material: None,
-                params: ModelParams::DEFAULT,
-                lod: Vec::new(),
-                blob: None,
-                alpha_cutoff: None,
-                surface: None,
-                root: None,
-                authored: Some((*distance, path.clone())),
-            });
-            leave_at(input, out, root, (*distance, 0.0));
+            out.push(prepared);
             continue;
         }
         let wanted = match proxy {
             ProxyDef::At(d) => Some(*d),
             _ => None,
         };
-        match generate_one(input, root, wanted, &mut sources, &mut pictures) {
-            Ok((model, mut node, switch, said)) => {
-                report.decisions.push(said);
-                report.draws_after += 1;
-                report.tris_out += model.tris as u64;
-                report.bytes += model.tmdl.len() as u64;
-                node.lod.push((switch.0, switch.1, Some(out.models.len())));
-                out.models.push(model);
-                nodes.push(node);
-                leave_at(input, out, root, switch);
+        match generate_one(
+            input,
+            root,
+            &prepared.held,
+            wanted,
+            &mut sources,
+            &mut pictures,
+        ) {
+            Ok(Ok((model, node, switch, said))) => {
+                let bytes = model.tmdl.len() as u64;
+                if used + bytes > budget * 1024 {
+                    prepared.said = format!(
+                        "proxy {}: {:.1} KB is over the {budget} KB merge budget, so the building keeps its pieces",
+                        item.name,
+                        bytes as f64 / 1024.0
+                    );
+                } else {
+                    used += bytes;
+                    prepared.said = said;
+                    prepared.made = Some((node, Some(model), switch));
+                }
             }
-            Err(message) => out.problems.push(Problem { owner, message }),
+            Ok(Err(said)) => prepared.said = said,
+            Err(message) => prepared.problem = Some(problem(message)),
+        }
+        out.push(prepared);
+    }
+    out
+}
+
+pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
+    let prepared = input.proxies();
+    if prepared.is_empty() {
+        return;
+    }
+    let mut report = StageReport {
+        stage: "proxies".into(),
+        inputs: prepared.len() as u32,
+        ..StageReport::default()
+    };
+    let mut nodes = Vec::new();
+    for p in prepared {
+        report.draws_before += p.held.len() as u32 + p.kept;
+        report.draws_after += p.kept;
+        if let Some(problem) = &p.problem {
+            out.problems.push(problem.clone());
+        }
+        let mut said = p.said.clone();
+        match &p.made {
+            None => report.draws_after += p.held.len() as u32,
+            Some((node, model, switch)) => {
+                let mut node = node.clone();
+                if let Some(model) = model {
+                    report.tris_out += model.tris as u64;
+                    report.bytes += model.tmdl.len() as u64;
+                    node.lod.push((switch.0, switch.1, Some(out.models.len())));
+                    out.models.push(model.clone());
+                }
+                report.draws_after += 1;
+                nodes.push(node);
+                leave_at(input, out, p.root, &p.held, *switch);
+                if p.kept > 0 {
+                    said += &format!("; {} under it stay drawn past it", p.kept);
+                }
+            }
+        }
+        if !said.is_empty() {
+            report.decisions.push(said);
         }
     }
     out.nodes.extend(nodes);

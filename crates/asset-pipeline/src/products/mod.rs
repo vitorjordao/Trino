@@ -43,6 +43,7 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub use merge::{Limits, limits as merge_limits};
 pub(crate) use source::Bakes;
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
@@ -368,11 +369,18 @@ pub struct Products {
 }
 
 /// What a stage reads.
-#[allow(dead_code)] // Read by the stages as their lanes fill them.
 pub(crate) struct Input<'w, 'r> {
     pub resolved: &'w Resolved,
     pub req: &'w Request<'r>,
     pub world: &'w World<'w>,
+    /// The proxies, made once: merge counts them, their stage places them.
+    proxies: std::cell::OnceCell<Vec<proxy::Prepared>>,
+}
+
+impl Input<'_, '_> {
+    fn proxies(&self) -> &[proxy::Prepared] {
+        self.proxies.get_or_init(|| proxy::prepare(self))
+    }
 }
 
 /// A product's logical path, `scenes/<scene>/gen/<kind>-<8 hex>`: the hex is
@@ -461,6 +469,7 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         resolved,
         req,
         world: &world,
+        proxies: Default::default(),
     };
     type Stage = fn(&Input<'_, '_>, &mut Products);
     let stages: [(Stages, Stage); 5] = [

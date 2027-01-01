@@ -2290,9 +2290,11 @@ since #122.
     cluster is an ordinary model and node. Per cell, proxy root or ground square, within each target's
     limits; vertices baked as that target's T&L would draw them (the consoles keep a mirrored piece's
     winding and normals).
-  - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml`; the PC and the Web only
-    different meshes with few copies (copies are instanced already). `merge: Always | Never` skips the test.
-    The same rules hold under a proxy, and no cluster spans two cells.
+  - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml` (proxies first, and the
+    lone parts a merged item brings counted); the PC and the Web only pieces to 2 m of meshes with at most
+    eight copies in the scene. On the N64 long edges and local lights keep pieces apart. `merge: Always |
+    Never` skips the test. The same rules hold under a proxy, and no cluster spans two cells.
+  - A proxy culls only what its mesh holds (static pieces, glass as opaque): the rest stays drawn.
   - A proxy starts at one distance; what is measured from its own origin leaves later by its offset
     (`merge.rs::farther`: an automatic level in its reach, one placed by hand in its distance). A console
     caster under a proxy is baked alone about the proxy's origin.

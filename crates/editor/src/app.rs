@@ -237,6 +237,8 @@ pub enum Cmd {
     /// The levels of detail the bake makes of a model (`[models.*] lods`), or
     /// none. Name without `models/`.
     SetModelLods(String, Option<pipeline::simplify::LodGenDecl>),
+    /// The strip along a model's sharp edges (`relief_edges`), or none.
+    SetModelRelief(String, Option<Box<pipeline::relief::ReliefEdgesDecl>>),
     /// A texture's manifest `formats` entry for one platform (`None`: the
     /// platform's default).
     SetTextureFormat(String, pipeline::Platform, Option<String>),
@@ -3560,6 +3562,20 @@ impl App {
                             "models/{name}: baking ambient occlusion into its vertex colors"
                         ),
                         None => format!("models/{name}: baked ambient occlusion removed"),
+                    },
+                );
+            }
+            Cmd::SetModelRelief(name, edges) => {
+                self.project
+                    .set_model_relief_edges(&name, edges.as_deref())?;
+                if let Some(m) = self.project.models.get_mut(&format!("models/{name}")) {
+                    m.relief = edges.as_deref().cloned();
+                }
+                self.log.toast(
+                    Level::Ok,
+                    match edges {
+                        Some(_) => format!("models/{name}: cutting the relief of its edges"),
+                        None => format!("models/{name}: relief edges removed"),
                     },
                 );
             }

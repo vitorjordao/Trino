@@ -76,6 +76,8 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         proxy: None,
         ao: None,
         lods: None,
+        relief: None,
+        relief_triangles: 0,
         grading: None,
         graded: None,
         root_motion: Vec::new(),

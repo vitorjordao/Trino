@@ -2502,6 +2502,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     ];
     let mut proxy = m.proxy.clone();
     let baked_ao = m.ao.clone();
+    let (relief, relief_triangles) = (m.relief.clone(), m.relief_triangles);
     let level = m.lod.clone();
     let grading = m.grading.clone();
 
@@ -2582,6 +2583,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     crate::panels::impostor::section(app, ui, logical, tris, verts);
     crate::panels::levels::section(app, ui, &name);
     baked_ao_section(app, ui, &name, baked_ao.as_ref());
+    relief_section(app, ui, &name, relief.as_ref(), relief_triangles);
 
     if let Some(p) = &mut proxy {
         theme::component(
@@ -2704,6 +2706,169 @@ fn baked_ao_section(
             if let Some(b) = baked {
                 ui.label(
                     RichText::new(format!("Baked: ao = {}", b.to_toml()))
+                        .monospace()
+                        .size(11.0)
+                        .color(c::TEXT_WEAK),
+                );
+            }
+            ui.data_mut(|d| d.insert_temp(id, draft));
+        },
+    );
+}
+
+/// Model › Relief edges: the manifest's `relief_edges` for this model. The
+/// bake cuts a strip along its sharp edges and pushes it in by a material's
+/// height, so the outline breaks where the light looks.
+fn relief_section(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    name: &str,
+    set: Option<&trino_asset_pipeline::relief::ReliefEdgesDecl>,
+    triangles: usize,
+) {
+    use trino_asset_pipeline::Platform;
+    use trino_asset_pipeline::manifest::PerPlatform;
+    use trino_asset_pipeline::relief::{DIVISIONS_MAX, ReliefEdgesDecl, ReliefLock, WIDTH_MAX};
+    // The materials with a height of their own.
+    let stones: Vec<String> = app
+        .lib
+        .materials
+        .iter()
+        .filter(|(_, m)| m.maps.as_ref().is_some_and(|m| !m.height.is_empty()))
+        .map(|(n, _)| n.clone())
+        .collect();
+    if app.inspect_focus.as_deref() == Some("relief") {
+        let top = ui.cursor().min;
+        ui.scroll_to_rect(
+            egui::Rect::from_min_size(top, Vec2::new(1.0, 1.0)),
+            Some(egui::Align::TOP),
+        );
+    }
+    theme::component(
+        ui,
+        "c-relief",
+        icon::MOUNTAINS,
+        c::TEXT,
+        "Relief edges",
+        |ui| {
+            ui.label(
+                RichText::new(
+                    "Cuts the sharp edges and pushes them in by a material's height: mesh \
+                     data, so shadows and AO see it. Rewrites the manifest and rebakes.",
+                )
+                .size(11.5)
+                .color(c::TEXT_FAINT),
+            );
+            if set.is_none() && stones.is_empty() {
+                ui.label(
+                    RichText::new("No material has a height map yet (Materials › Maps).")
+                        .color(c::TEXT_WEAK),
+                );
+                return;
+            }
+            let id = ui.id().with(("relief", name));
+            let mut draft = ui.data_mut(|d| {
+                d.get_temp::<ReliefEdgesDecl>(id).unwrap_or_else(|| {
+                    set.cloned().unwrap_or_else(|| ReliefEdgesDecl {
+                        material: stones.first().cloned().unwrap_or_default(),
+                        width: 0.2,
+                        divisions: PerPlatform::All(4),
+                        angle: 40.0,
+                        lock: ReliefLock::Borders,
+                    })
+                })
+            });
+            theme::prop(ui, "Material", |ui| {
+                theme::fixed_width(ui, ui.available_width(), |ui| {
+                    egui::ComboBox::from_id_salt("relief-material")
+                        .truncate()
+                        .width(ui.available_width())
+                        .selected_text(draft.material.trim_start_matches("materials/"))
+                        .show_ui(ui, |ui| {
+                            for m in &stones {
+                                let short = m.trim_start_matches("materials/");
+                                ui.selectable_value(&mut draft.material, m.clone(), short);
+                            }
+                        });
+                });
+            });
+            theme::prop(ui, "Width", |ui| {
+                ui.add(
+                    theme::drag(&mut draft.width)
+                        .range(0.01..=WIDTH_MAX)
+                        .speed(0.005)
+                        .suffix(" m"),
+                );
+            });
+            let mut pc = draft.divisions_on(Platform::Pc);
+            let mut n64 = draft.divisions_on(Platform::N64);
+            let (was_pc, was_n64) = (pc, n64);
+            theme::prop(ui, "Divisions", |ui| {
+                ui.add(theme::slider(&mut pc, 0..=DIVISIONS_MAX));
+            });
+            theme::prop(ui, "On the N64", |ui| {
+                ui.add(theme::slider(&mut n64, 0..=DIVISIONS_MAX))
+                    .on_hover_text("0 keeps the edges straight on the console");
+            });
+            if (pc, n64) != (was_pc, was_n64) {
+                let mut each = match &draft.divisions {
+                    PerPlatform::Each(map) => map.clone(),
+                    PerPlatform::All(_) => Default::default(),
+                };
+                each.insert("pc".into(), pc);
+                match n64 {
+                    0 => each.remove("n64"),
+                    n => each.insert("n64".into(), n),
+                };
+                draft.divisions = match each.len() {
+                    1 => PerPlatform::All(pc),
+                    _ => PerPlatform::Each(each),
+                };
+            }
+            theme::prop(ui, "Angle", |ui| {
+                ui.add(
+                    theme::drag(&mut draft.angle)
+                        .range(1.0..=179.0)
+                        .speed(1.0)
+                        .suffix("°"),
+                )
+                .on_hover_text("Edges whose faces turn more than this are cut");
+            });
+            theme::prop(ui, "Open edges", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut draft.lock, ReliefLock::Borders, "stay")
+                        .on_hover_text("A kit's joints: open edges and sockets do not move");
+                    ui.selectable_value(&mut draft.lock, ReliefLock::Sockets, "move")
+                        .on_hover_text("Only what lies in a snap.* socket's plane stays");
+                });
+            });
+            ui.horizontal(|ui| {
+                let label = if set.is_some() {
+                    "Re-cut the edges"
+                } else {
+                    "Cut relief edges"
+                };
+                let ready = !draft.material.is_empty();
+                ui.add_enabled_ui(ready, |ui| {
+                    if theme::primary_button(ui, format!("{}  {label}", icon::MOUNTAINS)).clicked()
+                    {
+                        app.cmds.push(Cmd::SetModelRelief(
+                            name.to_string(),
+                            Some(Box::new(draft.clone())),
+                        ));
+                    }
+                });
+                if set.is_some() && ui.button(format!("{}  Remove", icon::TRASH)).clicked() {
+                    app.cmds.push(Cmd::SetModelRelief(name.to_string(), None));
+                }
+            });
+            if let Some(d) = set {
+                ui.label(
+                    RichText::new(format!("The strip adds {triangles} triangles on the PC."))
+                        .color(c::TEXT_WEAK),
+                );
+                ui.label(
+                    RichText::new(format!("relief_edges = {}", d.to_toml()))
                         .monospace()
                         .size(11.0)
                         .color(c::TEXT_WEAK),

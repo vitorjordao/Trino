@@ -93,6 +93,9 @@ pub struct ModelAsset {
     pub ao: Option<pipeline::AoBake>,
     /// Manifest `lods` (the levels of detail the bake makes of it).
     pub lods: Option<pipeline::simplify::LodGenDecl>,
+    /// Manifest `relief_edges`, and the triangles of its strip (issue #368).
+    pub relief: Option<pipeline::relief::ReliefEdgesDecl>,
+    pub relief_triangles: usize,
     /// The LUT the consoles' bake grades its colors through (the manifest's
     /// `grading`, issue #64), and that graded twin: what the Game view's
     /// console profiles draw.
@@ -370,6 +373,7 @@ impl Project {
             let opts = decl.map(|d| d.options()).unwrap_or_default();
             let ao = opts.ao.clone();
             let asked = decl.and_then(|d| d.lods.clone());
+            let relief = decl.and_then(|d| d.relief_edges.clone());
             let grading = decl.and_then(|d| d.grading.clone());
             let src_path = self.resolve_source(&source);
             let proxy = if source.ends_with(".prim.ron") {
@@ -414,6 +418,14 @@ impl Project {
                         .collect()
                 }
             };
+            // What the strip added: the master's own triangles are without.
+            let relief_triangles = match (&opts.relief, &src_path) {
+                (Some(_), Some(p)) => pipeline::model::load_mesh_with(p, &opts)
+                    .map_or(0, |plain| {
+                        (mesh.index_count / 3).saturating_sub(plain.indices.len() / 3)
+                    }),
+                _ => 0,
+            };
             let asset = ModelAsset {
                 submeshes,
                 verts: mesh.vertex_count,
@@ -434,6 +446,8 @@ impl Project {
                 proxy,
                 ao,
                 lods: asked,
+                relief,
+                relief_triangles,
                 grading,
                 graded: m.graded,
                 root_motion: opts.root_motion,
@@ -739,6 +753,19 @@ impl Project {
         let value = ao.map(|a| a.to_toml());
         self.edit_manifest(&[("models", name)], |t| {
             edit::set_model_ao(t, name, value.as_deref())
+        })
+    }
+
+    /// Cut and move a strip along a model's sharp edges (`Some`) or stop
+    /// (`None`): its manifest `relief_edges` line (live: the watcher rebakes).
+    pub fn set_model_relief_edges(
+        &self,
+        name: &str,
+        edges: Option<&pipeline::relief::ReliefEdgesDecl>,
+    ) -> Result<(), String> {
+        let value = edges.map(|e| e.to_toml());
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_relief_edges(t, name, value.as_deref())
         })
     }
 

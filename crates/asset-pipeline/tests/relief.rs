@@ -4,7 +4,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use trino_asset_pipeline::{BakeMode, Manifest, Platform, bake_all, bake_recorded};
+use trino_asset_pipeline::scene_check::{Checker, scene_files};
+use trino_asset_pipeline::{
+    BakeMode, BundleLoad, LoadedAssets, Manifest, Platform, bake_all, bake_for_run, bake_recorded,
+    load_dir,
+};
 use trino_core::render3d::Mesh;
 
 /// A block of 1 x 1 x 1 with its feet at the origin.
@@ -259,5 +263,107 @@ fn what_is_wrong_says_what_to_do() {
         let dir = project(LINE);
         material(dir.path(), body);
         fails(dir.path(), want);
+    }
+}
+
+/// A stone wall's usual material: a normal map, and the relief's depth.
+#[test]
+fn a_normal_map_beside_the_depth_still_bakes_a_scene() {
+    let dir = project(LINE);
+    let root = dir.path();
+    height_png(&root.join("assets/shared/sprites/stone_n.png"));
+    material(
+        root,
+        "maps: (normal: \"sprites/stone_n\", height: \"sprites/stone_h\", relief_mm: 40)",
+    );
+    let scene = "(version: 11, name: \"yard\", entities: [(name: \"block\", \
+                 model: Some((path: \"models/block\", material: Some(\"materials/stone\"))))])";
+    std::fs::create_dir_all(root.join("scenes")).unwrap();
+    std::fs::write(root.join("scenes/yard.scene.ron"), scene).unwrap();
+    let manifest = root.join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap()
+        + "[sprites.stone_n]\nfile = \"sprites/stone_n.png\"\nkind = \"normal\"\n\
+           [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n";
+    std::fs::write(&manifest, &text).unwrap();
+
+    let said = |root: &Path| {
+        let lib = trino_scene::Library::load(root);
+        assert!(lib.errors.is_empty(), "{:?}", lib.errors);
+        let mut check = Checker::new(root, &lib);
+        for file in scene_files(root) {
+            check.scene_file(&file);
+        }
+        let all = check.report.problems.iter().map(|p| p.message.clone());
+        all.filter(|m| m.contains("relief_mm")).collect::<Vec<_>>()
+    };
+    assert_eq!(said(root), Vec::<String>::new());
+    for platform in [Platform::Pc, Platform::N64, Platform::N3ds] {
+        let out = tempfile::tempdir().unwrap();
+        bake_all(&root.join("assets"), platform, out.path()).unwrap();
+    }
+    // Without the strip nothing reads that depth, and `scene check` says so.
+    std::fs::write(&manifest, text.replace(LINE, "")).unwrap();
+    let said = said(root);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("does nothing with maps.normal"),
+        "{said:?}"
+    );
+}
+
+/// What `groups/level.tbnd` of `out` holds.
+fn level(out: &Path) -> LoadedAssets {
+    let path = out.join("groups/level.tbnd");
+    let mut load = BundleLoad::open(&path, trino_core::HwTier::Base).unwrap();
+    let mut all = LoadedAssets::default();
+    while !load.is_done() {
+        load.step(&mut all).unwrap();
+    }
+    all
+}
+
+/// The PC's console profiles draw the console's strip, not the PC's: the
+/// twins of a development run, loose and from a group's bundle.
+#[test]
+fn a_console_profile_draws_the_consoles_strip() {
+    let line = "relief_edges = { material = \"materials/stone\", divisions = { pc = 4, 3ds = 2 } }";
+    for group in ["", "groups = [\"level\"]"] {
+        let dir = project(line);
+        let root = dir.path();
+        let manifest = root.join("assets/manifest.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let mut text = text.replace(line, &format!("{line}\n{group}"));
+        if !group.is_empty() {
+            text += "[groups.level]\n";
+        }
+        std::fs::write(&manifest, text).unwrap();
+        let assets = root.join("assets");
+        let loaded = |platform| {
+            let out = tempfile::tempdir().unwrap();
+            bake_for_run(&assets, platform, out.path()).unwrap();
+            let mut all = load_dir(out.path(), None).unwrap();
+            if !group.is_empty() {
+                all = level(out.path());
+            }
+            all.models.remove(0)
+        };
+        let count = |blob: &[u8]| {
+            let mesh = trino_core::render3d::Mesh::from_tmdl(blob).unwrap();
+            mesh.index_count / 3
+        };
+        let pc = loaded(Platform::Pc);
+        let n64 = count(pc.graded.as_ref().expect("the N64's twin"));
+        let n3ds = count(pc.graded_3ds.as_ref().expect("the 3DS's twin"));
+        assert!(n64 < n3ds && n3ds < count(&pc.tmdl), "{n64} {n3ds}");
+        for (platform, twin) in [(Platform::N64, n64), (Platform::N3ds, n3ds)] {
+            let out = tempfile::tempdir().unwrap();
+            bake_all(&assets, platform, out.path()).unwrap();
+            let all = if group.is_empty() {
+                load_dir(out.path(), None).unwrap()
+            } else {
+                level(out.path())
+            };
+            assert_eq!(count(&all.models[0].tmdl), twin, "{platform:?}");
+        }
     }
 }

@@ -20,8 +20,11 @@
 //!   and under `lock = "sockets"` an open edge too. Under the default
 //!   `lock = "borders"` open edges are a kit's joints and stay as they are,
 //!   like the outline in the plane of a `snap.*` socket (`lods`'s rule).
-//! - **No folds**: where an edge goes back along a face's plane, the face's
-//!   vertices near it go back with it, fading out.
+//! - **No folds**: where an edge moves across a face, the face's vertices
+//!   near it go with it, fading out, and an edge's own go back along it from
+//!   the corners. A face never sinks more than 0.4 of the way to the model's
+//!   other side. Where noisy heights would still turn a triangle's back, its
+//!   points move less.
 //! - **Welded**: one move per position, however many normals and UV seams
 //!   meet there, so no face comes apart.
 //! - **Levels of detail** are cut from the model without the strip.
@@ -53,6 +56,11 @@ pub const WIDTH_MAX: f32 = 5.0;
 const TRIANGLES_MAX: usize = 200_000;
 /// What holds the solve of a corner still where its faces nearly agree.
 const HOLD: f64 = 1e-4;
+/// The most of the way to the model's other side a face sinks.
+const THICK: f64 = 0.4;
+/// A triangle that keeps less than this of its area, seen from its face, is
+/// closing on a fold.
+const FOLD: f64 = 0.05;
 
 /// What stays where it is.
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -588,6 +596,9 @@ struct Strip<'a> {
     locked_edges: BTreeSet<Edge>,
     locked: Vec<bool>,
     sharp: Vec<Sharp>,
+    /// The model before it is cut, each triangle and the way it looks: what
+    /// a face may sink towards.
+    shell: Vec<([V3; 3], V3)>,
     /// How far each point moved.
     moved: Vec<V3>,
     before: usize,
@@ -643,7 +654,13 @@ impl<'a> Strip<'a> {
             }
         }
         let n = points.len();
+        let shell = tris
+            .iter()
+            .filter(|t| t.normal != [0.0; 3])
+            .map(|t| (t.w.map(|w| points[of[w as usize] as usize]), t.normal))
+            .collect();
         let mut strip = Strip {
+            shell,
             before: tris.len(),
             points,
             of,
@@ -940,7 +957,8 @@ impl<'a> Strip<'a> {
             let mut m = [[HOLD, 0.0, 0.0], [0.0, HOLD, 0.0], [0.0, 0.0, HOLD]];
             let mut want = [0.0; 3];
             for f in &faces {
-                let sink = f.down / f.count * share;
+                // Never most of the way to the face behind it.
+                let sink = (f.down / f.count).min(THICK * self.behind(p, f.look)) * share;
                 for r in 0..3 {
                     for c in 0..3 {
                         m[r][c] += f.look[r] * f.look[c];
@@ -964,17 +982,43 @@ impl<'a> Strip<'a> {
             }
         }
         self.squeeze(&mut moved, &around, span);
+        self.unfold(&mut moved);
         stats.moved_points = moved.iter().filter(|m| **m != [0.0; 3]).count();
         self.moved = moved;
         stats
     }
 
-    /// Pull the vertices of a face back from a sharp edge as far as the edge
-    /// moved along the face's plane, fading out, so no triangle folds over.
-    fn squeeze(&self, moved: &mut [V3], around: &[Vec<u32>], span: f64) {
-        // How the points on each sharp edge moved, in order along it.
-        let along: Vec<Vec<(f64, V3)>> = self
-            .sharp
+    /// How far behind point `p` the model's other side is, looking against
+    /// `look`; infinite where there is none.
+    fn behind(&self, p: usize, look: V3) -> f64 {
+        let from = self.points[p];
+        let into = scale(look, -1.0);
+        let mut near = f64::INFINITY;
+        for &([a, b, c], normal) in &self.shell {
+            if dot(normal, look) > -0.5 {
+                continue;
+            }
+            let (e1, e2) = (sub(b, a), sub(c, a));
+            let side = cross(into, e2);
+            let det = dot(e1, side);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let t = sub(from, a);
+            let u = dot(t, side) / det;
+            let q = cross(t, e1);
+            let v = dot(into, q) / det;
+            let far = dot(e2, q) / det;
+            if u >= -1e-6 && v >= -1e-6 && u + v <= 1.0 + 2e-6 && far > ON && far < near {
+                near = far;
+            }
+        }
+        near
+    }
+
+    /// How the points on each sharp edge moved, in order along it.
+    fn edge_moves(&self, moved: &[V3]) -> Vec<Vec<(f64, V3)>> {
+        self.sharp
             .iter()
             .map(|s| {
                 let mut list: Vec<(f64, V3)> = (0..self.points.len())
@@ -984,43 +1028,123 @@ impl<'a> Strip<'a> {
                 list.sort_by(|x, y| x.0.total_cmp(&y.0));
                 list
             })
-            .collect();
+            .collect()
+    }
+
+    /// Pull the vertices near a sharp edge back as far as it moved along the
+    /// surface they are on, fading out, so no triangle passes another: first
+    /// those of an edge, back along it from its corners, then those of a
+    /// face, back across it from its edges.
+    fn squeeze(&self, moved: &mut [V3], around: &[Vec<u32>], span: f64) {
         // (Over three spans a vertex never passes the one before it.)
         let reach = (self.width * 0.5).max(3.0 * span);
-        for p in 0..self.points.len() {
-            // One face here: an edge's own points were solved for all theirs.
-            let mut normals = around[p].iter().map(|&t| self.tris[t as usize].normal);
-            let Some(n) = normals.next() else {
-                continue;
-            };
-            if self.locked[p] || normals.any(|m| dot(m, n) < self.turn) {
-                continue;
-            }
-            let at = self.points[p];
-            let mut pulls: Vec<V3> = Vec::new();
-            for (s, along) in self.sharp.iter().zip(&along) {
-                if !s.faces.iter().any(|&f| dot(f, n) >= self.turn) {
+        // The ways each point looks.
+        let looks: Vec<Vec<V3>> = around
+            .iter()
+            .map(|tris| {
+                let mut faces = Vec::new();
+                for &t in tris {
+                    self.face_of(&mut faces, self.tris[t as usize].normal);
+                }
+                faces.iter().map(|f| f.look).collect()
+            })
+            .collect();
+        for ways in [2, 1] {
+            let along = self.edge_moves(moved);
+            for p in 0..self.points.len() {
+                if self.locked[p] || looks[p].len() != ways {
                     continue;
                 }
-                let far = to_segment(at, s.a, s.b).sqrt();
-                if far < ON || far >= reach {
-                    continue;
-                }
-                let Some(m) = moved_at(along, along_segment(at, s.a, s.b)) else {
-                    continue;
+                // Along an edge a point can go only along it.
+                let line = match looks[p].as_slice() {
+                    [one, two] => match unit(cross(*one, *two)) {
+                        Some(l) => Some(l),
+                        None => continue,
+                    },
+                    _ => None,
                 };
-                let flat = sub(m, scale(n, dot(m, n)));
-                pulls.push(scale(flat, 1.0 - far / reach));
+                let at = self.points[p];
+                // What each edge near asks for, how far it is and which way.
+                let mut near: Vec<(V3, f64, V3)> = Vec::new();
+                for (s, along) in self.sharp.iter().zip(&along) {
+                    let u = along_segment(at, s.a, s.b);
+                    let to = sub(add(s.a, scale(sub(s.b, s.a), u)), at);
+                    let far = dot(to, to).sqrt();
+                    if far < ON || far >= reach {
+                        continue;
+                    }
+                    // An edge of a face the point is on, and in its plane.
+                    let Some(&n) = looks[p].iter().find(|&&n| {
+                        s.faces.iter().any(|&f| dot(f, n) >= self.turn)
+                            && dot(to, n).abs() < 0.5 * far
+                    }) else {
+                        continue;
+                    };
+                    let (Some(m), Some(run)) = (moved_at(along, u), unit(sub(s.b, s.a))) else {
+                        continue;
+                    };
+                    // How the edge moved across itself. Along itself its
+                    // points gave way to the edges that meet it, which ask
+                    // here themselves.
+                    let m = sub(m, scale(run, dot(m, run)));
+                    let flat = match line {
+                        Some(l) => scale(l, dot(m, l)),
+                        None => sub(m, scale(n, dot(m, n))),
+                    };
+                    near.push((flat, far, scale(to, 1.0 / far)));
+                }
+                // Fading out over the reach, or up to an edge across from it.
+                let mut pulls: Vec<V3> = near
+                    .iter()
+                    .map(|&(flat, far, to)| {
+                        let gap = near
+                            .iter()
+                            .filter(|o| dot(o.2, to) < -0.5)
+                            .map(|o| far + o.1)
+                            .fold(reach, f64::min);
+                        scale(flat, (1.0 - far / gap).max(0.0))
+                    })
+                    .collect();
+                // The largest, and of the others what it doesn't already say:
+                // the pieces of one edge pull once, two edges of a corner or
+                // of the two sides of a face both.
+                pulls.sort_by(|a, b| dot(*b, *b).total_cmp(&dot(*a, *a)));
+                let mut taken: Vec<V3> = Vec::new();
+                for pull in pulls {
+                    let rest = taken
+                        .iter()
+                        .fold(pull, |v, &d| sub(v, scale(d, dot(v, d).max(0.0))));
+                    if let Some(d) = unit(rest).filter(|_| dot(rest, rest) > ON * ON) {
+                        moved[p] = add(moved[p], rest);
+                        taken.push(d);
+                    }
+                }
             }
-            // The largest, and of the others what it doesn't already say: the
-            // pieces of one edge pull once, two edges of a corner both.
-            pulls.sort_by(|a, b| dot(*b, *b).total_cmp(&dot(*a, *a)));
-            let mut taken: Vec<V3> = Vec::new();
-            for pull in pulls {
-                let rest = taken.iter().fold(pull, |v, &d| sub(v, scale(d, dot(v, d))));
-                if let Some(d) = unit(rest).filter(|_| dot(rest, rest) > ON * ON) {
-                    moved[p] = add(moved[p], rest);
-                    taken.push(d);
+        }
+    }
+
+    /// What two noisy edges of a corner can still fold: move the points of a
+    /// triangle that turned its back, or nearly closed, half as far, then not
+    /// at all, until none is left. (A model that has not moved has none.)
+    fn unfold(&self, moved: &mut [V3]) {
+        let mut bad = vec![false; moved.len()];
+        for round in 0.. {
+            for t in self.tris.iter().filter(|t| t.alive && t.normal != [0.0; 3]) {
+                let p = t.w.map(|w| self.of[w as usize] as usize);
+                let [a, b, c] = p.map(|p| self.points[p]);
+                let [x, y, z] = p.map(|p| add(self.points[p], moved[p]));
+                let was = dot(cross(sub(b, a), sub(c, a)), t.normal);
+                if dot(cross(sub(y, x), sub(z, x)), t.normal) < FOLD * was {
+                    p.iter().for_each(|&p| bad[p] = true);
+                }
+            }
+            if !bad.contains(&true) {
+                break;
+            }
+            let keep = if round < 4 { 0.5 } else { 0.0 };
+            for (m, bad) in moved.iter_mut().zip(&mut bad) {
+                if std::mem::take(bad) {
+                    *m = scale(*m, keep);
                 }
             }
         }
@@ -1362,20 +1486,135 @@ mod tests {
         assert!(foot.into_iter().all(|p| p[2] == 0.0));
     }
 
+    /// A closed prism about +Y with its foot at the origin, each face flat
+    /// with its own vertices, its UVs in meters. `ring` turns from +X to -Z.
+    fn prism(ring: &[[f32; 2]], high: f32) -> MeshData {
+        let mut m = MeshData::default();
+        let face = |m: &mut MeshData, p: &[[f32; 3]], uv: &[[f32; 2]]| {
+            let v = |i: usize| p[i].map(f64::from);
+            let n = unit(cross(sub(v(1), v(0)), sub(v(2), v(0)))).unwrap();
+            let first = m.positions.len() as u32;
+            m.positions.extend(p);
+            m.normals
+                .extend(std::iter::repeat_n(n.map(|c| c as f32), p.len()));
+            m.colors.extend(std::iter::repeat_n([255; 4], p.len()));
+            m.uvs.extend(uv);
+            for i in 1..p.len() as u32 - 1 {
+                m.indices.extend([first, first + i, first + i + 1]);
+            }
+        };
+        let mut run = 0.0;
+        for (i, &[x0, z0]) in ring.iter().enumerate() {
+            let [x1, z1] = ring[(i + 1) % ring.len()];
+            let end = run + (x1 - x0).hypot(z1 - z0);
+            face(
+                &mut m,
+                &[[x0, 0.0, z0], [x1, 0.0, z1], [x1, high, z1], [x0, high, z0]],
+                &[[run, high], [end, high], [end, 0.0], [run, 0.0]],
+            );
+            run = end;
+        }
+        for (y, back) in [(high, false), (0.0, true)] {
+            let mut p: Vec<[f32; 3]> = ring.iter().map(|&[x, z]| [x, y, z]).collect();
+            if back {
+                p.reverse();
+            }
+            let uv: Vec<[f32; 2]> = p.iter().map(|q| [q[0], q[2]]).collect();
+            face(&mut m, &p, &uv);
+        }
+        m
+    }
+
+    /// A closed box `wide` by `high` by `deep` on the floor.
+    fn closed(wide: f32, high: f32, deep: f32) -> MeshData {
+        let (x, z) = (wide / 2.0, deep / 2.0);
+        prism(&[[-x, z], [x, z], [x, -z], [-x, -z]], high)
+    }
+
+    /// Stones in running bond with black joints, no two alike.
+    fn bond() -> Heights {
+        let texels = (0..64u32 * 64)
+            .map(|i| {
+                let (x, y) = (i % 64, i / 64);
+                let course = y / 16;
+                let x = (x + course % 2 * 16) % 64;
+                if y % 16 < 2 || x % 32 < 2 {
+                    0
+                } else {
+                    (150 + (course * 37 + x / 32 * 61) % 100) as u8
+                }
+            })
+            .collect();
+        Heights::new(64, 64, texels, false)
+    }
+
+    /// The triangles of `m` that no longer look the way their face did.
+    fn folded(m: &MeshData) -> usize {
+        m.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| {
+                let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
+                let looks = m.normals[t[0] as usize].map(f64::from);
+                dot(cross(sub(b, a), sub(c, a)), looks) <= 0.0
+            })
+            .count()
+    }
+
     #[test]
-    fn no_triangle_of_the_strip_folds_over() {
-        // Deeper than the strip's triangles are long: a face's vertex near the
-        // corner would pass the corner if it did not go back with it.
-        let mut m = wall(0.0);
+    fn no_triangle_of_a_closed_model_folds_over() {
+        let column: Vec<[f32; 2]> = (0..8)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                [0.2 * a.cos(), -0.2 * a.sin()]
+            })
+            .collect();
+        // Each with its span and its cuts.
+        let models = [
+            ("block", closed(1.4, 1.4, 1.4), 0.06, 6),
+            ("wall", closed(3.0, 1.2, 0.4), 0.06, 6),
+            ("thin wall", closed(1.5, 1.0, 0.2), 0.06, 6),
+            ("thinner wall", closed(1.5, 1.0, 0.15), 0.04, 4),
+            ("board", closed(1.0, 0.6, 0.05), 0.04, 4),
+            ("column", prism(&column, 1.5), 0.06, 6),
+        ];
+        for (name, model, span, divisions) in models {
+            for (height, heights) in [("black", black()), ("bond", bond())] {
+                let mut m = model.clone();
+                let mut bake = strip(ReliefLock::Borders);
+                (bake.divisions, bake.keep_normals) = (divisions, true);
+                let stats = relieve(&mut m, &bake, &heights, span).unwrap();
+                assert!(stats.moved_points > 0, "{name}, {height}");
+                assert_eq!(folded(&m), 0, "{name}, {height}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_face_never_sinks_through_the_one_behind_it() {
+        // A board thinner than its height is deep: each side keeps its half.
+        let mut m = closed(1.0, 0.6, 0.05);
         let mut bake = strip(ReliefLock::Borders);
         bake.keep_normals = true;
         relieve(&mut m, &bake, &black(), 0.06).unwrap();
-        for t in m.indices.as_chunks::<3>().0 {
-            let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
-            let face = cross(sub(b, a), sub(c, a));
-            let looks = m.normals[t[0] as usize].map(f64::from);
-            assert!(dot(face, looks) >= -1e-9, "folded at {a:?} {b:?} {c:?}");
+        for (p, n) in m.positions.iter().zip(&m.normals) {
+            if n[2] != 0.0 {
+                assert!(p[2] * n[2] > 0.0, "{p:?} passed the middle");
+            }
         }
+    }
+
+    #[test]
+    fn a_face_that_has_no_other_edge_still_sinks_by_the_span() {
+        // No thickness holds an open wall: its corner goes the whole way.
+        let mut m = wall(0.0);
+        relieve(&mut m, &strip(ReliefLock::Borders), &black(), 0.04).unwrap();
+        let sunk = m
+            .positions
+            .iter()
+            .any(|p| (p[1] - 0.96).abs() < 1e-3 && (p[2] + 0.04).abs() < 1e-3);
+        assert!(sunk, "the corner did not sink by the span");
     }
 
     #[test]

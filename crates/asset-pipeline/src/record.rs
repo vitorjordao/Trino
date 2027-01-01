@@ -199,6 +199,8 @@ struct SavedEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graded: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    graded_3ds: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     follows: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     of: Option<String>,
@@ -217,6 +219,7 @@ impl SavedEntry {
             compressed: e.compressed.clone(),
             ktx2: e.ktx2.clone(),
             graded: e.graded.clone(),
+            graded_3ds: e.graded_3ds.clone(),
             follows: e.follows.clone(),
             of: e.of.clone(),
         }
@@ -238,6 +241,7 @@ impl SavedEntry {
             compressed: self.compressed.clone(),
             ktx2: self.ktx2.clone(),
             graded: self.graded.clone(),
+            graded_3ds: self.graded_3ds.clone(),
             changed: false,
             groups: Vec::new(),
             follows: self.follows.clone(),
@@ -1044,6 +1048,7 @@ mod tests {
                         compressed: None,
                         ktx2: None,
                         graded: None,
+                        graded_3ds: None,
                         changed: true,
                         groups: Vec::new(),
                         follows: None,

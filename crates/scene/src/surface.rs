@@ -104,8 +104,9 @@ impl Default for MapsDef {
 }
 
 impl MapsDef {
-    /// The one problem a model's `relief_edges` takes away: with a normal
-    /// map the relief is the strip's depth (ADR 0124).
+    /// What `scene check` says of [`relief_beside_normal`](Self::relief_beside_normal)
+    /// when no model's `relief_edges` reads the material: not one of
+    /// [`problems`](Self::problems), which a material alone can't tell.
     pub const RELIEF_BESIDE_NORMAL: &'static str =
         "maps.relief_mm does nothing with maps.normal: the normal map holds that slope already";
 
@@ -159,6 +160,12 @@ impl MapsDef {
         }
     }
 
+    /// `relief_mm` with a normal map: no light reads it, only a model's
+    /// `relief_edges`, as its depth (ADR 0124).
+    pub fn relief_beside_normal(&self) -> bool {
+        self.relief_mm != 0 && !self.height.is_empty() && !self.normal.is_empty()
+    }
+
     /// What is out of range or does nothing, if anything (`scene check`).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -171,8 +178,6 @@ impl MapsDef {
         within(&mut out, "maps.metal", self.metal, Self::SHARE_RANGE);
         if self.relief_mm != 0 && self.height.is_empty() {
             out.push("maps.relief_mm without maps.height: nothing stands out".into());
-        } else if self.relief_mm != 0 && !self.normal.is_empty() {
-            out.push(Self::RELIEF_BESIDE_NORMAL.into());
         }
         out
     }

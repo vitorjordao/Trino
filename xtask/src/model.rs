@@ -346,6 +346,9 @@ pub struct Report {
     /// The strip along the sharp edges (the manifest's `relief_edges`, issue
     /// #368). `None` for a model without one.
     pub relief: Option<ReliefReport>,
+    /// The vertices and triangles the N64 draws, where they are not the
+    /// measured mesh's (its relief strip, issue #368).
+    pub n64: Option<(usize, usize)>,
 }
 
 /// What `relief_edges` did to the model `model inspect` baked.
@@ -454,6 +457,20 @@ impl Report {
             relief: None,
             ..opts.clone()
         };
+        // The N64 line is the N64's mesh: its own strip, or none.
+        let decl = manifest.models.get(name);
+        let n64_strip = decl.and_then(|d| d.options_for(Platform::N64, name).relief);
+        let n64 = ModelOptions {
+            relief: n64_strip,
+            ..opts.clone()
+        };
+        match bake_model(path, &n64) {
+            Ok(blob) => match trino_core::render3d::Mesh::from_tmdl(&blob) {
+                Ok(mesh) => self.set_n64(mesh.vertex_count, mesh.index_count / 3),
+                Err(e) => self.errors.push(format!("relief_edges: {e:?}")),
+            },
+            Err(e) => self.errors.push(format!("relief_edges: {e}")),
+        }
         match bake_model(path, &plain) {
             Ok(blob) => {
                 let without = trino_asset_pipeline::model::tmdl_tris(&blob);
@@ -470,6 +487,20 @@ impl Report {
             }
             Err(e) => self.errors.push(format!("relief_edges: {e}")),
         }
+    }
+
+    /// What the N64 draws is not what was measured: price that.
+    fn set_n64(&mut self, vertices: usize, triangles: usize) {
+        self.n64 = Some((vertices, triangles));
+        self.warnings.retain(|w| !w.starts_with(HEAVY));
+        self.warnings
+            .extend(heavy_draw(n64_draw_us(vertices, triangles)));
+    }
+
+    /// The N64's estimate for one draw.
+    fn n64_us(&self) -> u32 {
+        let (vertices, triangles) = self.n64.unwrap_or((self.verts, self.tris));
+        n64_draw_us(vertices, triangles)
     }
 
     /// The levels the manifest asks for of `models/<name>`.
@@ -546,6 +577,21 @@ fn quote(s: &str) -> String {
             .replace('"', "\\\"")
             .replace('\n', "\\n")
     )
+}
+
+/// How [`heavy_draw`]'s warning starts.
+const HEAVY: &str = "one draw costs";
+
+/// The warning for a draw of `us` on the N64 that takes too much of a frame.
+fn heavy_draw(us: u32) -> Option<String> {
+    (us > FRAME_30FPS_US / 4).then(|| {
+        format!(
+            "{HEAVY} ~{:.1} ms on the N64 ({:.0}% of a 30 fps frame, calibrated \
+             estimate) — decimate it, or add a low-poly `lod` level for distance",
+            us as f32 / 1000.0,
+            us as f32 / FRAME_30FPS_US as f32 * 100.0
+        )
+    })
 }
 
 /// Estimated emulated-N64 microseconds of one draw (T&L + sort + submit).
@@ -805,8 +851,8 @@ impl Report {
                 })
                 .collect::<Vec<_>>()
                 .join(","),
-            n64_draw_us(self.verts, self.tris),
-            n64_draw_us(self.verts, self.tris) as f32 / FRAME_30FPS_US as f32 * 100.0,
+            self.n64_us(),
+            self.n64_us() as f32 / FRAME_30FPS_US as f32 * 100.0,
             list(&self.warnings),
             list(&self.errors),
         )
@@ -824,7 +870,7 @@ impl Report {
             "  size {:.3} × {:.3} × {:.3} m (min y {:.3}), bounding radius {:.3}\n",
             self.size[0], self.size[1], self.size[2], self.min[1], self.radius
         );
-        let us = n64_draw_us(self.verts, self.tris);
+        let us = self.n64_us();
         s += &format!(
             "  N64 cost estimate: ~{:.1} ms per draw ({:.0}% of a 30 fps frame; \
              trino_core::perf::N64_COST)\n",
@@ -1102,15 +1148,7 @@ pub fn inspect_with_topology(
     // The N64 budget is CPU time, not a triangle count: the calibrated
     // cost model says what one draw costs (Caps::max_tris_per_frame is the
     // rasterizer's cap, which the T&L never gets near).
-    let us = n64_draw_us(mesh.vertex_count, tris);
-    if us > FRAME_30FPS_US / 4 {
-        warnings.push(format!(
-            "one draw costs ~{:.1} ms on the N64 ({:.0}% of a 30 fps frame, calibrated \
-             estimate) — decimate it, or add a low-poly `lod` level for distance",
-            us as f32 / 1000.0,
-            us as f32 / FRAME_30FPS_US as f32 * 100.0
-        ));
-    }
+    warnings.extend(heavy_draw(n64_draw_us(mesh.vertex_count, tris)));
     if min[1] < -0.01 && max[1] > 0.01 && min[1].abs() > 0.25 * (max[1] - min[1]) {
         warnings.push(format!(
             "origin is not at the base (min y = {:.2}): props and characters usually stand on y = 0",
@@ -1231,6 +1269,7 @@ pub fn inspect_with_topology(
         strict,
         levels: Vec::new(),
         relief: None,
+        n64: None,
     })
 }
 

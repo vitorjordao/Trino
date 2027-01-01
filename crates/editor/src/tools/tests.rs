@@ -80,6 +80,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         relief_triangles: 0,
         grading: None,
         graded: None,
+        graded_3ds: None,
         root_motion: Vec::new(),
         events: Default::default(),
         thumb: None,

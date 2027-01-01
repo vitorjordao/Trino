@@ -68,10 +68,16 @@ because they cut the same edges.
   the mean height of their own vertices, and the move is the least squares of those asks, so a
   box's corner goes back along both faces and a seam never opens. The move is held to twice the
   span.
-- The vertices of a face near a sharp edge also go back along the face as far as the edge did,
-  fading over half the width (three spans at least). Without it a relief deeper than a small
-  triangle is long folds the face next to the corner over the other face. The texture is pressed a
-  little there: the UVs stay.
+- The vertices of a face near a sharp edge also go back across the face as far as the edge moved
+  across itself, fading over half the width (three spans at least), or up to the edge across from
+  them on a narrower face, where the two pulls add. The vertices of an edge go back along it the
+  same way from its corners. Without it a relief deeper than a small triangle is long folds the
+  face next to the corner over the other face. The texture is pressed a little there: the UVs stay.
+- A face never sinks more than 0.4 of the way to the model's other side (a ray against the faces
+  looking back), so the two sides of a board don't pass each other.
+- Noisy heights at two edges can still turn a small triangle's back. The bake looks: the points of
+  a triangle left with under a twentieth of its area on its face move half as far, and after four
+  tries not at all. So no triangle of the strip faces against its face, whatever the height.
 - The move fades with the distance from the sharp edge: whole within half the width, none at the
   width. The middle of a face is untouched, so the strip has no step against what parallax draws
   there.
@@ -105,6 +111,11 @@ switch can move the outline by that much, and the distance is worked out from it
 `divisions` is a number or one per platform. A number applies to the PC, the Web and the 3DS.
 **The N64 has no strip unless `n64` is named**, and its bake is byte for byte what it was. A
 project without `relief_edges` bakes the same bytes for every platform.
+
+The PC's console profiles (the editor's N64 and 3DS views, `TRINO_SIM`) draw the console's strip,
+not the PC's: a development bake writes a twin of the model, as `grading` does (`graded`, and
+`graded_3ds` where the 3DS differs from the N64). `model inspect`'s N64 estimate and the editor's
+console budgets read the console's mesh too.
 
 ### 9. Limits
 

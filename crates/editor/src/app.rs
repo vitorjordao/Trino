@@ -6971,8 +6971,14 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             let own = pipeline::resolve_source(assets, p, &d.file).ok();
             // Its own source there, or a model the PC doesn't bake at all
             // (a console's or a tier's only: the editor has no bake of it).
-            if own.is_some() && (own != pc || !d.bakes_for(Target::Pc)) {
-                let blob = own.and_then(|src| pipeline::bake_model(&src, &d.options()).ok());
+            // A relief strip is each console's own too (issue #368).
+            let strip = d.relief_edges.is_some();
+            if own.is_some() && (own != pc || !d.bakes_for(Target::Pc) || strip) {
+                let mut opts = d.options();
+                if strip {
+                    opts.relief = d.options_for(p, name).relief;
+                }
+                let blob = own.and_then(|src| pipeline::bake_model(&src, &opts).ok());
                 out.insert((t, id), blob);
             }
         }

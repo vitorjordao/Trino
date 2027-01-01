@@ -455,16 +455,9 @@ impl<'a> Checker<'a> {
                 None
             }
         };
-        let stones = manifest.as_ref().map(|m| relief_stones(root, m));
-        lib.errors
-            .iter()
-            .filter(|e| {
-                !stones
-                    .iter()
-                    .flatten()
-                    .any(|file| e.starts_with(file) && e.ends_with(MapsDef::RELIEF_BESIDE_NORMAL))
-            })
-            .cloned()
+        lib.errors.iter().cloned().for_each(&mut project);
+        relief_problems(root, lib, manifest.as_ref())
+            .into_iter()
             .for_each(&mut project);
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
@@ -839,16 +832,26 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// The files of the materials a model's `relief_edges` reads the depth of,
-/// as the library's errors name them.
-fn relief_stones(root: &Path, manifest: &Manifest) -> Vec<String> {
-    manifest
-        .models
-        .values()
-        .filter_map(|d| d.relief_edges.as_ref())
-        .map(|r| {
-            let file = Library::material_file(root, &r.material);
-            format!("{}:", file.display())
+/// A `relief_mm` beside a normal map that no model's `relief_edges` reads
+/// (issue #368): it does nothing.
+fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> Vec<String> {
+    let read = |logical: &str| {
+        let mut models = manifest.iter().flat_map(|m| m.models.values());
+        models.any(|d| {
+            let edges = d.relief_edges.as_ref();
+            edges.is_some_and(|r| {
+                Library::material_file(root, &r.material) == Library::material_file(root, logical)
+            })
+        })
+    };
+    lib.materials
+        .iter()
+        .filter(|(logical, def)| {
+            def.maps.as_ref().is_some_and(MapsDef::relief_beside_normal) && !read(logical)
+        })
+        .map(|(logical, _)| {
+            let file = Library::material_file(root, logical);
+            format!("{}: {}", file.display(), MapsDef::RELIEF_BESIDE_NORMAL)
         })
         .collect()
 }

@@ -6939,6 +6939,7 @@ fn animation_helpers_and_springs_controls_and_layout() {
             relief_triangles: 0,
             grading: None,
             graded: None,
+            graded_3ds: None,
             root_motion: Vec::new(),
             events: Default::default(),
             thumb: None,

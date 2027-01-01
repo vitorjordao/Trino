@@ -496,7 +496,7 @@ impl ModelDecl {
     }
 
     /// The relief strip of a bake on `platform` (`relief_edges`).
-    fn relief_on(&self, platform: Platform) -> Option<crate::relief::ReliefBake> {
+    pub(crate) fn relief_on(&self, platform: Platform) -> Option<crate::relief::ReliefBake> {
         let decl = self.relief_edges.as_ref()?;
         crate::relief::ReliefBake::new(decl, self.relief_source.as_ref(), platform)
     }

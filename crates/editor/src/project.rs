@@ -101,6 +101,8 @@ pub struct ModelAsset {
     /// console profiles draw.
     pub grading: Option<String>,
     pub graded: Option<Vec<u8>>,
+    /// The 3DS profile's, where its relief strip is not the N64's.
+    pub graded_3ds: Option<Vec<u8>>,
     /// Clips whose root motion the bake extracts and each clip's timeline
     /// events (the manifest's `root_motion` and `events.<clip>`, issue #65).
     pub root_motion: Vec<String>,
@@ -109,13 +111,15 @@ pub struct ModelAsset {
 }
 
 impl ModelAsset {
-    /// The mesh `r`'s profile draws: the console-graded twin on the
-    /// console profiles, else the model as baked.
+    /// The mesh `r`'s profile draws: that console's twin where its bake
+    /// differs (graded colors, relief strip), else the model as baked.
     pub fn tmdl_for(&self, r: &PcRenderer) -> Vec<u8> {
-        match (r.profile(), &self.graded) {
-            (SimProfile::N64 | SimProfile::N3ds, Some(g)) => g.clone(),
-            _ => self.tmdl.to_vec(),
-        }
+        let twin = match r.profile() {
+            SimProfile::N64 => self.graded.as_ref(),
+            SimProfile::N3ds => self.graded_3ds.as_ref().or(self.graded.as_ref()),
+            _ => None,
+        };
+        twin.map_or_else(|| self.tmdl.to_vec(), Clone::clone)
     }
 
     pub fn is_proxy(&self) -> bool {
@@ -450,6 +454,7 @@ impl Project {
                 relief_triangles,
                 grading,
                 graded: m.graded,
+                graded_3ds: m.graded_3ds,
                 root_motion: opts.root_motion,
                 events: opts.events,
                 thumb: None,

@@ -548,3 +548,22 @@ fn a_files_ground_layers_are_the_set_built_in_code() {
     assert_eq!(read, def.surface());
     assert_eq!(read.and_then(|s| s.layers), Some(want));
 }
+
+/// A tile too large to keep exactly is said, with what is drawn instead
+/// (issue #188).
+#[test]
+fn a_tile_kept_coarser_than_written_is_said() {
+    let said = |tile_m: f32| {
+        let text = format!(
+            r#"(version: 1, texture: Some("sprites/stone"), layers: (slots: [
+                (texture: "sprites/moss", projection: World(tile_m: {tile_m:?})),
+            ]))"#
+        );
+        let def = MaterialDef::from_ron(&text).expect("the file");
+        def.layers.expect("layers").problems().join("\n")
+    };
+    assert_eq!(said(2.0), "");
+    assert_eq!(said(3.0), "");
+    assert!(said(100.0).contains("is drawn as 85.33"), "{}", said(100.0));
+    assert!(said(200.0).contains("is drawn as 256.00"), "{}", said(200.0));
+}

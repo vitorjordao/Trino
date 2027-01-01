@@ -235,6 +235,34 @@ fn shade_at(entries: [u8; 3], bary: [f32; 3], heights: [f32; 3]) -> PaletteShade
     )
 }
 
+/// An untiled surface reads a second, turned copy of itself: the slopes it
+/// finds there lie in the turned texture, and are turned back with it.
+#[test]
+fn an_untiled_normal_turns_with_its_picture() {
+    let bytes = shading_palette();
+    let palette = SurfacePalette::parse(&bytes).unwrap();
+    // A slope toward +u in every texel.
+    let tilt = 0.4 * 127.0;
+    let texel = PaletteTexel {
+        color: [1.0; 3],
+        maps: [(128.0 + tilt) / 255.0, 128.0 / 255.0, 0.5, 0.5],
+    };
+    // Where the variation's noise takes the turned copy alone (surface 1 is
+    // untiled).
+    let mut at = point([1, 1, 1], [1.0, 0.0, 0.0]);
+    at.world = [-0.6, 0.0, -1.23];
+    let s = palette.shade(&at, [Color::WHITE; 4], |_, _| texel, |_| unreachable!());
+    // The picture is read at k (c u - s v, s u + c v): a height that rises
+    // toward -u' in it rises toward (-c, s) in u and v, and up the picture is
+    // against v.
+    let (c, sine) = (-0.689_540_5_f32, 0.724_247_1);
+    let got = s.normal.map(|v| v * 255.0 - 128.0);
+    assert!(
+        (got[0] - c * tilt).abs() < 0.01 && (got[1] - sine * tilt).abs() < 0.01,
+        "{got:?}"
+    );
+}
+
 #[test]
 fn one_surface_is_itself_wherever_it_is() {
     for bary in [[1.0, 0.0, 0.0], [0.2, 0.3, 0.5], [0.0, 0.5, 0.5]] {

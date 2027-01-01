@@ -1697,6 +1697,18 @@ fn palette_of(
     mesh.surf_palette().filter(|id| shades && there(id))
 }
 
+/// The four colors a draw of palette `id` names: its own (`colors`), else its
+/// material's (`named`, the material's palette). `None`: the file's.
+fn palette_colors(
+    named: Option<trino_core::surface_set::PaletteRef>,
+    id: PaletteId,
+    colors: Option<Palette>,
+) -> Option<Palette> {
+    // (A material read without its palette file holds no colors.)
+    let material = named.filter(|n| n.id == id).map(|n| n.tints);
+    colors.or(material.filter(|t| *t != [trino_core::Color::rgba(0, 0, 0, 0); 4]))
+}
+
 /// The tint set a draw of palette `id` takes: of its own colors (`colors`),
 /// else of its material's (`material` is the layers id the draw came with),
 /// else the file's.
@@ -1721,9 +1733,7 @@ fn palette_draw(
             other.id.0, id.0
         );
     }
-    // (A material read without its palette file holds no colors.)
-    let material = named.filter(|n| n.id == id).map(|n| n.tints);
-    let colors = colors.or(material.filter(|t| *t != [trino_core::Color::rgba(0, 0, 0, 0); 4]));
+    let colors = palette_colors(named, id, colors);
     let loaded = palettes.loaded.get_mut(&id)?;
     let set = match colors {
         None => Some(0),
@@ -6776,6 +6786,8 @@ impl PcRenderer {
         self.ensure_white_sprite();
         (self.palettes).upload(&self.device, &self.queue, id, blob)?;
         self.tex3d.retain(|k, _| k.palette == 0);
+        // Its maps are numbers: warm-ups build the surface family.
+        self.note_data_map();
         Ok(())
     }
 
@@ -6960,11 +6972,23 @@ impl PcRenderer {
         ok
     }
 
-    /// The sprite textures held now: how many, their GPU bytes, how many
-    /// are block-compressed (the PC's VRAM figure in `texture report` and
+    /// The sprite textures and surface palette arrays held now: how many,
+    /// their GPU bytes, how many are block-compressed (the PC's VRAM figure in `texture report` and
     /// the `TRINO_TEXTURES` line).
     pub fn sprite_memory(&self) -> SpriteMemory {
         let mut m = SpriteMemory::default();
+        // A palette's two arrays are textures too.
+        for l in self.palettes.loaded.values() {
+            for (view, _) in l.arrays.iter().flatten() {
+                let bytes = memory::view_bytes(view);
+                m.textures += 1;
+                m.bytes += bytes;
+                if view.texture().format().is_compressed() {
+                    m.compressed += 1;
+                    m.compressed_bytes += bytes;
+                }
+            }
+        }
         for e in self.sprites.values() {
             m.textures += 1;
             m.bytes += e.bytes;
@@ -12145,7 +12169,8 @@ impl Renderer for PcRenderer {
             );
         }
         // A palette's surfaces stand for the texture and any maps.
-        let palette = palette_of(&self.caps, &self.palettes, &mesh, params)
+        let palette_id = palette_of(&self.caps, &self.palettes, &mesh, params);
+        let palette = palette_id
             .filter(|_| liquid.is_none() && !ramp)
             .and_then(|id| {
                 palette_draw(
@@ -12165,6 +12190,7 @@ impl Renderer for PcRenderer {
         // texel where the draw has no texture.
         let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
         let texture = texture.or(surface.map(|_| FILL_SPRITE));
+        let own_texture = texture;
         let texture = palette.map_or(texture, |_| Some(FILL_SPRITE));
         if let (Some(t), Some(d), true) = (texture, params.detail, self.strict) {
             // Base and detail share texture memory (the N64's TMEM), each
@@ -12507,6 +12533,14 @@ impl Renderer for PcRenderer {
         self.times.surface_refused += ((surface.is_some() || palette.is_some()) && !lit) as u32;
         let surface = surface.filter(|_| lit);
         let palette = palette.filter(|_| lit);
+        // A palette that can't shade the draw (no set left, a toon ramp or
+        // a liquid over it) leaves it its surfaces' mean color.
+        let refused_palette = palette_id.filter(|_| palette.is_none());
+        let texkey = if refused_palette.is_some() && !toon {
+            own_texture.map(|t| TexKey::model(t.0, params, self.tex_filter).scrolled(phase))
+        } else {
+            texkey
+        };
         let texkey = match surface {
             Some(s) => texkey.map(|t| TexKey {
                 layers: s.id.0,
@@ -12522,6 +12556,11 @@ impl Renderer for PcRenderer {
             // The metalness is the pixel's: the vertex colors keep the whole
             // sun, and the shader takes what each texel gives up.
             own.metal = 0;
+        }
+        if let Some(id) = refused_palette {
+            let named = surface_of(&self.surfaces, material_layers.0).and_then(|s| s.set.palette);
+            let colors = palette_colors(named, id, own.palette);
+            own.tint = self.palettes.mean_tint(id, &mesh, colors, own.tint);
         }
         let params = &own;
         let receives = linear.is_some() && self.receives(pass, params);
@@ -13136,7 +13175,8 @@ impl Renderer for PcRenderer {
                         .filter(|t| self.sprites.contains_key(&t.0)),
                 };
                 // Each copy with its own colors' set.
-                let palette = palette_of(&self.caps, &self.palettes, &mesh, &p)
+                let palette_id = palette_of(&self.caps, &self.palettes, &mesh, &p);
+                let palette = palette_id
                     .filter(|_| liquid.is_none() && !ramp)
                     .and_then(|id| {
                         palette_draw(
@@ -13159,6 +13199,7 @@ impl Renderer for PcRenderer {
                 let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
                 let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
+                let own_texture = texture;
                 let texture = palette.map_or(texture, |_| Some(FILL_SPRITE));
                 let layers = layer_set(&self.layer_sets, p.layers.0)
                     .filter(|_| texture.is_some() && self.caps.surface_layers && palette.is_none());
@@ -13228,6 +13269,14 @@ impl Renderer for PcRenderer {
                     if surface.is_some_and(|s| s.orm) {
                         // (As `draw_model_matrix` has it.)
                         p.metal = 0;
+                    }
+                    let mut texture = texture;
+                    if let Some(id) = palette_id.filter(|_| palette.is_none()) {
+                        let named = surface_of(&self.surfaces, material_layers.0)
+                            .and_then(|s| s.set.palette);
+                        let colors = palette_colors(named, id, p.palette);
+                        p.tint = self.palettes.mean_tint(id, &mesh, colors, p.tint);
+                        texture = own_texture;
                     }
                     let receives = linear.is_some() && self.receives(pass, &p);
                     let detail = detail_scale(&self.sprites, texture, &p);

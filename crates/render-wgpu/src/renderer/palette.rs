@@ -117,6 +117,51 @@ impl Palettes {
     }
 
     /// Take (or replace) a palette's table; its arrays follow.
+    /// The GPU bytes of every palette's two arrays.
+    pub(super) fn bytes(&self) -> u64 {
+        let arrays = self.loaded.values().flat_map(|l| l.arrays.iter().flatten());
+        arrays.map(|(v, _)| super::memory::view_bytes(v)).sum()
+    }
+
+    /// `tint` times the mean, over `mesh`'s corners, of each one's surface
+    /// color in `colors` (`None`: the file's), darkened by its occlusion:
+    /// what a draw takes that the palette can't shade.
+    pub(super) fn mean_tint(
+        &self,
+        id: PaletteId,
+        mesh: &Mesh,
+        colors: Option<[Color; MAX_TINTS]>,
+        tint: Color,
+    ) -> Color {
+        let Some(palette) = self.loaded.get(&id).map(Loaded::palette) else {
+            return tint;
+        };
+        let colors = colors.unwrap_or_else(|| palette.tints());
+        let mut sum = [0.0f32; 3];
+        for k in 0..mesh.index_count {
+            let [e, _, open, _] = surf_of(mesh, mesh.index(k) as usize);
+            let Some(entry) = palette.entry(usize::from(e & 15)) else {
+                continue;
+            };
+            let group = match entry.tint {
+                0 => Color::WHITE,
+                t => colors[usize::from(t - 1).min(MAX_TINTS - 1)],
+            };
+            let mean = [entry.mean.r, entry.mean.g, entry.mean.b];
+            for (k, by) in [group.r, group.g, group.b].into_iter().enumerate() {
+                sum[k] += f32::from(mean[k]) * f32::from(by) / 255.0 * f32::from(open) / 255.0;
+            }
+        }
+        let n = mesh.index_count.max(1) as f32;
+        let mul = |v: f32, by: u8| (v / n * f32::from(by) / 255.0 + 0.5) as u8;
+        Color::rgba(
+            mul(sum[0], tint.r),
+            mul(sum[1], tint.g),
+            mul(sum[2], tint.b),
+            tint.a,
+        )
+    }
+
     pub(super) fn upload(
         &mut self,
         device: &wgpu::Device,
@@ -205,6 +250,16 @@ pub(super) fn array_texture(
             })
     };
     if !layers.iter().all(whole) {
+        return None;
+    }
+    // (wgpu panics on a texture past the device's limits.)
+    let limits = device.limits();
+    let side = limits.max_texture_dimension_2d;
+    if width.max(height) > side || layers.len() as u32 > limits.max_texture_array_layers {
+        eprintln!(
+            "[trino] surface palette: {} layers of {width}x{height} are no array this GPU makes; not uploaded",
+            layers.len()
+        );
         return None;
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {

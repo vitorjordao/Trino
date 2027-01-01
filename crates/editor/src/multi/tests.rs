@@ -51,7 +51,8 @@ const FULL: [&str; 2] = [
         sprite: Some((path: "sprites/a", flip_x: true, flip_y: false, tint: (1, 2, 3, 4))),
         model: Some((path: "models/a", material: Some("materials/a"), tint: Some((1, 2, 3, 4)),
             anim: Some((clip: "run", speed: 2.0)), lod: [(distance: 5.0, path: Some("models/c"))],
-            palette: [(slot: 1, color: Rgb((1, 2, 3)))], materials: ["materials/a", ""])),
+            palette: [(slot: 1, color: Rgb((1, 2, 3)))],
+            palette_tint: [(tint: "walls", color: "#102030")], materials: ["materials/a", ""])),
         collider: Some((shape: Box(size: (1.0, 2.0, 3.0)), offset: (1.0, 0.0, 0.0), trigger: true)),
         prefab: Some((path: "prefabs/a", overrides: [
             (target: "x", visible: Some(false), material: Some("materials/a"))])),

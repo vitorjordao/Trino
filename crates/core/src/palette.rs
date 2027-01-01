@@ -465,6 +465,8 @@ fn turn_hue(color: [f32; 3], turns: f32) -> [f32; 3] {
         g * c + K * (r - b) * s + along,
         b * c + K * (g - r) * s + along,
     ]
+    // (A strong color turns past black.)
+    .map(|v| v.max(0.0))
 }
 
 impl SurfacePalette<'_> {
@@ -518,7 +520,12 @@ impl SurfacePalette<'_> {
                     (c * uv[0] - s * uv[1]) * k + 0.5,
                     (s * uv[0] + c * uv[1]) * k + 0.25,
                 ];
-                let other = sample(at.entries[i], turned);
+                let mut other = sample(at.entries[i], turned);
+                // Its directions are the turned texture's: turn them back.
+                // (Up the picture is against v, so the turn reads forward.)
+                let [x, y] = [0, 1].map(|k| other.maps[k] * 255.0 - 128.0);
+                other.maps[0] = (c * x - s * y + 128.0) / 255.0;
+                other.maps[1] = (s * x + c * y + 128.0) / 255.0;
                 let m = smooth(0.35, 0.65, 0.5 + 0.5 * noise[1]);
                 for (a, b) in t.color.iter_mut().zip(other.color) {
                     *a += (b - *a) * m;

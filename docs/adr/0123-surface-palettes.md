@@ -140,6 +140,13 @@ third 0.46 ms. Timings of one machine, not gates.
   change is one step at its half; its shadow still dithers.
 - The consoles and the PC's console profiles draw the mean colors: no blend between
   surfaces beyond the vertex colors', no dirt pattern, no maps.
+- A palette draw is not wet below a waterline (`Renderer::set_waterline`), which ground
+  layers and surfaces with maps are.
+- A game's `surface` setting at `Off` turns a material's maps and layers off; it does not
+  turn a palette off, whose surfaces are the model's colors.
+- A palette draw the renderer cannot shade (a toon ramp or a liquid over it, or no light
+  set left in the frame) is drawn with its own texture in the mean of its surfaces' mean
+  colors: one color for the whole model, where a console has one per surface.
 
 
 ## What was rejected

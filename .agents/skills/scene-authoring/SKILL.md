@@ -133,6 +133,8 @@ Assembling as text:
 - A run: an entity with a `points` prop (`Vec3s`, drawn as a path gizmo) and
   `run: Some((kit: "kits/town", name: "retaining_wall", seed: 3, ground: Slope))` becomes the
   pieces on resolve. `ground` is `None` (follow the path's own heights), `Slope` or `Step`.
+  Its boxes are turned about Y, exact for casts and overlaps; the `CharacterController` meets
+  their world bounds, so a diagonal run stops a body short of the drawn wall.
 - `loosen: Some((seed: 1, turn: 2.0, offset: 0.03, scale: 0.02))` crooks an instance (or a run's
   pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
   hides are cut with a warning. In the editor: Arrange > Loosen.

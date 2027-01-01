@@ -554,7 +554,7 @@ mod tests {
         let a = expand(&input(&points, &r, 7));
         assert_eq!(a, expand(&input(&points, &r, 7)));
         // The same on every run, host and build.
-        assert_eq!(digest(&a), 0);
+        assert_eq!(digest(&a), 0x6c1efb202ff7b697);
         assert_ne!(a.pieces, expand(&input(&points, &r, 8)).pieces);
     }
 

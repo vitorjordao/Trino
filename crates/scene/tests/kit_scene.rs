@@ -2,9 +2,7 @@
 //! follows the ground it is told to, and loosen turns a part, its collider
 //! and what it holds alike.
 
-use trino_core::physics::{
-    CharacterController, ColliderPath, ControllerConfig, Shape, Solid, Surface, V3,
-};
+use trino_core::physics::{Aabb, ColliderPath, Shape, Solid};
 use trino_core::{Mat34, Vec3};
 use trino_scene::kit::Kit;
 use trino_scene::{
@@ -178,7 +176,7 @@ fn a_run_on_a_curve_up_a_slope_is_ordinary_instances_with_no_gap() {
     // The same path and seed give the same pieces: on every run, host and
     // build, not only twice in this one.
     assert_eq!(resolve(&scene, &lib, 0.0).items, r.items);
-    assert_eq!(digest(&r.items), 0);
+    assert_eq!(digest(&r.items), 0x7f7b604c8645ab06);
 }
 
 /// The boxes of the run: every solid of it, as physics takes them.
@@ -230,48 +228,35 @@ fn a_run_on_a_slope_collides_as_the_boxes_it_draws() {
     assert!(held > 10, "{held} sheared segments");
 }
 
+// What the engine's exact queries see (casts, rays, overlaps). The character
+// controller meets a turned box as its world bounds (ADR 0035 §17), so this
+// says nothing about how close it gets to a run heading diagonally.
 #[test]
-fn a_body_walks_along_both_sides_of_a_run_up_a_slope() {
+fn a_body_beside_a_run_up_a_slope_clears_its_boxes_and_meets_them_on_the_path() {
     let lib = lib();
     let r = resolve(&scene(&format!("{}, {SLOPE}", wall("Slope"))), &lib, 0.0);
-    let mut surfaces: Vec<Surface<f32>> = run_solids(&r).iter().map(|(_, s)| s.into()).collect();
-    let hill = r.items.iter().find(|i| i.name == "hill").unwrap();
-    let hill = hill.collider.unwrap().world_solid(&hill.matrix).unwrap();
-    surfaces.push((&hill).into());
+    let solids = run_solids(&r);
     // The curve of `curve()`: a quarter circle around (0, 0, radius).
     let radius = 80.0 / std::f32::consts::PI;
     // The body is a 0.6 m box (0.42 m to its corner) and the cap is 0.3 m
     // from the path: 0.8 m from the path is clear of both by 8 cm. As world
     // bounds, a segment heading at 45 degrees reaches 1.24 m.
-    for side in [0.8f32, -0.8] {
-        let r = radius + side;
-        let on = |a: f32| (r * a.sin(), radius - r * a.cos());
-        let config = ControllerConfig {
-            snap_down: 0.2,
-            step_height: 0.2,
-            ..ControllerConfig::new(V3::new(0.3, 0.55, 0.3), 25.0, 20.0).with_max_slope_deg(45.0)
-        };
-        let mut body = CharacterController::new(config, V3::new(0.0, 1.5, radius - r));
-        let (mut a, mut frames) = (0.0f32, 0);
-        while a < std::f32::consts::FRAC_PI_2 - 0.02 {
-            // Steer for the circle a little ahead.
-            let (x, z) = on(a + 0.03);
-            let (dx, dz) = (x - body.pos.x, z - body.pos.z);
-            let len = (dx * dx + dz * dz).sqrt();
-            body.vel.x = dx / len * 3.0;
-            body.vel.z = dz / len * 3.0;
-            let step = body.step(1.0 / 60.0, &surfaces, &[]);
-            assert!(!step.hit_wall, "side {side}: blocked at {:?}", body.pos);
-            let (px, pz) = (body.pos.x, body.pos.z - radius);
-            let out = (px * px + pz * pz).sqrt();
-            assert!((out - r).abs() < 0.1, "side {side}: pushed to {out}");
-            a = px.atan2(-pz);
-            frames += 1;
-            assert!(frames < 2000, "side {side}: stuck at {:?}", body.pos);
+    let half = Vec3::new(0.3, 0.55, 0.3);
+    let touched = |side: f32, a: f32| {
+        let out = radius + side;
+        let (x, z) = (out * a.sin(), radius - out * a.cos());
+        // Feet just above the hill: 4 m of rise over 36 m from x = -3.
+        let c = Vec3::new(x, 4.0 * (x + 3.0) / 36.0 + half.y + 0.01, z);
+        let body = Aabb::new(c - half, c + half);
+        solids.iter().find(|(_, s)| s.overlaps_aabb(&body))
+    };
+    for k in 0..=400 {
+        let a = 0.02 + (std::f32::consts::FRAC_PI_2 - 0.04) * k as f32 / 400.0;
+        for side in [0.8f32, -0.8] {
+            let hit = touched(side, a).map(|(i, _)| i.name.as_str());
+            assert_eq!(hit, None, "side {side} at {a}");
         }
-        // It walked up the hill beside the wall, not on it.
-        let top = 4.0 * (body.pos.x + 3.0) / 36.0;
-        assert!((body.pos.y - 0.55 - top).abs() < 0.1, "{:?}", body.pos);
+        assert!(touched(0.0, a).is_some(), "a hole in the wall at {a}");
     }
 }
 

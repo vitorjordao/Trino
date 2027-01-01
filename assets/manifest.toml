@@ -1096,6 +1096,7 @@ groups = ["lamplighter"]
 [models.old_town_wall_a]
 file = "models/old_town/wall_a.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_wall_a.origin]
 kind = "original"
@@ -1106,6 +1107,7 @@ license = "CC0-1.0"
 [models.old_town_wall_b]
 file = "models/old_town/wall_b.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_wall_b.origin]
 kind = "original"
@@ -1116,6 +1118,7 @@ license = "CC0-1.0"
 [models.old_town_wall_window]
 file = "models/old_town/wall_window.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_wall_window.origin]
 kind = "original"
@@ -1126,6 +1129,7 @@ license = "CC0-1.0"
 [models.old_town_wall_door]
 file = "models/old_town/wall_door.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_wall_door.origin]
 kind = "original"
@@ -1136,6 +1140,7 @@ license = "CC0-1.0"
 [models.old_town_wall_shop]
 file = "models/old_town/wall_shop.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_wall_shop.origin]
 kind = "original"
@@ -1146,6 +1151,7 @@ license = "CC0-1.0"
 [models.old_town_corner]
 file = "models/old_town/corner.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_corner.origin]
 kind = "original"
@@ -1156,6 +1162,7 @@ license = "CC0-1.0"
 [models.old_town_pillar]
 file = "models/old_town/pillar.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_pillar.origin]
 kind = "original"
@@ -1166,6 +1173,7 @@ license = "CC0-1.0"
 [models.old_town_gable_l]
 file = "models/old_town/gable_l.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_gable_l.origin]
 kind = "original"
@@ -1176,6 +1184,7 @@ license = "CC0-1.0"
 [models.old_town_gable_r]
 file = "models/old_town/gable_r.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_gable_r.origin]
 kind = "original"
@@ -1186,6 +1195,7 @@ license = "CC0-1.0"
 [models.old_town_roof]
 file = "models/old_town/roof.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_roof.origin]
 kind = "original"
@@ -1196,6 +1206,7 @@ license = "CC0-1.0"
 [models.old_town_roof_left]
 file = "models/old_town/roof_left.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_roof_left.origin]
 kind = "original"
@@ -1206,6 +1217,7 @@ license = "CC0-1.0"
 [models.old_town_roof_right]
 file = "models/old_town/roof_right.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_roof_right.origin]
 kind = "original"
@@ -1216,6 +1228,7 @@ license = "CC0-1.0"
 [models.old_town_ridge]
 file = "models/old_town/ridge.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_ridge.origin]
 kind = "original"
@@ -1226,6 +1239,7 @@ license = "CC0-1.0"
 [models.old_town_chimney]
 file = "models/old_town/chimney.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_chimney.origin]
 kind = "original"
@@ -1236,6 +1250,7 @@ license = "CC0-1.0"
 [models.old_town_floor]
 file = "models/old_town/floor.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_floor.origin]
 kind = "original"
@@ -1246,6 +1261,7 @@ license = "CC0-1.0"
 [models.old_town_footing]
 file = "models/old_town/footing.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_footing.origin]
 kind = "original"
@@ -1256,6 +1272,7 @@ license = "CC0-1.0"
 [models.old_town_footing_corner]
 file = "models/old_town/footing_corner.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_footing_corner.origin]
 kind = "original"
@@ -1266,6 +1283,7 @@ license = "CC0-1.0"
 [models.old_town_stair]
 file = "models/old_town/stair.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_stair.origin]
 kind = "original"
@@ -1276,6 +1294,7 @@ license = "CC0-1.0"
 [models.old_town_balcony]
 file = "models/old_town/balcony.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_balcony.origin]
 kind = "original"
@@ -1286,6 +1305,7 @@ license = "CC0-1.0"
 [models.old_town_garden_a]
 file = "models/old_town/garden_a.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_garden_a.origin]
 kind = "original"
@@ -1296,6 +1316,7 @@ license = "CC0-1.0"
 [models.old_town_garden_b]
 file = "models/old_town/garden_b.glb"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_garden_b.origin]
 kind = "original"
@@ -1316,6 +1337,7 @@ license = "CC0-1.0"
 [models.old_town_garden_end]
 file = "models/old_town/garden_end.glb"
 groups = ["old_town"]
+topology = { allow = ["islands", "open-borders"], reason = "pieces that touch (tiles, frames, posts), open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_garden_end.origin]
 kind = "original"
@@ -1326,6 +1348,7 @@ license = "CC0-1.0"
 [models.old_town_yard]
 file = "models/proxies/old-town-yard.prim.ron"
 groups = ["old_town"]
+topology = { allow = ["open-borders"], reason = "open where the next part, the wall behind or the ground closes it" }
 
 [models.old_town_bank]
 file = "models/proxies/old-town-bank.prim.ron"

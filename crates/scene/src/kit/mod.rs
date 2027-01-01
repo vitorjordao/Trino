@@ -217,8 +217,7 @@ impl Kit {
     }
 
     pub fn to_ron(&self) -> String {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
-            .expect("a kit serializes")
+        ron::ser::to_string_pretty(self, crate::pretty_config()).expect("a kit serializes")
     }
 
     pub fn socket_grid(&self) -> f32 {

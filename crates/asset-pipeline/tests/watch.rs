@@ -461,3 +461,63 @@ fn a_part_saved_in_a_folder_of_the_games_own_bakes_its_level() {
     scene("levels/bay/south.scene.ron", "three");
     assert_eq!(told("levels/bay/south.scene.ron", true).0, [bay]);
 }
+
+/// A watch that ends takes its rebake with it: what was being baked is
+/// finished and recorded, nothing else is begun (the editor closing a project
+/// left a whole bake running, and a test's removed folder came back).
+#[test]
+fn a_watch_that_ends_stops_its_rebake() {
+    use trino_asset_pipeline::{BakeMode, bake_recorded};
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("out");
+    // More than every worker can have in hand at once.
+    let count = 4 * std::thread::available_parallelism().map_or(4, |n| n.get());
+    let mut manifest = String::from("version = 1\n");
+    for i in 0..count {
+        write_noise(&assets.join(format!("shared/sprites/{i}.png")), i as u32);
+        manifest += &format!("[sprites.s{i}]\nfile = \"sprites/{i}.png\"\n");
+    }
+    std::fs::create_dir_all(&out).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let guard = match watch(assets.clone(), Platform::Pc, out.clone(), move |ids| {
+        let _ = tx.send(ids);
+    }) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("skipping: file watching unavailable here: {e}");
+            return;
+        }
+    };
+    std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+    let baked = || {
+        let files = std::fs::read_dir(&out).unwrap().flatten();
+        let names = files.map(|f| f.file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.ends_with(".sprite")).count()
+    };
+    let start = Instant::now();
+    while baked() == 0 {
+        assert!(start.elapsed() < Duration::from_secs(60), "no rebake began");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(guard);
+    // This one takes its turn after the stopped bake has let the folder go.
+    let rest = bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed).unwrap();
+    assert!(
+        !rest.rebaked.is_empty() && rest.rebaked.len() < count,
+        "{} of {count} were left to bake",
+        rest.rebaked.len()
+    );
+    assert_eq!(rest.entries.len(), count);
+    assert_eq!(rx.try_recv().ok(), None, "a stopped rebake reports nothing");
+}
+
+/// A 128 x 128 picture with no order in it: its formats take their time.
+fn write_noise(path: &std::path::Path, seed: u32) {
+    write_png_with(path, 128, 128, |x, y| {
+        let n = (seed << 14 | y << 7 | x).wrapping_mul(0x9E37_79B9);
+        let n = (n ^ n >> 15).wrapping_mul(0x85EB_CA51);
+        let [r, g, b, _] = (n ^ n >> 13).to_le_bytes();
+        [r, g, b, 255]
+    });
+}

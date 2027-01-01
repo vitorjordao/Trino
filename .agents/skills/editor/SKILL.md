@@ -1189,6 +1189,8 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   its record, so it bakes only what the test changed. Never copy the repository's `assets/` into a
   project by hand: one big asset group, baked again by each test, took the suite on macOS past its
   60 minutes (2027-01-01).
+  A file a test writes under `scenes/` takes a name the manifest has no entry for: the engine's own
+  `[scenes.door]` baked a test's `door` part alone, and the Console got its errors (#381).
 - **A layout audit judges a settled frame** (GitHub #72). Background work (a rebake, a
   file reload, a worker's measurement) lands in whatever frame it finishes in, and
   egui sizes some layouts from the frame before, so that one frame can mix two layouts;

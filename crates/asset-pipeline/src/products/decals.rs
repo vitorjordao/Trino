@@ -440,8 +440,10 @@ impl Picture {
 pub(super) fn master(req: &super::Request<'_>, path: &str) -> Option<(String, Vec<u8>)> {
     let name = path.strip_prefix("sprites/")?;
     let file = &req.manifest.sprites.get(name)?.file;
-    let platform = crate::Platform::of(req.target).key();
-    [platform, "shared"].into_iter().find_map(|dir| {
+    // (As `resolve_source` picks it: the Web takes the PC's override.)
+    let platform = crate::Platform::of(req.target);
+    let chain = std::iter::once(platform).chain(platform.fallback());
+    chain.map(|p| p.key()).chain(["shared"]).find_map(|dir| {
         let at = format!("assets/{dir}/{file}");
         let bytes = req.meshes.side(&at)?.into_owned();
         Some((at, bytes))

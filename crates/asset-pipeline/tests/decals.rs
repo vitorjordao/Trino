@@ -609,6 +609,35 @@ fn a_burned_decal_colors_the_receivers_and_makes_no_mesh() {
     );
 }
 
+/// The Web takes the PC's override of a picture, as its bake does.
+#[test]
+fn a_burn_on_the_web_reads_the_picture_the_web_bakes() {
+    let dir = project();
+    std::fs::create_dir_all(dir.path().join("assets/pc")).unwrap();
+    let file = std::fs::File::create(dir.path().join("assets/pc/red.png")).unwrap();
+    let mut png = png::Encoder::new(file, 1, 1);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    let mut png = png.write_header().unwrap();
+    png.write_image_data(&[0, 255, 0, 255]).unwrap();
+    png.finish().unwrap();
+    let mark = "(name: \"mark\", static: true, transform: (pos: (0.0, 0.0, 2.0), \
+                rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/red\", \
+                size: (5.0, 0.5, 0.4))), platforms: (web: Some((decal: Some(Burn))))),";
+    let web = made_for(dir.path(), &format!("{ROOM}{mark}"), Target::Web);
+    assert_eq!(said(&web), [""; 0]);
+    let copy = web.out.models.iter().find(|m| m.kind == Kind::Paint);
+    let mesh = MeshData::from_tmdl(&copy.expect("a painted copy").tmdl).unwrap();
+    let of = |color: usize| {
+        let burned = mesh
+            .colors
+            .iter()
+            .filter(|c| c[color] > 0 && c[1 - color] == 0);
+        burned.count()
+    };
+    assert_eq!((of(1), of(0)), (2, 0), "green, not red");
+}
+
 /// The time ADR 0129 states: 100 decals in a scene of 10,000 entities.
 /// `trun --bench cargo test --release -p trino-asset-pipeline --test decals
 /// -- --ignored --nocapture`.

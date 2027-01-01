@@ -164,7 +164,7 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     // The doors and the cells' environments are chunks.
     let mut chunks = chunks.clone();
     let mut doors = Vec::new();
-    for d in exported_doors(&resolved) {
+    for d in exported_doors(resolved) {
         doors.extend_from_slice(&(d.item.min(u16::MAX as u32) as u16).to_le_bytes());
         let quarters = (d.preload * 4.0).ceil().clamp(0.0, 255.0) as u8;
         let tenths = (d.limit * 10.0).round().clamp(0.0, 255.0) as u8;

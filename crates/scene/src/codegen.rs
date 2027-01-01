@@ -286,7 +286,7 @@ pub fn to_rust_of(
 
     // Doors and cells' environments (issue #377): only for a scene that has
     // them.
-    let doors = crate::bake::exported_doors(&resolved);
+    let doors = crate::bake::exported_doors(resolved);
     if !doors.is_empty() {
         let _ = writeln!(
             out,

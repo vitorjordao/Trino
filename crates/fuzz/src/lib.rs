@@ -66,7 +66,8 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "tscn",
-        formats: &["TSCN"],
+        // (DOOR and CENV are chunks of a TSCN, read only from one.)
+        formats: &["TSCN", "DOOR", "CENV"],
         run: c::tscn,
         max_len: 1 << 18,
         seeds: Seeds::Magic(&[b"TSCN"]),

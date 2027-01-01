@@ -36,16 +36,16 @@ fn one(
     table: &[u8],
     target: TextureTarget,
 ) -> Result<(), String> {
-    let palette = SurfacePalette::parse(table).map_err(|e| e.to_string())?;
+    let palette = SurfacePalette::parse(table).map_err(|e| format!("{e:?}"))?;
     renderer
         .upload_palette(id, table)
-        .map_err(|e| e.to_string())?;
-    let texture = |id: Option<SpriteId>, target| {
+        .map_err(|e| format!("{e:?}"))?;
+    let texture = |renderer: &mut PcRenderer, id: Option<SpriteId>, target| {
         let id = id.ok_or("a layer has no texture")?;
         let bytes = blobs
             .get(&id.0)
             .ok_or_else(|| format!("texture {:08x} is not in the pack", id.0))?;
-        transcode_ktx2(id, bytes, target).map(|t| (id, t))
+        transcode_ktx2(renderer, id, bytes, target).map(|t| (id, t))
     };
     for which in [PaletteArray::Color, PaletteArray::Maps] {
         let ids: Vec<_> = (0..palette.layers())
@@ -57,7 +57,7 @@ fn one(
         let send = |renderer: &mut PcRenderer, target| -> Result<bool, String> {
             let layers = ids
                 .iter()
-                .map(|&i| texture(i, target).map(|(_, t)| t))
+                .map(|&i| texture(renderer, i, target).map(|(_, t)| t))
                 .collect::<Result<Vec<Transcoded>, String>>()?;
             let format = layers.first().ok_or("no layers")?.format;
             let levels: Vec<Vec<&[u8]>> = layers

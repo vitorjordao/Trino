@@ -30,14 +30,7 @@ const TF_BC7_RGBA: u32 = 6;
 const TF_ASTC_4X4: u32 = 10;
 const TF_RGBA32: u32 = 13;
 
-/// Where a KTX2 texture goes on this GPU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextureTarget {
-    Bc,
-    Etc2,
-    Astc,
-    Rgba8,
-}
+pub use crate::pack::TextureTarget;
 
 impl TextureTarget {
     /// The best target `renderer` samples.
@@ -256,8 +249,10 @@ pub(crate) struct Transcoded {
     pub levels: Vec<Vec<u8>>,
 }
 
-/// Transcode one KTX2 texture for `target`.
+/// Transcode one KTX2 texture for `target` (a data map: for the target
+/// [`pack::ktx2_target`] gives, and the surface pipelines asked for).
 pub(crate) fn transcode_ktx2(
+    renderer: &mut PcRenderer,
     id: SpriteId,
     ktx2: &[u8],
     target: TextureTarget,
@@ -267,6 +262,11 @@ pub(crate) fn transcode_ktx2(
     }
     let uastc = ktx2.get(44) == Some(&0); // supercompression none = UASTC
     let alpha_hint = ktx2_has_alpha(ktx2);
+    let astc = renderer.supports_compressed(CompressedFormat::Astc4x4);
+    let (target, data_map) = pack::ktx2_target(ktx2, target, astc);
+    if data_map {
+        renderer.note_data_map();
+    }
     let (tf, format) = match (target, uastc, alpha_hint) {
         (TextureTarget::Bc, true, _) => (TF_BC7_RGBA, Some(CompressedFormat::Bc7)),
         (TextureTarget::Bc, false, false) => (TF_BC1_RGB, Some(CompressedFormat::Bc1)),
@@ -300,8 +300,8 @@ pub(crate) fn upload_ktx2(
     ktx2: &[u8],
     target: TextureTarget,
 ) -> Result<bool, String> {
-    let mut t = transcode_ktx2(id, ktx2, target)?;
-    let (w, h, count) = (t.width, t.height, t.levels.len() as u32);
+    let mut t = transcode_ktx2(renderer, id, ktx2, target)?;
+    let (w, h, count) = (t.width, t.height, t.levels.len());
     if let Some(format) = t.format {
         let levels: Vec<&[u8]> = t.levels.iter().map(|l| &l[..]).collect();
         let alpha = Some(t.alpha.into());
@@ -309,7 +309,7 @@ pub(crate) fn upload_ktx2(
             return Ok(true);
         }
         // The device refused the format after all: decode instead.
-        t = transcode_ktx2(id, ktx2, TextureTarget::Rgba8)?;
+        t = transcode_ktx2(renderer, id, ktx2, TextureTarget::Rgba8)?;
     }
     let rgba = &t.levels[0];
     match pack::ktx2_chain(ktx2, count) {

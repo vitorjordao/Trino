@@ -153,9 +153,11 @@ impl WebConfig {
                 .get("cvd")
                 .and_then(|m| trino_core::CvdMode::parse(&m))
                 .unwrap_or_default(),
-            view: query
-                .get("view")
-                .and_then(|v| trino_render_wgpu::parse_view(&v)),
+            view: query.get("view").and_then(|v| {
+                trino_render_wgpu::view_named(&v)
+                    .map_err(|why| crate::js::log(&format!("warning: ?view=: {why}")))
+                    .ok()
+            }),
             unix: query.get("unix").and_then(|v| v.trim().parse().ok()),
             keep_input: !deterministic,
             max_dt: trino_core::frame_time::MAX_DT,
@@ -1414,7 +1416,10 @@ fn set_up(renderer: &mut PcRenderer, config: &WebConfig) {
         if let Some((near, far)) = range {
             renderer.set_debug_view_range(near, far);
         }
-        renderer.set_debug_view(view);
+        if !renderer.set_debug_view(view) {
+            let key = view.key();
+            crate::js::log(&format!("warning: ?view=: no view `{key}` on this GPU"));
+        }
     }
 }
 

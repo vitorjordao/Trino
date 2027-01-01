@@ -6034,6 +6034,8 @@ impl PcRenderer {
         use trino_core::CvdMode as M;
         match self.cvd_filter {
             M::Off | M::Grayscale => M::Off,
+            // (A debug view's colors are its legend's.)
+            _ if self.view.covers() => M::Off,
             _ if self.caps.post_tier != trino_core::PostTier::Full => M::Off,
             m => m,
         }
@@ -10757,6 +10759,7 @@ impl Renderer for PcRenderer {
             t.idle = 0;
         }
         self.target = Some((target.sprite.0, clear));
+        self.view.target(true);
         self.scissor = None;
         true
     }
@@ -10774,6 +10777,7 @@ impl Renderer for PcRenderer {
         self.main_cmds += cmds;
         self.main_tris += tris;
         self.target = None;
+        self.view.target(false);
         // Asked in the target and left on: from here it is the screen's.
         self.scene_asked |= self.linear_blend.scene;
         self.scissor = None;
@@ -11630,7 +11634,7 @@ impl Renderer for PcRenderer {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
-                    view: self.view.note(),
+                    view: self.view.cpu_note(),
                 });
                 return;
             }
@@ -12003,7 +12007,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
-                view: self.view.note(),
+                view: self.view.cpu_note(),
             });
             // Emit the opaque hull before the main job when there is no `both`
             // record (so front faces win equal-depth ties), or after `both`'s
@@ -12035,7 +12039,7 @@ impl Renderer for PcRenderer {
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
-                view: self.view.note(),
+                view: self.view.cpu_note(),
             });
             if both.is_some()
                 && let Some(hj) = hull_job
@@ -12596,7 +12600,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
-                view: self.view.note(),
+                view: self.view.cpu_note(),
             });
             return;
         }
@@ -12840,10 +12844,10 @@ impl Renderer for PcRenderer {
         if self.screen != 0 || self.stereo.recording {
             return;
         }
+        // A debug view is one picture, whatever slider the settings hold.
+        let settings = settings.filter(|_| !self.view.on());
         // The simulated slider is up only under a preview mode.
         let hw = match self.stereo_view {
-            // (A debug view is one picture.)
-            _ if self.view.on() => 0.0,
             StereoView::Off => 0.0,
             _ => self.stereo_slider,
         };

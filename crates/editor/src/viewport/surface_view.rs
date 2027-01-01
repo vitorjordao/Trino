@@ -34,8 +34,10 @@ impl Default for SurfaceView {
 impl SurfaceView {
     /// `TRINO_EDITOR_VIEW=<view>[:near,far]`.
     pub fn from_env() -> Option<SurfaceView> {
-        let (view, range) =
-            trino_platform_pc::parse_view(&std::env::var("TRINO_EDITOR_VIEW").ok()?)?;
+        let text = std::env::var("TRINO_EDITOR_VIEW").ok()?;
+        let (view, range) = trino_platform_pc::view_named(&text)
+            .map_err(|why| eprintln!("TRINO_EDITOR_VIEW: {why}"))
+            .ok()?;
         Some(SurfaceView {
             view,
             range: range.unwrap_or(DEFAULT_RANGE),

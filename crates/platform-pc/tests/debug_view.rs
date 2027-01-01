@@ -15,9 +15,10 @@ use trino_core::debug_view::{self as reference, DebugProbe, DebugSample, DebugVi
 use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Light};
 use trino_core::{
-    AmbientOcclusion, BillboardParams, Color, DynVertex, DynamicMesh, Mat34, Material, ModelId,
-    ModelParams, Rect, RenderTarget, Renderer, ShadowCast, ShadowPlane, ShadowSettings, SpriteId,
-    SurfaceLayers, TexFilter, Vec2, Vec3, Water,
+    AmbientOcclusion, BillboardParams, Blend, Color, DetailTexture, DrawFlags, DynVertex,
+    DynamicMesh, LocalLight, Mat34, Material, ModelId, ModelParams, Rect, RenderTarget, Renderer,
+    Shading, ShadowCast, ShadowPlane, ShadowSettings, SpriteId, StereoSettings, SurfaceLayers,
+    TexFilter, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -326,7 +327,10 @@ fn full_frame(r: &mut PcRenderer) -> Vec<u8> {
 // --- the reference ----------------------------------------------------------
 
 struct Hit {
+    /// Its base color under the base light.
     sample: DebugSample,
+    /// What multiplies into it: vertex color, tint, texel.
+    factors: [[f32; 3]; 3],
     /// What must be the same all over a pixel for a probe to be fair: the
     /// triangle and the texel.
     place: (usize, usize, u32),
@@ -388,9 +392,11 @@ fn cast(items: &[Item], x: f32, y: f32) -> Option<Hit> {
             let turned = |k: usize| it.matrix.transform_normal(tri[k].1).normalized() * w[k];
             let normal = turned(0) + turned(1) + turned(2);
             let drawn = it.params.texture.is_some();
+            let factors = [color, tint, [0, 1, 2].map(|k| texel[k] as f32 / 255.0)];
             best = Some(Hit {
+                factors,
                 sample: DebugSample {
-                    base: [0, 1, 2].map(|k| color[k] * tint[k] * texel[k] as f32 / 255.0),
+                    base: reference::base_color(&factors, false),
                     normal,
                     view_z: z,
                     gloss: it.params.gloss as f32 / 255.0,
@@ -481,7 +487,10 @@ fn every_view_writes_what_the_core_says_on_both_paths_and_tiers() {
                 for (x, y, hit) in &probes {
                     let got = values[(y * W + x) as usize];
                     let want = match hit {
-                        Some(h) => reference::sample_value(view, &h.sample),
+                        Some(h) => {
+                            let base = reference::base_color(&h.factors, tier == Tier::Linear);
+                            reference::sample_value(view, &DebugSample { base, ..h.sample })
+                        }
                         None => [0.0; 4],
                     };
                     let z = hit.as_ref().map_or(1.0, |h| h.sample.view_z);
@@ -586,17 +595,126 @@ fn golden(name: &str, size: (u32, u32), rgba: &[u8]) {
     }
 }
 
+/// The value `view` has where a world point of `full_frame` shows.
+fn value_at(r: &PcRenderer, p: Vec3) -> [f32; 4] {
+    let (w, h) = r.internal_size();
+    let at = CAMERA.world_to_screen(p, Vec2::new(w as f32, h as f32));
+    let at = at.expect("a point in sight");
+    r.read_view_value(at.x as u32, at.y as u32).unwrap()
+}
+
+/// What `full_frame` has beside the ray caster's scene, by what each view
+/// must write there: a golden lets a pixel in a hundred be anything, and a
+/// card is no more than that.
+fn exact(r: &PcRenderer, view: DebugView, what: &str) {
+    let rgb = |r: u8, g: u8, b: u8| [r, g, b].map(|c| c as f32 / 255.0);
+    let plain = DebugSample::default();
+    let water = DebugSample {
+        base: rgb(40, 130, 220),
+        masks: rgb(40, 130, 220),
+        gloss: 170.0 / 255.0,
+        ..plain
+    };
+    // (A texel the card's mask keeps.)
+    let card = DebugSample {
+        base: rgb(90, 200, 70),
+        lod: LodTag::impostor(0),
+        ..plain
+    };
+    let places = [
+        ("the water", Vec3::new(-0.5, 0.05, -1.9), water),
+        ("the card", Vec3::new(-3.55, 0.85, 2.0), card),
+    ];
+    for (name, p, sample) in places {
+        let same = |v| {
+            let (got, mut want) = (value_at(r, p), reference::sample_value(v, &sample));
+            if v == DebugView::Base && name == "the card" && what == "3ds" {
+                // (That look is bilinear: a little of the hole beside it.)
+                let kept = got[1] / want[1];
+                assert!(kept > 0.8, "{what}: {got:?} of {name}");
+                (0..3).for_each(|i| want[i] *= kept);
+            }
+            let off = (0..4).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+            assert!(
+                off <= 2.0 / 255.0,
+                "{what}: {} of {name} is {got:?}, not {want:?}",
+                v.key()
+            );
+        };
+        match view {
+            DebugView::Base | DebugView::Masks | DebugView::Lod => same(view),
+            DebugView::Gloss | DebugView::Metal => same(view),
+            _ => {}
+        }
+    }
+    // The boxes and the pane are the ray caster's, and the floor's masks: the
+    // vertex colors that weigh its layers. (Theirs are the picture's own size.)
+    if r.internal_size() != (W, H) {
+        return;
+    }
+    let (mut seen, mut floor) = (0, 0);
+    for (x, y, hit) in probes(&items()) {
+        let Some(hit) = hit else { continue };
+        let value = match (hit.place.0, view) {
+            (0, DebugView::Masks) if y > 60 => reference::sample_value(view, &hit.sample),
+            (1.., DebugView::Base | DebugView::Masks | DebugView::Lod | DebugView::Metal) => {
+                reference::sample_value(view, &hit.sample)
+            }
+            _ => continue,
+        };
+        let got = r.read_view_value(x, y).unwrap();
+        // (The pool and the card lie over some of the floor.)
+        let water = reference::sample_value(view, &water);
+        let near = |want: [f32; 4]| (0..4).all(|i| (got[i] - want[i]).abs() <= 2.0 / 255.0);
+        if hit.place.0 == 0 {
+            floor += near(value) as usize;
+            assert!(
+                near(value) || near(water) || got[..3] == [1.0; 3],
+                "{what}: the floor's masks at {x},{y}: {got:?}, not {value:?}"
+            );
+        } else {
+            seen += 1;
+            assert!(near(value), "{what}: {} at {x},{y}", view.key());
+        }
+    }
+    if view == DebugView::Masks {
+        assert!(
+            seen > 20 && floor > 100,
+            "{seen} probes, {floor} of the floor"
+        );
+    }
+}
+
 #[test]
 fn every_view_has_its_golden() {
     let _one = gpu();
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
-    for view in DebugView::all() {
+    for (hw, view) in [true, false]
+        .into_iter()
+        .flat_map(|hw| DebugView::all().map(move |v| (hw, v)))
+    {
+        r.set_hw_tnl(hw);
         r.set_debug_view_range(0.0, 15.0);
         assert!(r.set_debug_view(view));
         let picture = full_frame(&mut r);
-        golden(&format!("view_{}", view.key()), (W, H), &picture);
+        // The lit frame's light differs a little between the two paths, the CPU
+        // path makes other draw calls and splits triangles, and it blends the
+        // leaf with its holes, which then writes no depth for the occlusion:
+        // the goldens that show those are the GPU path's.
+        let paths_differ = [
+            DebugView::Off,
+            DebugView::Batches,
+            DebugView::Wire,
+            DebugView::Occlusion,
+        ];
+        if hw || !paths_differ.contains(&view) {
+            golden(&format!("view_{}", view.key()), (W, H), &picture);
+        }
+        if view.is_active() {
+            exact(&r, view, if hw { "GPU path" } else { "CPU path" });
+        }
         // Every kind of draw is in it: the floor, a box, the water, the card.
         for (x, y) in [(20, 150), (105, 90), (140, 150), (74, 69)] {
             let value = r.read_view(x, y);
@@ -627,6 +745,9 @@ fn a_consoles_look_offers_the_views_it_has() {
             let picture = frame(&mut r, Tier::Base);
             let (w, h) = r.internal_size();
             golden(&format!("view_{}_{name}", view.key()), (w, h), &picture);
+            // With water and a card too, whose triangles are made elsewhere.
+            full_frame(&mut r);
+            exact(&r, view, name);
         }
         // Its own picture is the one it was.
         r.set_debug_view(DebugView::Lod);
@@ -637,6 +758,222 @@ fn a_consoles_look_offers_the_views_it_has() {
             return;
         };
         assert!(after == frame(&mut other, Tier::Base), "{name}");
+    }
+}
+
+/// A river longer than the T&L leaves whole, textured: three meters of depth
+/// and more are split, and every piece is still the river's.
+fn river() -> Item {
+    let params = ModelParams {
+        texture: Some(CHECKS),
+        water: Some(Water::DEFAULT),
+        ..ModelParams::DEFAULT
+    };
+    Item {
+        lod: LodTag::level(2),
+        ..item(POOL, [0.0, 0.0, 9.0], 0.0, [2.5, 1.0, 11.0], params)
+    }
+}
+
+#[test]
+fn a_split_river_is_all_river_in_a_consoles_look() {
+    let _one = gpu();
+    for profile in [SimProfile::N64, SimProfile::N3ds] {
+        let Some(mut r) = renderer(profile) else {
+            return;
+        };
+        for view in [DebugView::Lod, DebugView::Masks] {
+            r.set_debug_view(view);
+            begin(&mut r, Tier::Base);
+            r.set_water(0.5, &[]);
+            draw(&mut r, &[river()]);
+            r.end_frame();
+            assert!(r.stats().tnl.emitted > 10, "split: {:?}", r.stats().tnl);
+            let blue = [40, 130, 220].map(|c| c as f32 / 255.0);
+            let sample = DebugSample {
+                masks: blue,
+                lod: LodTag::level(2),
+                ..DebugSample::default()
+            };
+            let want = reference::sample_value(view, &sample);
+            let values = r.read_view_values().unwrap();
+            let mut pixels = 0;
+            for got in values.iter().filter(|v| v[3] > 0.0) {
+                pixels += 1;
+                let off = (0..3).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+                assert!(off <= 2.0 / 255.0, "{profile:?} {}: {got:?}", view.key());
+            }
+            assert!(pixels > 2000, "{pixels} pixels of river");
+        }
+    }
+}
+
+/// Water in a render target is shaded per vertex on the PC too.
+#[test]
+fn a_river_in_a_render_target_is_left_alone_by_a_view() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let target = RenderTarget::new("targets/view-river", 96, 64);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let [lit, under] = [DebugView::Off, DebugView::Lod].map(|view| {
+            r.set_debug_view(view);
+            begin(&mut r, Tier::Base);
+            r.set_water(0.5, &[]);
+            assert!(r.begin_target(&target, Color::rgb(10, 20, 30)));
+            r.set_camera(&CAMERA);
+            draw(&mut r, &[river()]);
+            r.end_target();
+            r.set_camera(&CAMERA);
+            draw(&mut r, &items());
+            r.end_frame();
+            r.read_target(&target).unwrap()
+        });
+        assert!(lit == under, "gpu {hw}");
+        let boxed = items()[2].matrix.transform_point(Vec3::new(0.1, 1.0, 0.0));
+        let slot = LodTag::level(2).slot() as f32;
+        assert_eq!(value_at(&r, boxed)[0], slot, "gpu {hw}");
+    }
+}
+
+/// Every other way to draw 3D: a small pane of each side by side, read for
+/// its color and its level.
+#[test]
+fn every_kind_of_draw_says_what_it_is() {
+    const FLAT: SpriteId = SpriteId(0x3633);
+    const GREY: SpriteId = SpriteId(0x3634);
+    const SKIN: ModelId = ModelId(0x3626);
+    let _one = gpu();
+    let tint = Color::rgb(200, 90, 50);
+    let plain = ModelParams::tinted(tint);
+    let kinds: [(&str, ModelParams); 9] = [
+        ("opaque", plain),
+        (
+            "unlit",
+            ModelParams {
+                shading: Shading::Unlit,
+                ..plain
+            },
+        ),
+        (
+            "flat",
+            ModelParams {
+                shading: Shading::Flat,
+                ..plain
+            },
+        ),
+        (
+            "blended",
+            ModelParams::tinted(Color::rgba(tint.r, tint.g, tint.b, 128)),
+        ),
+        (
+            "additive",
+            ModelParams {
+                blend: Blend::Add,
+                ..plain
+            },
+        ),
+        (
+            "multiplied",
+            ModelParams {
+                blend: Blend::Multiply,
+                ..plain
+            },
+        ),
+        (
+            "a decal",
+            ModelParams {
+                flags: DrawFlags::DECAL,
+                ..plain
+            },
+        ),
+        (
+            "detailed",
+            ModelParams {
+                texture: Some(FLAT),
+                detail: Some(DetailTexture::new(GREY, 1)),
+                filter: TexFilter::Point,
+                ..plain
+            },
+        ),
+        ("a skin", plain),
+    ];
+    let rgb = |c: Color| [c.r, c.g, c.b].map(|v| v as f32 / 255.0);
+    let (flat, grey) = (Color::rgb(180, 120, 90), Color::rgb(140, 130, 120));
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some(mut r) = renderer(profile) else {
+            return;
+        };
+        let solid = |c: Color| common::solid(TEX, TEX, [c.r, c.g, c.b, 255]);
+        r.upload_sprite(FLAT, TEX, TEX, &solid(flat));
+        r.upload_sprite(GREY, TEX, TEX, &solid(grey));
+        let bones = trino_asset_pipeline::rig::chain(
+            12,
+            90,
+            12,
+            3.0,
+            trino_asset_pipeline::rig::Binding::Rigid,
+            20,
+        );
+        r.upload_mesh(SKIN, bones.encode().unwrap());
+        let native = profile.is_native();
+        let ways: &[(Tier, bool, bool)] = if native {
+            &[
+                (Tier::Base, true, false),
+                (Tier::Base, false, false),
+                (Tier::Base, true, true),
+                (Tier::Base, false, true),
+                (Tier::Linear, true, false),
+                (Tier::Linear, false, false),
+            ]
+        } else {
+            &[(Tier::Base, false, false), (Tier::Base, false, true)]
+        };
+        for &(tier, hw, lamp) in ways {
+            r.set_hw_tnl(hw);
+            for view in [DebugView::Base, DebugView::Lod] {
+                r.set_debug_view(view);
+                begin(&mut r, tier);
+                if lamp {
+                    let at = Vec3::new(0.0, 1.0, -1.5);
+                    r.set_local_lights(&[LocalLight::point(at, Color::rgb(255, 180, 90), 6.0)]);
+                }
+                let place = |k: usize| (k as f32 - 4.0) * 0.65;
+                for (k, (name, params)) in kinds.iter().enumerate() {
+                    let (model, scale) = match *name {
+                        "a skin" => (SKIN, [0.25; 3]),
+                        _ => (PANE, [0.25; 3]),
+                    };
+                    let it = item(model, [place(k), 0.4, 0.0], 0.0, scale, *params);
+                    let lod = LodTag::level(1 + (k % 3) as u8);
+                    draw(&mut r, &[Item { lod, ..it }]);
+                }
+                r.end_frame();
+                for (k, (name, _)) in kinds.iter().enumerate() {
+                    let got = value_at(&r, Vec3::new(place(k) + 0.03, 0.6, 0.0));
+                    let what = format!("{name}, {profile:?} {tier:?} gpu {hw} lamp {lamp}");
+                    if view == DebugView::Lod {
+                        let want = LodTag::level(1 + (k % 3) as u8).slot() as f32;
+                        assert_eq!(got, [want, 0.0, 0.0, 1.0], "{what}");
+                        continue;
+                    }
+                    assert_eq!(got[3], 1.0, "{what}");
+                    let linear = tier == Tier::Linear && *name != "unlit";
+                    let want = match *name {
+                        // (Its vertex colors are the fixture's.)
+                        "a skin" => continue,
+                        "detailed" => {
+                            reference::base_color(&[rgb(tint), rgb(flat), rgb(grey)], linear)
+                        }
+                        _ => rgb(tint),
+                    };
+                    let off = (0..3).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+                    assert!(off <= 2.0 / 255.0, "{what}: {got:?}, not {want:?}");
+                }
+            }
+        }
     }
 }
 
@@ -762,6 +1099,11 @@ fn wire_draws_the_edges_over_the_lit_frame() {
 
 // --- what a view leaves alone -----------------------------------------------
 
+/// The pipelines `main` (88fe6c0c, before there were views) builds for
+/// `full_frame`, and `view_off.png` is the picture it draws of it: this file's
+/// scene run there, without `set_draw_lod`.
+const MAINS_PIPELINES: u32 = 16;
+
 #[test]
 fn no_view_is_the_old_frame_and_not_one_pipeline_more() {
     let _one = gpu();
@@ -777,6 +1119,7 @@ fn no_view_is_the_old_frame_and_not_one_pipeline_more() {
     let plain = full_frame(&mut never);
     full_frame(&mut r);
     assert_eq!(built(&r), built(&never));
+    assert_eq!(built(&r), MAINS_PIPELINES, "main's count");
     let before = built(&r);
     for view in DebugView::active() {
         r.set_debug_view(view);
@@ -848,6 +1191,63 @@ fn a_view_is_the_same_whatever_lights_the_frame() {
     quality.render_scale = 0.5;
     r.apply_quality(&quality);
     assert!(frame(&mut r, Tier::Base) == want, "half the scale");
+}
+
+/// What a view says is the last frame's: none of it is left for a frame
+/// without 3D (a menu, an empty scene).
+#[test]
+fn a_frame_without_3d_has_no_surface_to_read() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_debug_view(DebugView::Lod);
+    frame(&mut r, Tier::Base);
+    assert!(r.read_view(W / 2, H / 2).is_some());
+    begin(&mut r, Tier::Base);
+    r.fill_rect(Rect::new(0.0, 0.0, 300.0, 170.0), Color::WHITE);
+    r.end_frame();
+    assert_eq!(r.read_view(W / 2, H / 2), None);
+}
+
+/// The player's color filter would take the colors away from their legend.
+#[test]
+fn a_color_filter_leaves_a_view_its_colors() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let lit = frame(&mut r, Tier::Base);
+    r.set_debug_view(DebugView::Lod);
+    let want = frame(&mut r, Tier::Base);
+    r.set_cvd_filter(trino_core::CvdMode::Deuteranopia);
+    assert!(frame(&mut r, Tier::Base) == want);
+    r.set_debug_view(DebugView::Off);
+    assert!(frame(&mut r, Tier::Base) != lit, "the filter is on");
+}
+
+/// A view is one picture, a slider fixed by the game's settings or not.
+#[test]
+fn a_view_has_one_eye() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::N3ds) else {
+        return;
+    };
+    let eyes = |r: &mut PcRenderer, view| {
+        r.set_debug_view(view);
+        r.begin_frame(Color::BLACK);
+        r.set_stereo(Some(&StereoSettings {
+            slider: Some(1.0),
+            ..StereoSettings::new(0.2, 5.0)
+        }));
+        r.set_camera(&CAMERA);
+        r.set_light(&sun());
+        draw(r, &items());
+        r.end_frame();
+        r.stats().stereo.eyes
+    };
+    assert_eq!(eyes(&mut r, DebugView::Off), 2);
+    assert_eq!(eyes(&mut r, DebugView::Lod), 1);
 }
 
 // --- a measurement ----------------------------------------------------------

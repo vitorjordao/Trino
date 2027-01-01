@@ -15,7 +15,9 @@ use trino_core::debug_view::{
     self as reference, BACKGROUND, DebugProbe, DebugView, HEAT_COLORS, LOD_COLORS, LodTag,
     ViewKind, WIRE_COLOR,
 };
-use trino_core::render3d::{ScreenTri, SurfaceScratch, TexWrap, TnlContext, tessellate_surface};
+use trino_core::render3d::{
+    ScreenTri, SurfaceScratch, TexWrap, TnlContext, tessellate_surface, tessellate_water_surface,
+};
 use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 
 use super::batch::{Segment, TexKey, TriKind};
@@ -40,6 +42,9 @@ pub struct ViewNote {
     /// to tell them apart.
     pub corners: bool,
 }
+
+/// In `ViewVary::tag.x`: the linear light shades the draw.
+pub const LINEAR: u32 = 1 << 24;
 
 /// `ViewVary::tag.x`.
 pub fn tag(params: &ModelParams, note: ViewNote, painted: bool, water: Option<u32>) -> u32 {
@@ -67,6 +72,8 @@ pub struct ViewTri {
     base: [Color; 3],
     raw: [[u8; 4]; 3],
     tag: u32,
+    /// Under the linear light, whose shader multiplies it in; else white.
+    tint: Color,
     /// A toon outline's hull: no surface to look at.
     hidden: bool,
 }
@@ -81,6 +88,7 @@ impl ViewTri {
             base: tri.colors,
             raw: [[255; 4]; 3],
             tag: 0,
+            tint: Color::WHITE,
             hidden: false,
         }
     }
@@ -109,24 +117,37 @@ pub struct Traced<'a> {
     /// Its vertex colors weigh its layers (`CpuJob::painted`).
     pub painted: bool,
     pub water: Option<u32>,
+    /// Its water is shaded per vertex.
+    pub vertex_water: bool,
+    /// The linear light shades it.
+    pub linear: bool,
     pub note: ViewNote,
 }
 
-/// The surfaces of the triangles that `tessellate_with` and
-/// `tessellate_surface` make of a draw, in their order, appended to `out`.
+/// The surfaces of the triangles that the frame's own tessellation makes of a
+/// draw (a ripple's rings aside), in their order, appended to `out`.
 /// Colors decide neither what is culled nor what is split, so a second pass
 /// with other ones gives the same triangles.
 pub fn trace(ctx: &TnlContext, scratch: &mut SurfaceScratch, d: &Traced, out: &mut Vec<ViewTri>) {
     let p = d.params;
     let first = out.len();
-    let tag = tag(p, d.note, d.painted, d.water);
+    let tag = tag(p, d.note, d.painted, d.water) | if d.linear { LINEAR } else { 0 };
+    let tessellate = match d.vertex_water {
+        true => tessellate_water_surface,
+        false => tessellate_surface,
+    };
+    let white = Color::rgba(255, 255, 255, p.tint.a);
     let plain = ModelParams {
+        tint: if d.linear { white } else { p.tint },
         palette: if d.painted { None } else { p.palette },
         ..*p
     };
-    tessellate_surface(ctx, scratch, d.mesh, d.matrix, &plain, &mut |tri, v| {
+    tessellate(ctx, scratch, d.mesh, d.matrix, &plain, &mut |tri, v| {
         let base = v.map(|v| match d.painted {
-            true => Color::rgba(p.tint.r, p.tint.g, p.tint.b, v.base.a),
+            true => Color {
+                a: v.base.a,
+                ..plain.tint
+            },
             false => v.base,
         });
         out.push(ViewTri {
@@ -134,17 +155,18 @@ pub fn trace(ctx: &TnlContext, scratch: &mut SurfaceScratch, d: &Traced, out: &m
             normal: v.map(|v| v.normal),
             base,
             tag,
+            tint: if d.linear { p.tint } else { Color::WHITE },
             ..ViewTri::of(&tri)
         });
     });
     // The colors as they were baked.
     let raw = ModelParams {
-        tint: Color::rgba(255, 255, 255, p.tint.a),
+        tint: white,
         palette: None,
         ..*p
     };
     let mut at = first;
-    tessellate_surface(ctx, scratch, d.mesh, d.matrix, &raw, &mut |_, v| {
+    tessellate(ctx, scratch, d.mesh, d.matrix, &raw, &mut |_, v| {
         if let Some(t) = out.get_mut(at) {
             t.raw = v.map(|v| [v.base.r, v.base.g, v.base.b, 255]);
         }
@@ -166,6 +188,7 @@ struct ViewVertex {
     raw: [u8; 4],
     tag: [u32; 2],
     tex: [u16; 2],
+    tint: [u8; 4],
 }
 
 impl ViewVertex {
@@ -180,6 +203,7 @@ impl ViewVertex {
         raw: [0; 4],
         tag: [0; 2],
         tex: [0; 2],
+        tint: [255; 4],
     };
 
     /// Of a vertex the batches did not push: a shadow's.
@@ -208,6 +232,8 @@ pub struct Views {
     gpu: Option<Box<ViewGpu>>,
     /// The picture in the target of values is this view's.
     shown: DebugView,
+    /// A render target is open: what is drawn is no part of the screen's view.
+    in_target: bool,
 }
 
 impl Default for Views {
@@ -221,6 +247,7 @@ impl Default for Views {
             verts: Vec::new(),
             gpu: None,
             shown: DebugView::Off,
+            in_target: false,
         }
     }
 }
@@ -237,10 +264,12 @@ impl Views {
         self.lod = LodTag::BASE;
         self.pending.clear();
         self.verts.clear();
+        self.in_target = false;
+        // (The last frame's values: a frame without 3D draws none.)
+        self.shown = DebugView::Off;
         if !self.now.is_active() {
             // Nothing of a view stays once none is looked at.
             self.gpu = None;
-            self.shown = DebugView::Off;
         }
     }
 
@@ -258,13 +287,25 @@ impl Views {
         self.lod = lod;
     }
 
-    /// What the draw that is being recorded says of itself: nothing without
-    /// a view.
+    /// A render target begins or ends: its picture is never drawn twice.
+    pub fn target(&mut self, open: bool) {
+        self.in_target = open;
+    }
+
+    /// What the draw that is being recorded says of itself, with a view on.
+    /// The GPU T&L notes a render target's draws too: every instance of a
+    /// frame has its tag beside it.
     pub fn note(&self) -> Option<ViewNote> {
         self.on().then(|| ViewNote {
             slot: self.lod.slot(),
             corners: self.now.kind() == ViewKind::Edge,
         })
+    }
+
+    /// The same for a draw of the CPU T&L, which makes a second pass over it
+    /// for the view: none in a render target.
+    pub fn cpu_note(&self) -> Option<ViewNote> {
+        self.note().filter(|_| !self.in_target)
     }
 
     /// The surfaces of the triangles a job added at `before`.
@@ -284,7 +325,7 @@ impl Views {
         water: Option<u32>,
         (before, all): (usize, &[ScreenTri]),
     ) {
-        let Some(note) = self.note() else { return };
+        let Some(note) = self.cpu_note() else { return };
         self.fill(before, all);
         let draw = Traced {
             mesh,
@@ -292,6 +333,9 @@ impl Views {
             params,
             painted: false,
             water,
+            // (A console's look has the per-vertex tiers alone.)
+            vertex_water: water.is_some(),
+            linear: false,
             note,
         };
         trace(ctx, scratch, &draw, &mut self.pending);
@@ -299,7 +343,7 @@ impl Views {
 
     /// And for a billboard.
     pub fn cards(&mut self, before: usize, all: &[ScreenTri]) {
-        let Some(note) = self.note() else { return };
+        let Some(note) = self.cpu_note() else { return };
         self.fill(before, all);
         let cards = all[before..].iter().map(|t| ViewTri::card(t, note));
         self.pending.extend(cards);
@@ -360,6 +404,7 @@ impl Views {
                 raw: t.raw[i],
                 tag: [t.tag, cut],
                 tex,
+                tint: [t.tint.r, t.tint.g, t.tint.b, 255],
             });
         }
     }
@@ -688,6 +733,7 @@ impl ViewGpu {
             6 => Unorm8x4,
             7 => Uint32x2,
             8 => Uint16x2,
+            9 => Unorm8x4,
         ];
         let tri_buffers = [wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ViewVertex>() as u64,
@@ -901,11 +947,9 @@ impl PcRenderer {
         let Ok(text) = std::env::var("TRINO_VIEW") else {
             return;
         };
-        let Some((view, range)) = parse_view(&text) else {
-            let names: Vec<_> = DebugView::all().map(DebugView::key).collect();
-            let names = names.join(", ");
-            eprintln!("TRINO_VIEW: no view `{text}`; there are {names}");
-            return;
+        let (view, range) = match view_named(&text) {
+            Ok(asked) => asked,
+            Err(why) => return eprintln!("TRINO_VIEW: {why}"),
         };
         if let Some((near, far)) = range {
             self.set_debug_view_range(near, far);
@@ -1127,6 +1171,15 @@ pub fn parse_view(text: &str) -> Option<(DebugView, Option<(f32, f32)>)> {
     Some((DebugView::parse(name)?, range))
 }
 
+/// [`parse_view`] for a variable a person wrote: what is wrong with `text`.
+pub fn view_named(text: &str) -> Result<(DebugView, Option<(f32, f32)>), String> {
+    parse_view(text).ok_or_else(|| {
+        let names: Vec<_> = DebugView::all().map(DebugView::key).collect();
+        let names = names.join(", ");
+        format!("no view `{text}`; there are {names}, and depth:<near>,<far>")
+    })
+}
+
 /// `near,far` in meters, the far one farther.
 pub fn parse_range(text: &str) -> Option<(f32, f32)> {
     let (near, far) = text.split_once(',')?;
@@ -1176,6 +1229,8 @@ mod tests {
         assert_eq!(parse_view("depth:0.5, 200"), depth);
         for bad in ["", "dept", "depth:", "depth:5", "depth:9,3", "depth:0,inf"] {
             assert_eq!(parse_view(bad), None, "{bad}");
+            let why = view_named(bad).unwrap_err();
+            assert!(why.contains("overdraw"), "{why}");
         }
     }
 

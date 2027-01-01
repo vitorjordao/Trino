@@ -405,7 +405,7 @@ pub fn batch_value(id: u32) -> [f32; 2] {
 /// What one fragment knows of its surface: what [`sample_value`] reads.
 #[derive(Clone, Copy, Debug)]
 pub struct DebugSample {
-    /// Display color before light, 0..1.
+    /// Display color before light, 0..1: [`base_color`].
     pub base: [f32; 3],
     /// World-space normal, any length; zero takes no light.
     pub normal: Vec3,
@@ -439,6 +439,24 @@ impl Default for DebugSample {
             count: 1,
             edge: 0.0,
         }
+    }
+}
+
+/// The color light falls on, from what multiplies into it (the vertex color,
+/// the tint, the texel, the detail's), each a display color: the base light
+/// multiplies them as they are, the linear one (ADR 0067) decoded. Up to
+/// 7/255 apart.
+pub fn base_color(factors: &[[f32; 3]], linear: bool) -> [f32; 3] {
+    let mut out = [1.0f32; 3];
+    for f in factors {
+        for (o, v) in out.iter_mut().zip(f) {
+            *o *= if linear { crate::post::decode(*v) } else { *v };
+        }
+    }
+    if linear {
+        out.map(crate::post::encode)
+    } else {
+        out
     }
 }
 

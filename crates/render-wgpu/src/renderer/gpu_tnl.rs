@@ -2066,8 +2066,13 @@ fn view_tag(key: &DrawKey<'_>, inst: &GpuInstance, note: ViewNote) -> [u32; 2] {
     let water = (key.pass == MeshPass::Water).then_some(inst.misc[2] >> 16 & 7);
     let painted = inst.misc[2] & FLAG_PAINTED != 0;
     let cut = key.cutout.then_some(inst.palette[3] >> 24);
+    let linear = if key.linear.is_some() {
+        debug_view::LINEAR
+    } else {
+        0
+    };
     [
-        debug_view::tag(key.params, note, painted, water),
+        debug_view::tag(key.params, note, painted, water) | linear,
         debug_view::cut_tag(key.pass == MeshPass::Opaque, cut),
     ]
 }

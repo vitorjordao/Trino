@@ -17,17 +17,19 @@ struct ViewVary {
     @location(2) world: vec3<f32>,
     // Zero on a surface that takes no light.
     @location(3) normal: vec3<f32>,
-    // Vertex color x palette x tint.
+    // Vertex color x palette x tint; under the linear light the tint is apart.
     @location(4) base: vec4<f32>,
     // The vertex color as baked: a painted draw's layer weights.
     @location(5) raw: vec4<f32>,
     // x: gloss | metal << 8 | LOD slot << 16 | painted << 19 | water << 20
-    // | water set << 21; y: draw call | first alpha kept << 24.
+    // | water set << 21 | linear light << 24; y: draw call | first alpha kept << 24.
     @location(6) @interpolate(flat) tag: vec2<u32>,
     // x: the detail layer's UV scale, y: the texture's mode bits.
     @location(7) @interpolate(flat) tex: vec2<f32>,
     // 1 at the vertex each is named after, 0 at the other two.
     @location(8) corner: vec3<f32>,
+    // The tint of a draw in linear light, else white.
+    @location(9) @interpolate(flat) tint: vec3<f32>,
 };
 
 // The surface at a pixel: what the views choose from.
@@ -48,6 +50,16 @@ struct ViewSurface {
 fn view_corner(index: u32) -> vec3<f32> {
     let k = index % 3u;
     return vec3<f32>(f32(k == 0u), f32(k == 1u), f32(k == 2u));
+}
+
+fn view_decode(v: vec3<f32>) -> vec3<f32> {
+    let c = max(v, vec3<f32>(0.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn view_encode(l: vec3<f32>) -> vec3<f32> {
+    let c = max(l, vec3<f32>(0.0));
+    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
 }
 
 // Uniform control flow: it samples and takes derivatives.
@@ -75,6 +87,11 @@ fn view_surface(in: ViewVary) -> ViewSurface {
 
     var s: ViewSurface;
     s.base = surf.rgb * detail.rgb * in.base.rgb;
+    if (in.tag.x & 0x1000000u) != 0u {
+        // `debug_view::base_color`: what the linear light multiplies.
+        let paint_light = view_decode(in.base.rgb) * view_decode(in.tint);
+        s.base = view_encode(paint_light * view_decode(surf.rgb) * view_decode(detail.rgb));
+    }
     s.alpha = texel.a * in.base.a * liquid_whole;
     if (mode & 4u) != 0u {
         // A card is cut by its texture alone.

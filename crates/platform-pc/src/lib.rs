@@ -39,4 +39,4 @@ pub use renderer::{
 };
 pub use sim::SimProfile;
 pub use system::PcPlatform;
-pub use trino_render_wgpu::{parse_view, parse_view_range};
+pub use trino_render_wgpu::{parse_view, parse_view_range, view_named};

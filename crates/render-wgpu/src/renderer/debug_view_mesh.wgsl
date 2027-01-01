@@ -26,6 +26,11 @@ fn vs_view(
         out.world.y += h;
     }
     out.base = m.base;
+    out.tint = vec3<f32>(1.0);
+    if (tag.x & 0x1000000u) != 0u {
+        out.base = vec4<f32>(m.raw, m.base.a);
+        out.tint = vec3<f32>(unpack(inst.misc.x).rgb) / 255.0;
+    }
     out.raw = vec4<f32>(v.color) / 255.0;
     out.tag = tag;
     out.tex = vec2<f32>(m.out.params.y, 0.0);

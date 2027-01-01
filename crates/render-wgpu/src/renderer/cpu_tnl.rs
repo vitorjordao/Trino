@@ -627,6 +627,14 @@ fn run_job(
                 JobKind::Water { set, .. } => Some(set),
                 _ => None,
             },
+            vertex_water: matches!(
+                job.kind,
+                JobKind::Water {
+                    per_pixel: false,
+                    ..
+                }
+            ),
+            linear,
             note,
         };
         debug_view::trace(ctx, &mut scratch.surf, &traced, &mut out.view);

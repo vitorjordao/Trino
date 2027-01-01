@@ -298,6 +298,13 @@ fn target_of(profile: SimProfile) -> Target {
     }
 }
 
+/// What the preview's renderer holds of the project: the material's textures
+/// and the open scene's LUT.
+fn upload_key(textures: &[String], grading: Option<&str>) -> String {
+    let lut = grading.unwrap_or_default();
+    format!("material:{}|{lut}", textures.join(","))
+}
+
 /// The preview of `logical` with its controls, `height` tall.
 pub fn show(app: &mut App, ui: &mut egui::Ui, logical: &str, height: f32) {
     let Some(def) = app.lib.materials.get(logical) else {
@@ -331,13 +338,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, logical: &str, height: f32) {
         p.cam.look_from(target + Vec3::new(2.6, 1.3, -3.6), target);
         p.cam = p.cam.settled();
     }
+    let grading = env.post.as_ref().and_then(|p| p.grading.clone());
     let key = (
-        format!("material:{}", textures.join(",")),
+        upload_key(&textures, grading.as_deref()),
         app.project.generation,
     );
     if p.uploaded.as_ref() != Some(&key) {
         // (Its own sprites and the scene's grading, never all of a project's.)
-        let grading = env.post.as_ref().and_then(|p| p.grading.clone());
         let needed: Vec<String> = textures.iter().cloned().chain(grading).collect();
         app.project.upload_some(&mut p.renderer, &needed);
         app.project
@@ -529,6 +536,17 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scene with another LUT has it sent before the preview draws by its light.
+    #[test]
+    fn another_lut_or_texture_is_uploaded() {
+        let bricks = ["sprites/bricks".to_string()];
+        let key = upload_key(&bricks, Some("luts/dusk"));
+        assert_eq!(key, upload_key(&bricks, Some("luts/dusk")));
+        assert_ne!(key, upload_key(&bricks, Some("luts/noon")));
+        assert_ne!(key, upload_key(&bricks, None));
+        assert_ne!(key, upload_key(&[], Some("luts/dusk")));
+    }
 
     fn bounds(mesh: &MeshData) -> ([f32; 3], [f32; 3]) {
         let mut b = ([f32::MAX; 3], [f32::MIN; 3]);

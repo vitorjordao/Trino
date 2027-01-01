@@ -96,7 +96,7 @@ fn frame(
 fn apart(a: &[u8], b: &[u8]) -> f32 {
     let clear = [CLEAR.r, CLEAR.g, CLEAR.b];
     let (mut sum, mut pixels) = (0u64, 0u64);
-    for (a, b) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+    for (a, b) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
         if a[..3] != clear && b[..3] != clear {
             sum += (0..3).map(|i| u64::from(a[i].abs_diff(b[i]))).sum::<u64>();
             pixels += 1;

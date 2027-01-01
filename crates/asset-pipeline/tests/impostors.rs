@@ -277,7 +277,7 @@ fn red_blue(assets: &Path) -> (f32, f32) {
     let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
     reader.next_frame(&mut rgba).unwrap();
     let (mut r, mut b, mut n) = (0u64, 0u64, 0u64);
-    for p in rgba.chunks_exact(4).filter(|p| p[3] != 0) {
+    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] != 0) {
         (r, b, n) = (r + u64::from(p[0]), b + u64::from(p[2]), n + 1);
     }
     assert!(n > 100, "{n}");

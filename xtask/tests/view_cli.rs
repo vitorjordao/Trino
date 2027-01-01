@@ -134,6 +134,8 @@ fn every_view_answers_with_no_display() {
             DebugView::Gloss => &[0.2],
             DebugView::Metal => &[0.4],
             DebugView::Occlusion | DebugView::Overdraw => &[1.0],
+            // (No parallax on the box.)
+            DebugView::Steps => &[0.0],
             DebugView::Lod => {
                 assert_eq!(hit["value"], "LOD 1");
                 continue;

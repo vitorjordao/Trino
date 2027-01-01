@@ -50,6 +50,11 @@ struct ViewRead {
     occlusion: f32,
     // Where the textures were read.
     uv: vec2<f32>,
+    // The distance to the point shown over the one to the face (a
+    // parallax's; else 1).
+    stretch: f32,
+    // The samples a parallax's march took.
+    steps: u32,
 };
 
 // The surface at a pixel: what the views choose from.
@@ -65,6 +70,7 @@ struct ViewSurface {
     lod: f32,
     draw_call: u32,
     edge: f32,
+    steps: u32,
 };
 
 fn view_corner(index: u32) -> vec3<f32> {
@@ -119,7 +125,8 @@ fn view_surface(in: ViewVary) -> ViewSurface {
     if layer_params.head.x > 0.5 && layer_params.head.x < 2.5 {
         s.masks = control.rgb * paint.rgb;
     }
-    s.depth = in.view_z;
+    s.depth = in.view_z * r.stretch;
+    s.steps = r.steps;
     s.gloss = r.gloss;
     s.metal = r.metal;
     s.occlusion = r.occlusion;
@@ -199,6 +206,10 @@ fn view_wire(s: ViewSurface) -> vec3<f32> {
     return vec3<f32>(s.edge, 0.0, 0.0);
 }
 
+fn view_steps(s: ViewSurface) -> vec3<f32> {
+    return vec3<f32>(f32(s.steps), 0.0, 0.0);
+}
+
 fn view_value(s: ViewSurface) -> vec3<f32> {
     switch VIEW {
         case 1u: { return view_base(s); }
@@ -212,6 +223,7 @@ fn view_value(s: ViewSurface) -> vec3<f32> {
         case 9u: { return view_batches(s); }
         case 10u: { return view_overdraw(s); }
         case 11u: { return view_wire(s); }
+        case 12u: { return view_steps(s); }
         default: { return vec3<f32>(0.0); }
     }
 }

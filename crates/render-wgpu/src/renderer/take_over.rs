@@ -230,7 +230,6 @@ impl PcRenderer {
             draw_report,
             last_times,
             ao_view,
-            surface_view,
             mix_warned,
             unnamed_warned,
             data_maps,
@@ -324,7 +323,6 @@ impl PcRenderer {
         self.post_used = *post_used;
         self.post_seed = *post_seed;
         self.ao_view = *ao_view;
-        self.surface_view = *surface_view;
         self.shadow_view = *shadow_view;
         self.view.take_over(view);
         self.stereo_view = *stereo_view;

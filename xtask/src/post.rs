@@ -548,7 +548,7 @@ fn probe_json((&(x, y), value): (&(u32, u32), &DebugProbe)) -> serde_json::Value
         DebugProbe::Color(c) | DebugProbe::Normal(c) | DebugProbe::Masks(c) => json!(c),
         DebugProbe::Meters(v) | DebugProbe::Scalar(v) | DebugProbe::Edge(v) => json!(v),
         DebugProbe::Lod(slot) => json!(LodTag::slot_label(slot)),
-        DebugProbe::Batch(n) | DebugProbe::Count(n) => json!(n),
+        DebugProbe::Batch(n) | DebugProbe::Count(n) | DebugProbe::Steps(n) => json!(n),
     };
     json!({ "x": x, "y": y, "value": number, "text": value.to_string() })
 }

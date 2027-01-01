@@ -47,7 +47,6 @@ const SURF_ORM: u32 = 2u;
 const SURF_HEIGHT: u32 = 4u;
 const SURF_PARALLAX: u32 = 8u;
 const SURF_SHADOW: u32 = 16u;
-const SURF_STEPS_VIEW: u32 = 64u;
 
 // `Parallax::MIN_VIEW_Z` and `SHADOW_SHARPNESS`.
 const SURF_MIN_VIEW_Z: f32 = 0.1;
@@ -483,24 +482,6 @@ fn surf_depth(d: f32) -> f32 {
         return d;
     }
     return 1.0 - (1.0 - d) / (1.0 + surf_lift.x / max(surf_lift.y, 1e-6));
-}
-
-// The steps view: black where no march ran, else red the count over 64.
-fn surf_shown(c: vec4<f32>) -> vec4<f32> {
-    if (u32(surf_params.head.w + 0.5) & SURF_STEPS_VIEW) == 0u {
-        return c;
-    }
-    return vec4<f32>(surf_heat(surf_steps), c.a);
-}
-
-// A count's color: red is the count over 64 (a test reads it back), green
-// what is left, black none.
-fn surf_heat(count: u32) -> vec3<f32> {
-    if count == 0u {
-        return vec3<f32>(0.0);
-    }
-    let x = clamp(f32(count) / 64.0, 0.0, 1.0);
-    return vec3<f32>(x, 1.0 - x, 0.0);
 }
 
 // Everything the maps say of a pixel. `n`: the interpolated normal, any

@@ -83,7 +83,6 @@ pub use bench::{Bench, Calibration};
 use cut::{Cut, Fading};
 use cvd::CvdKind;
 pub use shadow::ShadowView;
-pub use surface::SurfaceView;
 
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -874,7 +873,6 @@ pub struct PcRenderer {
     /// its passes (built on first use).
     ao: Option<AmbientOcclusion>,
     ao_view: AoView,
-    surface_view: SurfaceView,
     ao_pass: Option<ao::AoPass>,
     /// The same over the multisampled depth (MSAA on).
     ao_pass_ms: Option<ao::AoPass>,
@@ -3568,7 +3566,6 @@ impl PcRenderer {
             wetness: 0.0,
             ao: None,
             ao_view: AoView::Game,
-            surface_view: SurfaceView::Game,
             ao_pass: None,
             ao_pass_ms: None,
             ao_copy: None,
@@ -5762,18 +5759,6 @@ impl PcRenderer {
     /// **Test hook:** the copy targets linear blending made so far.
     pub fn linear_blend_targets_made(&self) -> u32 {
         self.blend_gpu.as_ref().map_or(0, |g| g.made)
-    }
-
-    /// A test hook: paint surfaces with maps by the samples their parallax
-    /// takes (issue #366), the count the tests read back. The switch for
-    /// people is to be a debug view (#362).
-    #[doc(hidden)]
-    pub fn set_surface_view(&mut self, view: SurfaceView) {
-        if self.surface_view != view {
-            self.surface_view = view;
-            // (Their groups hold it.)
-            self.tex3d.retain(|k, _| !k.has_maps());
-        }
     }
 
     /// Samples per pixel of the scene (1 = no multisampling).
@@ -8645,14 +8630,8 @@ impl PcRenderer {
             };
             let map_params = maps.map(|s| {
                 let size = |id: SpriteId| self.sprites.get(&id.0).map(|e| e.size);
-                surface::SurfUniform::of(
-                    &s.set,
-                    surface.as_ref(),
-                    size,
-                    self.surface_level(),
-                    self.surface_view,
-                )
-                .buffer(&self.device, &self.queue)
+                surface::SurfUniform::of(&s.set, surface.as_ref(), size, self.surface_level())
+                    .buffer(&self.device, &self.queue)
             });
             let mbind = maps.zip(map_params.as_ref()).map(|(s, params)| {
                 let m = &s.set.maps;

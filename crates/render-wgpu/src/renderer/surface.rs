@@ -84,14 +84,6 @@ fn with_depth(source: String, entries: &[&str]) -> String {
     source + &added
 }
 
-/// The steps view's colors in the entries of a module.
-fn shown(mut source: String, entries: &[(&str, &str, &str)]) -> String {
-    for (name, from, to) in entries {
-        source = patched(&source, name, &[(from, to)]);
-    }
-    source
-}
-
 /// The linear tier's fragment over the maps.
 fn linear_patched(source: &str) -> String {
     patched(
@@ -152,30 +144,6 @@ fn linear_patched(source: &str) -> String {
     )
 }
 
-/// The linear tier's entries with the steps view.
-fn linear_shown(source: String) -> String {
-    shown(
-        source,
-        &[
-            (
-                "fs_linear",
-                "return linear_color(in, false);",
-                "return surf_shown(linear_color(in, false));",
-            ),
-            (
-                "fs_linear_mul",
-                "return mul_mix(linear_color(in, true));",
-                "return mul_mix(surf_shown(linear_color(in, true)));",
-            ),
-            (
-                "fs_linear_cut",
-                "let c = linear_color(in, false);",
-                "let c = surf_shown(linear_color(in, false));",
-            ),
-        ],
-    )
-}
-
 /// The CPU path's module in the base tier. The sun's diffuse is in the vertex
 /// colors: what the maps change of it is a gain (`surf_gain`).
 pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
@@ -207,26 +175,6 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
                 "surf_gain(
         sp,
         in.normal,",
-            ),
-        ],
-    );
-    let lit = shown(
-        lit,
-        &[
-            (
-                "fs_tri_lit",
-                "let c = tri_lit_color(in);",
-                "let c = surf_shown(tri_lit_color(in));",
-            ),
-            (
-                "fs_tri_lit_cut",
-                "let c = tri_lit_color(in);",
-                "let c = surf_shown(tri_lit_color(in));",
-            ),
-            (
-                "fs_tri_lit_mul",
-                "return mul_mix(tri_lit_color(in));",
-                "return mul_mix(surf_shown(tri_lit_color(in)));",
             ),
         ],
     );
@@ -288,26 +236,7 @@ pub(crate) fn mesh_base_wgsl() -> String {
             (SUN_SHINE, SUN_SHINE_SHADOWED),
         ],
     );
-    shown(
-        lit,
-        &[
-            (
-                "fs_mesh_lit",
-                "return mesh_lit_color(in);",
-                "return surf_shown(mesh_lit_color(in));",
-            ),
-            (
-                "fs_mesh_lit_cut",
-                "let c = mesh_lit_color(in);",
-                "let c = surf_shown(mesh_lit_color(in));",
-            ),
-            (
-                "fs_mesh_lit_mul",
-                "return mul_mix(mesh_lit_color(in));",
-                "return mul_mix(surf_shown(mesh_lit_color(in)));",
-            ),
-        ],
-    ) + WGSL
+    lit + WGSL
 }
 
 fn with_lamps(source: String, lamps: bool) -> String {
@@ -320,15 +249,12 @@ fn with_lamps(source: String, lamps: bool) -> String {
 
 /// The CPU path's module in the linear tier.
 pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, lamps: bool) -> String {
-    linear_shown(linear_patched(&with_lamps(
-        linear::tri_wgsl(webgl2, terms),
-        lamps,
-    ))) + WGSL
+    linear_patched(&with_lamps(linear::tri_wgsl(webgl2, terms), lamps)) + WGSL
 }
 
 /// The GPU T&L path's module in the linear tier.
 pub(crate) fn mesh_linear_wgsl(terms: Terms, lamps: bool) -> String {
-    linear_shown(linear_patched(&with_lamps(linear::mesh_wgsl(terms), lamps))) + WGSL
+    linear_patched(&with_lamps(linear::mesh_wgsl(terms), lamps)) + WGSL
 }
 
 /// What the shader reads of a surface (`SurfParams`).
@@ -350,7 +276,6 @@ const ORM: u32 = 2;
 const HEIGHT: u32 = 4;
 const PARALLAX: u32 = 8;
 const SHADOW: u32 = 16;
-const STEPS_VIEW: u32 = 64;
 
 impl SurfUniform {
     pub(super) const SIZE: u64 = core::mem::size_of::<SurfUniform>() as u64;
@@ -363,7 +288,6 @@ impl SurfUniform {
         layers: Option<&SurfaceLayers>,
         size: impl Fn(SpriteId) -> Option<(u32, u32)>,
         level: SurfaceSetting,
-        view: SurfaceView,
     ) -> SurfUniform {
         let m = &surface.maps;
         let there = |id: SpriteId| id != NO_MAP && size(id).is_some();
@@ -387,8 +311,7 @@ impl SurfUniform {
             + ORM * there(m.orm) as u32
             + HEIGHT * reads_height as u32
             + PARALLAX * march.is_some() as u32
-            + SHADOW * shades as u32
-            + STEPS_VIEW * (view == SurfaceView::Steps) as u32;
+            + SHADOW * shades as u32;
         let (depth, fade, steps) = march.map_or((0.0, (0.0, 1.0), 0), |p| {
             let steps = p.steps.clamp(Parallax::MIN_STEPS, Parallax::MAX_STEPS);
             (p.depth(), p.fade(), steps)
@@ -426,19 +349,6 @@ impl SurfUniform {
         queue.write_buffer(&buf, 0, bytemuck::bytes_of(self));
         buf
     }
-}
-
-/// What a surface's draw shows ([`PcRenderer::set_surface_view`], a test
-/// hook until the debug views of #362 take the steps in).
-///
-/// [`PcRenderer::set_surface_view`]: super::PcRenderer::set_surface_view
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum SurfaceView {
-    #[default]
-    Game,
-    /// The samples the parallax march took: black where none ran, else red
-    /// the count over 64 (and green what is left).
-    Steps,
 }
 
 /// The maps' places in the group.
@@ -863,7 +773,7 @@ mod tests {
         let of = |s: &Surface,
                   l: Option<&SurfaceLayers>,
                   size: &dyn Fn(SpriteId) -> Option<(u32, u32)>| {
-            SurfUniform::of(s, l, size, SurfaceSetting::Medium, SurfaceView::Game)
+            SurfUniform::of(s, l, size, SurfaceSetting::Medium)
         };
         let set = Surface::of(SurfaceMaps::new(n, o).with_height(h, 20));
         let u = of(&set, None, &all);

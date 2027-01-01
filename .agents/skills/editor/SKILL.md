@@ -730,6 +730,7 @@ are in a game, on the command line and here:
 | `batches` | there are too many draw calls: one color is one call |
 | `overdraw` | the GPU is the slow part (the `profiling` skill) |
 | `wire` | triangles are wasted, or too few for a curve |
+| `steps` | a parallax (ADR 0122) costs more than you expect: where its march runs, and how far |
 
 - **In a game's window on the PC:** `TRINO_VIEW=normals`, `TRINO_VIEW=depth:0,20`, with `TRINO_SIM=native`
   for `apps/pc`, which starts in the N64's look. A headless run doesn't read it. In a page: `?view=depth:0,20`.

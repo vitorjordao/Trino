@@ -11,13 +11,14 @@ mod common;
 #[path = "common/surface_ref.rs"]
 mod surface_ref;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::path::PathBuf;
 
 use common::{headless, model, sprite, write_png};
 use surface_ref::{Panel, Picture, RefScene, blob_of, compare_to};
 use trino_asset_pipeline::BcFormat;
+use trino_core::debug_view::DebugView;
 use trino_core::lit::{Ambient, LinearLight};
 use trino_core::mip::MipAlpha;
 use trino_core::render3d::{Camera3, Light};
@@ -28,7 +29,6 @@ use trino_core::{
     SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::CompressedFormat;
-use trino_platform_pc::renderer::SurfaceView;
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 const SIZE: (u32, u32) = (360, 240);
@@ -429,7 +429,7 @@ fn fine(
         v.dot(f.b) * f.per_m.y * depth / z,
     );
     let at = |d: f32| Vec2::new(uv.x + full.x * d, uv.y + full.y * d);
-    const N: u32 = 4096;
+    const N: u32 = 1024;
     let mut d = 0.0;
     for i in 0..=N {
         d = i as f32 / N as f32;
@@ -442,6 +442,36 @@ fn fine(
         height: 1.0 - d,
         steps: N,
         lift: d * depth / z,
+    }
+}
+
+#[test]
+fn sheared_uvs_read_where_the_reference_says() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    let mut s = wall(with(Surface::of(height_only(SMOOTH)), parallax(80, 32)));
+    s.panels[0].uv = s.panels[0].uv.map(|t| Vec2::new(t.x + 0.6 * t.y, t.y));
+    s.upload(&mut r);
+    for (tier, linear) in [("base", None), ("linear", Some(linear()))] {
+        s.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let frame = s.draw(&mut r);
+            let off = compare_to(r.internal_size(), &frame, 1, |at| {
+                s.expect_at(SIZE, at, SurfaceSetting::High)
+            });
+            let what = format!("sheared, {tier}, hw {hw}");
+            eprintln!("{what}: {off:?}");
+            save(&what, &frame);
+            assert!(off.pixels > 20_000, "{what}: {off:?}");
+            assert!(
+                off.mean < 1.0 && off.over * 200 < off.pixels,
+                "{what}: {off:?}"
+            );
+        }
     }
 }
 
@@ -479,6 +509,18 @@ fn no_terracing_at_high() {
         assert!(off.mean < 1.0 && off.over * 50 < off.pixels, "{off:?}");
         assert!(bad.over > off.over * 8, "{off:?} {bad:?}");
         golden(&format!("parallax_grazing_{tier}"), &frame);
+        // Cliffs, where a march can step over a thin top: stated, and held
+        // to more than the slopes.
+        let mut cliffs = grazing(with(Surface::of(height_only(STEPPED)), parallax(200, 48)));
+        cliffs.linear = linear;
+        cliffs.upload(&mut r);
+        let frame = cliffs.draw(&mut r);
+        let off = compare_to(r.internal_size(), &frame, 1, |at| {
+            cliffs.expect_with(SIZE, at, SurfaceSetting::High, &fine)
+        });
+        eprintln!("grazing, {tier}, stepped: 48 steps {off:?}");
+        assert!(off.over * 20 < off.pixels, "{off:?}");
+        s.upload(&mut r);
     }
 }
 
@@ -512,16 +554,17 @@ fn a_wall_a_floor_and_a_corner() {
 
 /// The steps view's counts at every pixel: red is the count over 64.
 fn counts(r: &mut PcRenderer, s: &RefScene) -> Vec<u32> {
-    r.set_surface_view(SurfaceView::Steps);
-    let frame = s.draw(r);
-    r.set_surface_view(SurfaceView::Game);
-    let pixel = |p: &[u8]| (u32::from(p[0]) * 64 + 127) / 255;
-    let (size, mut out) = (r.internal_size(), Vec::new());
+    assert!(r.set_debug_view(DebugView::Steps));
+    s.draw(r);
+    let values = r.read_view_values().expect("a view reads back");
+    r.set_debug_view(DebugView::Off);
+    let size = r.internal_size();
+    let mut out = Vec::new();
     for y in 0..size.1 {
         for x in 0..size.0 {
-            // (Only the panel: the clear color is no count.)
+            // (Only the panel: the background has no count.)
             if s.expect(size, (x, y)).is_some() {
-                out.push(pixel(&frame[((y * size.0 + x) * 4) as usize..]));
+                out.push((values[(y * size.0 + x) as usize][0] + 0.5) as u32);
             }
         }
     }
@@ -589,7 +632,14 @@ fn the_fade_does_not_pop() {
         let w = |a: f32, b: f32| ((a * u + b * v) * TAU).sin();
         [0.5 + 0.2 * w(2.0, 1.0), 0.5 + 0.2 * w(1.0, -2.0), 0.5, 1.0]
     };
-    for linear in [None, Some(linear())] {
+    // And the worst picture for it: cliffs and brick joints, whose edges
+    // move a whole pixel from one step to the next.
+    for (what, height, linear) in [
+        ("smooth", SMOOTH, None),
+        ("smooth", SMOOTH, Some(linear())),
+        ("stepped", STEPPED, None),
+        ("stepped", STEPPED, Some(linear())),
+    ] {
         // The fade window slides past a still eye (a set each frame), from
         // the full depth to past the end, which is what walking away does,
         // with nothing else moving.
@@ -600,8 +650,10 @@ fn the_fade_does_not_pop() {
                 fade_dm: [start, start + 10],
                 ..parallax(60, 32)
             };
-            let mut s = wall(with(Surface::of(height_only(SMOOTH)), p));
-            s.pictures.insert(sprite(BASE), Picture::of(SIDE, soft));
+            let mut s = wall(with(Surface::of(height_only(height)), p));
+            if height == SMOOTH {
+                s.pictures.insert(sprite(BASE), Picture::of(SIDE, soft));
+            }
             s.linear = linear;
             s
         };
@@ -620,62 +672,100 @@ fn the_fade_does_not_pop() {
             last = Some(frame);
         }
         eprintln!(
-            "fade, linear {}: worst {worst}, over 4: {far:.4}",
+            "fade, {what}, linear {}: worst {worst}, over 4: {far:.4}",
             linear.is_some()
         );
-        // The stated amount (ADR 0122 §2): a GPU measures 2 and 3.
-        assert!(worst <= 8, "{worst}");
-        assert!(far == 0.0, "{far}");
+        // The stated amounts (ADR 0122 §2).
+        if height == SMOOTH {
+            assert!(worst <= 8 && far == 0.0, "{worst} {far}");
+        } else {
+            assert!(far < 0.02, "{far}");
+        }
     }
 }
 
+/// One wall painted as it is, then with its pictures and its coordinates
+/// changed together (mirrored, turned), so that each point of the
+/// wall has the same texel: the depth and the shadow stay where they were.
 #[test]
-fn mirrored_uvs_keep_the_depth_and_the_shadow_side() {
+fn mirrored_and_turned_uvs_keep_the_depth_and_the_shadow_side() {
     let _g = gpu();
     let Some(mut r) = renderer() else {
         return;
     };
     level(&mut r, SurfaceSetting::High);
-    // The same wall painted once as it is and once mirrored: the pictures
-    // mirrored and the coordinates too, so each point of the wall has the
-    // same texel.
-    let mirrored = |p: &Picture| {
+    // The new picture's texel `(x, y)` is the old one's `from(x, y)`.
+    let repainted = |p: &Picture, from: &dyn Fn(usize, usize, usize) -> (usize, usize)| {
         let mut out = p.clone();
         let n = p.side as usize;
         for y in 0..n {
             for x in 0..n {
-                let (to, from) = ((y * n + x) * 4, (y * n + n - 1 - x) * 4);
+                let (fx, fy) = from(x, y, n);
+                let (to, from) = ((y * n + x) * 4, (fy * n + fx) * 4);
                 out.rgba[to..to + 4].copy_from_slice(&p.rgba[from..from + 4]);
             }
         }
         out
     };
+    type From = fn(usize, usize, usize) -> (usize, usize);
+    type Coordinate = fn(Vec2) -> Vec2;
+    let cases: [(&str, From, Coordinate); 2] = [
+        (
+            "mirrored",
+            |x, y, n| (n - 1 - x, y),
+            |t| Vec2::new(1.0 - t.x, t.y),
+        ),
+        (
+            "turned",
+            |x, y, n| (n - 1 - y, x),
+            |t| Vec2::new(t.y, 1.0 - t.x),
+        ),
+    ];
     let surface = with(Surface::of(height_only(STEPPED)), parallax(100, 48));
-    let upright = wall(surface);
-    let mut flipped = wall(surface);
-    flipped.panels[0].uv = flipped.panels[0].uv.map(|t| Vec2::new(1.0 - t.x, t.y));
     for linear in [None, Some(linear())] {
         let mut a = wall(surface);
         a.linear = linear;
         a.upload(&mut r);
         let one = a.draw(&mut r);
-        let mut b = wall(surface);
-        b.panels[0].uv = flipped.panels[0].uv;
-        b.panels[0].model = model("models/wall-mirrored");
-        for p in b.pictures.values_mut() {
-            *p = mirrored(p);
-        }
-        b.linear = linear;
-        b.upload(&mut r);
-        let other = b.draw(&mut r);
-        let each = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b));
-        let over = each.filter(|d| *d > 4).count() as f32 / one.len() as f32;
-        eprintln!("mirrored, linear {}: {over:.5} over 4", linear.is_some());
         save(&format!("upright {}", linear.is_some()), &one);
-        save(&format!("mirrored {}", linear.is_some()), &other);
-        assert!(over < 0.005, "{over}");
+        for (what, from, coordinate) in cases {
+            let mut b = wall(surface);
+            b.panels[0].uv = b.panels[0].uv.map(coordinate);
+            b.panels[0].model = model("models/wall-repainted");
+            for p in b.pictures.values_mut() {
+                *p = repainted(p, &from);
+            }
+            b.linear = linear;
+            b.upload(&mut r);
+            let other = b.draw(&mut r);
+            let each = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b));
+            let over = each.filter(|d| *d > 4).count() as f32 / one.len() as f32;
+            eprintln!("{what}, linear {}: {over:.5} over 4", linear.is_some());
+            save(&format!("{what} {}", linear.is_some()), &other);
+            assert!(over < 0.005, "{what}: {over}");
+        }
     }
-    drop(upright);
+}
+
+/// A floor with a red sheet 5 cm under its face.
+fn sheet_under(s: &RefScene) -> RefScene {
+    let mut under = panel(
+        "models/under",
+        Vec3::new(0.0, -0.05, -1.0),
+        0.0,
+        FRAC_PI_2,
+        UPRIGHT,
+        Surface::NONE,
+    );
+    under.params.tint = Color::rgb(255, 0, 0);
+    under.params.emissive = Color::rgb(255, 0, 0);
+    // Inset, so that no strip of it shows past the floor's edges.
+    let middle = (under.p[0] + under.p[2]) * 0.5;
+    under.p = under.p.map(|v| middle + (v - middle) * 0.85);
+    let mut out = floor(Surface::NONE);
+    out.panels = vec![s.panels[0].clone(), under];
+    out.linear = s.linear;
+    out
 }
 
 #[test]
@@ -687,29 +777,10 @@ fn write_depth_moves_what_stands_in_it() {
     level(&mut r, SurfaceSetting::Medium);
     // A floor 10 cm deep, and a red sheet 5 cm under its face.
     let sheet = |r: &mut PcRenderer, s: &RefScene| {
-        let s = wall_over(s);
+        let s = sheet_under(s);
         s.upload(r);
         s.draw(r)
     };
-    fn wall_over(s: &RefScene) -> RefScene {
-        let mut under = panel(
-            "models/under",
-            Vec3::new(0.0, -0.05, -1.0),
-            0.0,
-            FRAC_PI_2,
-            UPRIGHT,
-            Surface::NONE,
-        );
-        under.params.tint = Color::rgb(255, 0, 0);
-        under.params.emissive = Color::rgb(255, 0, 0);
-        // Inset, so that no strip of it shows past the floor's edges.
-        let middle = (under.p[0] + under.p[2]) * 0.5;
-        under.p = under.p.map(|v| middle + (v - middle) * 0.85);
-        let mut out = floor(Surface::NONE);
-        out.panels = vec![s.panels[0].clone(), under];
-        out.linear = s.linear;
-        out
-    }
     let red = |frame: &[u8]| {
         let (pixels, _) = frame.as_chunks::<4>();
         pixels.iter().filter(|p| p[0] > 100 && p[1] < 30).count()
@@ -736,6 +807,121 @@ fn write_depth_moves_what_stands_in_it() {
             assert!(seen[0] < 50, "{seen:?}");
             assert!(seen[1] > 2_000, "{seen:?}");
         }
+    }
+}
+
+/// The debug views (#362) see what the lit frame shows: what stands in a
+/// surface that writes depth is drawn, counted and read where it shows, and
+/// the depth view reads the point the parallax shows.
+#[test]
+fn the_views_read_what_the_parallax_shows() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::Medium);
+    let view = |r: &mut PcRenderer, s: &RefScene, view| {
+        assert!(r.set_debug_view(view));
+        s.draw(r);
+        let values = r.read_view_values().expect("a view reads back");
+        r.set_debug_view(DebugView::Off);
+        values
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut flat_depth = Vec::new();
+        for flags in [0, Parallax::WRITE_DEPTH] {
+            let p = Parallax {
+                flags,
+                ..parallax(100, 48)
+            };
+            let s = sheet_under(&floor(with(Surface::of(height_only(STEPPED)), p)));
+            s.upload(&mut r);
+            let lit = s.draw(&mut r);
+            let red: Vec<bool> = (lit.as_chunks::<4>().0.iter())
+                .map(|p| p[0] > 40 && p[1] < 12 && p[2] < 12)
+                .collect();
+            // Each draw has its number: those seen where the frame shows
+            // red are the sheet's, and are seen nowhere else. (The CPU path
+            // sorts triangles, so the sheet and the floor are several each.)
+            let batches = view(&mut r, &s, DebugView::Batches);
+            let sheet: BTreeSet<u32> = (batches.iter().zip(&red))
+                .filter(|(v, red)| **red && v[3] > 0.0)
+                .map(|(v, _)| v[0] as u32)
+                .collect();
+            let off = (batches.iter().zip(&red))
+                .filter(|(v, red)| v[3] > 0.0 && sheet.contains(&(v[0] as u32)) != **red)
+                .count();
+            assert!(off <= 40, "the views draw what the frame shows: {off}");
+            let shows = red.iter().any(|&x| x);
+            assert_eq!(
+                shows,
+                flags != 0,
+                "the floor's face hides the sheet, its relief does not"
+            );
+            // And the sheet is counted where it shows, over the floor that
+            // wrote a depth behind it: one floor, then, so once where the
+            // sheet was drawn first (number 0), twice where the floor was.
+            let over = view(&mut r, &s, DebugView::Overdraw);
+            if shows {
+                let off = (over.iter().zip(&red))
+                    .filter(|(v, red)| **red && !(v[0] == 1.0 || v[0] == 2.0))
+                    .count();
+                assert!(off <= 40, "{off}");
+                if hw {
+                    let shaded = if sheet.contains(&0) { 1.0 } else { 2.0 };
+                    let off = (over.iter().zip(&red))
+                        .filter(|(v, red)| **red && v[0] != shaded)
+                        .count();
+                    assert!(off <= 40, "{off}");
+                }
+            }
+            let normals = view(&mut r, &s, DebugView::Normals);
+            let up = (normals.iter().zip(&red))
+                .filter(|(v, red)| **red && v[1] > 0.999)
+                .count();
+            let floor_tilted = (normals.iter().zip(&red))
+                .filter(|(v, red)| !**red && v[3] > 0.0 && v[1] < 0.99)
+                .count();
+            let occlusion = view(&mut r, &s, DebugView::Occlusion);
+            assert!(occlusion.iter().all(|v| (0.0..=1.0).contains(&v[0])));
+            let depth: Vec<f32> = view(&mut r, &s, DebugView::Depth)
+                .iter()
+                .map(|v| trino_core::debug_view::depth_of([v[0], v[1], v[2]]))
+                .collect();
+            let reds = red.iter().filter(|&&x| x).count();
+            eprintln!(
+                "hw {hw}, flags {flags}: {reds} red, the sheet's draws {sheet:?}, \
+                 {up} up, {floor_tilted} tilted"
+            );
+            assert!(floor_tilted > 2_000, "the floor's normals are the relief's");
+            assert!(up * 10 >= reds * 9);
+            if flags == 0 {
+                flat_depth = depth;
+            } else {
+                // On the floor the shown point is as far or farther, the
+                // same point as without writing depth.
+                let moved = (depth.iter().zip(&flat_depth).zip(&red))
+                    .filter(|((a, b), red)| !**red && (**a - **b).abs() > 0.002)
+                    .count();
+                assert!(moved <= 40, "{moved} floor pixels read another depth");
+            }
+        }
+        // And farther than the flat face it was marched from.
+        let s = floor(Surface::of(height_only(STEPPED)));
+        s.upload(&mut r);
+        let face: Vec<f32> = view(&mut r, &s, DebugView::Depth)
+            .iter()
+            .map(|v| trino_core::debug_view::depth_of([v[0], v[1], v[2]]))
+            .collect();
+        let farther = (flat_depth.iter().zip(&face))
+            .filter(|(a, b)| **a > **b + 0.01)
+            .count();
+        let nearer = (flat_depth.iter().zip(&face))
+            .filter(|(a, b)| **a < **b - 0.002)
+            .count();
+        eprintln!("hw {hw}: {farther} pixels farther than the face, {nearer} nearer");
+        assert!(farther > 2_000 && nearer <= 40);
     }
 }
 
@@ -1079,16 +1265,16 @@ fn cost_of_parallax_at_1080p() {
         upload_baked(&mut r, &writes);
         r.apply_quality(&quality(SurfaceSetting::Medium));
         // How much of the frame marches.
-        r.set_surface_view(SurfaceView::Steps);
-        let view = deep.draw(&mut r);
-        r.set_surface_view(SurfaceView::Game);
-        let (pixels, _) = view.as_chunks::<4>();
-        let marched: Vec<u32> = pixels
+        assert!(r.set_debug_view(DebugView::Steps));
+        deep.draw(&mut r);
+        let values = r.read_view_values().expect("a view reads back");
+        r.set_debug_view(DebugView::Off);
+        let marched: Vec<u32> = values
             .iter()
-            .filter(|p| p[2] == 0 && p[0] > 0 && p[1] > 0)
-            .map(|p| (u32::from(p[0]) * 64 + 127) / 255)
+            .filter(|v| v[3] > 0.0 && v[0] > 0.0)
+            .map(|v| (v[0] + 0.5) as u32)
             .collect();
-        let share = marched.len() as f32 / pixels.len() as f32;
+        let share = marched.len() as f32 / values.len() as f32;
         let mean = marched.iter().sum::<u32>() as f32 / marched.len().max(1) as f32;
         eprintln!(
             "{kind}: marched {:.0}% of the frame, {mean:.1} samples a pixel",

@@ -813,6 +813,8 @@ pub(super) struct ViewCall {
     pub cutout: bool,
     /// Its surface has maps.
     pub maps: bool,
+    /// Its layers' id (a surface's, when it has maps).
+    pub layers: u16,
     pub faces: Faces,
 }
 
@@ -2082,6 +2084,7 @@ impl GpuTnl {
             opaque: pass == MeshPass::Opaque,
             cutout,
             maps: b.texture.is_some_and(|t| t.has_maps()),
+            layers: b.texture.map_or(0, |t| t.layers),
             faces,
         })
     }

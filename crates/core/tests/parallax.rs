@@ -212,10 +212,13 @@ fn the_shift_shrinks_to_nothing_across_the_fade() {
     }
 }
 
+/// How a picture lies on the wall: a point of the wall to its coordinates.
+type Turn = fn(f32, f32) -> (f32, f32);
+
 #[test]
 fn offset_limiting_never_passes_the_depth_and_the_march_lifts_what_it_reads() {
     // Upright, and sheared: the picture's two directions not at right angles.
-    let pictures: [fn(f32, f32) -> (f32, f32); 2] = [|u, v| (u, v), |u, v| (u + 0.5 * v, v)];
+    let pictures: [Turn; 2] = [|u, v| (u, v), |u, v| (u + 0.5 * v, v)];
     let p = parallax(50, 32);
     let mut dice = Dice(0xdead_beef);
     for turn in pictures {
@@ -249,7 +252,6 @@ fn offset_limiting_never_passes_the_depth_and_the_march_lifts_what_it_reads() {
 fn a_mirrored_or_turned_picture_has_the_same_depth_and_shadow_side() {
     // The height is painted on the wall, so a turned picture is the inverse
     // turn of it: the same surface in the world.
-    type Turn = fn(f32, f32) -> (f32, f32);
     let pictures: [(Turn, Turn); 4] = [
         (|u, v| (u, v), |u, v| (u, v)),
         (|u, v| (-u, v), |u, v| (-u, v)),

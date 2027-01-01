@@ -53,8 +53,19 @@ Mutation tests move a vertex, move an origin, shorten a foundation and add a cop
 each must fail naming the part.
 
 A platform whose variants draw the same geometry as one already judged is not judged again. The
-report lists triangles, draws, materials and textures per variant and platform. `texel_density`,
-`palette` and `trims` are accepted and not checked: #363, #367 and #369 own those checks.
+report lists triangles, draws, materials and textures per variant and platform.
+
+Two of the kit's art fields are checked, on the PC's pictures:
+
+- `texel_density`: each textured submesh of a part gets that many pixels per meter (its
+  area-weighted median, ADR 0120) within `[art] tolerance`, else a warning, as `scene check`
+  says it. A console's pictures are smaller on purpose; `[art]` holds those.
+- `trims` (the name of a layout under `assets/trims/`): every face that draws one of its color
+  sheets sits on one strip (`check_faces`, ADR 0125). A face across strips or off them is an
+  error, a stretched or far-off one a warning; a layout that does not exist or cannot be read is
+  an error, and a kit none of whose parts draws its sheets is told.
+
+`palette` is accepted and not checked yet (#367 owns that check).
 
 ### 4. `kit stress` is a scene, not a renderer
 

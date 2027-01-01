@@ -38,6 +38,8 @@ pub mod graph_crowd;
 mod levels;
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub mod linear_sky;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod parallax;
 pub mod perf;
 pub mod progress;
 pub mod selftest;

@@ -29,6 +29,148 @@ pub const BLOB_CONTENT: &[u8] = b"trino-blob-ok\n";
 /// A 1x1 card textured with four colored quadrants (`[models.selftest_card]`).
 pub const CARD: ModelId = ModelId::from_path("models/selftest_card");
 
+/// Three cards as plants in one `TFOL` patch, ranks 0, 100 and 200.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn foliage_blob(wind: u8) -> [u8; 24 + 8 + 40 + 12 + 3 * 16] {
+    use trino_core::foliage::{PATCH_SIZE, TFOL_MAGIC, TFOL_VERSION, pack_plant};
+    let mut out = [0u8; 24 + 8 + 40 + 12 + 3 * 16];
+    let mut at = 0;
+    let mut put = |bytes: &[u8]| {
+        out[at..at + bytes.len()].copy_from_slice(bytes);
+        at += bytes.len();
+    };
+    let (min, max) = (Vec3::new(-0.6, 0.0, 0.0), Vec3::new(0.6, 0.0, 0.0));
+    put(TFOL_MAGIC);
+    put(&TFOL_VERSION.to_le_bytes());
+    put(&1u16.to_le_bytes());
+    for n in [1u32, 1, 3] {
+        put(&n.to_le_bytes());
+    }
+    put(&PATCH_SIZE.to_le_bytes());
+    // The species: the card, and how much the wind moves it.
+    put(&CARD.0.to_le_bytes());
+    put(&[wind, 0, 0, 0]);
+    // The patch.
+    put(&[0; 8]);
+    for v in [min.x, min.y, min.z, max.x, max.y, max.z] {
+        put(&v.to_le_bytes());
+    }
+    for v in [0u32, 1] {
+        put(&v.to_le_bytes());
+    }
+    // Its one run.
+    put(&[0; 4]);
+    for v in [0u32, 3] {
+        put(&v.to_le_bytes());
+    }
+    for (x, rank) in [(-0.6, 0), (0.0, 100), (0.6, 200)] {
+        put(&pack_plant(
+            (min, max),
+            Vec3::new(x, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            0,
+            0.4,
+            [255, 255, 255],
+            rank,
+        ));
+    }
+    out
+}
+
+/// Foliage ([`trino_core::foliage`], issue #374): the plants of a blob drawn
+/// near, thinned with distance, past their end and leaning in the wind. `Ok(false)` where
+/// `read_pixel` is unsupported (the counts are still checked). The consoles
+/// draw merged patches instead, so this is the PC's and the Web's.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn foliage(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::foliage::{Foliage, FoliageView};
+    use trino_core::wind::Wind;
+    let blob = foliage_blob(0);
+    let plants = Foliage::parse(&blob).map_err(|_| "foliage: the blob did not parse")?;
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
+    };
+    let near = FoliageView::new(camera.eye);
+    let thinned = FoliageView {
+        density: 0.5,
+        near: 0.1,
+        far: 10.0,
+        ..near
+    };
+    let past = FoliageView { far: 1.0, ..near };
+    let view = camera.view();
+    let half = camera.fov_y * 0.5;
+    let focal = cos(half) / sin(half) * screen.y * 0.5;
+    let mut read = true;
+    for (seen, want) in [(near, 3), (thinned, 2), (past, 0)] {
+        let mut drawn = 0;
+        for _ in 0..3 {
+            renderer.begin_frame(Color::BLACK);
+            renderer.set_camera(&camera);
+            renderer.set_light(&DEFAULT_LIGHT);
+            drawn = plants.draw(renderer, &seen);
+            renderer.end_frame();
+        }
+        if drawn != want {
+            return Err("foliage: a view drew the wrong number of plants");
+        }
+        // The card's green quadrant, up and to the right of each root.
+        for (k, x) in [-0.6, 0.0, 0.6].into_iter().enumerate() {
+            let v = view.transform_point(Vec3::new(x + 0.1, 0.1, -0.02));
+            let (px, py) = (
+                screen.x * 0.5 + v.x * focal / v.z,
+                screen.y * 0.5 - v.y * focal / v.z,
+            );
+            let Some(got) = renderer.read_pixel(px as u32, py as u32) else {
+                read = false;
+                continue;
+            };
+            let lit = got.g > 40;
+            if lit != ((k as u32) < want) {
+                return Err("foliage: a plant is not where its view says");
+            }
+        }
+    }
+    // Where the tier sways, a wind leans the cards: the row through them
+    // changes.
+    if read && renderer.caps().wind_sway {
+        let leaning = foliage_blob(255);
+        let leaning = Foliage::parse(&leaning).map_err(|_| "foliage: the blob did not parse")?;
+        let wind = Wind {
+            strength: 8.0,
+            gust: 0.0,
+            flutter: 0.0,
+            ..Wind::BREEZE
+        };
+        let v = view.transform_point(Vec3::new(0.0, 0.15, -0.02));
+        let row = (screen.y * 0.5 - v.y * focal / v.z) as u32;
+        let mut rows = [[0u8; 64]; 2];
+        for (blown, out) in rows.iter_mut().enumerate() {
+            for _ in 0..3 {
+                renderer.begin_frame(Color::BLACK);
+                renderer.set_camera(&camera);
+                renderer.set_light(&DEFAULT_LIGHT);
+                renderer.set_wind(0.0, (blown == 1).then_some(&wind));
+                leaning.draw(renderer, &near);
+                renderer.end_frame();
+            }
+            for (i, g) in out.iter_mut().enumerate() {
+                let px = screen.x as u32 / 4 + i as u32 * (screen.x as u32 / 2) / 64;
+                *g = renderer.read_pixel(px, row).map_or(0, |c| c.g);
+            }
+        }
+        if rows[0] == rows[1] {
+            return Err("foliage: the wind moved no plant");
+        }
+    }
+    Ok(read)
+}
+
 /// Run every engine check; `Err` names the first failure.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn engine_checks(
@@ -109,6 +251,10 @@ pub fn engine_checks(
         if kept_meshes(renderer)? {
             platform.log("TRINO_STEP:kept meshes probed a mesh at rest and a new version\n");
         }
+        platform.log("TRINO_STEP:foliage\n");
+        if foliage(renderer)? {
+            platform.log("TRINO_STEP:foliage probed near, thinned and past the end\n");
+        }
         platform.log("TRINO_STEP:linear sky\n");
         if crate::linear_sky::linear_sky(renderer)? {
             platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
@@ -116,6 +262,10 @@ pub fn engine_checks(
         platform.log("TRINO_STEP:surface maps\n");
         if crate::surface_maps::surface_maps(renderer)? {
             platform.log("TRINO_STEP:surface maps probed 48 cells of three cards\n");
+        }
+        platform.log("TRINO_STEP:parallax\n");
+        if crate::parallax::parallax(renderer)? {
+            platform.log("TRINO_STEP:parallax probed the march and past the fade\n");
         }
     }
     platform.log("TRINO_STEP:ui layout\n");
@@ -9222,6 +9372,17 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
 pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
 /// `[groups.selftest_door]`: that scene's blob.
 pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("selftest_door");
+/// Every asset group the steps of this module load. A host that can't wait
+/// for one inside a step (the browser answers no request during a task)
+/// downloads them all first.
+pub const STEP_GROUPS: [trino_core::GroupId; 6] = [
+    LEVEL,
+    LEVEL2,
+    STRIDER_GROUP,
+    REPLAY_GROUP,
+    PHYSICS_GROUP,
+    DOOR_GROUP,
+];
 
 /// A house with an interior (issue #377, ADR 0133): the street is the
 /// exterior cell, the house one turned cell whose group is

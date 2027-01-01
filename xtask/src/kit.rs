@@ -7,10 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
+use trino_asset_pipeline::texel::{ArtDecl, DEFAULT_TOLERANCE, Textures};
+use trino_asset_pipeline::{Manifest, Platform};
+use trino_core::SpriteId;
 use trino_core::{Family, ModelId};
-use trino_scene::kit::check::{Level, Report, check};
+use trino_scene::kit::check::{Art, Level, Report, check};
 use trino_scene::kit::stress::{Stress, stress};
 use trino_scene::kit::{self, Kit, geom};
+use trino_scene::trim::load_layouts;
 use trino_scene::{Library, Target};
 
 pub const USAGE: &str = "usage: cargo xtask kit check <kit> [--platform pc|n64|3ds|web] [--json]
@@ -155,9 +159,41 @@ pub fn bake(root: &Path, lib: &Library, kit: &Kit, targets: &[Target]) -> Result
     Ok(Baked(out))
 }
 
+/// `kit` of the project at `root` held to what `kit check` asks, on `targets`.
+fn checked(root: &Path, kit: &Kit, targets: &[Target]) -> Result<Report, String> {
+    let lib = crate::scene::load_library(root);
+    let baked = bake(root, &lib, kit, targets)?;
+    // What `texel_density` and `trims` are held by: the PC's pictures.
+    let path = root.join("assets/manifest.toml");
+    let manifest = Manifest::load(&path)?;
+    let textures = Textures::load(&root.join("assets"), &manifest, Platform::Pc);
+    let (layouts, layout_errors) = load_layouts(root);
+    let picture = |id: u32| {
+        let (name, size) = textures.get(SpriteId(id))?;
+        Some((name.to_string(), size))
+    };
+    let art = Art {
+        picture: &picture,
+        layouts: &layouts,
+        layout_errors: &layout_errors,
+        tolerance: manifest
+            .art
+            .as_ref()
+            .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance),
+    };
+    Ok(check(kit, &lib, targets, &|t, id| baked.get(t, id), &art))
+}
+
+/// The errors `kit check` finds in the kit `name` of the project at `root`,
+/// on every target (the arch smoke's aged pieces).
+pub fn errors_of(root: &Path, name: &str) -> Result<Vec<String>, String> {
+    let (_, kit) = find(root, name)?;
+    let report = checked(root, &kit, &kit.targets(&Target::ALL))?;
+    Ok(report.errors().map(|p| p.message.clone()).collect())
+}
+
 fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
     let (name, kit) = a.kit(root)?;
-    let lib = crate::scene::load_library(root);
     let targets = kit.targets(&a.targets);
     if targets.is_empty() {
         return Err(format!(
@@ -165,8 +201,7 @@ fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
             kit.platforms.join(" and ")
         ));
     }
-    let baked = bake(root, &lib, &kit, &targets)?;
-    let report = check(&kit, &lib, &targets, &|t, id| baked.get(t, id));
+    let report = checked(root, &kit, &targets)?;
     let errors = report.errors().count();
     let warnings = report.problems.len() - errors;
     if a.json {

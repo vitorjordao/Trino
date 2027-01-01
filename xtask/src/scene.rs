@@ -354,7 +354,16 @@ fn export_code(
         return Err(format!("{}: {}", input.display(), p.message));
     }
     products::apply(&mut resolved, &made);
-    Ok(codegen::to_rust_of(&scene, lib, &resolved, target))
+    let (code, mut warnings) = codegen::to_rust_of(&scene, lib, &resolved, target);
+    // (The PC's and the Web's plants are blobs, which code does not hold.)
+    let areas = made.blobs.iter().filter(|b| b.format == "TFOL").count();
+    if areas > 0 {
+        warnings.push(format!(
+            "{areas} area(s) of plants left out: exported code has none. A game that draws \
+             them loads the scene's bake (TSCN) and its `FOLI` chunk"
+        ));
+    }
+    Ok((code, warnings))
 }
 
 /// `target`'s own models (console overrides included; a tier has its

@@ -1,0 +1,6 @@
+// Two walls `cargo xtask blender arch-smoke` aged, nothing locked.
+(
+    footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0,
+    parts: [(name: "wall", kind: "wall", prefabs: ["prefabs/open_a", "prefabs/open_b"])],
+    joins: [("wall.side", "wall.side")],
+)

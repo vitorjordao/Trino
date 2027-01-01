@@ -6,7 +6,7 @@
 //! level is from the full mesh, and from where each platform draws it.
 
 use eframe::egui::{self, RichText};
-use trino_asset_pipeline::lods::{LevelReport, starts};
+use trino_asset_pipeline::lods::{LevelReport, PLATFORMS, starts};
 use trino_asset_pipeline::simplify::{LockMode, LodGenDecl, MAX_GENERATED_LODS};
 use trino_scene::{LodAt, LodDef, Target};
 
@@ -30,13 +30,7 @@ pub fn made(project: &Project, consoles: &ConsoleModels, model: &str) -> Vec<Lev
     let bounds = (full.min, full.max);
     let mut out: Vec<LevelReport> = of_it
         .map(|(m, error)| {
-            let mut from = starts(error, &bounds);
-            for (i, start) in from.iter_mut().enumerate() {
-                if let Some(own) = consoles.level_errors.get(&(start.0, m.id)) {
-                    *start = starts(*own, &bounds)[i];
-                }
-            }
-            LevelReport {
+            let mut level = LevelReport {
                 path: m.logical.clone(),
                 allowed: 0.0,
                 error,
@@ -44,8 +38,15 @@ pub fn made(project: &Project, consoles: &ConsoleModels, model: &str) -> Vec<Lev
                 verts: m.verts,
                 bytes: m.tmdl.len(),
                 drawn: drawn.iter().any(|l| l.path == m.logical),
-                starts: from,
+                errors: [error; 4],
+                starts: starts(error, &bounds),
+            };
+            for t in PLATFORMS {
+                if let Some(own) = consoles.level_errors.get(&(t, m.id)) {
+                    level.set_error(t, *own, &bounds);
+                }
             }
+            level
         })
         .collect();
     // (`x.lod1` to `x.lod6`: one digit, so their names are in order.)
@@ -249,9 +250,10 @@ pub fn beside(ui: &mut egui::Ui, levels: &[LevelReport], full: usize, scale: f32
 /// A level of an object of `scale`, drawn from where its error is `pixels`.
 fn placed(l: &LevelReport, scale: f32, pixels: f32) -> LevelReport {
     // (What the error asks, without the object's own reach: that one stays.)
-    let asks = starts(l.error, &([0.0; 3], [0.0; 3]));
+    // Each platform's own error: a console may have a master of its own.
     let mut out = l.clone();
-    for ((_, at), (_, asks)) in out.starts.iter_mut().zip(asks) {
+    for (i, (_, at)) in out.starts.iter_mut().enumerate() {
+        let asks = starts(l.errors[i], &([0.0; 3], [0.0; 3]))[i].1;
         *at = (*at - asks + asks / pixels.max(0.1)) * scale;
     }
     out
@@ -295,6 +297,7 @@ mod tests {
             verts: 80,
             bytes: 2049,
             drawn,
+            errors: [error; 4],
             starts: starts(error, &([-1.0, 0.0, 0.0], [0.0; 3])),
         }
     }
@@ -328,6 +331,26 @@ mod tests {
         let two = by_hand(&levels, 2.0, 2.0);
         let want = 2.0 * (9.353 / 2.0 + 1.0);
         assert!((two[0].distance - want).abs() < 0.11, "{}", two[0].distance);
+    }
+
+    /// A console with a master of its own: its error is taken off its start,
+    /// not the PC's (the start came out below zero, and went into the scene).
+    #[test]
+    fn levels_by_hand_follow_each_platforms_own_error() {
+        let mut l = level("models/x.lod1", 0.1, true);
+        l.set_error(Target::N64, 0.02, &([-1.0, 0.0, 0.0], [0.0; 3]));
+        let lod = by_hand(&[l], 1.0, 2.0);
+        let near = |got: f32, error: f32, lines: f32| {
+            let want = error * 935.3 * lines / 1080.0 / 2.0 + 1.0;
+            assert!((got - want).abs() < 0.11, "{got} {want}");
+        };
+        near(lod[0].distance, 0.1, 1080.0);
+        for (t, error) in [(Target::N64, 0.02), (Target::N3ds, 0.1)] {
+            let Some(LodAt::At(at)) = lod[0].platforms.own(t) else {
+                panic!("a start of its own");
+            };
+            near(*at, error, 240.0);
+        }
     }
 
     #[test]

@@ -714,6 +714,7 @@ fn the_levels_the_bake_made_are_shown_and_become_a_chain() {
         verts: tris,
         bytes: tris * 20,
         drawn: true,
+        errors: [error; 4],
         starts: starts(error, &([-1.0, 0.0, 0.0], [0.0; 3])),
     };
     for width in [260.0, 480.0] {

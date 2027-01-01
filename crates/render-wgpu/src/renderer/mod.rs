@@ -4245,9 +4245,14 @@ impl PcRenderer {
     /// What was asked before the first one (a host that warms up and then
     /// loads, a group loaded later) gets them too.
     pub fn note_data_map(&mut self) {
-        if std::mem::replace(&mut self.data_maps, true) {
-            return;
+        if !std::mem::replace(&mut self.data_maps, true) {
+            self.ask_again_with_surfaces();
         }
+    }
+
+    /// Ask again for what was asked, the surface family with it: a variant
+    /// that has something to draw now is built, the built ones are skipped.
+    fn ask_again_with_surfaces(&mut self) {
         for w in &mut self.warm_waiting {
             w.request.surfaces = true;
         }
@@ -6840,10 +6845,15 @@ impl PcRenderer {
         blob: &[u8],
     ) -> Result<(), trino_core::palette::PaletteError> {
         self.ensure_white_sprite();
+        let first = self.palettes.is_empty();
         (self.palettes).upload(&self.device, &self.queue, id, blob)?;
         self.tex3d.retain(|k, _| k.palette == 0);
-        // Its maps are numbers: warm-ups build the surface family.
-        self.note_data_map();
+        // Its maps are numbers: warm-ups build the surface family. The first
+        // palette adds its twins, data maps noted before it or not.
+        if first {
+            self.data_maps = true;
+            self.ask_again_with_surfaces();
+        }
         Ok(())
     }
 

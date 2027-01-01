@@ -18,6 +18,7 @@ formats = { n64 = "CI4", 3ds = "ETC1A4" }  # n64 REQUIRED: CI4, CI8, RGBA5551, I
                                 # 3ds optional (default auto): RGBA8, RGB565, RGBA5551, RGBA4,
                                 # LA8, L8, A8, ETC1, ETC1A4 — see "Texture formats"
                                 # pc optional (default auto): RGBA8, BC1, BC3, BC7
+# kind = "normal"               # normal | orm | height | mask: numbers, not a color ("Data maps")
 # quality = "high"              # auto's threshold: low 30, normal 35 (default), high 40 dB
 # min_psnr = 38                 # overrides quality; also checks an explicit format
 
@@ -119,7 +120,9 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   more is a bake error). `textures = { wall = "sprites/brick", "#1" = "sprites/tile",
   "#default" = "sprites/plain" }` bakes a texture per range: key by material name,
   `#<index>` or `#default`, each a sprite of the manifest (`textures` needs `submeshes`).
-  A material left out takes the model's `texture`, else its vertex colors. One material used
+  A material left out takes the model's `texture`, else its vertex colors. `maps = { wall = {
+  normal = "sprites/wall_n", orm = "sprites/wall_orm" } }` gives the materials data maps by
+  the same names (*Data maps* below). One material used
   writes no section. `cargo xtask model inspect` lists the ranges. A scene gives each range a
   material with `materials: [..]` on the entity's `model` (see `scene-authoring`); code draws
   a range with `ModelParams::only_submesh(i)` or all with `draw_model_submeshes`. Each range
@@ -445,6 +448,27 @@ doesn't saturate, so a sum past white wraps toward black: keep additive colors a
 intensity or less where they cross bright surfaces, and check in ares. Billboards and
 `Emitter` particles don't take it yet.
 
+**Maps and layers** (ADR 0121, ADR 0047; PC and Web, the consoles draw `texture` alone):
+
+```ron
+    texture: Some("sprites/plaster"),
+    gloss: 128, metal: 0,          // what a console and the quality level Off draw with
+    maps: (normal: "sprites/plaster_n", normal_scale: 1.0,
+           orm: "sprites/plaster_orm", gloss: 1.0, metal: 1.0),
+           // or, without a normal map: height: "sprites/plaster_h", relief_mm: 12
+    layers: (mask: "sprites/road_ctl", mask_repeats: 16.0, untile: true, relief_mm: 20,
+             slots: [(texture: "sprites/cracks", scale: 0.5),
+                     (texture: "sprites/sand", blend: Height(sharpness: 0.8))]),
+```
+
+- With an `orm` map the roughness and the metal are the map's, times `maps.gloss` and
+  `maps.metal`; occlusion darkens the ambient and the reflection, never the sun.
+- Highlights need `gloss` and a light; metal needs something to mirror (`linear_light` with
+  `reflection`), or it is dark.
+- `scene check` refuses a picture that isn't in the manifest or whose `kind` is another, and says
+  what to write. Maps do nothing under `Unlit`, `water`, `liquid` or `ramp`: it says that too.
+- Each submesh may have a material with its own maps (`materials:` in the scene).
+
 Scenes/prefabs reference materials by logical path; games use the equivalent
 `ModelParams` (or export the scene to code — `scene-authoring` skill).
 
@@ -486,6 +510,54 @@ groups = ["level1"]              # default ["boot"]: loaded at boot, always resi
   (every `SurfaceLayers` texture with a height): the default weighs colors by alpha, and the
   low texels (a wall's mortar) fade out with distance. Not chosen for you: the bake can't
   see which draws read the alpha (#239).
+
+## Data maps: normal, orm, height, mask (issue #365, ADR 0121)
+
+A picture that holds numbers and not a color says so, or it bakes wrong: its levels, its
+compression and the way a browser reads it are those of a color.
+
+```toml
+[sprites.plaster]                # the color: no light painted in it
+file = "sprites/plaster.png"
+mipmaps = true
+# The N64 and the 3DS draw no map. This bakes their shade into the consoles' color only:
+# bake_light = { normal = "sprites/plaster_n", orm = "sprites/plaster_orm", dir = [0.5, 1.0, 0.8], ambient = 0.5 }
+
+[sprites.plaster_n]
+file = "sprites/plaster_n.png"
+kind = "normal"
+# flip_green = true              # a DirectX map (green down); `texture inspect` says when it looks so
+# max_angle = 0.5                # degrees; replaces the quality's limit (low 2, normal 1, high 0.5; twice on the Web)
+
+[sprites.plaster_orm]
+file = "sprites/plaster_orm.png"
+kind = "orm"
+```
+
+| `kind` | Channels | PC | Web |
+|---|---|---|---|
+| `normal` | R to the right, G **up** the picture (OpenGL, glTF, Blender, Unity); B is worked out | BC5 | KTX2 UASTC |
+| `orm` | R occlusion, G roughness, B metal (glTF's order) | BC7 or BC1 | UASTC |
+| `height` | R, white the highest | BC4 | UASTC |
+| `mask` | R when the picture is gray, else what it has (a layers' control) | BC4, BC7 | UASTC |
+
+- **Sides are powers of two and the levels are always there**: a normal map far away at one
+  level is noise. `mipmaps = false` on one fails the bake.
+- **Size:** a 1024 x 1024 set (color BC7, normal BC5, orm BC7, height BC4) is 4.7 MiB with its
+  levels, a 512 one 1.2 MiB. Tile a 512 before making a 1024. `cargo xtask texture report`
+  counts them, levels included, for the PC and the Web; the consoles bake none.
+- **Make them:** `cargo xtask texture normal-from-height h.png --span-mm 12 --tile-m 2 --out
+  n.png` (a 16-bit height is best: 8 bits make steps) and `texture pack-orm --occlusion ao.png
+  --roughness r.png --metal 0 --out orm.png` (`--smoothness` for Unity's).
+- **Check them:** `cargo xtask texture inspect sprites/plaster_n` prints each format's angle
+  error and warns of a flipped green, of a map that isn't of unit length, of one declared with the
+  wrong `kind`. The editor's Assets › Texture shows a map as it is, lit, or a channel at a time.
+- **Draw them:** `maps:` in a material (below), or `r.surface(&Surface::of(SurfaceMaps::new(n,
+  orm)))` into `ModelParams::layers`. The mesh needs texture coordinates: its `[models.*]` entry
+  names a `texture` (or `textures`).
+- **The base color carries no painted light** once there is a normal map: a shadow painted in a
+  crack stays when the sun moves. For the consoles the shade comes from `bake_light`, never
+  from paint in the shared master.
 
 ## Accessibility data (issue #60, ADR 0027)
 

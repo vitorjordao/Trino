@@ -339,6 +339,12 @@ model: Some((path: "models/house", materials: ["materials/wall", "materials/roof
   count differs from the model's submeshes). At most 8. Works on
   prefab parts and through prefab overrides. An unknown material is a warning; a material's
   `water` is ignored on a range.
+- **A material with `maps` or `layers`** (normal, roughness and height maps, blended pictures; ADR 0121,
+  `add-asset` › Data maps) draws them on the PC and the Web: each range may have its own. The editor, the
+  scene player and `scene shot` show them. A game that draws a baked or an exported scene itself calls
+  `scene::draw_nodes_surfaced(r, nodes, &NodeView { root, time, eye, visible, access }, sets)` with
+  `baked.surface_sets()` or the module's `surface_sets()`: `draw_nodes` and `EntityStore::draw` know no
+  table and draw the textures alone.
 - Platform variants swap `model` and `material`, not `materials`: a variant that swaps in a
   model with another range count needs its own entity.
 - `scene budget` counts one draw per range (with each range's RSP/GPU plan); `draw_nodes` and

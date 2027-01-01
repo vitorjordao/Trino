@@ -719,13 +719,31 @@ impl ShadowLookup {
         if ndl <= 0.0 || z >= self.distance || strength <= 0.0 {
             return 1.0;
         }
+        let Some((blocked, edge)) = self.blocked(pos, n, ndl, depth) else {
+            return 1.0;
+        };
+        let fade = ((self.distance - z) / (0.2 * self.distance)).clamp(0.0, 1.0)
+            * (1.0 - smoothstep(0.9, 1.0, edge));
+        1.0 - strength.clamp(0.0, 1.0) * blocked * fade
+    }
+
+    /// The share of the compares the point fails, and how far out in the
+    /// map it lands (1 on its edge); `None` outside the map. `ndl` is the
+    /// positive cosine to the sun.
+    pub(crate) fn blocked(
+        &self,
+        pos: Vec3,
+        n: Vec3,
+        ndl: f32,
+        depth: &dyn Fn(i32, i32) -> f32,
+    ) -> Option<(f32, f32)> {
         // Off the surface by more the more it slopes away from the light.
         let m = self
             .matrix
             .transform_point(pos + n * (self.offset * (2.0 - ndl)));
         let edge = m.x.abs().max(m.y.abs());
         if edge >= 1.0 || m.z >= 1.0 {
-            return 1.0;
+            return None;
         }
         let reference = m.z - self.bias - self.rise(n, ndl);
         let (u, v) = (m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
@@ -739,10 +757,7 @@ impl ShadowLookup {
                 lit += bilinear_compare((u + du) * s, (v + dv) * s, self.size, reference, depth);
             }
         }
-        let blocked = 1.0 - lit / (self.taps * self.taps) as f32;
-        let fade = ((self.distance - z) / (0.2 * self.distance)).clamp(0.0, 1.0)
-            * (1.0 - smoothstep(0.9, 1.0, edge));
-        1.0 - strength.clamp(0.0, 1.0) * blocked * fade
+        Some((1.0 - lit / (self.taps * self.taps) as f32, edge))
     }
 }
 
@@ -851,7 +866,7 @@ fn max0(v: Vec3) -> Vec3 {
     Vec3::new(v.x.max(0.0), v.y.max(0.0), v.z.max(0.0))
 }
 
-fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

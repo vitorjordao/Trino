@@ -85,6 +85,7 @@ enum Row {
     Msaa,
     Ao,
     Shadows,
+    Cascades,
     Post,
     LodBias,
     Particles,
@@ -95,7 +96,7 @@ enum Row {
 }
 
 impl Row {
-    const ALL: [Row; 14] = [
+    const ALL: [Row; 15] = [
         Row::RenderScale,
         Row::DynRes,
         Row::DynMin,
@@ -103,6 +104,7 @@ impl Row {
         Row::Msaa,
         Row::Ao,
         Row::Shadows,
+        Row::Cascades,
         Row::Post,
         Row::LodBias,
         Row::Particles,
@@ -122,6 +124,7 @@ impl Row {
             Row::Msaa => "msaa",
             Row::Ao => "ao",
             Row::Shadows => "shadows",
+            Row::Cascades => "shadow cascades",
             Row::Post => "post",
             Row::LodBias => "lod bias",
             Row::Particles => "particles",
@@ -140,6 +143,7 @@ impl Row {
             Row::Msaa => "Multisampled edges",
             Row::Ao => "Caps the game's ambient occlusion (High keeps it as authored)",
             Row::Shadows => "Shadow map size and filtering (Off: planar shadows only)",
+            Row::Cascades => "Most maps the shadow distance is split into, for games that ask",
             Row::Post => "Post-processing quality (read by the post stack of issue #64)",
             Row::LodBias => "Multiplies every LOD distance (above 1: detail further away)",
             Row::Particles => "Multiplies every particle effect's cap",
@@ -285,6 +289,12 @@ fn cell(ui: &mut egui::Ui, row: Row, q: &mut QualitySettings, name: &str) -> boo
             let opts = ShadowSetting::ALL.map(|l| (l, l.label()));
             combo(ui, name, &mut q.shadows, &opts)
         }
+        Row::Cascades => combo(
+            ui,
+            name,
+            &mut q.shadow_cascades,
+            &[(1, "1"), (2, "2"), (3, "3"), (4, "4")],
+        ),
         Row::Post => {
             let opts = PostSetting::ALL.map(|l| (l, l.label()));
             combo(ui, name, &mut q.post, &opts)

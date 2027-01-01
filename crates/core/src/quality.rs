@@ -281,6 +281,10 @@ pub struct QualitySettings {
     pub ao: AoSetting,
     /// Caps the shadows' tier and sizes the map (ADR 0025).
     pub shadows: ShadowSetting,
+    /// Most cascades the sun's map is drawn in (1..=4, ADR 0135): a game
+    /// that asks for more gets this many
+    /// ([`crate::ShadowSettings::cascade_count`]). 1 is one map.
+    pub shadow_cascades: u8,
     /// #64 (not consumed yet).
     pub post: PostSetting,
     /// Multiplies the LOD start distances ([`crate::scene::Lods::pick`]):
@@ -310,6 +314,7 @@ impl QualitySettings {
         msaa: 1,
         ao: AoSetting::Off,
         shadows: ShadowSetting::Off,
+        shadow_cascades: 1,
         post: PostSetting::Low,
         lod_bias: 0.6,
         particle_scale: 0.5,
@@ -328,6 +333,7 @@ impl QualitySettings {
         msaa: 1,
         ao: AoSetting::Low,
         shadows: ShadowSetting::Low,
+        shadow_cascades: 2,
         post: PostSetting::Medium,
         lod_bias: 0.8,
         particle_scale: 0.75,
@@ -344,6 +350,7 @@ impl QualitySettings {
         msaa: 4,
         ao: AoSetting::High,
         shadows: ShadowSetting::Medium,
+        shadow_cascades: 3,
         post: PostSetting::High,
         lod_bias: 1.0,
         particle_scale: 1.0,
@@ -360,6 +367,7 @@ impl QualitySettings {
         msaa: 4,
         ao: AoSetting::High,
         shadows: ShadowSetting::High,
+        shadow_cascades: 4,
         post: PostSetting::High,
         lod_bias: 1.5,
         particle_scale: 1.0,
@@ -393,6 +401,7 @@ impl QualitySettings {
             msaa: 1,
             ao: AoSetting::Off,
             shadows: ShadowSetting::Off,
+            shadow_cascades: 1,
             post: PostSetting::Off,
             lod_bias: 1.0,
             particle_scale: 1.0,
@@ -451,6 +460,9 @@ impl QualitySettings {
                 _ => 16,
             },
             sharpen: fix(self.sharpen, 0.0, 1.0, h.sharpen),
+            shadow_cascades: self
+                .shadow_cascades
+                .clamp(1, crate::shadow_cascades::MAX_CASCADES as u8),
             ..self
         }
     }
@@ -493,6 +505,7 @@ impl QualitySettings {
         writeln!(out, "msaa={}", self.msaa)?;
         writeln!(out, "ao={}", self.ao.key())?;
         writeln!(out, "shadows={}", self.shadows.key())?;
+        writeln!(out, "shadow_cascades={}", self.shadow_cascades)?;
         writeln!(out, "post={}", self.post.key())?;
         writeln!(out, "lod_bias={:.2}", self.lod_bias)?;
         writeln!(out, "particle_scale={:.2}", self.particle_scale)?;
@@ -544,6 +557,7 @@ impl QualitySettings {
             "msaa" => v.parse().map(|n| self.msaa = n).is_ok(),
             "ao" => AoSetting::parse(v).map(|l| self.ao = l).is_some(),
             "shadows" => ShadowSetting::parse(v).map(|l| self.shadows = l).is_some(),
+            "shadow_cascades" => v.parse().map(|n| self.shadow_cascades = n).is_ok(),
             "post" => PostSetting::parse(v).map(|l| self.post = l).is_some(),
             "lod_bias" => num(v).map(|x| self.lod_bias = x).is_some(),
             "particle_scale" => num(v).map(|x| self.particle_scale = x).is_some(),
@@ -872,6 +886,7 @@ mod tests {
             msaa: 4,
             ao: AoSetting::High,
             shadows: ShadowSetting::Low,
+            shadow_cascades: 2,
             post: PostSetting::Off,
             lod_bias: 1.5,
             particle_scale: 0.25,

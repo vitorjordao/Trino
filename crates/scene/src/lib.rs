@@ -92,6 +92,9 @@ use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
 /// v17: the other files a level is in (`parts`, issue #337, ADR 0105).
+/// v18: the art of epic #381: `environment.shadows.cascades` and
+/// `cascade_split` (issue #379, ADR 0135).
+/// v17: a level in parts (`parts`, issue #337).
 /// v16: what an instance changes in its prefab grows: a part's model and light,
 /// parts it removes and adds (issue #334, ADR 0103).
 /// v15: a particle effect and a camera on an entity (`particles`, `camera`,
@@ -125,7 +128,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 17;
+pub const SCENE_VERSION: u32 = 18;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -946,6 +949,57 @@ pub struct ShadowsDef {
     /// texels (0: not at all; `trino_core::ShadowSettings::normal_bias`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub normal_bias: f32,
+    /// Maps the PC's and the Web's distance is split into (ADR 0135): 1
+    /// (one map, the default), 2 to 4, or 0 for the quality preset's count.
+    /// The preset caps it. In a scene since v18.
+    #[serde(
+        default = "one_cascade",
+        deserialize_with = "cascades_in_range",
+        skip_serializing_if = "is_one_cascade"
+    )]
+    pub cascades: u8,
+    /// Where the cascades end, between evenly spaced (0) and logarithmic (1).
+    #[serde(
+        default = "default_cascade_split",
+        deserialize_with = "cascade_split_in_range",
+        skip_serializing_if = "is_default_cascade_split"
+    )]
+    pub cascade_split: f32,
+}
+
+fn one_cascade() -> u8 {
+    trino_core::shadow::ShadowSettings::DEFAULT.cascades
+}
+fn is_one_cascade(v: &u8) -> bool {
+    *v == one_cascade()
+}
+fn default_cascade_split() -> f32 {
+    trino_core::shadow::ShadowSettings::DEFAULT.cascade_split
+}
+fn is_default_cascade_split(v: &f32) -> bool {
+    *v == default_cascade_split()
+}
+
+fn cascades_in_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let n = u8::deserialize(d)?;
+    if n as usize <= trino_core::shadow_cascades::MAX_CASCADES {
+        Ok(n)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "shadows.cascades is {n}: 1 to 4 maps, or 0 for the quality preset's"
+        )))
+    }
+}
+
+fn cascade_split_in_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let x = f32::deserialize(d)?;
+    if (0.0..=1.0).contains(&x) {
+        Ok(x)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "shadows.cascade_split is {x}: from 0 (even) to 1 (logarithmic)"
+        )))
+    }
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -1004,11 +1058,18 @@ impl Default for ShadowsDef {
             soft_growth: 0.0,
             fade_distance: 0.0,
             normal_bias: 0.0,
+            cascades: one_cascade(),
+            cascade_split: default_cascade_split(),
         }
     }
 }
 
 impl ShadowsDef {
+    /// Whether it says something only a v18 file holds.
+    pub fn uses_cascades(&self) -> bool {
+        !is_one_cascade(&self.cascades) || !is_default_cascade_split(&self.cascade_split)
+    }
+
     /// The engine settings, enabled or not (clamped to their ranges).
     pub fn core(&self) -> trino_core::shadow::ShadowSettings {
         let [r, g, b, a] = self.color;
@@ -1021,6 +1082,8 @@ impl ShadowsDef {
             soft_growth: self.soft_growth,
             fade_distance: self.fade_distance,
             normal_bias: self.normal_bias,
+            cascades: self.cascades,
+            cascade_split: self.cascade_split,
         }
         .clamped()
     }
@@ -2039,7 +2102,8 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v16 is v17 without `parts` (issue #337), v15 is v16 without
+            // v17 is v18 without the shadows' cascades (issue #379), v16 is
+            // v17 without `parts` (issue #337), v15 is v16 without
             // what issue #334 adds to an override, v14 is v15
             // without the components of issue #339,
             // v13 is v14 without the types of issue #326, v12 is v13 without
@@ -2051,7 +2115,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=16 => {
+            2..=17 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2076,7 +2140,10 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if !self.parts.is_empty() {
+        let shadows = self.environment.shadows.as_ref();
+        if shadows.is_some_and(ShadowsDef::uses_cascades) {
+            18
+        } else if !self.parts.is_empty() {
             17
         } else if uses(uses_parts) {
             16
@@ -2799,6 +2866,8 @@ mod tests {
             soft_growth: 0.15,
             fade_distance: 3.0,
             normal_bias: 1.25,
+            cascades: 1,
+            cascade_split: 0.75,
         });
         let mut floor = Entity::new("floor");
         floor.shadow = Some(ShadowComponent {
@@ -2868,6 +2937,40 @@ mod tests {
     }
 
     #[test]
+    fn cascades_are_a_v18_field_and_default_to_one_map() {
+        let mut scene = Scene::new("street");
+        scene.environment.shadows = Some(ShadowsDef::default());
+        // One map writes nothing new and keeps the file's version.
+        let text = scene.to_ron();
+        assert!(!text.contains("cascade"), "{text}");
+        assert!(text.contains("version: 11"), "{text}");
+        assert_eq!(scene.environment.core_shadows().unwrap().cascades, 1);
+        let s = scene.environment.shadows.as_mut().unwrap();
+        (s.cascades, s.cascade_split) = (3, 0.5);
+        let text = scene.to_ron();
+        assert!(text.contains("version: 18") && text.contains("cascades: 3"));
+        let back = Scene::from_ron(&text).unwrap();
+        assert_eq!(back, scene);
+        let core = back.environment.core_shadows().unwrap();
+        assert_eq!((core.cascades, core.cascade_split), (3, 0.5));
+        // 0 is the quality preset's count, and a v18 file too.
+        scene.environment.shadows.as_mut().unwrap().cascades = 0;
+        assert!(scene.to_ron().contains("cascades: 0"));
+        assert!(scene.to_ron().contains("version: 18"));
+        // Out of range: the message names the field.
+        for (field, want) in [
+            ("cascades: 5", "shadows.cascades is 5"),
+            ("cascade_split: 1.5", "shadows.cascade_split is 1.5"),
+        ] {
+            let text = format!(
+                "(version: 18, name: \"a\", environment: (shadows: Some(({field}))), entities: [])"
+            );
+            let err = Scene::from_ron(&text).unwrap_err();
+            assert!(err.contains(want), "{err}");
+        }
+    }
+
+    #[test]
     fn shadow_settings_out_of_range_are_clamped() {
         let def = ShadowsDef {
             map_size: 300,
@@ -2895,7 +2998,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 17));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 18));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

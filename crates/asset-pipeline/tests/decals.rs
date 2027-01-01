@@ -381,6 +381,39 @@ fn a_fade_takes_only_the_ends_of_the_depth() {
 }
 
 #[test]
+fn a_baked_scene_keeps_the_order_of_its_decals() {
+    let dir = project();
+    let at = [2.0, 2.0, 0.0];
+    let under = decal("under", at, [0.0, 0.0], [0.5, 0.5, 0.6], ", order: -3");
+    let over = decal("over", at, [0.0, 0.0], [0.4, 0.4, 0.6], ", order: 5");
+    let entities = format!("{ROOM}{under}{over}");
+    let mut m = made(dir.path(), &entities);
+    assert_eq!(said(&m), [""; 0]);
+    let mut want: Vec<(i8, u8)> = m
+        .out
+        .nodes
+        .iter()
+        .map(|n| (n.params.flags.order(), n.params.flags.0))
+        .collect();
+    want.sort();
+    assert_eq!([want[0].0, want[1].0], [-3, 5]);
+
+    let scene = format!("(version: 18, name: \"s\", entities: [{entities}])");
+    let scene = Scene::from_ron(&scene).unwrap();
+    products::apply(&mut m.resolved, &m.out);
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(&scene, &m.resolved, &m.out.chunks);
+    assert_eq!(warnings, [""; 0]);
+    let baked = trino_core::scene::BakedScene::parse(blob.leak()).unwrap();
+    let mut got: Vec<(i8, u8)> = baked
+        .nodes()
+        .filter(|n| n.params.flags.decal())
+        .map(|n| (n.params.flags.order(), n.params.flags.0))
+        .collect();
+    got.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
 fn a_decal_lands_only_where_it_is_asked() {
     let dir = project();
     let at = [2.0, 2.0, 0.0];

@@ -338,6 +338,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         }
         // The texture's marks and scroll (issue #186): water has neither.
         flags |= (p.flags.0 as u32 & 3) << 10;
+        // The marks past those two, a projected decal's blend and order
+        // among them (issue #373): 0 in every node no code marked.
+        flags |= (p.flags.0 as u32 >> 2) << 20;
         let scroll = scroll_of(p);
         if scroll.is_some() {
             flags |= 1 << 19;

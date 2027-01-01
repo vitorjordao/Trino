@@ -2508,7 +2508,7 @@ impl BakedScene {
             }),
             emissive_strength: strength_of(d[at + SHADOW_AT + 2]),
             metal: d[at + SHADOW_AT + 3],
-            flags: crate::DrawFlags((flags >> 10) as u8 & 3),
+            flags: crate::DrawFlags((flags >> 10) as u8 & 3 | ((flags >> 20) as u8) << 2),
             uv_scroll: if flags & (1 << 19 | 64) == 1 << 19 {
                 let s = |k: usize| i16::from_le_bytes([d[surf + 8 + k], d[surf + 9 + k]]);
                 crate::UvScroll([s(0), s(2)])

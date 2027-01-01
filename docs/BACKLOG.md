@@ -358,6 +358,16 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
+
+The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
+painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
+
+- The masks as a second vertex stream on the GPU (needs the palette's shader, #367): until
+  then a painted instance is a draw of its own on the CPU T&L.
+- A palette entry painted on a vertex changes no color without a palette.
+- Exported Rust code carries no masks on the PC and the Web.
+
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 
 | What | Where it is checked |

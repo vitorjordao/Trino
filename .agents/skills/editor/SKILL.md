@@ -705,6 +705,22 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   and does not unload: the part is in memory, is saved, and `App::away` keeps its problems.
 - The last check names a problem by the part's file and its index there: `Doc::root_of`.
 
+## Paint brush (issue #372, ADR 0128, `tools/brush.rs`)
+
+- **B** in the Scene view (or the brush button of its toolbar); Q/W/E/R/T leave it. Select
+  the instances first (a Hierarchy click, a box select before taking the brush), then drag
+  on one: every selected instance is painted at once.
+- The panel (lower left): Paint, Erase, Smooth; dirt, occlusion, wet, entry; value, size
+  (world units), strength, falloff, Through (hidden sides), Fill. A pen's pressure scales
+  the strength. Esc puts the stroke back.
+- One stroke is one undo step: the `.tpnt` files and, for an entity without one, its
+  `paint:` line (`doc::Beside::Paint`). The editor follows `paint/<scene>/` once a scene
+  names it, so `cargo xtask paint fill` from outside shows live.
+- While a stroke goes on the view draws the brush's own mask (`Brush::mask`), over the
+  products'. A painted draw is on the CPU T&L.
+- A prefab document has no brush.
+- Tests: `ui_tests_paint.rs` (ignored, run alone).
+
 ## Water (ADR 0015)
 
 - The material inspector's **Water surface** section (`inspector::water_editor`): a

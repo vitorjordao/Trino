@@ -10,8 +10,10 @@
 #![allow(clippy::items_after_test_module)]
 
 use trino_core::HwTier;
+use trino_core::Mat34;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};
+use trino_core::scene::{NodeAccess, NodeOpts, draw_nodes_opts};
 use trino_core::{AlphaKey, ColorKey, Gradient, GradientMode, ParticleLook};
 use trino_core::{
     BakedScene, BillboardParams, Blend, BlobId, Camera3, Cells, Color, DEFAULT_LIGHT,
@@ -298,6 +300,12 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:hw tier\n");
     let tier = hw_tier(renderer, platform)?;
     log_tier(platform, &tier);
+    platform.log("TRINO_STEP:painted masks\n");
+    if painted_masks(renderer, platform)? {
+        platform.log("TRINO_STEP:painted masks probed the painted card darker\n");
+    } else {
+        platform.log("TRINO_STEP:painted masks skipped (no read_pixel)\n");
+    }
     platform.log("TRINO_STEP:quality\n");
     let q = quality(renderer, platform)?;
     log_quality(platform, &q);
@@ -8335,6 +8343,70 @@ pub fn log_tier(platform: &mut dyn Platform, t: &TierReport) {
         ),
     );
     platform.log(line.as_str());
+}
+
+/// The painted-mask probe (issue #372, ADR 0128).
+pub const PAINT_SCENE: BlobId = BlobId::from_path("scenes/selftest-paint");
+
+/// Two cards of one model, the second painted with full dirt: every target
+/// shows it darker (a console draws its own copy of the model, the PC and the
+/// Web the one model under the instance's mask). `false`: no read back here.
+#[inline(never)]
+pub fn painted_masks(
+    renderer: &mut dyn Renderer,
+    platform: &mut dyn Platform,
+) -> Result<bool, &'static str> {
+    let bytes = platform
+        .blob(PAINT_SCENE)
+        .ok_or("paint: probe scene blob missing")?;
+    let scene = BakedScene::parse(bytes).map_err(|_| "paint: probe scene does not parse")?;
+    let mut nodes = scene.nodes();
+    let (Some(plain), Some(painted)) = (nodes.next(), nodes.next()) else {
+        return Err("paint: the probe scene has no two cards");
+    };
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        fov_y: 1.0,
+        ..Camera3::DEFAULT
+    };
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&camera);
+    renderer.set_light(&DEFAULT_LIGHT);
+    draw_nodes_opts(
+        renderer,
+        &[plain, painted],
+        &Mat34::IDENTITY,
+        0.0,
+        camera.eye,
+        u64::MAX,
+        &mut NodeOpts {
+            access: &NodeAccess::NONE,
+            masks: scene.masks(),
+        },
+    );
+    renderer.end_frame();
+    if renderer.stats().models != 2 {
+        return Err("paint: a card was not drawn");
+    }
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let mut seen = [0u32; 2];
+    for (sum, x) in seen.iter_mut().zip([-0.7f32, 0.7]) {
+        // One quadrant of the card's face, off its seams.
+        let at = Vec3::new(x + 0.25, 0.25, -0.05);
+        let Some(at) = camera.world_to_screen(at, screen) else {
+            return Err("paint: the probe projects behind the camera");
+        };
+        let Some(c) = renderer.read_pixel(at.x as u32, at.y as u32) else {
+            return Ok(false);
+        };
+        *sum = c.r as u32 + c.g as u32 + c.b as u32;
+    }
+    if seen[0] < 100 || seen[1] * 4 >= seen[0] * 3 {
+        return Err("paint: the painted card is not darker than the plain one");
+    }
+    Ok(true)
 }
 
 /// What [`quality`] found (issue #55).

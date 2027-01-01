@@ -1,0 +1,151 @@
+//! A painted instance draws the same pixels from the scene the editor and the
+//! scene player resolve as from the baked one (issue #372). GPU-gated like the
+//! goldens.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::model::{ModelOptions, bake_model};
+use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
+use trino_asset_pipeline::products::{self, MapMeshes, Request, Stages};
+use trino_core::scene::{BakedScene, NodeAccess, NodeOpts, SceneNode, draw_nodes_opts};
+use trino_core::{Camera3, Color, DEFAULT_LIGHT, Mat34, ModelId, Renderer, Vec3, asset_id};
+use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_scene::{Library, Scene, Target, resolve_for};
+
+const BOX: &str = "(shape: Box(size: (1.5, 1.5, 1.5)), color: (220, 210, 200, 255), pivot: Bottom)";
+const SLAB: &str =
+    "(shape: Box(size: (8.0, 0.5, 8.0)), color: (120, 140, 110, 255), pivot: Bottom)";
+
+const SCENE: &str = r#"(version: 18, name: "s", entities: [
+    (name: "ground", static: true, transform: (pos: (0.0, -0.5, 0.0)), model: Some((path: "models/slab"))),
+    (name: "painted", transform: (pos: (-1.2, 0.0, 0.0)), model: Some((path: "models/box")), paint: Some("painted")),
+    (name: "risen", transform: (pos: (1.2, 0.0, 0.0)), model: Some((path: "models/box")), auto_masks: [Ground(height: 2.0)]),
+])"#;
+
+#[test]
+fn editor_player_and_bake_draw_the_same() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let dir = repo.join("target/test-projects/paint-draw");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let models: BTreeMap<String, Vec<u8>> = [("models/box", BOX), ("models/slab", SLAB)]
+        .into_iter()
+        .map(|(name, prim)| {
+            let path = dir.join(format!("{}.prim.ron", &name[7..]));
+            std::fs::write(&path, prim).unwrap();
+            let tmdl = bake_model(&path, &ModelOptions::default()).unwrap();
+            (name.to_string(), tmdl)
+        })
+        .collect();
+    let mesh = PaintMesh::from_tmdl(&models["models/box"]).unwrap();
+    let mut paint = Paint::new(&mesh);
+    let texel = Texel {
+        value: 255,
+        cover: 255,
+    };
+    let top = Where::parse("y > 1.0").unwrap();
+    assert!(fill(&mut paint, &mesh, Channel::Dirt, texel, Some(&top)) > 0);
+    std::fs::write(dir.join("painted.tpnt"), paint.write()).unwrap();
+    std::fs::write(dir.join("s.scene.ron"), SCENE).unwrap();
+
+    let scene = Scene::from_ron(SCENE).unwrap();
+    let lib = Library::default();
+    let manifest = Manifest::load(&repo.join("assets/manifest.toml")).unwrap();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &dir,
+    };
+    let req = Request {
+        scene: "s",
+        target: Target::Pc,
+        lib: &lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages::ALL,
+        cancel: None,
+    };
+    let mut resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    let made = products::generate(&resolved, &req);
+    assert!(made.problems.is_empty(), "{:?}", made.problems);
+    assert_eq!(made.blobs.len(), 2);
+    let (tscn, _) = products::bake_scene(&dir, "s.scene.ron", &req, None).unwrap();
+    let baked = BakedScene::parse(Box::leak(tscn.into_boxed_slice())).unwrap();
+    let masks = products::apply_with_masks(&mut resolved, &made);
+
+    let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => r,
+        Err(e) => {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+            eprintln!("skipping: {e}");
+            return;
+        }
+    };
+    for (name, tmdl) in &models {
+        r.upload_mesh(ModelId(asset_id(name)), tmdl.clone());
+    }
+    for blob in &made.blobs {
+        assert!(r.upload_mask(blob.id, &blob.bytes));
+    }
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 3.0, -5.0),
+        target: Vec3::new(0.0, 0.5, 0.0),
+        fov_y: 0.9,
+        ..Camera3::DEFAULT
+    };
+    let frame = |r: &mut PcRenderer, draw: &dyn Fn(&mut PcRenderer)| {
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera);
+        r.set_light(&DEFAULT_LIGHT);
+        draw(r);
+        r.end_frame();
+        r.read_offscreen()
+    };
+    // As the editor and the scene player draw: the resolved items.
+    let resolved_frame = |r: &mut PcRenderer, painted: bool| {
+        frame(r, &|r| {
+            for (item, mask) in resolved.items.iter().zip(&masks) {
+                let Some((model, _)) = &item.model else {
+                    continue;
+                };
+                let access = NodeAccess::NONE;
+                let params = item.params_for(&access);
+                r.set_draw_mask(mask.filter(|_| painted));
+                item.draw_with(r, *model, &item.matrix, &params, &access);
+                r.set_draw_mask(None);
+            }
+        })
+    };
+    let player = resolved_frame(&mut r, true);
+    // As a game draws its baked scene.
+    let nodes: Vec<SceneNode> = baked.nodes().collect();
+    let game = frame(&mut r, &|r| {
+        draw_nodes_opts(
+            r,
+            &nodes,
+            &Mat34::IDENTITY,
+            0.0,
+            camera.eye,
+            u64::MAX,
+            &mut NodeOpts {
+                access: &NodeAccess::NONE,
+                masks: baked.masks(),
+            },
+        );
+    });
+    let differ = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+    assert_eq!(differ(&player, &game), 0, "bytes that differ");
+    // And the masks are on the picture.
+    let plain = resolved_frame(&mut r, false);
+    assert!(
+        differ(&player, &plain) > 1000,
+        "{}",
+        differ(&player, &plain)
+    );
+    let (w, h) = r.internal_size();
+    trino_golden::Goldens::new(&repo, "pc")
+        .check("paint_instances", &(w, h, player))
+        .unwrap_or_else(|e| panic!("{e}"));
+}

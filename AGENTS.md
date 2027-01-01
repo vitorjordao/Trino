@@ -2658,6 +2658,20 @@ cargo test --workspace
 - **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
   ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
   --drop x,y,z`.
+- **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
+  `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
+  instance, the mesh shared.
+  - **Data:** `paint/<scene>/<entity>.tpnt` named by the entity's `paint:` line, tied to
+    the mesh by a hash; a changed model takes its paint by nearest point and says what was
+    lost. `auto_masks: [Ground(..), Occlusion(..), Wet(..), Moss(..)]` come from the placed
+    scene at the bake; paint goes over them.
+  - **Targets:** PC/Web a `TPNM` mask per instance (`PNTM`, TSCN v25,
+    `Renderer::set_draw_mask`); consoles a recolored copy of the model per distinct mask,
+    counted by `scene check`.
+  - **Tools:** `cargo xtask paint fill|info|transfer [--json]`; the editor's brush (B in
+    the Scene view: one undo step a stroke, every selected instance, `doc::Beside::Paint`).
+  - **Tests:** `crates/asset-pipeline/tests/paint{,_stage}.rs`, the editor's
+    `ui_tests_paint`, the `painted masks` self-test step (`scenes/selftest-paint`).
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
   with what Trino does today and the issue of each gap, a review list, and a runnable house on a
@@ -2665,6 +2679,12 @@ cargo test --workspace
   `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
   (#365–#377) updates the skill's "What Trino does today" table in the same PR.
 
+- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
+  pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L
+  (`PcGpuReject::Painted`) until the palette's shader binds the second stream.
+- **Paint files are tied to the baked mesh's vertex order.** A bake change that reorders
+  vertices moves every file through the transfer by place; a lossy one fails the PC bake
+  until `cargo xtask paint transfer`.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

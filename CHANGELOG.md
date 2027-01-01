@@ -84,6 +84,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
+  drew the change at its next input. The file watchers ask for the frame; an idle editor still
+  draws none.
 - **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
   `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
   the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no

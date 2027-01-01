@@ -2859,6 +2859,12 @@ cargo test --workspace
   once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
   hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
   and hidden, before calling GUI work done.
+- **An idle window draws nothing, so another thread asks for its frame.** Whatever arrives on
+  a channel that `App::ui` drains (a watcher, a worker) is followed by
+  `ctx.request_repaint()` from the sending thread, on a cloned `egui::Context`; until then a
+  changed file showed only at the next key or pointer event (#381). Never poll faster
+  instead. Test it without stepping the harness: `Context::has_requested_repaint`
+  (`ui_tests.rs::an_outside_write_wakes_the_idle_window`).
 - **winit on macOS delivers a redraw after `ActiveEventLoop::exit()`:** a game that had asked to
   quit got one update more, and its last call came after it. A window loop returns at once while
   `event_loop.exiting()` (`trino-runner-pc`, `apps/pc`).

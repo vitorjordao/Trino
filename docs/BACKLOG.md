@@ -241,13 +241,25 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: a host that draws a baked
+  scene's plants for a game (the `FOLI` chunk names them), plants in exported Rust code, the
+  editor's brush, impostors far away, the overdraw view (#362), a sway mask
+  read from `SURF`, wind from the scene's environment, console plants with models of their
+  own, and measured budgets (the triangle ceilings are estimates).
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
   - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
     `QualitySettings`, and the presets hold it.
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
+  - Palettes (#367) have their field in the set and no shader yet.
+- **Parallax: what is left** (ADR 0122, GitHub #366):
+  - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
+  - Silhouettes stay flat: displacement is #368's comparison.
+  - The base tier's sun map follows the flat face without `write_depth`.
+  - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
+    1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
+  - The reference street takes none of it yet.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
   cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
@@ -913,7 +925,7 @@ run.
 | The PC renderer and the Web: its own `TexKey` (the core's `TexBind` and the slot of the draw's set in an interned table); group 1 gains three slots, a control, a sampler and a 112-byte uniform per cached bind group; `layered()` in the CPU and GPU T&L shaders; relief by Mikkelsen's surface gradient on the per-pixel tier; bind groups dropped when any of their sprites is re-uploaded | `crates/platform-pc/tests/surface_layers.rs` (7, `the_renderer_interns_layers_by_value`): both paths match `shade`, zero weights draw the base, untiling, console profiles byte for byte, relief by the sun's side; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
 
 Not done (ADR 0047): scene files and the editor, a fixed two-layer blend on the consoles,
-triplanar and parallax.
+triplanar (parallax over layers came with ADR 0122).
 
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 

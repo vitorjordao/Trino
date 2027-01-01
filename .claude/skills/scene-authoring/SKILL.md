@@ -614,6 +614,49 @@ props: Some((
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
 
+## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
+
+Which plants grow, how many per m² and what they keep off. Validate with
+`cargo xtask foliage check [--json]`.
+
+```ron
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 6.0, scale: (0.7, 1.2), slope: (0.0, 35.0),
+            align: 0.3, wind: 1.0, tint: ((255, 255, 255), (225, 240, 180))),
+    ],
+    keep_off: ["wall", "road", "door"], margin: 0.15, seed: 7,
+)
+```
+
+- `per_m2` is before the area's density; raising either only adds plants.
+- `align`: 0 stands upright, 1 lies on the surface (ivy on a wall: `slope: (0.0, 120.0)`).
+- `shadow: true` on a species casts its shape: into the shadow map on the PC and the Web
+  (swaying), flat on receivers on the planar tier (one draw a plant: a few bushes, not a
+  lawn), nothing on the N64's blob tier or from the consoles' merged patches. Off by default.
+- The same rules and seed give the same plants on every host. A painted density map or a
+  changed wall moves only what it touches.
+
+An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
+
+```ron
+(name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
+    platforms: (n3ds: Some((foliage: Some(0.2))), n64: Some((foliage: Some(0.0))))),
+```
+
+- `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),
+  `Mesh("models/x")` (on its surface, but not where another surface is within a metre above
+  it: a house's floor over the lawn), `Map(file: "lawn.png", size: (x, z))` (red channel of
+  a PNG in `assets/foliage/`, white is full).
+- The ground and `keep_off` come from the scene's solid items: tags or collider layers.
+- PC and Web draw every plant instanced; consoles draw merged patches and count their
+  triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
+  PC and Web only, so they don't grow on consoles: name models baked for them (the manifest's
+  `platforms`) in a console game's rules.
+- `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
+  `scene check` fails past the ceiling.
+
 ## Prefab
 
 ```ron

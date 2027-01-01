@@ -64,6 +64,8 @@ pub enum DebugView {
     Overdraw = 10,
     /// The triangles' edges over the lit frame.
     Wire = 11,
+    /// Samples of the height a parallax's march took.
+    Steps = 12,
 }
 
 /// How a view's four floats are shown and read.
@@ -143,7 +145,7 @@ const fn row(
 }
 
 /// Every view, in the order of [`DebugView`] and of the menus.
-pub const VIEW_INFO: [DebugViewInfo; 12] = [
+pub const VIEW_INFO: [DebugViewInfo; 13] = [
     row(
         DebugView::Off,
         "off",
@@ -239,6 +241,14 @@ pub const VIEW_INFO: [DebugViewInfo; 12] = [
         "The triangles' edges over the lit frame",
         true,
         ViewKind::Edge,
+    ),
+    row(
+        DebugView::Steps,
+        "steps",
+        "Parallax steps",
+        "The samples of the height a parallax's march took, none where none runs",
+        false,
+        ViewKind::Count(32),
     ),
 ];
 
@@ -436,6 +446,9 @@ pub struct DebugSample {
     pub count: u32,
     /// How much of an edge it is, 0..1.
     pub edge: f32,
+    /// Samples a parallax's march took (the shadow's and the normal's
+    /// reads are not among them).
+    pub steps: u32,
 }
 
 impl Default for DebugSample {
@@ -452,6 +465,7 @@ impl Default for DebugSample {
             batch: 0,
             count: 1,
             edge: 0.0,
+            steps: 0,
         }
     }
 }
@@ -529,6 +543,7 @@ pub fn sample_value(view: DebugView, s: &DebugSample) -> [f32; 4] {
             if s.count > 0 { 1.0 } else { 0.0 },
         ],
         DebugView::Wire => one(s.edge),
+        DebugView::Steps => [s.steps as f32, 0.0, 0.0, 1.0],
     }
 }
 
@@ -655,6 +670,8 @@ pub enum DebugProbe {
     /// A draw call's place in the frame.
     Batch(u32),
     Count(u32),
+    /// Samples of a parallax's march.
+    Steps(u32),
     /// On an edge, 0..1.
     Edge(f32),
 }
@@ -675,6 +692,7 @@ pub fn read_value(view: DebugView, value: [f32; 4]) -> DebugProbe {
         ViewKind::Masks => DebugProbe::Masks([x, y, z]),
         ViewKind::Lod => DebugProbe::Lod(whole(x) as u8),
         ViewKind::Batch => DebugProbe::Batch(whole(x) + (whole(y) << 10)),
+        ViewKind::Count(_) if view == DebugView::Steps => DebugProbe::Steps(whole(x)),
         ViewKind::Count(_) => DebugProbe::Count(whole(x)),
         ViewKind::Edge => DebugProbe::Edge(x),
     }
@@ -698,6 +716,8 @@ impl core::fmt::Display for DebugProbe {
             DebugProbe::Batch(id) => write!(f, "draw call {id}"),
             DebugProbe::Count(1) => f.write_str("1 time"),
             DebugProbe::Count(n) => write!(f, "{n} times"),
+            DebugProbe::Steps(1) => f.write_str("1 sample"),
+            DebugProbe::Steps(n) => write!(f, "{n} samples"),
         }
     }
 }
@@ -783,6 +803,7 @@ mod tests {
             batch: 5000,
             count: 3,
             edge: 1.0,
+            steps: 24,
         };
         let read = |v| read_value(v, sample_value(v, &s));
         assert_eq!(read(DebugView::Off), DebugProbe::Background);
@@ -800,6 +821,7 @@ mod tests {
         assert_eq!(read(DebugView::Batches), DebugProbe::Batch(5000));
         assert_eq!(read(DebugView::Overdraw), DebugProbe::Count(3));
         assert_eq!(read(DebugView::Wire), DebugProbe::Edge(1.0));
+        assert_eq!(read(DebugView::Steps), DebugProbe::Steps(24));
         for v in DebugView::active() {
             assert_eq!(read_value(v, [0.0; 4]), DebugProbe::Background);
         }

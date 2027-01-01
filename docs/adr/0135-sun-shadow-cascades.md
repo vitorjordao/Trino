@@ -116,6 +116,10 @@ is 20 % larger for the same margin, still far below one map's.
 - A caster's state holds its geometry, pose, matrix,
   cutout settings, the revision of each cutout texture and how textures are sampled; a
   cutout read from a render target counts as changed every frame.
+- The wind (ADR 0130) and a parallax's sunk casters (ADR 0122, composited frames) are in
+  that state too, and the cascades' triangles take both, as one map's do. A swaying caster
+  is a changed caster every frame: plants that cast near the camera make maps 0 and 1 draw
+  every frame, standing or walking.
 - A caster no drawn map needs is still counted as still (`SunCasters::see`, under each
   map's pull with a normal bias), so the kept triangles survive.
 - The buried faces of #370's foundations cast like any other. #370 checks that no

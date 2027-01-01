@@ -1,0 +1,12 @@
+// A lawn with ferns at its edges and a few bushes (issue #374, ADR 0130): the
+// engine's own plants (tools/blender/foliage_models.py). `per_m2` is before
+// the entity's density; check with `cargo xtask foliage check`.
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 6.0, scale: (0.7, 1.2), slope: (0.0, 35.0), align: 0.3,
+            tint: ((255, 255, 255), (225, 240, 180))),
+        (model: "models/foliage_fern", per_m2: 0.4, scale: (0.8, 1.3), slope: (0.0, 25.0), wind: 0.6),
+        (model: "models/foliage_bush", per_m2: 0.08, scale: (0.7, 1.4), slope: (0.0, 20.0), wind: 0.2),
+    ],
+    keep_off: ["wall", "road", "door"], margin: 0.15, seed: 7,
+)

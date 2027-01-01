@@ -1019,6 +1019,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.glow = None;
     }
 
+    // Foliage (issue #374).
+    let mut remove_foliage = false;
+    if let Some(f) = &mut e.foliage {
+        theme::component(ui, "c-foliage", icon::PLANT, c::TRIGGER, "Foliage", |ui| {
+            remove_foliage = foliage_component(ui, f, &app.project.root, &model_names, &marks)
+        });
+    }
+    if remove_foliage {
+        e.foliage = None;
+    }
+
     // Light (issue #176).
     let mut remove_light = false;
     if let Some(l) = &mut e.light {
@@ -1389,6 +1400,20 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()
                 {
                     e.glow = Some(trino_scene::GlowComponent::default());
+                }
+                if !fixed
+                    && e.foliage.is_none()
+                    && ui
+                        .button(format!("{}  Foliage", icon::PLANT))
+                        .on_hover_text("Plants scattered over an area, from a rules file")
+                        .clicked()
+                {
+                    e.foliage = Some(trino_scene::art::FoliageDef {
+                        rules: "foliage/lawn".into(),
+                        area: trino_scene::art::FoliageArea::Box(crate::multi::FOLIAGE_BOX),
+                        density: 1.0,
+                        seed: None,
+                    });
                 }
                 if e.light.is_none()
                     && ui
@@ -2266,6 +2291,7 @@ pub(crate) fn material_editor_on(
     }
     changed |= super::surface::maps_editor(ui, def, textures);
     changed |= super::surface::layers_editor(ui, &mut def.layers, textures);
+    changed |= super::surface::parallax_editor(ui, def);
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);
@@ -5036,6 +5062,116 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent, marks: 
             );
     });
     marks.row("glow").foot(ui, "Remove")
+}
+
+/// An entity's foliage (issue #374): the rules file, the area the plants grow
+/// on, their density and seed. Returns true to remove it.
+fn foliage_component(
+    ui: &mut egui::Ui,
+    f: &mut trino_scene::art::FoliageDef,
+    root: &std::path::Path,
+    models: &[(String, bool)],
+    marks: &Marks,
+) -> bool {
+    use trino_scene::art::FoliageArea;
+    use trino_scene::foliage::{FOLIAGE_DIR, FOLIAGE_SUFFIX};
+    marks.row("foliage").who_has(ui);
+    marks.row("foliage.rules").prop(ui, "Rules", |ui| {
+        egui::ComboBox::from_id_salt("foliage-rules")
+            .selected_text(theme::several::shown(f.rules.as_str()))
+            .show_ui(ui, |ui| {
+                // (The folder is read while the list is open.)
+                let mut names: Vec<String> = std::fs::read_dir(root.join(FOLIAGE_DIR))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .filter_map(|n| Some(format!("foliage/{}", n.strip_suffix(FOLIAGE_SUFFIX)?)))
+                    .collect();
+                names.sort();
+                for name in names {
+                    if theme::option(ui, f.rules == name, &name) {
+                        f.rules = name;
+                    }
+                }
+            })
+            .response
+            .on_hover_text("assets/foliage/<name>.foliage.ron: the plants and where they may grow");
+    });
+    let kind = match f.area {
+        FoliageArea::Box(_) => "Box",
+        FoliageArea::Mesh(_) => "Mesh",
+        FoliageArea::Map { .. } => "Density map",
+    };
+    marks.row("foliage.area").prop(ui, "Area", |ui| {
+        egui::ComboBox::from_id_salt("foliage-area")
+            .selected_text(theme::several::shown(kind))
+            .show_ui(ui, |ui| {
+                if theme::option(ui, kind == "Box", "Box") && kind != "Box" {
+                    f.area = FoliageArea::Box(crate::multi::FOLIAGE_BOX);
+                }
+                if theme::option(ui, kind == "Mesh", "Mesh") && kind != "Mesh" {
+                    let first = models.first().map(|(n, _)| n.clone());
+                    f.area = FoliageArea::Mesh(first.unwrap_or_default());
+                }
+                if theme::option(ui, kind == "Density map", "Density map") && kind != "Density map"
+                {
+                    f.area = FoliageArea::Map {
+                        file: "density.png".into(),
+                        size: crate::multi::FOLIAGE_MAP,
+                    };
+                }
+            });
+    });
+    let metres = |ui: &mut egui::Ui, v: &mut f32| {
+        ui.add(theme::drag(v).speed(0.05).range(0.1..=1000.0).suffix(" m"));
+    };
+    match &mut f.area {
+        FoliageArea::Box(size) => {
+            marks.row("foliage.area.size").prop(ui, "Size", |ui| {
+                for v in size.iter_mut() {
+                    metres(ui, v);
+                }
+            });
+        }
+        FoliageArea::Mesh(model) => {
+            marks.row("foliage.area.mesh").prop(ui, "Surface", |ui| {
+                egui::ComboBox::from_id_salt("foliage-mesh")
+                    .selected_text(theme::several::shown(model.as_str()))
+                    .show_ui(ui, |ui| {
+                        for (name, _) in models {
+                            if theme::option(ui, model == name, name) {
+                                model.clone_from(name);
+                            }
+                        }
+                    });
+            });
+        }
+        FoliageArea::Map { file, size } => {
+            marks.row("foliage.area.file").prop(ui, "Map", |ui| {
+                ui.add(egui::TextEdit::singleline(file).desired_width(140.0))
+                    .on_hover_text("An 8-bit PNG under assets/foliage/: white is full density");
+            });
+            marks.row("foliage.area.size").prop(ui, "Size", |ui| {
+                for v in size.iter_mut() {
+                    metres(ui, v);
+                }
+            });
+        }
+    }
+    marks.row("foliage.density").prop(ui, "Density", |ui| {
+        ui.add(theme::drag(&mut f.density).speed(0.01).range(0.0..=8.0))
+            .on_hover_text("Multiplies every species' plants per square metre");
+    });
+    marks.row("foliage.seed").prop(ui, "Own seed", |ui| {
+        let mut own = f.seed.is_some();
+        if ui.checkbox(&mut own, "").changed() {
+            f.seed = own.then_some(0);
+        }
+        if let Some(seed) = &mut f.seed {
+            ui.add(theme::drag(seed));
+        }
+    });
+    marks.row("foliage").foot(ui, "Remove")
 }
 
 /// An entity's Light component (issue #176). Returns true to remove it.

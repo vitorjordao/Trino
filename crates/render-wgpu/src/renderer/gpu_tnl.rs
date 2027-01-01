@@ -126,6 +126,12 @@ struct MeshCtx {
     rim: [f32; 4],
     /// The camera's world position (the rim's view direction).
     eye: [f32; 4],
+    /// The world's x and z axes in view space, beside `view_up`: what a
+    /// swayed vertex moves along.
+    view_x: [f32; 4],
+    view_z: [f32; 4],
+    /// The wind ([`trino_core::wind::WindFrame::rows`]), zero without one.
+    wind: [[f32; 4]; 3],
 }
 
 /// Joint matrices of one draw: up to 128 joints × 3 rows (`Joints`, issue
@@ -158,13 +164,25 @@ const FLAG_WHOLE: u32 = 1 << 30;
 /// The draw rides its liquid's swell ([`swelling_instance`]).
 const FLAG_SWELL: u32 = 1 << 31;
 
-/// In the detail scale's word, below the exponent (a power of two has no
-/// mantissa): the normals go along the inverse transpose, the copy's
-/// triangles are wound the other way (a mirroring matrix, or the back faces
-/// alone; `affine.rs`), and a multiply draw fades to white in the fog.
+// `GpuInstance::misc[3]`, the word of what else a copy does. Its layout is
+// here and in `shaders_tnl.wgsl`, and nobody else takes a bit of it:
+//   0..15   the texture scroll's u ([`scrolled_instance`])
+//   16..18  the three flags below
+//   19..22  and 31: the share of a change of level ([`cutoff_instance`])
+//   23..26  the detail layer's UV scale ([`detail_bits`])
+//   27..30  the sway ([`swaying_instance`])
+
+/// The normals go along the inverse transpose, the copy's triangles are
+/// wound the other way (a mirroring matrix, or the back faces alone;
+/// `affine.rs`), and a multiply draw fades to white in the fog.
 const FLAG_SKEWED: u32 = 1 << 16;
 const FLAG_REWOUND: u32 = 1 << 17;
 const FLAG_MULTIPLY: u32 = 1 << 18;
+const SHARE_SHIFT: u32 = 19;
+const SHARE_HIGH_SHIFT: u32 = 31;
+const DETAIL_SHIFT: u32 = 23;
+const SWAY_SHIFT: u32 = 27;
+const SWAY_MASK: u32 = 15 << SWAY_SHIFT;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
@@ -371,10 +389,21 @@ pub fn instance(
                 ..params.emissive
             }),
             flags,
-            detail_scale.to_bits(),
+            detail_bits(detail_scale),
         ],
         palette,
     }
+}
+
+/// The detail layer's UV scale ([`trino_core::DetailTexture::scale`]: a power
+/// of two, 0 none) in its four bits: 0, or `k` for 2^(k-1).
+fn detail_bits(scale: f32) -> u32 {
+    let whole = scale as u32;
+    debug_assert!(
+        scale == 0.0 || (whole.is_power_of_two() && whole as f32 == scale && whole <= 1 << 14),
+        "a detail scale of {scale}"
+    );
+    whole.checked_ilog2().map_or(0, |k| (k + 1) << DETAIL_SHIFT)
 }
 
 /// The copy of a draw whose texture has scrolled by `offset`
@@ -387,6 +416,13 @@ pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance
     inst
 }
 
+/// The copy of a draw that moves with the wind, `steps` of 15
+/// (`trino_core::wind::sway_steps`); 0 leaves it still.
+pub fn swaying_instance(mut inst: GpuInstance, steps: u8) -> GpuInstance {
+    inst.misc[3] |= (steps as u32) << SWAY_SHIFT & SWAY_MASK;
+    inst
+}
+
 /// The copy of a multiply draw (`Blend::Multiply`, ADR 0085): the fog fades
 /// its alpha instead of tinting it. (The linear tier fogs per pixel.)
 pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
@@ -396,12 +432,12 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 
 /// The copy of a cutout draw: the first alpha it keeps
 /// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
-/// entry leaves free, and its share of a change of detail (ADR 0132) in the
-/// detail scale's word, four bits over the shape flags and the sign.
+/// entry leaves free, and its share of a change of detail (ADR 0132) in
+/// `misc[3]`, four bits and the sign.
 pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
     inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
     let share = cut.share_bits();
-    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
+    inst.misc[3] |= (share & 15) << SHARE_SHIFT | (share >> 4) << SHARE_HIGH_SHIFT;
     inst
 }
 
@@ -490,6 +526,10 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
             let e = ctx.camera().eye;
             [e.x, e.y, e.z, 0.0]
         },
+        view_x: [view.m[0][0], view.m[1][0], view.m[2][0], 0.0],
+        view_z: [view.m[0][2], view.m[1][2], view.m[2][2], 0.0],
+        // (The frame's, set by `draw`.)
+        wind: [[0.0; 4]; 3],
     }
 }
 
@@ -779,6 +819,8 @@ pub struct GpuTnl {
     /// order and draw calls.
     ctxs: Vec<MeshCtx>,
     last_ctx: Option<MeshCtx>,
+    /// The wind the next draws read.
+    wind: [[f32; 4]; 3],
     /// The frame's joint blocks, one after another: each starts at the
     /// device's offset alignment and holds its draw's joints' rows (block 0,
     /// at 0, is the identity). [`GpuDraw::joints`] is a block's byte offset.
@@ -813,6 +855,8 @@ pub(super) struct ViewCall {
     pub cutout: bool,
     /// Its surface has maps.
     pub maps: bool,
+    /// Its layers' id (a surface's, when it has maps).
+    pub layers: u16,
     pub faces: Faces,
 }
 
@@ -1024,6 +1068,7 @@ impl GpuTnl {
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
+            wind: [[0.0; 4]; 3],
             joint_rows: identity_rows(),
             joint_last: 0,
             instances: Vec::new(),
@@ -1473,6 +1518,11 @@ impl GpuTnl {
         self.end_batch();
     }
 
+    /// The wind of the draws that follow.
+    pub fn set_wind(&mut self, rows: [[f32; 4]; 3]) {
+        self.wind = rows;
+    }
+
     /// Record a draw of `instances` copies of `key.mesh` with `ctx`. A
     /// translucent, additive or water draw becomes one item per copy, each with the
     /// view depth it sorts by.
@@ -1481,7 +1531,10 @@ impl GpuTnl {
             return;
         }
         self.view = key.view;
-        let c = mesh_ctx(ctx);
+        let c = MeshCtx {
+            wind: self.wind,
+            ..mesh_ctx(ctx)
+        };
         if self.last_ctx != Some(c) {
             self.ctxs.push(c);
             self.last_ctx = Some(c);
@@ -1598,7 +1651,8 @@ impl GpuTnl {
                 // (A copy has one place in the order, whatever its size.)
                 // A pose, or a swell, takes a copy out of its sphere: it is
                 // anywhere on the picture, at its own place in the order.
-                let swells = self.pending_inst[d.first as usize].misc[2] & FLAG_SWELL != 0;
+                let copy = &self.pending_inst[d.first as usize];
+                let swells = copy.misc[2] & FLAG_SWELL != 0 || copy.misc[3] & SWAY_MASK != 0;
                 let still = d.joints == 0 && !swells;
                 let radius = if still { d.radius } else { f32::INFINITY };
                 let mut reach = Reach::of_sphere(ctx, d.order, d.center, radius);
@@ -1906,17 +1960,20 @@ impl GpuTnl {
         (base, lin)
     }
 
-    /// Whether any draw call of `range` reads a surface's maps
-    /// (`surface.rs`), in the base tier and in the linear one.
-    pub fn any_surface(&self, range: Range<u32>) -> (bool, bool) {
-        let (mut base, mut lin) = (false, false);
+    /// Mark in `needed` the pipelines the draw calls of `range` with a
+    /// surface's maps (`surface.rs`) take: by tier (base, linear) and by
+    /// whether they write depth (`deep` of the surface's slot).
+    pub fn any_surface(
+        &self,
+        range: Range<u32>,
+        deep: &dyn Fn(u16) -> bool,
+        needed: &mut [[bool; 2]; 2],
+    ) {
         for b in self.batches(range) {
-            if b.texture.is_some_and(|t| t.has_maps()) {
-                lin |= b.linear.is_some();
-                base |= b.linear.is_none();
+            if let Some(t) = b.texture.filter(|t| t.has_maps()) {
+                needed[b.linear.is_some() as usize][deep(t.layers) as usize] = true;
             }
         }
-        (base, lin)
     }
 
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
@@ -1937,8 +1994,10 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
-        // A surface's, in the base tier and in the linear one.
-        maps: [Option<&super::surface::SurfacePipes>; 2],
+        // A surface's, in the base tier and in the linear one, each without
+        // and with depth; `deep` says which a surface's slot takes.
+        maps: [[Option<&super::surface::SurfacePipes>; 2]; 2],
+        deep: &dyn Fn(u16) -> bool,
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1989,7 +2048,8 @@ impl GpuTnl {
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
             } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
-                let Some(pipes) = maps[0] else {
+                let depth = b.texture.is_some_and(|t| deep(t.layers));
+                let Some(pipes) = maps[0][depth as usize] else {
                     continue;
                 };
                 // (The lights are bound below, as any lit draw's.)
@@ -1999,7 +2059,7 @@ impl GpuTnl {
                     continue;
                 };
                 let pipes = match b.texture {
-                    Some(t) if t.has_maps() => match maps[1] {
+                    Some(t) if t.has_maps() => match maps[1][deep(t.layers) as usize] {
                         Some(p) => &p.mesh,
                         None => continue,
                     },
@@ -2076,6 +2136,7 @@ impl GpuTnl {
             opaque: pass == MeshPass::Opaque,
             cutout,
             maps: b.texture.is_some_and(|t| t.has_maps()),
+            layers: b.texture.map_or(0, |t| t.layers),
             faces,
         })
     }
@@ -2421,6 +2482,8 @@ pub(super) fn surface_pipelines(
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     (vs, fs): (&'static str, [&'static str; 3]),
+    // The entries the opaque passes take instead, writing depth.
+    deep: Option<[&'static str; 2]>,
     samples: u32,
     format: wgpu::TextureFormat,
 ) -> Family<LINEAR_MESH_PIPES> {
@@ -2428,12 +2491,16 @@ pub(super) fn surface_pipelines(
     Family::new(move |slot| {
         let i = LINEAR_PIPES[slot];
         let (pass, _, _, cut) = pipe_kind(i);
+        let opaque = match deep {
+            Some(deep) if pass == MeshPass::Opaque => deep,
+            _ => [fs[0], fs[1]],
+        };
         let fs = if pass == MeshPass::Multiply {
             fs[2]
         } else if cut {
-            fs[1]
+            opaque[1]
         } else {
-            fs[0]
+            opaque[0]
         };
         mesh_pipeline(&device, i, (&shader, &layout, vs, fs), samples, format)
     })
@@ -2922,7 +2989,7 @@ mod tests {
         // InstIn: two 3x4 matrices and two uvec4.
         assert_eq!(INSTANCE_STRIDE, 128);
         // Ten vec4f: #181 added the ground, the rim and the eye.
-        assert_eq!(core::mem::size_of::<MeshCtx>(), 160);
+        assert_eq!(core::mem::size_of::<MeshCtx>(), 240);
         assert_eq!(core::mem::size_of::<JointBlock>(), 6144);
         assert_eq!(identity_rows()[..], Mat34::IDENTITY.m[..]);
     }

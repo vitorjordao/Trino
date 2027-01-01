@@ -81,6 +81,14 @@ the frame means the GPU (resolution, MSAA, post); `batch`/`tnl` spikes mean CPU-
 draws; `update` spikes are the game's own. `scene budget` predicts the same split
 offline.
 
+**Parallax** (ADR 0122) runs in the scene pass, so `gpu_us` and the dynamic resolution see
+it. `TRINO_VIEW=steps` (or the editor's Surface view, or `scene shot --view steps --probe x,y
+--json`) shows the march's samples per pixel: black a pixel that takes none (past the fade, or
+no parallax), white for 32 and more. It counts the march alone: the eight samples of the
+relief's own shadow (High) and the three height reads of a surface without a normal map are
+not in it, so a pixel costs more than its color says. A wall that stays hot far away wants a
+shorter `fade` or fewer `steps`.
+
 **See it on the picture.** Two surface views (ADR 0119) show what the report counts:
 
 - `TRINO_VIEW=batches`: one color per draw call. A wall of one material in many colors is copies that

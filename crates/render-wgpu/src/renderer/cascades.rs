@@ -26,7 +26,7 @@ use trino_core::shadow::{ShadowMapFit, ShadowSettings, box_fit, light_axes};
 use trino_core::shadow_cascades::{MAX_CASCADES, Splits};
 
 use super::shadow_map::{Draws, LightPass, MAP_FORMAT, MapUniform};
-use super::{MapCaster, PcRenderer, Pull, geometry_state, own_triangles, world_triangles};
+use super::{MapCaster, PcRenderer, Pull, Sink, geometry_state, own_triangles, world_triangles};
 
 /// A turn of the sun a kept map may not show at all (about 3 degrees): drawn at once.
 const TURN_LOST: f32 = 1.5e-3;
@@ -407,9 +407,11 @@ impl PcRenderer {
         let mut ranges = Vec::with_capacity(casters.len());
         let mut seen = Vec::with_capacity(casters.len());
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+        // Lit in linear light, the scene reads the map itself: nothing sinks.
+        let composited = self.linear.is_none() && self.linear_sets.is_empty();
         for (at, c) in casters.iter().enumerate() {
             let from = states.len();
-            if !self.caster_state(c, &mut joints, &mut states) {
+            if !self.caster_state(c, &mut joints, composited, &mut states) {
                 continue;
             }
             let mut hasher = DefaultHasher::new();
@@ -452,13 +454,29 @@ impl PcRenderer {
         let held = sun.bytes();
         sun.begin();
         let to_light = (self.light.dir * -1.0).normalized();
-        if s.normal_bias > 0.0 {
+        let sunk = composited && casters.iter().any(|c| c.sink > 0.0);
+        if s.normal_bias > 0.0 || sunk {
+            // (Meshes drawn before the frame asked for a bias kept none:
+            // they cast whole.)
             let own = &mut self.map_own;
             own.normals.resize(own.points.len(), Vec3::ZERO);
         }
         let mut state = Vec::new();
+        let mut base = Vec::new();
         for ((at, range), seen) in ranges.iter().zip(&seen) {
             let c = &casters[*at];
+            let sink = (composited && c.sink > 0.0).then_some(Sink {
+                to_light,
+                depth: c.sink,
+            });
+            // What its kept triangles come from. (Sunk ones go along the
+            // light too; the plan's state holds the depth, and a kept map
+            // its own sun.)
+            base.clear();
+            base.extend_from_slice(&states[range.clone()]);
+            if sink.is_some() {
+                base.extend([to_light.x, to_light.y, to_light.z].map(f32::to_bits));
+            }
             // The maps drawn now that it may cast into.
             let mask = (0..count)
                 .filter(|&i| frame.redraw & (1 << i) != 0)
@@ -471,12 +489,12 @@ impl PcRenderer {
                     for (i, fit) in frame.fits.iter().enumerate().take(count) {
                         if frame.redraw & (1 << i) == 0 && casts_into(fit, seen.sphere) {
                             let reach = s.normal_bias * fit.texel;
-                            pulled(&mut state, &states[range.clone()], to_light, reach, c.both);
+                            pulled(&mut state, &base, to_light, reach, c.both);
                             sun.see(&state);
                         }
                     }
                 } else if mask == 0 {
-                    sun.see(&states[range.clone()]);
+                    sun.see(&base);
                 }
             }
             if mask == 0 {
@@ -501,7 +519,7 @@ impl PcRenderer {
                 });
                 if let Some(own) = &c.own {
                     let mine = &self.map_own;
-                    sun.loose(group, |out| own_triangles(mine, own, cuts, out, pull));
+                    sun.loose(group, |out| own_triangles(mine, own, cuts, out, pull, sink));
                     continue;
                 }
                 let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -514,20 +532,13 @@ impl PcRenderer {
                 let n = mesh.pose(c.anim, &mut joints);
                 let joints = &joints[..n];
                 match pull {
-                    Some((p, both)) => pulled(
-                        &mut state,
-                        &states[range.clone()],
-                        p.to_light,
-                        p.reach,
-                        both,
-                    ),
-                    None => {
-                        state.clear();
-                        state.extend_from_slice(&states[range.clone()]);
-                    }
+                    Some((p, both)) => pulled(&mut state, &base, p.to_light, p.reach, both),
+                    None => state.clone_from(&base),
                 }
                 sun.add(&state, limit, group, |out| {
-                    world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
+                    world_triangles(
+                        &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, pull, sink,
+                    )
                 });
             }
         }
@@ -556,6 +567,7 @@ impl PcRenderer {
         &mut self,
         c: &MapCaster,
         joints: &mut [Mat34; trino_core::POSE_JOINTS],
+        composited: bool,
         out: &mut Vec<u32>,
     ) -> bool {
         let cuts = &self.map_cuts[c.cuts.clone()];
@@ -581,6 +593,14 @@ impl PcRenderer {
             let n = mesh.pose(c.anim, joints);
             let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
             geometry_state(out, c.model, rev, &c.matrix, &joints[..n]);
+        }
+        // Where the wind has it now, and how far below its faces it casts
+        // from. (A dynamic mesh has no wind.)
+        if let Some(s) = c.sway.filter(|_| c.own.is_none()) {
+            s.state(out);
+        }
+        if composited && c.sink > 0.0 {
+            out.extend([u32::MAX, c.sink.to_bits()]);
         }
         // (A normal bias pulls a two-sided caster otherwise.)
         out.push(cuts.len() as u32 | (c.both as u32) << 31);

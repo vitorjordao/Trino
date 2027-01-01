@@ -330,6 +330,23 @@ fn the_material_editor_takes_a_set_and_switches_each_map() {
     assert_eq!(slots.len(), 1);
     assert_eq!(slots[0].texture, "sprites/brick");
     assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
+
+    // Parallax marches the layers (issue #366): on with the defaults, kept
+    // across an untick.
+    h.get_by_label("Depth by the height").click();
+    h.run();
+    let p = h.state().def.parallax.expect("a parallax");
+    assert_eq!(p, trino_scene::ParallaxDef::DEFAULT);
+    h.get_by_label("Write the depth shown").click();
+    h.run();
+    h.get_by_label("Depth by the height").click();
+    h.run();
+    assert_eq!(h.state().def.parallax, None);
+    h.get_by_label("Depth by the height").click();
+    h.run();
+    assert!(h.state().def.parallax.is_some_and(|p| p.write_depth));
+    let def = &h.state().def;
+    assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
 }
 
 struct PrimState {

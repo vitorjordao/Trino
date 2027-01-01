@@ -189,6 +189,8 @@ impl PcRenderer {
             map_world: _,
             water_state: _,
             water_sets: _,
+            wind: _,
+            sway: _,
             post: _,
             speed_blur: _,
             stereo: _,

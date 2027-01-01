@@ -198,6 +198,26 @@ fn the_shader_precompile_step_warms_the_pc_and_skips_the_consoles() {
     }
 }
 
+/// The `foliage` step (issue #374): the native profile also leans the cards
+/// in the wind, which the console looks have no tier for.
+#[test]
+fn the_foliage_step_draws_and_sways_on_the_native_profile() {
+    use trino_core::Renderer as _;
+    let save_dir = tempfile::tempdir().unwrap();
+    for gpu in [true, false] {
+        let Some((mut renderer, _)) = pc_target(SimProfile::Native, save_dir.path()) else {
+            return;
+        };
+        assert!(renderer.caps().wind_sway);
+        renderer.set_hw_tnl(gpu);
+        assert_eq!(
+            castle64::selftest::foliage(&mut renderer),
+            Ok(true),
+            "GPU path {gpu}"
+        );
+    }
+}
+
 /// The `dynamic mesh` step on the PC's profiles: the native one draws the
 /// two quads and the rewrite on both T&L paths; the console profiles take
 /// none.
@@ -358,6 +378,41 @@ fn the_surface_maps_step_probes_the_native_profile_only() {
                 let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
                 trino_golden::Goldens::new(root, "pc")
                     .check("surface_maps", &(w, h, img))
+                    .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+            }
+        }
+    }
+}
+
+/// The `parallax` step (issue #366, ADR 0122): each probe of its cards shows
+/// the cell the core's march says, on both T&L paths, and the picture is the
+/// golden; the console profiles draw no parallax.
+#[test]
+fn the_parallax_step_probes_the_native_profile_only() {
+    use castle64::parallax::{check_parallax, parallax, parallax_frame};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let native = profile == SimProfile::Native;
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(parallax(&mut renderer), Ok(native), "GPU path {gpu}");
+            if native {
+                renderer.set_internal_size(640, 480);
+                parallax_frame(&mut renderer).unwrap();
+                let (w, h) = renderer.internal_size();
+                let img = renderer.read_offscreen();
+                let caps = *trino_core::Renderer::caps(&renderer);
+                let moved = check_parallax(&caps, (w, h), |x, y| {
+                    let i = ((y * w + x) * 4) as usize;
+                    Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                });
+                println!("GPU path {gpu}: {moved:?} probes moved");
+                let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+                trino_golden::Goldens::new(root, "pc")
+                    .check("parallax", &(w, h, img))
                     .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
             }
         }

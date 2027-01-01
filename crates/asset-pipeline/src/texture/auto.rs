@@ -206,7 +206,7 @@ pub struct Choice {
 
 /// The hardware formats of `platform` for a texture of `kind`, smallest
 /// first. A data map has none on a console. On the PC a normal map's two
-/// channels are BC5's and a height or a mask's one is BC4's; on the Web the
+/// channels are BC5's and a height's one (or a red-only mask's) is BC4's; on the Web the
 /// two-color blocks of ETC1S would break them, so only UASTC is offered.
 pub fn formats(platform: Platform, kind: TexKind) -> Vec<&'static str> {
     match (platform, kind) {

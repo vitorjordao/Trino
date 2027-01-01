@@ -489,6 +489,11 @@ impl Project {
         if target != trino_scene::Target::N64 {
             return;
         }
+        for s in self.sprites.values() {
+            if let Some(lit) = &s.graded {
+                r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, lit);
+            }
+        }
         for name in pipeline::impostor::names(&self.assets_dir()) {
             let file = self.assets_dir().join(format!("n64/impostors/{name}.png"));
             if let Some((w, h, rgba)) = decode_png_rgba(&file) {

@@ -97,8 +97,9 @@ impl TexKind {
 
     /// The channels of `rgba` a shader reads as plain numbers (red, green,
     /// blue, alpha), a direction's two left out. A mask's are the ones it
-    /// uses: red alone when it is gray, and no channel that is 255 all over
-    /// beside it.
+    /// uses: a layers' control weighs three slots, so a gray one has three
+    /// (a format of one channel reads back `(r, 0, 0)`), one whose green and
+    /// blue are 0 has red alone, and an alpha of 255 all over is none.
     pub fn channels(self, rgba: &[u8]) -> [bool; 4] {
         match self {
             TexKind::Color => [true; 4],
@@ -108,9 +109,9 @@ impl TexKind {
             TexKind::Nrh => [false, false, true, true],
             TexKind::Mask => {
                 let px = rgba.as_chunks::<4>().0;
-                let gray = px.iter().all(|p| p[0] == p[1] && p[1] == p[2]);
+                let more = px.iter().any(|p| p[1] != 0 || p[2] != 0);
                 let alpha = px.iter().any(|p| p[3] != 255);
-                [true, !gray, !gray, alpha]
+                [true, more, more, alpha]
             }
         }
     }
@@ -182,10 +183,10 @@ pub fn angle_error(master: &[u8], got: &[u8]) -> AngleError {
 }
 
 /// A DirectX normal map's green points down: this turns it into glTF's
-/// (`flip_green = true`).
+/// (`flip_green = true`). Around 128, the middle: 0 and 1 are both -1.
 pub fn flip_green(rgba: &mut [u8]) {
     for p in rgba.as_chunks_mut::<4>().0 {
-        p[1] = 255 - p[1];
+        p[1] = (256 - u16::from(p[1])).min(255) as u8;
     }
 }
 
@@ -357,7 +358,9 @@ mod tests {
     #[test]
     fn a_mask_uses_the_channels_it_has() {
         let gray = [10, 10, 10, 255, 200, 200, 200, 255];
-        assert_eq!(TexKind::Mask.channels(&gray), [true, false, false, false]);
+        assert_eq!(TexKind::Mask.channels(&gray), [true, true, true, false]);
+        let red = [10, 0, 0, 255, 200, 0, 0, 255];
+        assert_eq!(TexKind::Mask.channels(&red), [true, false, false, false]);
         let four = [10, 20, 10, 255, 200, 200, 200, 90];
         assert_eq!(TexKind::Mask.channels(&four), [true; 4]);
     }

@@ -120,7 +120,8 @@ const COLOR: &str = "version = 1\n[sprites.wall]\nfile = \"sprites/wall.png\"\nm
 const MAPS: &str = "[sprites.wall_n]\nfile = \"sprites/wall_n.png\"\nkind = \"normal\"\n\
      [sprites.wall_orm]\nfile = \"sprites/wall_orm.png\"\nkind = \"orm\"\n\
      [sprites.wall_h]\nfile = \"sprites/wall_h.png\"\nkind = \"height\"\n\
-     [sprites.wall_m]\nfile = \"sprites/wall_h.png\"\nkind = \"mask\"\n";
+     [sprites.wall_m]\nfile = \"sprites/wall_h.png\"\nkind = \"mask\"\n\
+     [sprites.wall_r]\nfile = \"sprites/wall_r.png\"\nkind = \"mask\"\n";
 
 fn project(dir: &Path, manifest: &str) -> PathBuf {
     let root = dir.join("assets");
@@ -130,6 +131,7 @@ fn project(dir: &Path, manifest: &str) -> PathBuf {
         ("wall_n", normal_map()),
         ("wall_orm", orm_map()),
         ("wall_h", height_map()),
+        ("wall_r", picture(|x, y| [byte(bricks(x, y)), 0, 0, 255])),
     ] {
         write_png(&sprites.join(format!("{name}.png")), SIDE, SIDE, &rgba);
     }
@@ -155,7 +157,9 @@ fn each_kind_gets_its_format_its_chain_and_its_pixels_back() {
         ("sprites/wall_n", BcFormat::Bc5, MipAlpha::Normal, b"TSPN"),
         ("sprites/wall_orm", BcFormat::Bc7, MipAlpha::Linear, b"TSPL"),
         ("sprites/wall_h", BcFormat::Bc4, MipAlpha::Linear, b"TSPL"),
-        ("sprites/wall_m", BcFormat::Bc4, MipAlpha::Linear, b"TSPL"),
+        // (A gray control weighs three slots: BC4 would keep the first.)
+        ("sprites/wall_m", BcFormat::Bc7, MipAlpha::Linear, b"TSPL"),
+        ("sprites/wall_r", BcFormat::Bc4, MipAlpha::Linear, b"TSPL"),
     ] {
         let s = sprite(&loaded, name);
         assert!(s.mipmaps, "{name}: a data map has its levels");
@@ -165,6 +169,14 @@ fn each_kind_gets_its_format_its_chain_and_its_pixels_back() {
         let c = s.compressed.as_ref().unwrap();
         assert_eq!(c.format, format, "{name}");
         assert_eq!(c.data.len() as u64, format.chain_bytes(SIDE, SIDE));
+    }
+    let got = sprite(&loaded, "sprites/wall_m").pc_pixels();
+    let (want, got) = (height_map(), got.as_chunks::<4>().0);
+    for (want, got) in want.as_chunks::<4>().0.iter().zip(got) {
+        assert!(
+            (0..3).all(|c| want[c].abs_diff(got[c]) < 24),
+            "{want:?} {got:?}"
+        );
     }
     // The blocks of every level of the normal map stay directions: close to
     // the chain a GPU without BC makes from the master.
@@ -257,7 +269,8 @@ fn a_console_bakes_as_if_there_were_no_maps() {
         bake_all(&dir.path().join(name).join("assets"), Platform::Pc, &out).unwrap();
         let id = format!("{:08x}", asset_id("sprites/wall"));
         let mut all = files(&out);
-        all.retain(|(n, _)| n.starts_with(&id));
+        // (Beside them, what the N64 draws: for that profile alone.)
+        all.retain(|(n, _)| n.starts_with(&id) && !n.ends_with(".graded.sprite"));
         all
     };
     let (plain, with) = (pc("plain"), pc("with"));
@@ -293,11 +306,28 @@ fn the_baked_light_is_the_maps_and_only_the_consoles_have_it() {
     }
     let (lit, dark) = (lit.0 / lit.1 as f64, dark.0 / dark.1 as f64);
     assert!(lit > dark * 1.3, "{lit} over {dark}");
-    // The PC's picture is the master.
+    // The PC's picture is the master, and its N64 profile draws the N64's.
     let out = dir.path().join("pc");
     bake_all(&root, Platform::Pc, &out).unwrap();
     let loaded = load_dir(&out, None).unwrap().sprites;
-    assert!(sprite(&loaded, "sprites/wall").rgba == plain);
+    let wall = sprite(&loaded, "sprites/wall");
+    assert!(wall.rgba == plain);
+    assert!(wall.pixels_for(Platform::N64) == n64);
+    assert!(wall.pixels_for(Platform::Pc) == plain);
+}
+
+/// A flat texel has no slope either way: 128 stays, and a flipped map flipped
+/// again is the map.
+#[test]
+fn flipping_green_keeps_a_flat_texel_flat() {
+    let mut map: Vec<u8> = (0..=255u8).flat_map(|g| [128, g, 255, 255]).collect();
+    texture::flip_green(&mut map);
+    assert_eq!(map[128 * 4 + 1], 128);
+    for g in 1..=255usize {
+        let (was, is) = (decode_normal([128, g as u8]), map[g * 4 + 1]);
+        assert_eq!(decode_normal([128, is])[1], -was[1], "{g}");
+    }
+    assert_eq!(map[1], 255, "0 and 1 are both -1");
 }
 
 /// 1024 x 1024: a color, a normal, a packed map and a height are 4.7 MiB with

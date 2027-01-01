@@ -87,7 +87,8 @@ pub struct BakedEntry {
     /// A sprite's KTX2 file (Web bakes only, when its Web format is
     /// `KTX2-ETC1S` or `KTX2-UASTC`).
     pub ktx2: Option<String>,
-    /// A model's console-graded twin (PC bakes only, when it names a
+    /// A `bake_light` sprite's twin with the light of its maps painted in, as
+    /// the N64 draws it (PC bakes only), or a model's console-graded twin (when it names a
     /// `grading` LUT): what the PC's console profiles draw (issue #64).
     pub graded: Option<String>,
     /// True if this bake changed the output bytes on disk.
@@ -373,6 +374,19 @@ fn bake_in(
                 manifest.paint_light(assets_root, decl, w, h, &mut px)?;
                 lit = Some(px);
             }
+            // What the N64 draws, for the PC's N64 profile. (An N64 master of
+            // another size has no place in this one's.)
+            let painted = n64.as_ref().filter(|(nw, nh, _)| {
+                decl.bake_light.is_some() && opts.console_grading && (*nw, *nh) == (w, h)
+            });
+            let (graded, lit_changed) = match painted {
+                Some((w, h, px)) => {
+                    let file = format!("{id:08x}.graded.sprite");
+                    let changed = session.write(&file, &tspr_chain(*w, *h, px, None))?;
+                    (Some(file), changed)
+                }
+                None => (None, false),
+            };
             let t = bake_texture(
                 session,
                 id,
@@ -405,8 +419,8 @@ fn bake_in(
                 n64_format: t.n64_format,
                 compressed: t.compressed,
                 ktx2: t.ktx2,
-                graded: None,
-                changed: changed || t.changed,
+                graded,
+                changed: changed || lit_changed || t.changed,
                 groups: Vec::new(),
                 follows: None,
                 of: None,

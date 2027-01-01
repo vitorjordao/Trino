@@ -248,13 +248,14 @@ impl Assets<'_> {
             }
         };
         let (w, h) = img.dimensions();
-        if !w.is_power_of_two() || !h.is_power_of_two() {
+        if !trino_core::mip::chainable(w, h) {
             report.warn(
                 "texture_size",
                 scope,
                 format!(
-                    "the {what} `{name}` is {w}x{h}: a map needs sides that are powers of two: \
-                     left out"
+                    "the {what} `{name}` is {w}x{h}: a map needs sides that are powers of two, \
+                     {} at least: left out",
+                    trino_core::mip::MIN_SIDE
                 ),
             );
             return None;

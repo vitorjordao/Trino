@@ -239,7 +239,8 @@ kind = "orm"                 # occlusion, roughness, metal in red, green, blue
 Without `kind` a texture is a color, and its bytes are what they were. A data map's numbers are
 read as they are (no sRGB anywhere), its levels are made by its kind (a normal map's stay
 directions), and it always has them: powers of two, no `mipmaps = false`. The PC gives a normal
-map BC5, a height or a mask BC4 and a packed map BC7; the Web linear KTX2 (UASTC). `auto` judges
+map BC5, a height BC4 and a packed map BC7 (a mask too, unless it has red alone: a gray control
+weighs three slots); the Web linear KTX2 (UASTC). `auto` judges
 a normal map by its angles (`quality` low 2, normal 1, high 0.5 degrees on average, twice that on the
 Web, or `max_angle`) and the others by their worst channel (low 25, normal 30, high 35 dB, or `min_psnr`). The N64 and the 3DS bake none of them: put the
 maps' shade in the color there with `bake_light` on the **color** sprite. A surface is shaded by

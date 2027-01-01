@@ -539,7 +539,7 @@ kind = "orm"
 | `normal` | R to the right, G **up** the picture (OpenGL, glTF, Blender, Unity); B is worked out | BC5 | KTX2 UASTC |
 | `orm` | R occlusion, G roughness, B metal (glTF's order) | BC7 or BC1 | UASTC |
 | `height` | R, white the highest | BC4 | UASTC |
-| `mask` | R when the picture is gray, else what it has (a layers' control) | BC4, BC7 | UASTC |
+| `mask` | every channel it uses (a layers' control: a gray one weighs three slots); R alone when green and blue are 0 | BC4, BC7 | UASTC |
 
 - **Sides are powers of two and the levels are always there**: a normal map far away at one
   level is noise. `mipmaps = false` on one fails the bake.

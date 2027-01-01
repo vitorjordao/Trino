@@ -210,7 +210,7 @@ fn a_trim_a_detail_and_a_layer_are_each_reported() {
         LayerBlend::Overlay,
     ));
     let mesh = Mesh::from_tmdl(&blob).unwrap();
-    let drawn = texel::drawn(mesh, &ModelParams::DEFAULT, &[], Some(&layers));
+    let drawn = texel::drawn(mesh, &ModelParams::DEFAULT, &[], Some(&layers), &[]);
     assert_eq!(
         drawn.iter().map(|d| d.use_).collect::<Vec<_>>(),
         [Use::Base, Use::Layer(1)]
@@ -218,6 +218,67 @@ fn a_trim_a_detail_and_a_layer_are_each_reported() {
     assert!(drawn[1].use_.judged());
     let spread = texel::spread(&drawn[1], &Mat34::IDENTITY, (64, 64)).unwrap();
     near(spread.median, 256.0);
+}
+
+/// A material's `layers` are measured where a scene draws them: over a whole
+/// model and on one submesh of two, at their own repeats, on the PC and not
+/// on a console (which draws the base alone).
+#[test]
+fn a_materials_layers_are_measured() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    std::fs::write(
+        dir.path().join("assets/materials/layered.material.ron"),
+        "(version: 1, layers: (slots: [(texture: \"sprites/grain\", scale: 4.0)]))",
+    )
+    .unwrap();
+    // The cube whole, and the house's second material (the roof) alone.
+    let scene = scene_text(&[
+        entity(
+            "cube",
+            "models/cube",
+            0.0,
+            1.0,
+            ", material: Some(\"materials/layered\")",
+        ),
+        entity(
+            "house",
+            "models/house",
+            3.0,
+            1.0,
+            ", materials: [\"\", \"materials/layered\"]",
+        ),
+    ]);
+    let seen = surfaces(dir.path(), Platform::Pc, &scene);
+    let layers: Vec<_> = seen
+        .surfaces
+        .iter()
+        .filter(|s| matches!(s.use_, Use::Layer(_)))
+        .map(|s| (s.entity.as_str(), s.submesh, s.texture.as_str()))
+        .collect();
+    assert_eq!(
+        layers,
+        [("cube", 0, "sprites/grain"), ("house", 1, "sprites/grain"),]
+    );
+    // 64 texels four times over a face of 1 m, and held to the target.
+    let of = |entity: &str| {
+        seen.surfaces
+            .iter()
+            .find(|s| s.entity == entity && s.use_ == Use::Layer(0))
+            .unwrap()
+    };
+    near(of("cube").spread.median, 256.0);
+    assert_eq!(of("cube").target, Some(512.0));
+    assert_eq!(of("cube").verdict, Some(Verdict::Under));
+    // The N64 draws no layers.
+    let n64 = surfaces(dir.path(), Platform::N64, &scene);
+    assert!(
+        n64.surfaces
+            .iter()
+            .all(|s| !matches!(s.use_, Use::Layer(_))),
+        "{:?}",
+        n64.surfaces
+    );
 }
 
 #[test]
@@ -572,4 +633,48 @@ fn ten_thousand_entities() {
         assert_eq!(s.spreads_measured, 1);
         assert!(s.culled > 0);
     }
+}
+
+/// `[art] groups` holds the project's target to those groups' models (the
+/// engine's own manifest holds the old street alone, ADR 0120 §7).
+#[test]
+fn art_groups_say_which_models_the_target_holds() {
+    let dir = tmp();
+    project(
+        dir.path(),
+        &format!("{ART}groups = [\"street\"]\n[groups.street]\n"),
+    );
+    let path = dir.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "texture = \"sprites/big\"\n",
+        "texture = \"sprites/big\"\ngroups = [\"street\"]\n",
+    );
+    std::fs::write(&path, &text).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/cube", Platform::Pc), Some(512.0));
+    assert_eq!(m.texel_target("models/house", Platform::Pc), None);
+    // The scene measures both and judges the street's alone.
+    let scene = scene_text(&[
+        entity("cube", "models/cube", 0.0, 50.0, ""),
+        entity("house", "models/house", 3.0, 50.0, ""),
+    ]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    assert!(s.surfaces.iter().any(|x| x.model == "models/house"));
+    for x in &s.surfaces {
+        assert_eq!(x.verdict.is_some(), x.model == "models/cube", "{x:?}");
+    }
+    // A model's own target holds outside the groups.
+    let own = text.replace(
+        "submeshes = true\n",
+        "submeshes = true\ntexel_density = 16\n",
+    );
+    std::fs::write(&path, own).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/house", Platform::Pc), Some(16.0));
+    // A group no model is in is a typo, and says so.
+    let typo = text.replace("32 }\ngroups = [\"street\"]", "32 }\ngroups = [\"stret\"]");
+    assert_ne!(typo, text);
+    std::fs::write(&path, typo).unwrap();
+    let err = manifest(dir.path()).unwrap_err();
+    assert!(err.contains("stret"), "{err}");
 }

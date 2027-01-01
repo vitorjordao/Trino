@@ -3064,6 +3064,15 @@ pub type ModelBoundsMap = std::collections::BTreeMap<String, ([f32; 3], [f32; 3]
 /// `models/<name>` to its submesh count (models with ranges only).
 pub type SubmeshCounts = std::collections::BTreeMap<String, usize>;
 
+/// The bind-pose box of a model as the PC bakes it, if it does.
+pub(crate) fn pc_bounds(
+    assets_root: &Path,
+    decl: &crate::manifest::ModelDecl,
+) -> Option<([f32; 3], [f32; 3])> {
+    let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file).ok()?;
+    tmdl_bounds(&bake_model(&source, &decl.options()).ok()?)
+}
+
 /// [`manifest_model_bounds`] and, for each model with submeshes (TMDL
 /// `SUBM`, issue #177), how many it has (`models/<name>` to the count; a
 /// model drawn as one batch is not listed): what `scene check` and the scene

@@ -98,9 +98,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `shadows.undrawn`.
 - **A variant's `visible: Some(false)` takes an entity's look, not its collider** (GitHub #381,
   [ADR 0009](docs/adr/0009-platform-aware-authoring.md) §1: only `disabled` removes gameplay).
-  Until now the platform lost the collider, character, props and cells too, and a floor hidden on
-  the N64 let the player fall. What is hidden there now stays as a node without a model. To take
-  it all away as before, use `disabled: true`. An entity's own `visible: false` is unchanged: it
+  Until now the platform lost the collider and the character too, and a floor hidden on the N64
+  let the player fall. A hidden entity with one now stays there as a node without a model, which
+  references still name; its cells, portals, props, lights and sounds leave as before. To take
+  the collider away too, use `disabled: true`. An entity's own `visible: false` is unchanged: it
   is out everywhere.
 - **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
   `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and

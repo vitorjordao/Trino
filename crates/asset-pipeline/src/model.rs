@@ -1103,7 +1103,7 @@ impl MeshData {
             self.check_submeshes()?;
         }
         let ranged_texture = split && self.submeshes.iter().any(|r| r.texture.is_some());
-        if self.texture.is_some() || ranged_texture {
+        if self.texture.is_some() || ranged_texture || !self.surf.is_empty() {
             if self.uvs.len() != self.positions.len() {
                 return Err(format!(
                     "textured model has {} UVs for {} vertices (export TEXCOORD_0)",
@@ -1713,9 +1713,10 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         .as_deref()
         .map(trino_core::asset_id)
         .or(gltf_texture);
-    // UVs ride along when the model or one of its submeshes is textured.
+    // UVs ride along when the model or one of its submeshes is textured, and
+    // on a palette model: its surfaces are sampled by them.
     let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
-    if data.texture.is_none() && !ranged {
+    if data.texture.is_none() && !ranged && data.surf.is_empty() {
         data.uvs.clear();
     }
     data.anim_compression = opts.anim_compression;
@@ -2754,6 +2755,12 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
             let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
                 .map_err(|e| err(&e))?;
             if let Some(palette) = &opts.palette {
+                if reader.read_tex_coords(0).is_none() {
+                    return Err(err(&format!(
+                        "mesh `{}` has no TEXCOORD_0: a palette model's surfaces are sampled by its UVs (unwrap it, and export UVs)",
+                        mesh.name().unwrap_or("unnamed")
+                    )));
+                }
                 let color1: Option<Vec<[u8; 4]>> = reader
                     .read_colors(1)
                     .filter(|_| palette.color1)

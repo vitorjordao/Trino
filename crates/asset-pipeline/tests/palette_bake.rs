@@ -29,6 +29,11 @@ const OCCLUSION: [f32; 6] = [1.0, 0.0, 1.0, 1.0, 1.0, 1.0];
 /// `COLOR_0`. `attributes` writes `_ENTRY`, `_DIRT` and `_OCCL`; `color1`
 /// writes the same as a second color set.
 fn write_wall(path: &Path, attributes: bool, color1: bool) {
+    write_wall_uv(path, attributes, color1, true);
+}
+
+/// The same, with or without `TEXCOORD_0`.
+fn write_wall_uv(path: &Path, attributes: bool, color1: bool, uvs: bool) {
     let mut g = Gltf::new();
     let positions: Vec<f32> = (0..6)
         .flat_map(|k| [k as f32, (k % 2) as f32, 0.0])
@@ -38,6 +43,10 @@ fn write_wall(path: &Path, attributes: bool, color1: bool) {
     let white = g.f32s("VEC4", &[1.0; 24]);
     let i = g.u16s("SCALAR", &[5, 3, 4, 0, 1, 2]);
     let mut extra = String::new();
+    if uvs {
+        let uv: Vec<f32> = (0..6).flat_map(|k| [k as f32, (k % 2) as f32]).collect();
+        extra += &format!(r#", "TEXCOORD_0": {}"#, g.f32s("VEC2", &uv));
+    }
     if attributes {
         let e = g.f32s("SCALAR", &ENTRIES.map(|e| e as f32));
         let d = g.f32s("SCALAR", &DIRT);
@@ -274,6 +283,9 @@ fn surface_values_bake_into_surf_through_the_reordering() {
             assert_eq!((color, slot), (Color::WHITE, 0), "{name}");
         }
         assert!(moved > 0, "the bake reordered vertices");
+        // No texture of its own, and the UVs are there to sample by.
+        let mesh = Mesh::from_tmdl(&model(&loaded, name).tmdl).unwrap();
+        assert!(mesh.has_uvs(), "{name}: TXUV");
     }
     assert!(
         vertices(&model(&loaded, "plain").tmdl)
@@ -386,6 +398,14 @@ fn the_messages_name_what_is_wrong() {
     assert!(e.contains("models/wall"), "{e}");
     assert!(e.contains("1 (3 vertices)"), "{e}");
     assert!(e.contains("it has 1 (0 to 0)"), "{e}");
+
+    // No UVs to sample the surfaces by.
+    palette(PALETTE);
+    let wall = root.join("shared/models/wall.gltf");
+    write_wall_uv(&wall, true, false, false);
+    let e = error(&root, dir.path());
+    assert!(e.contains("wall.gltf") && e.contains("TEXCOORD_0"), "{e}");
+    write_wall(&wall, true, false);
 
     // A texture of another size names its entry.
     palette(PALETTE);

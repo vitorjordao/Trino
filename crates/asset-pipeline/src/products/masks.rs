@@ -56,6 +56,18 @@ impl Around {
     }
 }
 
+/// Is `item` ground, what [`AutoMask::Ground`] measures from: tagged
+/// `ground`, or named so, itself or a group it is in (`ground`, `ground-2`,
+/// `yard/ground/tile_3`)?
+pub fn is_ground(item: &DrawItem) -> bool {
+    let named = |part: &str| {
+        part.strip_prefix("ground").is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(|c: char| !c.is_alphabetic())
+        })
+    };
+    item.tags.iter().any(|t| t == "ground") || item.name.split('/').any(named)
+}
+
 /// The surfaces the automatic `masks` give `item`'s vertices, placed as
 /// `mesh` ([`PaintMesh::placed`]). Only what stands around counts: the item
 /// itself is no neighbour and no ground of its own.
@@ -89,12 +101,13 @@ pub fn auto_surfaces(
         let mut near = Vec::new();
         world.in_box(&region, &mut near);
         for &other in near.iter().filter(|&&o| o != item && world.solid(o)) {
+            let ground = is_ground(&world.resolved().items[other as usize]);
             world.triangles(other, &mut |p, _, _, _| {
                 let t = p.map(|v| [v.x, v.y, v.z]);
                 let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
-                // Ground is what lies flat enough to stand on, whichever way
-                // it winds.
-                if n[1] * n[1] > 0.25 * dot(n, n) {
+                // Of the ground, what lies flat enough to stand on,
+                // whichever way it winds.
+                if ground && n[1] * n[1] > 0.25 * dot(n, n) {
                     flat.push(t);
                 }
                 all.push(t);
@@ -367,6 +380,18 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         ..StageReport::default()
     };
     let (edits, blobs, models) = (out.edits.len(), out.blobs.len(), out.models.len());
+    let asks_ground = |i: &DrawItem| {
+        i.art.as_ref().is_some_and(|a| {
+            (a.auto_masks.iter()).any(|m| matches!(m, AutoMask::Ground { .. }))
+        })
+    };
+    let items = &input.resolved.items;
+    if items.iter().any(asks_ground) && !items.iter().any(is_ground) {
+        report.decisions.push(
+            "auto_masks Ground: nothing is tagged or named `ground`, so it gives no dirt"
+                .to_string(),
+        );
+    }
     for (index, item) in input.resolved.items.iter().enumerate() {
         let painted = item
             .art

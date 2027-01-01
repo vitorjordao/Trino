@@ -320,3 +320,71 @@ fn a_baked_scene_names_the_mask_of_each_painted_node() {
     let resolved = resolve_for(&plain, &lib, 0.0, Target::Pc);
     assert_eq!(blob, to_tscn_of(&plain, &resolved, &Default::default()).0);
 }
+
+/// A wall on a plinth has no dirt at its foot unless the plinth is ground:
+/// tagged or named so.
+#[test]
+fn only_ground_gives_ground_dirt() {
+    let dir = project("plinth");
+    let models = models(&dir);
+    // The plinth's top is the wall's foot; the ground is far below.
+    let stand = |name: &str, extra: &str| {
+        let plinth = format!(
+            r#"(name: "{name}", static: true, transform: (pos: (0.0, -1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/slab")), {extra}),"#
+        );
+        let wall = house("house", 0.0, "auto_masks: [Ground(height: 1.0)]");
+        let s = scene(-5.0, &format!("{plinth}{wall}"));
+        let (resolved, made) = make(&dir, &s, &models, Target::Pc);
+        assert!(made.problems.is_empty(), "{:?}", made.problems);
+        masks(&resolved, &made).remove("house")
+    };
+    assert_eq!(stand("plinth", ""), None, "a plinth is no ground");
+    for (name, extra) in [("plinth", r#"tags: ["ground"],"#), ("ground_2", "")] {
+        let surf = stand(name, extra).expect("a mask");
+        let foot = dirt_at(&models["models/box"], &surf, 0.0);
+        assert!(foot.iter().all(|&d| d == 255), "{name} {extra}: {foot:?}");
+    }
+}
+
+/// Occlusion rays: the side of a box that faces a near neighbour is darkened,
+/// the side turned away is not.
+#[test]
+fn occlusion_darkens_what_a_neighbour_hides() {
+    let dir = project("rays");
+    let models = models(&dir);
+    let auto = "auto_masks: [Occlusion(distance: 1.0)]";
+    let boxes = format!("{}{}", house("house", 0.0, auto), house("wall", 2.25, ""));
+    // The ground far below hides nothing.
+    let (resolved, made) = make(&dir, &scene(-5.0, &boxes), &models, Target::Pc);
+    assert!(made.problems.is_empty(), "{:?}", made.problems);
+    let surf = masks(&resolved, &made).remove("house").expect("a mask");
+    let mesh = PaintMesh::from_tmdl(&models["models/box"]).unwrap();
+    let side = |x: f32| -> Vec<u8> {
+        (mesh.positions.iter().zip(&mesh.normals).zip(&surf))
+            .filter(|((_, n), _)| (n[0] - x).abs() < 0.1)
+            .map(|(_, s)| s[Channel::Occlusion.byte()])
+            .collect()
+    };
+    let (near, far) = (side(1.0), side(-1.0));
+    assert!(!near.is_empty() && !far.is_empty());
+    assert!(near.iter().all(|&o| o > 20), "{near:?}");
+    assert!(far.iter().all(|&o| o == 0), "{far:?}");
+}
+
+/// Every automatic mask at once on one scene: the same bytes on every
+/// machine.
+#[test]
+fn the_automatic_masks_are_the_same_everywhere() {
+    let dir = project("hash");
+    let models = models(&dir);
+    let auto = "auto_masks: [Ground(height: 1.5), Occlusion(distance: 1.0), \
+                Wet(below: 0.8), Moss(up: 0.7, north: 0.3)]";
+    let boxes = format!("{}{}", house("house", 0.0, auto), house("wall", 2.25, ""));
+    let (resolved, made) = make(&dir, &scene(-0.25, &boxes), &models, Target::Pc);
+    assert!(made.problems.is_empty(), "{:?}", made.problems);
+    let surf = masks(&resolved, &made).remove("house").expect("a mask");
+    let hash = (surf.as_flattened().iter()).fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+        (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+    });
+    assert_eq!(hash, 0, "{surf:?}");
+}

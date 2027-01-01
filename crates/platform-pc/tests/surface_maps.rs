@@ -19,14 +19,14 @@ use std::path::PathBuf;
 use common::{headless, model, sprite, write_png};
 use surface_ref::{Panel, Picture, RefScene, blob_of, compare};
 use trino_asset_pipeline::rig::{Binding, chain};
-use trino_core::debug_view::{DebugProbe, DebugView, depth_of, sample_value};
+use trino_core::debug_view::{DebugProbe, DebugView, LodTag, depth_of, sample_value};
 use trino_core::lit::{Ambient, LinearLight, Reflection};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     Blend, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh, Instance,
-    LayerBlend, LayersId, LocalLight, Mat34, Material, ModelParams, QualitySettings, RenderTarget,
-    Renderer, SpriteId, SubmeshSurface, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps,
-    SurfaceSetting, TexFilter, Vec2, Vec3, Water,
+    LayerBlend, LayersId, LocalLight, LodFade, Mat34, Material, ModelId, ModelParams,
+    QualitySettings, RenderTarget, Renderer, SpriteId, SubmeshSurface, Surface, SurfaceLayer,
+    SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -73,6 +73,8 @@ const MASK: &str = "sprites/ctl";
 const SAND: &str = "sprites/sand";
 const SOOT: &str = "sprites/soot";
 const GRAIN: &str = "sprites/grain";
+/// The wall with holes in it.
+const FENCE: &str = "sprites/fence";
 
 /// A soft height, 0..=1, that repeats and is the same in no two directions.
 fn hills(u: f32, v: f32) -> f32 {
@@ -91,6 +93,13 @@ fn pictures() -> HashMap<SpriteId, Picture> {
         (
             BASE,
             of(&|u, v| [0.45 + 0.3 * wave(u, v), 0.4 + 0.2 * wave(v, u), 0.35, 1.0]),
+        ),
+        (
+            FENCE,
+            of(&|u, v| {
+                let a = 0.5 + 1.5 * (2.0 * u * TAU).sin() * (v * TAU).sin();
+                [0.45 + 0.3 * wave(u, v), 0.5, 0.3, a]
+            }),
         ),
         (NORMAL, Picture::normal_of(SIDE, hills, relief, WIDE)),
         (
@@ -328,7 +337,8 @@ const VIEWS: [(DebugView, f32); 7] = [
 ];
 
 /// Every third pixel of the last frame against what the core says `view` has
-/// of the reference's surface there: how many were read, those past `most`,
+/// of the reference's surface there, the holes of its picture and their edges
+/// aside ([`holes`]): how many were read, those past `most`,
 /// and the worst difference.
 fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize, usize, f32) {
     let size = r.internal_size();
@@ -339,6 +349,9 @@ fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize,
             let Some(sample) = scene.sample(size, (x, y)) else {
                 continue;
             };
+            if scene.alpha(size, (x, y)).unwrap() < 0.6 {
+                continue;
+            }
             let got = values[(y * size.0 + x) as usize];
             let want = sample_value(view, &sample);
             assert_eq!(got[3], want[3], "{} at {x},{y}", view.key());
@@ -354,6 +367,22 @@ fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize,
         }
     }
     (seen, over, worst)
+}
+
+/// How many of those pixels are well inside a hole, where the picture's alpha
+/// is under `from`, and how many of them the view shows a surface in.
+fn holes(r: &PcRenderer, scene: &RefScene, from: f32) -> (usize, usize) {
+    let size = r.internal_size();
+    let values = r.read_view_values().unwrap();
+    let at = (1..size.1 - 1).step_by(3);
+    let at = at.flat_map(|y| (1..size.0 - 1).step_by(3).map(move |x| (x, y)));
+    let open = at.filter(|p| {
+        scene.sample(size, *p).is_some() && scene.alpha(size, *p).unwrap() < from - 0.05
+    });
+    open.fold((0, 0), |(all, filled), (x, y)| {
+        let shown = values[(y * size.0 + x) as usize][3] != 0.0;
+        (all + 1, filled + shown as usize)
+    })
 }
 
 /// A debug view (ADR 0119) reads the maps as the light does: each value over
@@ -440,7 +469,8 @@ fn every_view_reads_a_mapped_wall_through_opengl() {
 }
 
 /// Draws with maps and without in one frame, whole, blended and cut: each
-/// takes its own group of textures.
+/// takes its own group of textures. The mapped wall's picture has holes, and
+/// nothing is drawn in them.
 #[test]
 fn a_view_draws_mapped_and_plain_walls_together() {
     let _g = gpu();
@@ -461,6 +491,7 @@ fn a_view_draws_mapped_and_plain_walls_together() {
         ),
         panel("models/right", at(1.05), -0.1, 0.0, UPRIGHT, plain),
     ];
+    scene.panels[0].base = sprite(FENCE);
     scene.upload(&mut r);
     for linear in [None, Some(linear())] {
         scene.linear = linear;
@@ -489,6 +520,12 @@ fn a_view_draws_mapped_and_plain_walls_together() {
                     assert!(seen > 1_000, "{what}");
                     let few = over as f32 <= 0.002 * seen as f32;
                     assert!(few && worst <= 3.0 * most, "{what}");
+                    // (What blends shows from a tenth on.)
+                    let (open, filled) = holes(&r, &scene, if way == "cut" { 0.5 } else { 0.1 });
+                    assert!(
+                        open > 300 && filled == 0,
+                        "{what}: {filled} of {open} holes"
+                    );
                 }
             }
         }
@@ -512,6 +549,115 @@ fn skinned(p: &Panel, place: &Mat34) -> Vec<u8> {
     skin.encode().unwrap()
 }
 
+/// How [`skinned`] is put down by its two joints.
+fn skin_place() -> Mat34 {
+    Mat34::from_rotation_scale_translation(
+        Vec3::new(0.4, 1.1, -0.3),
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(0.5, -0.7, 0.2),
+    )
+}
+
+/// [`skinned`] in the pose that puts it where the panel is.
+fn draw_skin(r: &mut PcRenderer, skin: ModelId, params: &ModelParams) {
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let up = Mat34::from_rotation_scale_translation(Vec3::ZERO, one, up);
+    let pose = [skin_place(), skin_place().mul(&up)];
+    let anim = r.push_joint_pose(skin, &pose, None);
+    assert!(anim.is_some());
+    let params = ModelParams { anim, ..*params };
+    r.draw_model_matrix(skin, &Mat34::IDENTITY, Material::VertexLit, &params);
+}
+
+/// Under a view too, a mapped wall is the reference's as a skin, as copies
+/// and while one level of detail takes another's place, each pixel then of
+/// the level that has it (ADR 0132).
+#[test]
+fn a_view_reads_a_mapped_wall_however_it_is_drawn() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let surface = Surface::of(maps()).with_layers(layers().with_relief(25));
+    let mut scene = one(surface, UPRIGHT);
+    scene.upload(&mut r);
+    let skin = model("models/skin");
+    r.upload_mesh(skin, skinned(&scene.panels[0], &skin_place()));
+    let fade = LodFade {
+        amount: 100,
+        out: false,
+    };
+    let mut failed = Vec::new();
+    for linear in [None, Some(linear())] {
+        scene.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for way in ["skin", "instances", "a change of detail"] {
+                let draw = |r: &mut PcRenderer| {
+                    let p = &scene.panels[0];
+                    let params = p.params_in(r);
+                    match way {
+                        "skin" => draw_skin(r, skin, &params),
+                        "instances" => {
+                            // (The first copy is behind the camera.)
+                            let away = Mat34::from_rotation_scale_translation(
+                                Vec3::ZERO,
+                                Vec3::ONE,
+                                Vec3::new(0.0, 0.0, -9.0),
+                            );
+                            let copies = [away, Mat34::IDENTITY].map(Instance::new);
+                            r.draw_model_instances(p.model, &copies, &params);
+                        }
+                        _ => {
+                            for out in [true, false] {
+                                assert!(r.set_lod_fade(Some(LodFade { out, ..fade })));
+                                r.set_draw_lod(LodTag::level(if out { 1 } else { 2 }));
+                                let lit = Material::VertexLit;
+                                r.draw_model_matrix(p.model, &Mat34::IDENTITY, lit, &params);
+                            }
+                            r.set_lod_fade(None);
+                        }
+                    }
+                };
+                let what = format!("{way}, linear {}, gpu {hw}", scene.linear.is_some());
+                for (view, most) in VIEWS {
+                    assert!(r.set_debug_view(view));
+                    scene.draw_by(&mut r, draw);
+                    assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw, "{what}");
+                    let (seen, over, worst) = held(&r, &scene, view, most);
+                    let what =
+                        format!("{what}, {}: {over} of {seen}, worst {worst:.4}", view.key());
+                    eprintln!("{what}");
+                    assert!(seen > 2_000, "{what}");
+                    if over as f32 > FEW * seen as f32 || worst > 2.0 * most {
+                        failed.push(what);
+                    }
+                }
+                if way != "a change of detail" {
+                    continue;
+                }
+                r.set_debug_view(DebugView::Lod);
+                scene.draw_by(&mut r, draw);
+                let values = r.read_view_values().unwrap();
+                let mut of = [0, 0];
+                for (x, y) in (1..SIZE.1 - 1).flat_map(|y| (1..SIZE.0 - 1).map(move |x| (x, y))) {
+                    if scene.sample(SIZE, (x, y)).is_none() {
+                        continue;
+                    }
+                    let has = fade.has(x, y);
+                    let level = LodTag::level(1 + has as u8).slot();
+                    let got = values[(y * SIZE.0 + x) as usize];
+                    assert_eq!(got, [f32::from(level), 0.0, 0.0, 1.0], "{what}, {x},{y}");
+                    of[has as usize] += 1;
+                }
+                assert!(of[0] > 5_000 && of[1] > 5_000, "{what}: {of:?}");
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// Whatever way the wall is drawn it is the reference's wall, on both paths
 /// and both tiers: a copy of several, a skin, a mesh of this frame, a blended
 /// draw, light added to a black frame, a render target, a mesh mirrored by its
@@ -526,12 +672,7 @@ fn every_way_to_draw_matches_the_reference() {
     let mut scene = one(surface, UPRIGHT);
     scene.upload(&mut r);
     let skin = model("models/skin");
-    let place = Mat34::from_rotation_scale_translation(
-        Vec3::new(0.4, 1.1, -0.3),
-        Vec3::new(1.0, 1.0, 1.0),
-        Vec3::new(0.5, -0.7, 0.2),
-    );
-    r.upload_mesh(skin, skinned(&scene.panels[0], &place));
+    r.upload_mesh(skin, skinned(&scene.panels[0], &skin_place()));
     let screen = RenderTarget::new("targets/wall", SIZE.0 as u16, SIZE.1 as u16);
     let ways = [
         "instances",
@@ -562,17 +703,7 @@ fn every_way_to_draw_matches_the_reference() {
                         let copies = [Instance::new(Mat34::IDENTITY)];
                         r.draw_model_instances(id, &copies, &params);
                     }
-                    "skin" => {
-                        let up = Mat34::from_rotation_scale_translation(
-                            Vec3::ZERO,
-                            Vec3::new(1.0, 1.0, 1.0),
-                            Vec3::new(0.0, 1.0, 0.0),
-                        );
-                        let pose = [place, place.mul(&up)];
-                        params.anim = r.push_joint_pose(skin, &pose, None);
-                        assert!(params.anim.is_some());
-                        r.draw_model_matrix(skin, &Mat34::IDENTITY, lit, &params);
-                    }
+                    "skin" => draw_skin(&mut r, skin, &params),
                     "dynamic" => {
                         let v = [0, 1, 2, 3].map(|k| DynVertex {
                             uv: p.uv[k],

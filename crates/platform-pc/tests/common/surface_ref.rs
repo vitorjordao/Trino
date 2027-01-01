@@ -324,6 +324,12 @@ impl RefScene {
         })
     }
 
+    /// The alpha of the base's picture there.
+    pub fn alpha(&self, size: (u32, u32), (x, y): (u32, u32)) -> Option<f32> {
+        let at = self.hit(size, x, y)?;
+        Some(self.read(self.panels[at.panel].base, at.uv)?.a)
+    }
+
     /// What a debug view (ADR 0119) finds there.
     pub fn sample(&self, size: (u32, u32), at: (u32, u32)) -> Option<DebugSample> {
         let m = self.made(size, at)?;

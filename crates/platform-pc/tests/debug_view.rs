@@ -1234,6 +1234,67 @@ fn a_change_of_level_shows_both_levels() {
     }
 }
 
+/// What blends fades by its opacity while its level changes (ADR 0132), and a
+/// view shows it by the one it had before: thin glass does not go out of
+/// sight, and what was too thin to show does not come into it.
+#[test]
+fn a_change_of_level_keeps_thin_glass_in_sight() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    // (Alphas on both sides of a tenth, 26, far enough for the faded one's
+    // rounding to a byte.)
+    let panes = [
+        (38, [-1.5, 0.3, 0.0]),
+        (30, [0.0, 0.3, 0.0]),
+        (8, [1.5, 0.3, 0.0]),
+    ];
+    let tints = [(230, 60, 40), (40, 90, 220)];
+    for (gpu_path, tier) in [
+        (true, Tier::Base),
+        (true, Tier::Linear),
+        (false, Tier::Base),
+        (false, Tier::Linear),
+    ] {
+        r.set_hw_tnl(gpu_path);
+        for amount in [10, 60, 128, 200, 245] {
+            for view in [DebugView::Lod, DebugView::Base] {
+                assert!(r.set_debug_view(view));
+                begin(&mut r, tier);
+                for (k, out) in [true, false].into_iter().enumerate() {
+                    assert!(r.set_lod_fade(Some(LodFade { amount, out })));
+                    let (red, green, blue) = tints[k];
+                    for (a, at) in panes {
+                        let params = ModelParams::tinted(Color::rgba(red, green, blue, a));
+                        let lod = LodTag::level(1 + k as u8);
+                        let it = item(PANE, at, 0.0, [0.5; 3], params);
+                        draw(&mut r, &[Item { lod, ..it }]);
+                    }
+                }
+                r.set_lod_fade(None);
+                r.end_frame();
+                for (a, at) in panes {
+                    let got = value_at(&r, Vec3::new(at[0] + 0.05, 0.8, 0.0));
+                    let what = format!("alpha {a} at {amount}, {view:?}, GPU {gpu_path}, {tier:?}");
+                    if a < 26 {
+                        assert_eq!(got[3], 0.0, "{what}");
+                        continue;
+                    }
+                    // The level that comes is drawn last, over the other.
+                    let (red, green, blue) = tints[1];
+                    let want = match view {
+                        DebugView::Lod => [LodTag::level(2).slot() as f32, 0.0, 0.0],
+                        _ => [red, green, blue].map(|c: u8| c as f32 / 255.0),
+                    };
+                    let off = (0..3).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+                    assert!(got[3] == 1.0 && off <= 2.0 / 255.0, "{what}: {got:?}");
+                }
+            }
+        }
+    }
+}
+
 // --- counts -----------------------------------------------------------------
 
 /// Three panes one behind the other over a floor, and a mask in front.

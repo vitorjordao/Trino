@@ -115,7 +115,13 @@ where it picks. A field in `ModelParams` would have been paid by every draw on e
 Each draw says the level it is: its place in the chain, which the picker gives, so a mesh that comes
 twice in one is told apart. While a change of level dissolves (ADR 0132) both levels are drawn and each
 says its own; a view leaves out the pixels that the other level has, as the frame does (`cut_out`, whose
-13 bits ride over the draw call's 19 in the tag), and in `lod` the two colors share the surface.
+13 bits ride over the draw call's 19 in the tag), and in `lod` the two colors share the surface. What
+blends has no pixels to share and fades by its opacity: a view tests the alpha it had before that (a
+tenth, `SHOWS`, fades with it), so thin glass stays in every view while its level changes, and the one
+drawn last is read.
+
+The editor has one limit: `DrawItem::draw_with`, which its views draw through, is given a mesh and not a
+level, so of two levels that share a mesh it says the nearer. `scene shot` and a game say the real one.
 
 ### 5. Three ways in
 

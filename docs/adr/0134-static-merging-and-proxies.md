@@ -36,6 +36,11 @@ the reason printed:
   a scene is authored;
 - on the targets without a shadow map, a shadow caster (a blob or a planar
   shadow is one a caster); on every target, a blob caster;
+- in the PC bake, a model with `grading`: it adds a graded twin of it for the
+  console looks, and a joined mesh would have none;
+- on the N64, a piece with an edge longer than `DEPTH_SPLIT` (3 m), in any
+  level: a textured or fogged draw splits it on the CPU, the whole cluster
+  with it, and the bake knows neither the fog nor the camera;
 - a piece past the cluster limits.
 
 `scene check` refuses `static` with `anim`, `anim_graph`, `character`, `props`
@@ -54,7 +59,8 @@ while the game runs and each platform merges what it has.
 A static item is cut into parts, one per submesh it draws, each with its own
 state: the whole `ModelParams` but the texture, the texture it samples, its
 surface maps and layers (ADR 0121; their frame comes from the screen, so a
-turned or mirrored piece needs nothing), the alpha cutoff, its cell and the
+turned or mirrored piece needs nothing), the alpha cutoff, its cell, on the
+N64 the local lights that reach a lit piece, and the
 shape of its levels of detail (a level placed by hand keeps its start: pieces
 culled at 10 m and at 100 m share nothing). Parts of one state join within one
 proxy, else one cell, else one square of the ground, in Morton order, up to the
@@ -101,19 +107,28 @@ consoles).
 
 ### The decision
 
-- N64 and 3DS: every cluster saves `(parts − 1)` draws; they are taken in the
+- Every target: a cluster saves `(parts − 1)` draws; they are taken in the
   order of draws saved per byte while their meshes fit `[products] merge_kb` of
-  `trino.toml` (64 KB N64, 256 KB with the Expansion Pak, 512 KB 3DS; a number
-  or a table by target).
+  `trino.toml` (64 KB N64, 256 KB with the Expansion Pak, 512 KB 3DS, 16 MB PC,
+  4 MB Web; a number caps the consoles, a table by target any). An item merged
+  in one cluster is baked in all its parts: a part no cluster takes (a plinth's
+  body past the vertex limit) is a mesh of its own, counted with the cluster
+  that brings it and printed. The proxies' meshes come out of the budget first.
+- N64: a cluster that a local light reaches, and no member did, is not merged:
+  the light takes a lit draw off the RSP. What the bake cannot know (the near
+  plane, the guard band from the camera's place) stays as it is: a cluster
+  under the camera can go to the CPU where its far pieces would not have, and
+  `scene budget` shows it. `merge: Never` keeps such pieces apart.
 - PC and Web: a draw saved is worth about 0.6 us of CPU on the PC and 1.5 us on
   WebGL2, which is little. A big piece in a cluster costs more: a cluster is
   one draw with one depth in the front-to-back order, so what is behind a
   nearer wall is shaded before the wall hides it, and its culling and levels
   of detail get coarser. So only pieces up to 2 m join others, in clusters of
   6 m. Copies of one mesh already draw as one instanced call, so a cluster is
-  baked only with at least two meshes; a mesh in it more than eight times
-  leaves, and the rest is packed again.
-- `merge: Always` skips the test and the 2 m, not the other limits;
+  baked only with at least two meshes, and a mesh the scene has more than eight
+  copies of (counted over the scene, per texture) leaves its items alone.
+- `merge: Always` skips the tests above (cost, copies, budget, lights, long
+  edges) and the 2 m, not the other limits;
   `merge: Never` keeps a piece apart.
 - The same rules hold under a proxy.
 
@@ -122,9 +137,13 @@ consoles).
 
 ### Proxies
 
-Under a `proxy` entity the clusters are measured from the entity's origin, and
-everything under it leaves from one distance `D`: clusters get a cull level at
-`D`, what was not merged (or moves) a cull level at `D` plus its distance from
+A proxy holds the static items under its entity whose draws are all opaque or
+glass (alpha blended; glass is an opaque face of its mean color). What it holds
+leaves from one distance `D`, and nothing else does: what is not static (a
+door's leaf hung by code), a doorway's `stand_in`, water, liquids and additive
+parts stay drawn past `D`, and so do sprites, glows and particles, which are
+not models. The clusters are measured from the entity's origin: they get a cull level at
+`D`, what was not merged a cull level at `D` plus its distance from
 that origin (carried as a merged level's is, above), and the proxy appears at
 `D`: no hole at any picture height or quality. A piece that casts on a console
 joins no other, but is baked alone about that origin, in what the clusters left
@@ -135,7 +154,10 @@ distance from the origin.
 The mesh is the static pieces' lightest levels, less triangles under the ground
 below the entity, inside an interior cell (its own box, turned as it is), or
 reached from none of sixteen fixed outside directions, then simplified (ADR
-0132's simplifier). Colors are the vertex colors times the palette, tint and the
+0132's simplifier), and coarser (the error doubled, up to 16 m) until one mesh
+of the target holds it. A proxy that still does not fit, or whose mesh is over
+the merge budget, is not made: the building keeps its pieces, and the report
+says so. Colors are the vertex colors times the palette, tint and the
 mean of what each face shows of its texture (its coordinates, so a trim sheet's
 parts keep apart); no texture.
 
@@ -147,9 +169,15 @@ parts keep apart); no texture.
 - `proxy: Model("models/x", d)`: an authored model in its place.
 
 A proxy of casters casts by `ShadowCast::Auto`: a blob on the consoles, as wide
-as the building's footprint, its mesh in the PC's map.
+as the building's footprint, its mesh in the PC's map. A console caster with
+two or more submeshes joins no cluster, so it can overlap the proxy near `D`.
+The proxy keeps the pieces' emissive color and is then lit like any draw: a lit
+window goes darker in a night scene from afar.
 
-A doorway's `stand_in` is neither in a proxy nor culled by it. A door's leaf is
+`merge_kb` is a budget per scene; `assets check` sums the scene's assets with
+the generated ones, and an authored `proxy: Model(..)` counts as one.
+
+A door's leaf tagged `leaf:<portal>` that is `static` is
 in the proxy as it stands, shut: past `D`, an opened door looks shut. Items the
 merge takes out of the export move the indices of `Resolved::doors`, which
 `products::apply` follows.
@@ -159,41 +187,60 @@ two have one name.
 
 ## Measured
 
-The street of #361 as lane street2 has it (`env/street2`, 87b95f5f: levels of
-detail on, its houses `static`), on copies of its camera at the street and at
-the wall of a house, on a Radeon Renoir iGPU. "Every piece" is the first PC and
-Web rule (any piece up to the cluster radius, 24 m, in squares of 16 m); "to
-2 m" is the rule above.
+**Where it earns: many different small pieces of one material.** Sixty small
+pieces of ten fake objects of the repository (crates, stones, rocks, pillars,
+..), one material, under one `static` group:
 
-| | view | plain | every piece | to 2 m |
+| | PC, Web | 3DS | N64 | N64 with the Expansion Pak |
 |---|---|---|---|---|
-| PC frame, windowed, High, uncapped (600 frames, mean of 3) | street | 9.27 ms | 9.54 ms | 9.04 ms |
-| | wall | 7.81 ms | 9.65 ms | 7.42 ms |
-| WebGL2 frame, Chromium (900 frames, mean of 2) | street | 6.90 ms | 6.56 ms | 6.52 ms |
-| | wall | 5.82 ms | 6.19 ms | 5.56 ms |
-| shades a pixel (`--view overdraw`) | street | 1.81 | 1.91 | 1.72 |
-| | wall | 1.64 | 2.69 | 1.55 |
-| draws | both | 1552 | 925 | 1307 |
-| GPU triangles on the PC | street | 226 k | 245 k | 195 k |
-| merged meshes | | | 32 MB | 10 MB |
+| draws, plain / `static` | 60 / 16 | 60 / 6 | 60 / 11 | 60 / 6 |
+| merged meshes | 57.6 KB | 77.7 KB | 63.2 KB (budget 64) | |
 
-- Why every piece was slower: the main pass. Its GPU zone grew from 3.4 to
-  5.8 ms at the wall (5.0 to 5.7 at the street); the shadow map, AO and post
-  zones did not move. A cluster of 24 m is drawn at one depth, so the depth sort
-  no longer puts the wall before what it hides (2.7 shades a pixel), and its
-  farther levels of detail and wider culling drew up to half as many triangles
-  again.
-- CPU (trace zones): fewer draws shorten the draw zone (1.73 ms to 1.56 at the
-  street, 1.14 to 1.01 at the wall, about 0.6 us a draw); encode plus submit
-  are the same within 2%.
-- The GPU passes of "to 2 m" are within a traced run's noise of plain; the
-  overdraw, which is exact, is lower.
-- The consoles' looks are not exact to the bit: a vertex placed at the bake can
-  round the other way from the one the node's matrix places, which on CI's
-  driver is 8 pixels of 76 800 by one level in one view of the tests. Accepted:
-  the criterion "pixel-exact on console profiles" is held as no pixel apart by
-  more than one level of 255, and at most 16 such pixels in a view.
-- Not measured: ares and Azahar times, WebGPU.
+In ares with the Expansion Pak (emulated N64 time, the scene alone): 16.8 ms a
+frame plain, 10.3 ms merged (43 to 60 fps); the CPU's T&L and submit 8.7 ms to
+0.45 ms, RSP draws 60 to 6.
+
+**Where it earns little: the street of #361**, as lane street2 has it
+(`env/street2`, 372ed7a8), its seven houses marked `static` (and the consoles'
+own looks of the street):
+
+| draws from the street camera | plain | `static` | `static` + `proxy: Auto` |
+|---|---|---|---|
+| PC, Web | 1445 | 1433 | 1428 |
+| 3DS | 45 | 33 | 42 |
+| N64 | 45 | 45 | 42 |
+| N64 frame in ares, street camera | 317.6 ms | 317.6 ms | 311.5 ms |
+| N64 frame in ares, wall camera | 234.8 ms | 234.8 ms | 235.1 ms |
+
+- PC and Web: the street's parts repeat and already draw as instanced calls;
+  17 of 485 static entities merge (112.5 KB). Merging earns nothing worth
+  having here. The proxies take over from 177 to 298 m (15 508 triangles,
+  1.2 MB).
+- N64: nothing merges. Each house is a few big meshes on the consoles (the far
+  house is one model already): of 18 static entities, 11 have edges the N64
+  would split, 4 are past a cluster's vertices and 3 are the doorway's. The
+  proxies are 19 KB. The street as a whole is far past the N64 (textured draws
+  split on the CPU), with or without this stage.
+- 3DS: 6 of 18 static entities merge (41.2 KB). Not timed: nothing in Azahar
+  plays a scene of the project.
+
+**Why only pieces up to 2 m on the PC and the Web.** The first rule took any
+piece up to the cluster radius (24 m). On the street that was slower: 7.81 to
+9.65 ms a frame at a house's wall on a Radeon Renoir iGPU, all of it in the
+main pass. A cluster is drawn at one depth, so the front-to-back order no longer
+puts the wall before what it hides (1.64 to 2.69 shades a pixel), and culling
+and levels of detail get coarser. A draw saved is about 0.6 us of CPU there.
+With the 2 m rule the same views are no slower than unmerged, on the PC and on
+WebGL2.
+
+**Pictures.** The consoles' looks are not exact to the bit: a vertex placed at
+the bake can round the other way from the one the node's matrix places. The
+tests hold them to no pixel apart by more than one level of 255 and at most 16
+such pixels in a view; larger scenes have a few pixels apart by up to one step
+of the consoles' 5-bit color (8/255): 8 and 18 pixels on the street's 3DS look,
+11 on the sixty pieces' N64 look.
+
+Not measured: Azahar times, WebGPU times, a real console.
 
 ## Consequences
 
@@ -207,4 +254,4 @@ Web rule (any piece up to the cluster radius, 24 m, in squares of 16 m); "to
   stage does not reach it; moving it to a scene would change the game, its
   goldens and the self-test's budget. Not merged.
 - Merged meshes cost memory the instanced originals shared: the budget is the
-  guard on consoles.
+  guard.

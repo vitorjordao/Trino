@@ -184,9 +184,9 @@ pub struct Doc {
     pub path: PathBuf,
     pub scene: Tracked,
     pub sel: Selection,
-    /// A paint file of the scene couldn't be written (issue #372): unsaved
-    /// until a save writes it.
-    pub unwritten: bool,
+    /// Brush strokes whose paint file couldn't be written (issue #372): every
+    /// save tries them again, and the document is unsaved until one does.
+    pub unwritten: Vec<crate::tools::brush::PaintedFile>,
     /// The edit in progress moves things by as much ([`Doc::begin_move`]).
     moving: bool,
     /// An entity somebody holds on to while the scene is edited
@@ -264,7 +264,7 @@ impl Doc {
             saved: Mark::new(&scene, files.shown(), true),
             scene: Tracked::new(scene),
             sel: Selection::default(),
-            unwritten: false,
+            unwritten: Vec::new(),
             moving: false,
             before: None,
             edits: 0,
@@ -569,7 +569,7 @@ impl Doc {
     /// Is anything here not what the files have? No with nothing to lose, yes
     /// while a file lacks an edit, is gone, or has a text that is not shown.
     pub fn dirty(&self) -> bool {
-        self.unwritten || self.differs(&self.saved) || self.own_is_lost()
+        !self.unwritten.is_empty() || self.differs(&self.saved) || self.own_is_lost()
     }
 
     /// The text a save writes in the document's own file. What didn't change

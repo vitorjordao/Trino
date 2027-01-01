@@ -131,6 +131,8 @@ impl AssetPayload {
 
 pub struct ViewInput<'a> {
     pub scene: &'a Scene,
+    /// The strokes no paint file holds yet (issue #372).
+    pub kept: &'a [crate::tools::brush::PaintedFile],
     pub resolved: &'a Resolved,
     /// The scene's products (issue #381), drawn over `resolved`.
     pub products: Option<&'a crate::products::Overlay>,

@@ -11,7 +11,10 @@ use trino_asset_pipeline::paint::{Channel, Paint, Texel};
 use trino_core::Vec3;
 
 use crate::app::{App, Cmd};
-use crate::ui_tests::{click, evidence, find, leave_temp_project, wait_for, wait_up_to};
+use crate::gizmo::OrbitCam;
+use crate::ui_tests::{
+    click, evidence, find, leave_temp_project, temp_project_app_with, wait_for, wait_up_to,
+};
 use crate::ui_tests_tools::{WIDE, crate_at, drag, editor, proj, select};
 
 const DIR: &str = "paint/showcase";
@@ -21,10 +24,16 @@ fn paint_of(tmp: &Path, name: &str) -> Option<Paint> {
     Some(Paint::parse(&bytes).expect("a paint file"))
 }
 
-fn dirt(paint: &Paint) -> usize {
+/// The vertices with dirt on them.
+fn dirty(paint: &Paint) -> Vec<usize> {
     (paint.channels().filter(|(c, _)| *c == Channel::Dirt))
-        .map(|(_, t)| t.iter().filter(|t| t.cover > 0).count())
-        .sum()
+        .flat_map(|(_, t)| t.iter().enumerate())
+        .filter_map(|(v, t)| (t.cover > 0).then_some(v))
+        .collect()
+}
+
+fn dirt(paint: &Paint) -> usize {
+    dirty(paint).len()
 }
 
 #[test]
@@ -259,50 +268,191 @@ fn a_stroke_never_writes_over_an_outside_edit() {
     leave_temp_project(&repo);
 }
 
-/// A file that can't be written is said, not drawn as saved, and the scene
-/// stays unsaved until a save writes it.
-#[test]
-#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn a_stroke_that_cannot_be_written_stays_unsaved() {
-    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
-    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
-        return;
-    };
-    select(&mut h, &["Left"]);
+type Open = (Harness<'static, App>, tempfile::TempDir, std::path::PathBuf);
+
+/// The brush on `selected`, with a file where the folder of the paint files
+/// goes, so that none can be written.
+fn brush_blocked(opened: Open, selected: &[&str], radius: f32) -> Open {
+    let (mut h, tmp, repo) = opened;
+    select(&mut h, selected);
     h.key_press(Key::B);
     h.run_steps(8);
     {
         let s = &mut h.state_mut().scene_view.brush.settings;
-        (s.radius, s.falloff) = (4.0, 0.0);
+        (s.radius, s.falloff) = (radius, 0.0);
     }
-    // A file where the folder of the paint files goes.
     std::fs::write(tmp.path().join("paint"), "in the way").unwrap();
-    assert!(!h.state().doc.dirty());
-    let p = proj(&h);
-    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
-    drag(&mut h, &[top(-0.2), top(0.2)]);
-    wait_for(&mut h, "the warning", |app| {
-        let said = &app.log.entries;
-        said.iter().any(|e| e.text.contains("is not saved"))
-    });
-    let name = |app: &App| {
-        let scene = &app.doc.scene;
-        scene.get(&find(scene, "Left")).unwrap().paint.clone()
+    (h, tmp, repo)
+}
+
+/// A short stroke on the top of a crate around `x`, and the wait until the
+/// editor says it is not saved.
+fn refused_stroke(h: &mut Harness<'static, App>, x: f32) {
+    let said = |app: &App| {
+        let all = app.log.entries.iter();
+        all.filter(|e| e.text.contains("is not saved")).count()
     };
-    assert_eq!(name(h.state()), None, "the scene names no missing file");
+    let before = said(h.state());
+    let p = proj(h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    drag(h, &[top(x - 0.05), top(x + 0.05)]);
+    wait_for(h, "the warning", |app| said(app) > before);
+}
+
+fn command(h: &mut Harness<'static, App>, cmd: Cmd) {
+    h.state_mut().cmds.push(cmd);
+    h.run_steps(5);
+}
+
+/// Let the paint files be written again, and save.
+fn unblock_and_save(h: &mut Harness<'static, App>, tmp: &Path) {
+    std::fs::remove_file(tmp.join("paint")).unwrap();
+    command(h, Cmd::Save);
+}
+
+fn lines(scene: &trino_scene::Scene) -> Vec<&str> {
+    let mut of: Vec<&str> = scene.paint_lines().into_iter().map(|l| l.1).collect();
+    of.sort_unstable();
+    of
+}
+
+/// A file that can't be written: the stroke is kept, the rest of the scene
+/// saves all the same, and it stays unsaved until a save writes the paint.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_stroke_that_cannot_be_written_stays_unsaved() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some(opened) = editor(entities, WIDE) else {
+        return;
+    };
+    let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 4.0);
+    assert!(!h.state().doc.dirty());
+    refused_stroke(&mut h, 0.0);
+    assert_eq!(
+        lines(&h.state().doc.scene),
+        [""; 0],
+        "no missing file is named"
+    );
     assert!(h.state().doc.dirty(), "and is unsaved");
 
-    // Still in the way: the save fails, and it stays unsaved.
-    h.state_mut().cmds.push(Cmd::Save);
-    h.run_steps(5);
+    // Another edit, and still in the way: the scene file takes the edit.
+    let left = find(&h.state().doc.scene, "Left");
+    (h.state_mut()
+        .doc
+        .scene
+        .get_mut(&left)
+        .unwrap()
+        .transform
+        .pos) = [0.25, 0.0, 0.0];
+    command(&mut h, Cmd::Save);
+    let file = tmp.path().join("scenes/showcase.scene.ron");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let saved = trino_scene::Scene::from_ron(&text).unwrap();
+    assert_eq!(saved.get(&left).unwrap().transform.pos, [0.25, 0.0, 0.0]);
+    assert_eq!(lines(&saved), [""; 0]);
+    assert!(h.state().doc.dirty(), "the paint is not saved");
+
+    unblock_and_save(&mut h, tmp.path());
+    assert!(dirt(&paint_of(tmp.path(), "Left").expect("written")) > 0);
+    assert_eq!(lines(&h.state().doc.scene), [format!("{DIR}/Left")]);
+    assert!(!h.state().doc.dirty(), "saved");
+    leave_temp_project(&repo);
+}
+
+/// Parts of one prefab instance are named on one entity: the save that writes
+/// their kept strokes names every one.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn kept_strokes_on_two_parts_of_an_instance_are_both_named() {
+    let part = |name: &str, x: f32| {
+        format!(
+            "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+             scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/crate\")))"
+        )
+    };
+    let prefab = format!(
+        "(version: 13, root: (name: \"pair\", children: [{}, {}]))",
+        part("a", -1.0),
+        part("b", 1.0)
+    );
+    let scene = "(version: 13, name: \"tools\", entities: [(name: \"pair\", \
+                 prefab: Some((path: \"prefabs/pair\")))])";
+    let Some((mut h, tmp, repo)) = temp_project_app_with(WIDE, move |_, project| {
+        std::fs::write(project.join("prefabs/pair.prefab.ron"), prefab).unwrap();
+        std::fs::write(project.join("scenes/showcase.scene.ron"), scene).unwrap();
+    }) else {
+        return;
+    };
+    h.state_mut().scene_view.cam = OrbitCam::default();
+    h.run_steps(6);
+    let (mut h, tmp, repo) = brush_blocked((h, tmp, repo), &["pair"], 4.0);
+    // (A stroke starts on a model: on one part, wide enough for both.)
+    refused_stroke(&mut h, -1.0);
+    assert_eq!(h.state().doc.unwritten.len(), 2, "one per part");
+
+    unblock_and_save(&mut h, tmp.path());
+    let text = std::fs::read_to_string(tmp.path().join("scenes/showcase.scene.ron")).unwrap();
+    let saved = trino_scene::Scene::from_ron(&text).unwrap();
+    let named = lines(&saved);
+    assert_eq!(named.len(), 2, "{text}");
+    for path in named {
+        assert!(tmp.path().join(format!("{path}.tpnt")).is_file(), "{path}");
+    }
+    assert!(!h.state().doc.dirty());
+    leave_temp_project(&repo);
+}
+
+/// Save As takes the kept stroke to the new scene.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_as_takes_the_kept_stroke_along() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some(opened) = editor(entities, WIDE) else {
+        return;
+    };
+    let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 4.0);
+    refused_stroke(&mut h, 0.0);
+    command(&mut h, Cmd::SaveSceneAs("copy".into()));
+    assert!(h.state().doc.path.ends_with("copy.scene.ron"));
+    assert!(tmp.path().join("scenes/copy.scene.ron").is_file());
     assert!(h.state().doc.dirty());
 
-    std::fs::remove_file(tmp.path().join("paint")).unwrap();
-    h.state_mut().cmds.push(Cmd::Save);
-    h.run_steps(5);
+    unblock_and_save(&mut h, tmp.path());
     assert!(dirt(&paint_of(tmp.path(), "Left").expect("written")) > 0);
-    assert_eq!(name(h.state()).as_deref(), Some(&*format!("{DIR}/Left")));
+    assert_eq!(lines(&h.state().doc.scene), [format!("{DIR}/Left")]);
     assert!(!h.state().doc.dirty(), "saved");
+    leave_temp_project(&repo);
+}
+
+/// A second stroke on an instance with a kept one is painted over it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_second_refused_stroke_keeps_the_first() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some(opened) = editor(entities, WIDE) else {
+        return;
+    };
+    // Each stroke reaches the corners of one side alone.
+    let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 0.6);
+    let kept = |h: &Harness<'static, App>| {
+        let [stroke] = &h.state().doc.unwritten[..] else {
+            panic!("one stroke: {}", h.state().doc.unwritten.len());
+        };
+        dirty(&Paint::parse(&stroke.now).unwrap())
+    };
+    refused_stroke(&mut h, -0.4);
+    let first = kept(&h);
+    refused_stroke(&mut h, 0.4);
+    let both = kept(&h);
+    assert!(
+        first.iter().all(|v| both.contains(v)),
+        "{first:?} then {both:?}"
+    );
+    assert!(both.len() > first.len(), "{first:?} then {both:?}");
+
+    unblock_and_save(&mut h, tmp.path());
+    assert_eq!(dirty(&paint_of(tmp.path(), "Left").expect("written")), both);
+    assert!(!h.state().doc.dirty());
     leave_temp_project(&repo);
 }
 

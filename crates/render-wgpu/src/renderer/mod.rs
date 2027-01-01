@@ -12153,7 +12153,10 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
-        let mask = self.mask_colors(model);
+        let Ok(mask) = self.mask_colors(model) else {
+            self.times.meshes_waiting += 1;
+            return;
+        };
         let lamps = self.lamps_reach(model, params, std::iter::once(matrix));
         let refused = self.times.light_refused;
         let (own, liquid) = match self.liquid_draw(params, lamps) {

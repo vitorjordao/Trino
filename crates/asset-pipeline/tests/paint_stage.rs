@@ -464,3 +464,65 @@ fn a_painted_instance_keeps_its_paint_at_a_level_of_detail() {
     assert!(copy.tmdl != models["models/box_far"]);
     assert_eq!(item.lod[0].distance, 10.0);
 }
+
+/// A doorway's card and a door's leaf are gone when the door is open: an
+/// automatic mask beside them is the one of a wall alone (issue #377).
+#[test]
+fn auto_masks_take_no_door_for_a_wall() {
+    let dir = project("doors");
+    let models = models(&dir);
+    let auto = "auto_masks: [Occlusion(distance: 1.0)]";
+    let at = |name: &str, x: f32, extra: &str| {
+        format!(
+            r#"(name: "{name}", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), {extra}),"#
+        )
+    };
+    let wall = house("house", 0.0, auto);
+    let mask_beside = |beside: &str| {
+        let s = scene(0.0, &format!("{wall}{beside}"));
+        let (resolved, made) = make(&dir, &s, &models, Target::Pc);
+        assert!(made.problems.is_empty(), "{:?}", made.problems);
+        (masks(&resolved, &made).remove("house"), made.key)
+    };
+    let model = "model: Some((path: \"models/box\"))";
+    let cells = [
+        at(
+            "street",
+            0.0,
+            "vis: Some(Cell(size: (40.0, 20.0, 40.0), exterior: true))",
+        ),
+        at("room", 30.0, "vis: Some(Cell(size: (4.0, 3.0, 4.0)))"),
+    ]
+    .concat();
+    let doorway = |x: f32, stand_in: bool| {
+        let portal = format!(
+            "{model}, vis: Some(Portal(size: (2.0, 2.0, 0.1), a: \"street\", b: \"room\", open: false, stand_in: {stand_in}))"
+        );
+        at("door", x, &portal)
+    };
+    let alone = mask_beside(&cells).0;
+    // (A box there does darken the wall.)
+    let boxed = mask_beside(&format!("{cells}{}", at("crate", 2.05, model))).0;
+    assert_ne!(boxed, alone);
+
+    let card = mask_beside(&format!("{cells}{}", doorway(2.05, true))).0;
+    assert_eq!(card, alone, "a stand-in card");
+    // The leaf and what is on it, its door far off.
+    let leaf = format!(
+        "{model}, tags: [\"leaf:door\"], children: [{}]",
+        at("handle", 0.0, model)
+    );
+    let leaf = mask_beside(&format!(
+        "{cells}{}{}",
+        doorway(20.0, true),
+        at("leaf", 2.05, &leaf)
+    ))
+    .0;
+    assert_eq!(leaf, alone, "a leaf");
+
+    // The key follows: what was a wall until it became a stand-in.
+    let open = mask_beside(&format!("{cells}{}", doorway(2.05, false)));
+    let covered = mask_beside(&format!("{cells}{}", doorway(2.05, true)));
+    assert_ne!(open.0, covered.0);
+    assert_ne!(open.1, covered.1, "the products' key");
+}

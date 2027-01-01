@@ -280,13 +280,13 @@ pub(crate) fn unmatched_keep_off(
 }
 
 /// A door's or gate's leaf (issue #377): it swings.
-fn is_leaf(item: &DrawItem) -> bool {
+pub(super) fn is_leaf(item: &DrawItem) -> bool {
     item.tags.iter().any(|t| t.starts_with("leaf:"))
 }
 
 /// Per item: whether `is` holds of it or of an entity it is inside (a child, a
 /// part of a prefab, a piece of a run).
-fn within(items: &[DrawItem], is: impl Fn(&DrawItem) -> bool) -> Vec<bool> {
+pub(super) fn within(items: &[DrawItem], is: impl Fn(&DrawItem) -> bool) -> Vec<bool> {
     let heads: Vec<&DrawItem> = items.iter().filter(|i| is(i)).collect();
     let inside = |item: &DrawItem, head: &DrawItem| {
         let rest = item.name.strip_prefix(head.name.as_str());

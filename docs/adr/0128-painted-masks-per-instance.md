@@ -65,7 +65,9 @@ CLI or the bake. `scene check` says so.
   follows the ground when the ground moves. Any other flat solid (a foundation, the storey
   below) gives no dirt; a scene that asks for `Ground` and has none is told.
 - `Occlusion(strength, distance)`: how many of eight fixed directions of the hemisphere
-  around the normal are stopped by a neighbour.
+  around the normal are stopped by a neighbour. A doorway's `stand_in` card and a door's
+  leaf (`leaf:<portal>`, with what is on it) are no neighbours: they are not there while
+  the door is open.
 - `Wet(below)`: world height below a line.
 - `Moss(up, north)`: faces that look up and north (`-Z`), into the wet channel.
 
@@ -124,6 +126,11 @@ pointer's way is kept and painted over when they arrive. A stroke paints in memo
 view draws it through a mask of the brush's own; a dab tests only the instances whose box it
 reaches. When the button goes up the editor writes the files and, where the entity had none,
 the `paint:` lines, as one step (`doc::Beside::Paint`).
+
+A stroke whose file can't be written stays in the document (`Doc::unwritten`): the Console
+says so once, the document is unsaved, the scene names no missing file, a later stroke on
+the instance is painted over it, and every save tries it again. A save writes the scene file
+either way.
 
 A file written since the press (by `paint fill`, an agent) is never written over, and a scene
 that changes under the brush drops the stroke. The files are written at each stroke while

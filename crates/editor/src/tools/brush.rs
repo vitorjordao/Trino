@@ -78,6 +78,8 @@ struct Job {
     chosen: Vec<usize>,
     /// The scene's own `paint:` lines.
     lines: Vec<(Vec<usize>, String)>,
+    /// The strokes no paint file holds yet.
+    kept: Vec<PaintedFile>,
     models: BTreeMap<String, Arc<Vec<u8>>>,
     /// The tmdl of each chosen item's model.
     own: HashMap<u32, Arc<Vec<u8>>>,
@@ -144,6 +146,8 @@ struct Instance {
     /// Its automatic masks, [`PLAIN`] until they are worked out.
     base: Vec<[u8; 4]>,
     auto: Vec<AutoMask>,
+    /// It starts from a stroke no file holds yet.
+    held: bool,
     changed: bool,
     /// The preview is behind the paint.
     stale: bool,
@@ -161,6 +165,18 @@ pub struct PaintedFile {
     pub named: bool,
     pub was: Option<Vec<u8>>,
     pub now: Vec<u8>,
+}
+
+impl PaintedFile {
+    /// Whether it is the item `item` of the entity at `owner`.
+    fn is_of(&self, owner: &[usize], item: &str) -> bool {
+        self.owner == owner && self.item == item
+    }
+
+    /// Whether `other` painted the same instance.
+    pub fn same_instance(&self, other: &PaintedFile) -> bool {
+        self.is_of(&other.owner, &other.item)
+    }
 }
 
 /// The mask an instance shows while it is painted, and until the products
@@ -317,6 +333,7 @@ impl Brush {
             lines: (input.scene.paint_lines().into_iter())
                 .map(|(owner, path)| (owner, path.to_string()))
                 .collect(),
+            kept: input.kept.to_vec(),
             models: (input.project.models.values())
                 .map(|m| (m.logical.clone(), m.tmdl.clone()))
                 .collect(),
@@ -518,7 +535,7 @@ impl Brush {
             i.paint.trim();
         }
         // Nothing painted on an instance that had no file.
-        changed.retain(|i| i.was.is_some() || i.shared.is_some() || !i.paint.is_empty());
+        changed.retain(|i| i.held || i.was.is_some() || i.shared.is_some() || !i.paint.is_empty());
         for i in &changed {
             if let Some(shared) = &i.shared {
                 self.said.push(format!(
@@ -528,7 +545,7 @@ impl Brush {
             }
         }
         let files: Vec<PaintedFile> = (changed.iter().zip(written(&changed)))
-            .filter(|(i, now)| i.was.as_deref() != Some(&now[..]))
+            .filter(|(i, now)| i.held || i.was.as_deref() != Some(&now[..]))
             .map(|(i, now)| PaintedFile {
                 owner: i.owner.clone(),
                 item: i.name.clone(),
@@ -849,13 +866,25 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
                 || (named_by.get(p)).is_some_and(|of| of.iter().any(|&j| j != index))
                 || (job.lines.iter()).any(|(owner, q)| q == p && *owner != item.owner)
                 || others.contains(p)
+                || (job.kept.iter()).any(|k| k.path == p && !k.is_of(&item.owner, &item.name))
         };
         let file = |p: &str| job.root.join(format!("{p}.tpnt"));
-        let path = instance_path(named, &wanted, taken, |p| file(p).exists());
+        // A stroke that no file holds yet is painted over, not lost.
+        let held = job.kept.iter().find(|k| k.is_of(&item.owner, &item.name));
+        let path = match held {
+            Some(k) => k.path.clone(),
+            None => instance_path(named, &wanted, taken, |p| file(p).exists()),
+        };
         let kept = named == Some(path.as_str());
         // What it shows now; its file, if that stays its file.
-        let shown = named.and_then(|p| std::fs::read(file(p)).ok());
-        let was = shown.clone().filter(|_| kept);
+        let shown = match held {
+            Some(k) => Some(k.now.clone()),
+            None => named.and_then(|p| std::fs::read(file(p)).ok()),
+        };
+        let was = match held {
+            Some(k) => k.was.clone(),
+            None => shown.clone().filter(|_| kept),
+        };
         let paint = match shown.as_deref().map(Paint::parse) {
             None => Paint::new(own),
             Some(Ok(paint)) if paint.matches(own) => paint,
@@ -874,7 +903,9 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
                 continue;
             }
         };
-        let shared = named.filter(|_| !kept).map(str::to_string);
+        let shared = named
+            .filter(|_| !kept && held.is_none())
+            .map(str::to_string);
         let world = own.placed(&item.matrix);
         let (lo, hi) = box_of(world.positions.iter().copied().map(vec));
         claimed.insert(path.clone());
@@ -890,8 +921,9 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
             auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
             world,
             path,
-            named: kept,
+            named: held.map_or(kept, |k| k.named),
             shared,
+            held: held.is_some(),
             was,
             paint,
             changed: false,

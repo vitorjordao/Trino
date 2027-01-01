@@ -1085,9 +1085,6 @@ pub struct App {
     painted: std::collections::HashMap<String, Option<Vec<u8>>>,
     /// Per document, the paint files written since its last save.
     unsaved_paint: BTreeMap<PathBuf, BTreeMap<String, Unsaved>>,
-    /// Per document, the strokes whose files couldn't be written: a save
-    /// tries them again.
-    unwritten_paint: BTreeMap<PathBuf, Vec<crate::tools::brush::PaintedFile>>,
     painted_of: Option<crate::kept::Content>,
     /// The window was asked for the clipboard: what for, and in which pass.
     pasting: Option<(PasteTo, u64)>,
@@ -1696,7 +1693,6 @@ impl App {
             written: Default::default(),
             painted: Default::default(),
             unsaved_paint: Default::default(),
-            unwritten_paint: Default::default(),
             painted_of: None,
             pasting: None,
             watch: Default::default(),
@@ -1861,6 +1857,7 @@ impl App {
     pub fn view_input(&self) -> ViewInput<'_> {
         ViewInput {
             scene: &self.doc.scene,
+            kept: &self.doc.unwritten,
             resolved: &self.resolved,
             products: self.products[0].overlay(),
             project: &self.project,
@@ -2472,20 +2469,14 @@ impl App {
                     f.item
                 );
                 self.log.toast(Level::Error, why);
-                let kept = self.unwritten_paint.entry(self.doc.path.clone());
-                let kept = kept.or_default();
-                kept.retain(|k| k.path != f.path);
-                kept.push(f);
-                self.doc.unwritten = true;
+                // (It was painted over the one kept before, so it holds that
+                // one too.)
+                self.doc.unwritten.retain(|k| !k.same_instance(&f));
+                self.doc.unwritten.push(f);
                 refused = true;
                 continue;
             }
-            // (An earlier stroke of this file that never got written is gone
-            // under this one.)
-            if let Some(kept) = self.unwritten_paint.get_mut(&self.doc.path) {
-                kept.retain(|k| k.path != f.path);
-                self.doc.unwritten = !kept.is_empty();
-            }
+            self.doc.unwritten.retain(|k| !k.same_instance(&f));
             if let Some(entity) = named
                 && let Some(slot) = self.doc.scene.get_mut(&f.owner)
             {
@@ -2510,24 +2501,24 @@ impl App {
         }
     }
 
-    /// The strokes of the document at `path` that a write refused, written
-    /// before the scene that names them: a step of the document like a stroke.
-    fn write_kept_paint(&mut self, path: &Path) -> Result<(), String> {
-        let Some(kept) = self.unwritten_paint.remove(path) else {
-            return Ok(());
-        };
-        let (mut written, mut named, mut left) = (Vec::new(), Vec::new(), Vec::new());
-        let mut failed = None;
+    /// Write the strokes of the document at `path` that a write refused, each
+    /// before its entity names it: a step of the document like a stroke. The
+    /// first error of those that stay kept.
+    fn write_kept_paint(&mut self, path: &Path) -> Option<String> {
+        let doc = self.open_doc(path)?;
+        if doc.unwritten.is_empty() {
+            return None;
+        }
+        doc.commit(true);
+        let kept = std::mem::take(&mut doc.unwritten);
+        let (mut written, mut left, mut failed) = (Vec::new(), Vec::new(), None);
         for f in kept {
-            let others = self.parked.iter().chain(&self.open_docs);
-            let mut open = std::iter::once(&self.doc).chain(others);
-            let Some(doc) = open.find(|d| d.path == path) else {
-                return Ok(());
-            };
-            // (Undone, or written by someone else since: the stroke is gone.)
             let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
-            let entity = match named_by(&doc.scene, &f) {
+            // (From the scene with the names given so far: parts of one
+            // instance are named on one entity.)
+            let entity = match named_by(&self.open_doc(path)?.scene, &f) {
                 Ok(entity) if there == f.was => entity,
+                // (Undone, or written by someone else since.)
                 _ => {
                     let why = format!(
                         "{}.tpnt or `{}` changed since: the stroke that wasn't saved is dropped",
@@ -2543,31 +2534,30 @@ impl App {
                 continue;
             }
             self.note_paint_of(path, &f.path, f.was.clone(), Some(f.now.clone()));
-            named.extend(entity.map(|e| (f.owner, e)));
+            if let Some(entity) = entity
+                && let Some(slot) = self.open_doc(path)?.scene.get_mut(&f.owner)
+            {
+                *slot = entity;
+            }
             written.push(crate::doc::PaintBeside {
                 path: f.path,
                 was: f.was,
                 now: Some(f.now),
             });
         }
-        let unwritten = !left.is_empty();
-        if unwritten {
-            self.unwritten_paint.insert(path.to_path_buf(), left);
+        let doc = self.open_doc(path)?;
+        if !written.is_empty() {
+            doc.commit_beside(crate::doc::Beside::Paint(written));
         }
+        doc.unwritten = left;
+        failed
+    }
+
+    /// The open document at `path`, in front or not.
+    fn open_doc(&mut self, path: &Path) -> Option<&mut Doc> {
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         let mut open = std::iter::once(&mut self.doc).chain(others);
-        if let Some(doc) = open.find(|d| d.path == path) {
-            for (owner, entity) in named {
-                if let Some(slot) = doc.scene.get_mut(&owner) {
-                    *slot = entity;
-                }
-            }
-            if !written.is_empty() {
-                doc.commit_beside(crate::doc::Beside::Paint(written));
-            }
-            doc.unwritten = unwritten;
-        }
-        failed.map_or(Ok(()), Err)
+        open.find(|d| d.path == path)
     }
 
     /// An undone or redone stroke: its files as they were.
@@ -2607,16 +2597,20 @@ impl App {
         entry.or_insert((before, None)).1 = now;
     }
 
+    /// The record of paint written since the last save follows its document.
+    fn move_paint(&mut self, from: &Path, to: &Path) {
+        if let Some(files) = self.unsaved_paint.remove(from) {
+            self.unsaved_paint.insert(to.to_path_buf(), files);
+        }
+    }
+
     /// The paint files of the document at `doc` go back to what its last save
     /// left, each that still has what the editor wrote. The ones that moved.
     fn discard_paint(&mut self, doc: &Path) -> Vec<crate::doc::PaintBeside> {
         let mut moved = Vec::new();
         // What never got written goes too.
-        self.unwritten_paint.remove(doc);
-        let others = self.parked.iter_mut().chain(&mut self.open_docs);
-        let open = std::iter::once(&mut self.doc).chain(others);
-        for d in open.filter(|d| d.path == doc) {
-            d.unwritten = false;
+        if let Some(d) = self.open_doc(doc) {
+            d.unwritten.clear();
         }
         let files = self.unsaved_paint.remove(doc).unwrap_or_default();
         for (path, (saved, ours)) in files {
@@ -4215,15 +4209,25 @@ impl App {
                 let old = self.doc.path.clone();
                 self.doc.is_at(path.clone());
                 let named = std::mem::replace(&mut self.doc.scene.name, name);
-                if let Err(e) = self.save_doc(Saving::Asked) {
-                    self.doc.scene.name = named;
-                    self.doc.is_at(old);
-                    return Err(e);
-                }
+                // (What was painted since the last save is the copy's now.)
+                self.move_paint(&old, &path);
+                let kept = match self.save_front(Saving::Asked, &mut Vec::new()) {
+                    Ok(kept) => kept,
+                    Err(e) => {
+                        self.doc.scene.name = named;
+                        self.doc.is_at(old.clone());
+                        self.move_paint(&path, &old);
+                        return Err(e);
+                    }
+                };
                 if let Some(cam) = self.scene_cams.remove(&old) {
                     self.scene_cams.insert(path.clone(), cam);
                 }
                 crate::scenes::remember(&self.project.root, &path);
+                // (The copy is written; a paint file is not.)
+                if let Some(e) = kept {
+                    return Err(e);
+                }
             }
             Cmd::Revert => {
                 let path = self.doc.path.clone();
@@ -4567,7 +4571,6 @@ impl App {
     /// tab, with its edits and its Scene view.
     pub(crate) fn show_scene(&mut self, doc: Doc) {
         self.unsaved_paint.remove(&doc.path);
-        self.unwritten_paint.remove(&doc.path);
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -4640,13 +4643,15 @@ impl App {
                     did
                 }
             };
-            match did {
-                Ok(()) => saved.push(path),
-                Err(e) => {
-                    if let Some(e) = failed.replace(e) {
-                        self.log.toast(Level::Error, e);
-                    }
-                }
+            // (A scene is saved even when a paint file of it is not.)
+            let did = did.and_then(|kept| {
+                saved.push(path);
+                kept.map_or(Ok(()), Err)
+            });
+            if let Err(e) = did
+                && let Some(e) = failed.replace(e)
+            {
+                self.log.toast(Level::Error, e);
             }
         }
         if failed.is_none() {
@@ -4675,14 +4680,16 @@ impl App {
 
     /// Save the open document at `path`, in front or not, with all that goes
     /// with it wherever it is. The files written go in `wrote`, those of a
-    /// save that ended in the middle too.
+    /// save that ended in the middle too. `Ok(Some(why))`: saved, but for a
+    /// paint file.
     fn save_open(
         &mut self,
         path: &Path,
         by: Saving,
         wrote: &mut Vec<PathBuf>,
-    ) -> Result<(), String> {
-        self.write_kept_paint(path)?;
+    ) -> Result<Option<String>, String> {
+        let kept = self.write_kept_paint(path);
+        // (Not `open_doc`: the library is written while the document is read.)
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         let mut open = std::iter::once(&mut self.doc).chain(others);
         let doc = open.find(|d| d.path == path);
@@ -4710,33 +4717,48 @@ impl App {
         wrote.extend(written.iter().map(|w| w.file.clone()));
         self.note_written(written);
         self.unsaved_paint.remove(path);
-        Ok(())
+        Ok(kept)
     }
 
     /// Save the document in front.
     pub fn save_doc(&mut self, by: Saving) -> Result<(), String> {
-        self.save_front(by, &mut Vec::new())
+        let kept = self.save_front(by, &mut Vec::new())?;
+        kept.map_or(Ok(()), Err)
+    }
+
+    /// [`save_doc`](Self::save_doc) for a step that needs the scene's file and
+    /// no paint: a paint file that stays unwritten is only said.
+    fn save_scene(&mut self, by: Saving) -> Result<(), String> {
+        if let Some(why) = self.save_front(by, &mut Vec::new())? {
+            self.log.toast(Level::Error, why);
+        }
+        Ok(())
     }
 
     /// [`save_doc`](Self::save_doc), the files written going in `wrote`.
-    fn save_front(&mut self, by: Saving, wrote: &mut Vec<PathBuf>) -> Result<(), String> {
+    fn save_front(
+        &mut self,
+        by: Saving,
+        wrote: &mut Vec<PathBuf>,
+    ) -> Result<Option<String>, String> {
         let path = self.doc.path.clone();
-        self.save_open(&path, by, wrote)?;
+        let kept = self.save_open(&path, by, wrote)?;
         let files: Vec<String> = wrote.iter().map(|f| f.display().to_string()).collect();
-        self.log.toast(
-            Level::Ok,
-            match files.is_empty() {
-                true => format!(
-                    "{} {} has nothing to save",
-                    icon::FLOPPY_DISK,
-                    self.doc.title()
-                ),
-                false => format!("{} saved {}", icon::FLOPPY_DISK, files.join(", ")),
-            },
-        );
+        let said = match files.is_empty() {
+            true if kept.is_some() => None,
+            true => Some(format!(
+                "{} {} has nothing to save",
+                icon::FLOPPY_DISK,
+                self.doc.title()
+            )),
+            false => Some(format!("{} saved {}", icon::FLOPPY_DISK, files.join(", "))),
+        };
+        if let Some(said) = said {
+            self.log.toast(Level::Ok, said);
+        }
         self.check_saved();
         self.keep_unsaved();
-        Ok(())
+        Ok(kept)
     }
 
     /// Keep the edits no file has, now (a save has just made them fewer, a
@@ -6591,7 +6613,7 @@ impl App {
         if mode == PlayMode::Scene || on_disk {
             let ready = self.doc.may_write(Saving::OnTheWay);
             let ready = ready.and_then(|()| match self.doc.dirty() {
-                true => self.save_doc(Saving::OnTheWay),
+                true => self.save_scene(Saving::OnTheWay),
                 false => Ok(()),
             });
             if let Err(e) = ready {
@@ -6606,7 +6628,14 @@ impl App {
             let (path, dirty) = (d.path.clone(), d.dirty());
             let ready = d.may_write(Saving::OnTheWay);
             let ready = ready.and_then(|()| match dirty {
-                true => self.save_open(&path, Saving::OnTheWay, &mut Vec::new()),
+                true => {
+                    let kept = self.save_open(&path, Saving::OnTheWay, &mut Vec::new());
+                    kept.map(|kept| {
+                        if let Some(why) = kept {
+                            self.log.toast(Level::Error, why);
+                        }
+                    })
+                }
                 false => Ok(()),
             });
             if let Err(e) = ready {
@@ -6865,7 +6894,8 @@ impl App {
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
                 let path = app.open_docs[i].path.clone();
-                app.save_open(&path, Saving::Asked, &mut Vec::new())
+                let kept = app.save_open(&path, Saving::Asked, &mut Vec::new());
+                kept.and_then(|kept| kept.map_or(Ok(()), Err))
             }
             (Leave::Tab, None) => Ok(()),
             _ => app.save_all(),
@@ -8314,6 +8344,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     };
     let input = ViewInput {
         scene: &app.doc.scene,
+        kept: &app.doc.unwritten,
         resolved,
         products: app.products[(kind == ViewKind::Game) as usize].overlay(),
         project: &app.project,

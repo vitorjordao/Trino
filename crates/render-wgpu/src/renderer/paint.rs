@@ -72,20 +72,30 @@ impl PcRenderer {
 
     /// The colors the next draw of `model` takes, when the current mask is
     /// over it. A mask of another length (the mesh changed since the bake)
-    /// paints nothing.
-    pub(super) fn mask_colors(&mut self, model: ModelId) -> Option<Arc<[[u8; 4]]>> {
-        let meshes = self.masks.by_id.get_mut(&self.masks.current?)?;
-        let mask = meshes.iter_mut().find(|m| m.model == model)?;
+    /// paints nothing. `Err`: the mesh's vertices were let go of; they are
+    /// asked for, and the draw waits for them rather than show unpainted.
+    pub(super) fn mask_colors(&mut self, model: ModelId) -> Result<Option<Arc<[[u8; 4]]>>, ()> {
+        let Some(meshes) = (self.masks.current).and_then(|id| self.masks.by_id.get_mut(&id)) else {
+            return Ok(None);
+        };
+        let Some(mask) = meshes.iter_mut().find(|m| m.model == model) else {
+            return Ok(None);
+        };
         let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
         if let Some((made, colors)) = &mask.colors
             && *made == rev
         {
-            return colors.clone();
+            return Ok(colors.clone());
         }
-        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return Ok(None);
+        };
+        if !self.memory.kept.read(model.0) {
+            return Err(());
+        }
         let base = Mesh::from_layout(tmdl, layout);
         if base.colors().len() != mask.surf.len() {
-            return None;
+            return Ok(None);
         }
         let colors: Arc<[[u8; 4]]> = (base.colors().iter())
             .zip(&mask.surf)
@@ -94,6 +104,6 @@ impl PcRenderer {
         // A mask that recolors nothing leaves the draw where it was.
         let colors = (colors[..] != *base.colors()).then_some(colors);
         mask.colors = Some((rev, colors.clone()));
-        colors
+        Ok(colors)
     }
 }

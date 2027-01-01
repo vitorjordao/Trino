@@ -247,6 +247,7 @@ cargo xtask scene check            # each console tier's memory with its painted
 - `Ground` measures only from flat, solid items tagged `ground` or named `ground`,
   `ground-*`, `ground_*` (any part of the name path): tag the street's paving, or the mask
   gives nothing and `scene check` says so.
+- The automatic `Occlusion` ignores doorways' `stand_in` cards and door leaves.
 - One `.tpnt` per instance: a copy of an entity (duplicate, a prefab placed twice) gets its
   own file at the next stroke or `fill`. `paint:` must start with `paint/` or `assets/`.
 - `paint` and `auto_masks` go on the entity that draws the model. A group or a prefab

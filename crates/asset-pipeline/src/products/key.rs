@@ -156,7 +156,7 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     let moves = params.anim.take().is_some();
     let _ = write!(
         h,
-        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
         item.toon,
         item.outline,
         item.semantic,
@@ -169,6 +169,8 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
         item.collider,
         item.art,
         item.props.is_some(),
+        // (A stand-in is no neighbour of the automatic masks.)
+        item.vis,
     );
     // What keeps an item from being dropped.
     for held in [

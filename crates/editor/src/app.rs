@@ -1950,7 +1950,7 @@ impl App {
             let models = project.models.values();
             crate::products::Work {
                 resolved: resolved.clone(),
-                lib: trino_scene::Library::clone(lib),
+                lib: lib.shared(),
                 models: models
                     .map(|m| (m.logical.clone(), m.tmdl.clone()))
                     .collect(),
@@ -1980,7 +1980,7 @@ impl App {
             return;
         }
         let made = self.budget_job.frame(ctx, content, have, || {
-            let (scene, lib) = (self.doc.scene.clone(), self.lib.clone());
+            let (scene, lib) = (self.doc.scene.clone(), self.lib.shared());
             let consoles = self.console_models.1.clone();
             let models = self.project.models.values();
             let models: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =

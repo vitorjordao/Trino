@@ -37,6 +37,7 @@ mod n3ds_cia;
 mod n3ds_saves;
 mod n64;
 mod net;
+mod old_street;
 mod package;
 mod particles;
 mod pc_goldens;
@@ -53,6 +54,7 @@ mod rsp_count;
 mod save_cmd;
 mod save_soak;
 mod scene;
+mod scene_path;
 mod services;
 mod showcase_assets;
 mod standalone;
@@ -366,6 +368,10 @@ commands:
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or
                        every picture of its page
+  blender old-street [--only a,b] [--layout] [--paint]
+                       the reference street of docs/OLD_STREET.md: its models;
+                       --layout its prefabs and scene too, --paint its leaves
+                       and the consoles' walls
   blender castle64 | solid-eleven [--only a,b] [--no-render]
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;

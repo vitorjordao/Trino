@@ -583,6 +583,16 @@ its own file, not in the scenes that use it.
   `Renderer::set_water(time, ripples)` every frame; a scene played by `apps/pc` or
   the editor gets the clock and the editor's ripples.
 
+- **A portal joins two cells, and what stands in no cell is always drawn.** A room with one door needs a
+  small cell outside the door too (`porch` in `prefabs/old-street/house-a.prefab.ron`), and the room's
+  camera still pays for the street outside: 330 draw calls, more than the street view's 270 (issue #377). Cells don't turn with a prefab.
+- **An instance override has no `materials`**: a prefab placed twice has the same material per submesh.
+- `light.ground_color` costs the N64 its RSP path; a scene with `linear_light` doesn't need it.
+- The consoles' copy of a place is the same scene: big light models under
+  `platforms: (pc: Some((disabled: true)), web: ..)` beside the parts under `n64` and `n3ds`
+  (`scenes/old-street.scene.ron`). Textured faces over 3 units deep are split on the N64's CPU
+  (`scene budget` says "texture needing splits").
+
 - Logical paths, not file paths: `models/crate`, `materials/wood`, `prefabs/tree`.
 - Rotations are degrees in files, radians in `trino_core`.
 - `quat: (x, y, z, w)` beside `rot` in a `transform` (scene v12, prefab v10, ADR 0096) **is** the

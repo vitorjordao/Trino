@@ -41,7 +41,9 @@ const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n 
                      [--post game|on|off|bloom] [--size WxH] [--out <file.png>] [--json]\n  \
                      cargo xtask scene budget <scene.ron> \
                      [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json] \
-                     [--no-products]";
+                     [--no-products]\n  \
+                     cargo xtask scene path <scene.ron> <entity> [--key k] [--step m] \
+                     [--within entity] [--platform pc|n64|3ds|web] [--smooth] [--closed] [--json]";
 
 /// `--platform`'s values, for its error.
 const PLATFORMS: &str = "pc, n64, 3ds, web, n64_expanded or n3ds_new";
@@ -51,6 +53,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["check", files @ ..] => check(root, files),
         ["budget", rest @ ..] => budget(root, rest),
         ["shot", rest @ ..] => crate::post::scene_shot_cmd(root, rest),
+        ["path", rest @ ..] => crate::scene_path::run(root, rest),
         ["export", rest @ ..] => {
             let mut target = Target::Pc;
             let mut files = Vec::new();

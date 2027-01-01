@@ -14,6 +14,10 @@
 //! reference character (issue #387): its models, its sheet or every picture of
 //! its page (`lamplighter.rs`).
 //!
+//! `cargo xtask blender old-street [--only a,b] [--layout] [--paint]` — the reference
+//! street (issue #361): its kit, its ground and, when asked, its prefabs and
+//! scene (`old_street.rs`).
+//!
 //! `cargo xtask blender arch-smoke [--no-render] [--json]` — the building
 //! helpers (issue #371) on a small house, twice (`arch_smoke.rs`).
 //!
@@ -84,9 +88,10 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
         ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
+        ["old-street", rest @ ..] => crate::old_street::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots] | old-street [--only a,b] [--layout] [--paint]"
             );
             ExitCode::FAILURE
         }
@@ -103,6 +108,7 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_bend.py",
     "smoke_mesh.py",
     "smoke_arch.py",
+    "smoke_ground.py",
 ];
 
 const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];

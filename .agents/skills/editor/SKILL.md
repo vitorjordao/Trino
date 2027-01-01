@@ -678,6 +678,9 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   list as long as the scene goes through `theme::rows`. (Drawing a view again does go through the items.)
   What needs whole resolves goes to a thread (`later::Later`), and a thread that needs the scene on every
   edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+  What a job reads is taken on the UI thread, in the frame that finds the scene still: take the library
+  with `lib.shared()`, never a copy. Four jobs copied it whole, and the street's prefabs brought such a
+  frame of a drag to 6.85 MB where the limit is 6 (`a_thread_is_given_the_library_not_a_copy_of_it`).
 - **A new field of an item** does not compile until `DrawItem::gives_way` says whether something outside
   the item is made from it.
 - `ui_tests_large.rs` fails when a frame of ten thousand entities does more: it counts what walks go
@@ -1132,10 +1135,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   ui_tests -- --ignored --test-threads=1`: they set the cwd and env). They open a temp
   copy of a scene, so they
   never write repository files. A flow that runs file-writing `Cmd`s (save, prefabs,
-  materials, fake objects, new scene) copies `assets/`, `scenes/`, `prefabs/` and the
-  platformer level into a temp dir and runs the `App` there
-  (`commands_edit_save_and_export_in_a_temp_project`); push `Cmd`s into
-  `h.state_mut().cmds` and step two frames.
+  materials, fake objects, new scene) runs the `App` in a copy of the engine's content
+  (`temp_project_app`); push `Cmd`s into `h.state_mut().cmds` and step two frames.
+- **A test's project starts baked** (`ui_tests::engine_content`): the engine's content without the
+  old street is copied and baked once for the process, and each project copies the baked folder with
+  its record, so it bakes only what the test changed. Never copy the repository's `assets/` into a
+  project by hand: one big asset group, baked again by each test, took the suite on macOS past its
+  60 minutes (2027-01-01).
 - **A layout audit judges a settled frame** (GitHub #72). Background work (a rebake, a
   file reload, a worker's measurement) lands in whatever frame it finishes in, and
   egui sizes some layouts from the frame before, so that one frame can mix two layouts;

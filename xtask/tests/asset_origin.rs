@@ -648,7 +648,24 @@ tool = "Meshy"
 #[test]
 fn repository_outside_assets_have_origins_and_credits() {
     for (dir, expected) in [
-        ("", &["fonts/i18n", "models/c64_door"][..]),
+        (
+            "",
+            &[
+                "fonts/i18n",
+                "models/c64_door",
+                "sprites/street_brick",
+                "sprites/street_cobbles",
+                "sprites/street_grass",
+                "sprites/street_low_lower",
+                "sprites/street_low_tiles",
+                "sprites/street_low_upper",
+                "sprites/street_planks",
+                "sprites/street_plaster",
+                "sprites/street_stone",
+                "sprites/street_tiles",
+                "sprites/street_timber",
+            ][..],
+        ),
         (
             "examples/solid-eleven",
             &["fonts/se_big", "fonts/se_huge", "fonts/se_ui"][..],

@@ -2365,6 +2365,24 @@ since #122.
   holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
   keys are refused.
 
+- **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
+  the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
+  room behind a door, six cameras as entities. It is photographed again as each feature lands, so nothing
+  in it moves.
+  - **Sources:** `tools/blender/old_street*.py` (`cargo xtask blender old-street [--only a,b] [--layout]
+    [--paint]`): the kit (a function per part, `snap.*` empties), the layout, the writer of the scene and
+    its prefabs. `tools/old_street_textures.py` fetches the CC0 texture sets. All in the asset group
+    `old_street`, which only that scene requires; projects made from a demo don't get it.
+  - **Pictures and numbers:** `cargo test -p xtask --test old_street_shots -- --ignored --nocapture`
+    (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`:
+    every feature the street adopts moves them, so a branch leaves them alone and whoever merges the wave
+    blesses them once (ADR 0118 §6).
+  - **Baseline:** 270 draw calls and 5.8 MiB of textures in the street view, but 63 ms at 1080p High on a
+    Renoir integrated GPU (30 to 40 ms in the other views) against 16.6; the N64 about 260 ms by estimate.
+- **The ground stays a mesh (2027-01-01, ADR 0131 proposed, GitHub #375, the `blender-asset` skill):** no
+  terrain system; `tools/blender/ground_tools.py` levels it under a building (`conform`) and lays a road on an
+  engine path (`road`, through `cargo xtask scene path`). Whether that is enough is the owner's decision.
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,
@@ -2692,6 +2710,25 @@ cargo test --workspace
   `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.
 - **What a model's record keeps of its settings leaves `lods` out** (`bake.rs`): it changes other models'
   bytes, not its own. A new manifest field that makes *another* asset does the same.
+- **A second color attribute on a mesh with none becomes its color** in the glTF export (`'ACTIVE'`): layer
+  weights added that way paint the model black in the game. Add a white `Color` first and leave it active
+  (`ground_tools._weigh`).
+- **Vertices at one place are several in an imported or exported mesh** (seams, sharp edges): a tool that
+  moves a vertex must move them together or the mesh cracks.
+- **A PC bake encodes the 3DS preview from the PC's master**, even where `assets/3ds/` overrides it: `ETC1` for
+  eleven textures, six of them 1024², took a clean bake of the old street from 28 to 256 s of CPU. Where the
+  preview does not matter, give the 3DS `RGB565`; and store a big art group on the PC
+  (`compression = { pc = "none" }`: 15 s more).
+- **A test that bakes the engine's `assets/` does it through `xtask/tests/support/engine_assets.rs`:** one bake
+  for the whole binary, without the old street. `engine_checks` baked once for each of its tests, so what one
+  asset group adds to a bake was paid about 85 times. The editor's tests have their own
+  (`ui_tests::engine_content`: each project starts with the baked folder and its record).
+- **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
+  ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
+- **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a
+  scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
+- **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
+  textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
 - **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
   (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
   per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone

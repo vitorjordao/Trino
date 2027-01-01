@@ -80,6 +80,15 @@ laptop and the OOM killer froze the machine; `journalctl -b -1 | grep -i oom` sh
 the reboot. Check `free -h` and `nproc` first. After such a crash, incremental artifacts can
 be half-written: a link failing with `undefined hidden symbol: anon.…` is that, fixed by
 `cargo clean -p <crate>` (the editor's was).
+
+## A test that needs the engine's baked assets
+
+`#[path = "support/engine_assets.rs"] mod support;` and `support::engine_assets(&root, Platform::Pc)`: the
+folder of one clean bake of `assets/` for the whole test binary, without the old street's group (only
+`old_street_shots` draws it, and it is bigger than the rest together). Never call `bake_all` on the repo's
+`assets/` in a function several tests share: `engine_checks` did, and baked about 85 times. A test that
+changes what is baked bakes its own folder, from a small manifest of its own.
+
 ## Also worth running
 
 - The runner's opt-in features (issue #61), as the `lint` job does:

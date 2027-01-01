@@ -49,6 +49,17 @@ fn write(dir: &Path, name: &str, body: &str) -> String {
     p.to_str().unwrap().to_string()
 }
 
+/// How many files `dir` holds, its subfolders' too (`prefabs/old_street/`).
+fn files_under(dir: &Path) -> usize {
+    let entries = std::fs::read_dir(dir).unwrap().flatten();
+    entries
+        .map(|e| match e.file_type().unwrap().is_dir() {
+            true => files_under(&e.path()),
+            false => 1,
+        })
+        .sum()
+}
+
 #[test]
 fn scene_check_accepts_every_repo_scene() {
     let o = xtask(&["scene", "check"]);
@@ -68,10 +79,8 @@ fn scene_check_accepts_every_repo_scene() {
             .unwrap_or_else(|| panic!("no ok line for {name}:\n{out}"));
         assert!(line.ends_with("draw items)"), "{line}");
     }
-    let materials = std::fs::read_dir(root().join("assets/materials"))
-        .unwrap()
-        .count();
-    let prefabs = std::fs::read_dir(root().join("prefabs")).unwrap().count();
+    let materials = files_under(&root().join("assets/materials"));
+    let prefabs = files_under(&root().join("prefabs"));
     assert!(
         out.contains(&format!(
             "{materials} material(s), {prefabs} prefab(s), {} scene file(s)",

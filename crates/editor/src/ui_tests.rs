@@ -30,7 +30,7 @@ fn the_app_is_small_enough_to_move() {
     assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
 }
 
-/// Runs from the repo root (the editor's asset root is the cwd).
+/// Runs from the engine's content (the editor's asset root is the cwd).
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn hierarchy_select_palette_duplicate_and_undo() {
@@ -38,7 +38,7 @@ fn hierarchy_select_palette_duplicate_and_undo() {
     let tmp = tempfile::tempdir().unwrap();
     let scene = tmp.path().join("flow.scene.ron");
     std::fs::copy(repo.join("scenes/showcase.scene.ron"), &scene).unwrap();
-    std::env::set_current_dir(&repo).unwrap();
+    std::env::set_current_dir(engine_content(&repo)).unwrap();
     // SAFETY: this test only runs with --ignored --test-threads=1 (see the
     // module docs), so no other thread reads or writes the environment.
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", &scene) };
@@ -128,6 +128,37 @@ pub(crate) fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
     }
 }
 
+/// The engine's content as the tests' projects start with it, already baked:
+/// a copy made once for the process, without the old street, whose bake takes
+/// longer than all the others' together and which no test here opens. A
+/// project copies the baked folder and its record too, so that opening it
+/// bakes only what the test changed.
+fn engine_content(repo: &std::path::Path) -> &'static std::path::Path {
+    static CONTENT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    CONTENT.get_or_init(|| {
+        let content = repo.join("target/test-projects/engine");
+        let dirs = [
+            "assets",
+            "scenes",
+            "prefabs",
+            "ui",
+            "examples/platformer/src",
+        ];
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(content.join(dir));
+            copy_tree(&repo.join(dir), &content.join(dir));
+        }
+        trino_scaffold::leave_out_the_street(&content).unwrap();
+        let (assets, baked) = (content.join("assets"), content.join("target/assets/pc"));
+        let pc = trino_asset_pipeline::Platform::Pc;
+        trino_asset_pipeline::bake_and_stamp(&assets, pc, &baked).unwrap();
+        // (A project's first opening goes by the record, on every system: the
+        // stamp would match where a copy keeps the files' times.)
+        std::fs::remove_file(trino_asset_pipeline::stamp::stamp_path(&baked)).unwrap();
+        content
+    })
+}
+
 pub(crate) fn find(scene: &trino_scene::Scene, name: &str) -> Vec<usize> {
     let mut found = None;
     scene.walk(|p, e| {
@@ -155,13 +186,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         .unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    for dir in ["assets", "scenes", "prefabs"] {
-        copy_tree(&repo.join(dir), &root.join(dir));
-    }
-    copy_tree(
-        &repo.join("examples/platformer/src"),
-        &root.join("examples/platformer/src"),
-    );
+    copy_tree(engine_content(&repo), root);
     std::env::set_current_dir(root).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", "scenes/showcase.scene.ron") };
@@ -498,13 +523,7 @@ pub(crate) fn temp_project_app_timed(
     let base = repo.join("target/test-projects");
     std::fs::create_dir_all(&base).unwrap();
     let tmp = tempfile::tempdir_in(&base).unwrap();
-    for dir in ["assets", "scenes", "prefabs", "ui"] {
-        copy_tree(&repo.join(dir), &tmp.path().join(dir));
-    }
-    copy_tree(
-        &repo.join("examples/platformer/src"),
-        &tmp.path().join("examples/platformer/src"),
-    );
+    copy_tree(engine_content(&repo), tmp.path());
     setup(&repo, tmp.path());
     std::env::set_current_dir(tmp.path()).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).

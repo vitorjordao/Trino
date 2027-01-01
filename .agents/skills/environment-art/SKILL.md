@@ -54,6 +54,8 @@ In a project outside the engine every `cargo xtask` here is `cargo trino`, and
 | 10. Measure | Draws, triangles, memory, milliseconds per target | `scene budget`, `assets report`, `TRINO_FRAME` |
 
 **Don't model before gate 4.** When the blockout doesn't read in grey, no texture saves it.
+A drawing of the house doesn't replace it: it says nothing about the slope, the cameras or the walk
+to the door. Both trials of this skill had a drawing and skipped stages 0 and 4.
 
 ## Far, edge, near (stage 1)
 

@@ -292,8 +292,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             &[snd.map_or(0.0, |s| s.radius), snd.map_or(0.0, |s| s.volume)],
         );
         let (kind, a, b, half) = match item.vis {
-            Some(trino_core::VisVolume::Cell { half }) => (1u8, 0, 0, half),
-            Some(trino_core::VisVolume::Portal { half, a, b }) => (2, a, b, half),
+            Some(v) => {
+                let (a, b) = v.ends().unwrap_or((0, 0));
+                let kind = if v.is_cell() { 1u8 } else { 2 };
+                (kind | v.flags().0 << 4, a, b, v.half())
+            }
             None => (0, 0, 0, trino_core::Vec3::ZERO),
         };
         out.extend_from_slice(&[item.cell, kind, a, b]);

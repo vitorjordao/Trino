@@ -920,7 +920,10 @@ fn cells_named(cells: &[CellAt], within: &[u32], name: &str) -> Vec<usize> {
             .collect::<Vec<_>>()
     };
     let levels = (0..=within.len()).rev().map(fits);
-    levels.into_iter().find(|f| !f.is_empty()).unwrap_or_default()
+    levels
+        .into_iter()
+        .find(|f| !f.is_empty())
+        .unwrap_or_default()
 }
 
 /// Resolve portal cell names to indices (cells may come after portals).
@@ -947,7 +950,9 @@ fn link_portals(ctx: &mut Ctx) {
             ctx.out.warn_of(&owner);
             continue;
         };
-        if let Some(VisVolume::Portal { a, b, .. }) = &mut item.vis {
+        if let Some(VisVolume::Portal { a, b, .. } | VisVolume::Opening { a, b, .. }) =
+            &mut item.vis
+        {
             (*a, *b) = (ia as u8, ib as u8);
         }
         for (name, found) in portal.ends.iter().zip(&found) {

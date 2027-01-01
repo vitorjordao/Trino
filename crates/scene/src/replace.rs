@@ -505,12 +505,13 @@ impl Rooms {
             for i in resolve_for(scene, lib, 0.0, *on).items {
                 // (One that found no cell is ignored: it is no portal there.)
                 let joins = match i.vis {
-                    Some(VisVolume::Portal { a, b, .. }) => Some([a, b].map(usize::from)),
-                    Some(cell) => {
+                    Some(cell) if cell.is_cell() => {
                         rooms.cells.push((i.name, i.matrix, cell));
                         continue;
                     }
-                    None => None,
+                    vis => vis
+                        .and_then(|v| v.ends())
+                        .map(|(a, b)| [a, b].map(usize::from)),
                 };
                 let all = rooms.portals.entry(i.name).or_default();
                 all.push((i.matrix, joins));

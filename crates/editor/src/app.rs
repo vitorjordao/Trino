@@ -2795,6 +2795,10 @@ impl App {
             {
                 // A painted mask, a kit, the foliage rules: what the
                 // products are made from is new.
+                if s.starts_with("assets/foliage/") {
+                    let root = self.project.root.clone();
+                    self.lib.load_foliage(&root);
+                }
                 self.project.generation += 1;
                 self.log.toast(
                     Level::Ok,

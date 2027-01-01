@@ -191,6 +191,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0125](adr/0125-trim-sheets.md) | Trim sheets: one layout of strips in text (`*.trim.ron`) read by the check, `model inspect`, the editor and Blender; a sheet swaps for another of its layout |
 | [0126](adr/0126-modular-kits.md) | Modular kits: `*.kit.ron` over prefabs, sockets as `snap.*` markers, checks of the baked parts, runs along a path, seeded loosening; nothing new on a console |
 | [0127](adr/0127-building-helpers.md) | Building helpers in Blender: foundations, crooked beams, worn edges, roof edges, masks as `_ENTRY`, `_DIRT`, `_OCCL`, `_WET`; the same bytes twice |
+| [0130](adr/0130-foliage.md) | Wind and foliage rules: a per-species sway on PC and Web, plants scattered from a rules file (`TFOL` patches drawn instanced and thinned on PC and Web, merged patches on the consoles), a species may cast shadows |
 | [0131](adr/0131-ground-in-blender.md) | Proposed: the ground stays a mesh made in Blender, with `conform` and `road`; a terrain of the engine's own is the owner's decision |
 | [0132](adr/0132-levels-of-detail-made-by-the-bake.md) | Levels of detail made by the bake: our own simplifier, `lod: Auto` from an error in pixels, 10 % to come back, a dissolve on the PC and the Web |
 | [0137](adr/0137-ambient-occlusion-under-msaa.md) | Under MSAA the ambient occlusion reads one single-sampled copy of the depth (its first sample) and leaves open pixels alone; a switch of MSAA forgets the old depth |

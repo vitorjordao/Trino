@@ -383,6 +383,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the PC and the Web), blended across a doorway. The scene player opens doors by nearness and by
   A, once their rooms' asset groups are loaded, the editor previews them open and wraps a selection in a cell, `scene check` refuses rooms
   that leave a gap at their doorway, and `assets check` budgets a street one house at a time.
+- **Wind and foliage rules** (issue #374, [ADR 0130](docs/adr/0130-foliage.md)).
+  `Renderer::set_wind` and `set_sway` make plants lean and shake on the PC and the Web;
+  elsewhere they do nothing. `Caps` has a new field, `wind_sway`: code that builds a `Caps`
+  from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
+  file over a box, a mesh or a density map: the PC and the Web draw them instanced and
+  thin them with distance (the quality presets have a new `foliage_density`), the consoles
+  get merged patches. `Caps` also has `max_foliage_tris`.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

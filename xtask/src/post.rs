@@ -782,12 +782,14 @@ pub fn shot_scenes(
         };
         let mut resolved = trino_scene::resolve_for(scene, &lib, time, target);
         // The scene's products (issue #381), from the bake above.
+        let mut foliage = Vec::new();
         if trino_asset_pipeline::products::wanted(&resolved) {
             let made = shot_products(root, family, &resolved, &lib, target, label)?;
             for m in &made.models {
                 r.upload_mesh(m.id, m.tmdl.clone());
             }
             trino_asset_pipeline::products::apply(&mut resolved, &made);
+            foliage = made.blobs;
         }
         let env = &scene.environment;
         let through = match camera {
@@ -857,6 +859,16 @@ pub fn shot_scenes(
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
                     stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;
+                }
+            }
+            // The scene's plants (issue #374), thinned as a game at the
+            // renderer's preset thins them (High's without one).
+            let preset = r.quality().unwrap_or(trino_core::QualitySettings::HIGH);
+            let plants = trino_core::foliage::FoliageView::with_quality(cam.eye, &preset);
+            let seen = resolved.plants_seen(resolved.visible_cells(&cam, screen));
+            for blob in foliage.iter().filter(|b| b.format == "TFOL" && seen) {
+                if let Ok(f) = trino_core::foliage::Foliage::parse(&blob.bytes) {
+                    f.draw(&mut r, &plants);
                 }
             }
             effects.draw(&mut r);

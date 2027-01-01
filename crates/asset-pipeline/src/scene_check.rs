@@ -844,6 +844,7 @@ impl<'a> Checker<'a> {
             }
         }
         floating(lib, &r, &mut found);
+        plant_problems(self.root, lib, &r, &mut found);
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -1308,6 +1309,26 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
                 item.name
             );
             found.error(Some(&item.owner), message);
+        }
+    }
+}
+
+/// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
+/// answers to: a warning. (Rules that don't load are the products' to say.)
+fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    for item in &r.items {
+        let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
+            continue;
+        };
+        let rules = trino_scene::foliage::rules_path(&def.rules)
+            .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+            .and_then(|text| trino_scene::foliage::FoliageRules::from_ron(&text).ok());
+        let Some(rules) = rules else {
+            continue;
+        };
+        for said in crate::products::foliage::unmatched_keep_off(&rules, r, lib) {
+            let message = format!("{}: {said}", item.name);
+            found.say(Level::Warning, Some(item.owner.clone()), message);
         }
     }
 }

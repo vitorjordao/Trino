@@ -2455,6 +2455,28 @@ since #122.
   holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
   keys are refused.
 
+- **Foliage, first part (issue #374, ADR 0130):** plants placed by rules, and wind.
+  - **Rules and scatter (`trino_scene::foliage`):** `assets/foliage/<name>.foliage.ron`
+    (species, `keep_off`, margin, seed); `cargo xtask foliage check [--json]`. `scatter`
+    is a pure function over `ScatterWorld` (ground, keep_off, rooms): candidates come
+    from a world grid hashed by cell, so a moved wall changes only the plants near it.
+  - **`TFOL` v1** (`trino_core::foliage`, no_std, no allocation): 8 m patches, bounds,
+    a run per species ordered by rank, 16 bytes a plant; fuzz target `tfol`.
+  - **Wind (`trino_core::wind`):** `Renderer::set_wind` and `set_sway` (defaults, cleared
+    at `begin_frame`, `Caps::wind_sway`: PC native and Web). The GPU T&L sways in the
+    vertex stage; `WindFrame::sway` is the CPU reference, used by the CPU T&L and the
+    shadow casters. No wind: the same frame and pipelines.
+  - **Plants:** `tools/blender/foliage_models.py` → `models/foliage_{grass,fern,ivy,bush}`
+    (24 to 72 triangles, vertex colors, group `foliage`, PC and Web).
+  - **In scenes:** an entity's `foliage: (rules, area: Box|Mesh|Map, density, seed)` is a
+    products stage: on the PC and the Web a `TFOL` blob per area (scene player, `scene
+    shot`, the editor), thinned with distance by `FoliageView` and the preset's
+    `foliage_density`; on the consoles merged 8 m patches under `Caps::max_foliage_tris`
+    (0 on the base N64; past it the bake fails). The editor's Inspector has the Foliage
+    component; self-test step `foliage` (PC, Web).
+  - **Baked scenes:** TSCN v26 names the blobs in the `FOLI` chunk
+    (`trino_core::foliage::foli_ids`); the game draws them.
+  - **Not yet:** plants in exported Rust code, the editor's brush, impostors far away.
 - **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
   panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
   `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no
@@ -3258,6 +3280,11 @@ cargo test --workspace
   worktree) commits it as an embedded repository. Exclude the folder
   (`.git/info/exclude`) or add paths by name.
 
+- **The wind is draw state** (`set_sway`), so a draw that should move must be between
+  `set_sway(k)` and `set_sway(0.0)`, every frame. Flat-shaded, skinned, water and
+  toon-outline draws stand. A new vertex path on the PC (its own WGSL vertex stage, as
+  `toon_outline.wgsl` has) or a new CPU displacement must take the sway too, or shadows
+  and plants part.
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
   through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
   array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,

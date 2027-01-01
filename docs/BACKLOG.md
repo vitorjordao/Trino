@@ -241,6 +241,11 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: a host that draws a baked
+  scene's plants for a game (the `FOLI` chunk names them), plants in exported Rust code, the
+  editor's brush, impostors far away, the overdraw view (#362), a sway mask
+  read from `SURF`, wind from the scene's environment, console plants with models of their
+  own, and measured budgets (the triangle ceilings are estimates).
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
   - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
     `QualitySettings`, and the presets hold it.

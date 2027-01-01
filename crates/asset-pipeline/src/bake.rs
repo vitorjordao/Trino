@@ -1463,8 +1463,13 @@ fn bake_texture(
 }
 
 pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    decode_png_bytes(&bytes, path)
+}
+
+/// [`decode_png`] of bytes already read; `path` only names them in errors.
+pub(crate) fn decode_png_bytes(bytes: &[u8], path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     // Palette (an N64 override keeps its CI palette as an indexed PNG),
     // low-bit gray and 16-bit masters all come out 8 bits a channel.
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);

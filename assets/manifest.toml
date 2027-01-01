@@ -637,6 +637,61 @@ groups = ["selftest_level2"]
 file = "sounds/beep.wav"
 groups = ["selftest_level2"]
 
+# ---- plants (issue #374, ADR 0130) ----
+# The engine's original foliage, made by tools/blender/foliage_models.py.
+# Flat vertex colors, open leaves of a few triangles (drawn double-sided),
+# roots at the origin. In their own group and on the PC and Web only: nothing
+# loads them at boot, and no console bake changes.
+[groups.foliage]
+
+[models.foliage_grass]
+file = "models/foliage/grass.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "eight open blades" }
+
+[models.foliage_grass.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_fern]
+file = "models/foliage/fern.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders"], reason = "open leaflets on arched fronds" }
+
+[models.foliage_fern.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_ivy]
+file = "models/foliage/ivy.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaves lying flat" }
+
+[models.foliage_ivy.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_bush]
+file = "models/foliage/bush.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaf cards over a closed core" }
+
+[models.foliage_bush.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
 # ---- scenes (editor scenes baked to TSCN, loaded at runtime) ----
 
 # Paths are relative to the project root. Games read them with

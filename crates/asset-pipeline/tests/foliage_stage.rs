@@ -568,3 +568,20 @@ fn a_textured_species_is_refused_on_a_console() {
     assert_eq!(made.problems, vec![]);
     assert!(!plants(&made).is_empty());
 }
+
+/// A `keep_off` name nothing in the scene has is said, not ignored.
+#[test]
+fn a_keep_off_name_that_matches_nothing_is_reported() {
+    let yard = Yard::new();
+    let rules = yard.dir.path().join("assets/foliage/lawn.foliage.ron");
+    std::fs::write(rules, RULES.replace(r#"["road"]"#, r#"["road", "wall"]"#)).unwrap();
+    let (_, made) = yard.make(SCENE, Target::Pc);
+    let said: Vec<&String> = made
+        .report
+        .stages
+        .iter()
+        .flat_map(|s| &s.decisions)
+        .filter(|d| d.contains("keep_off"))
+        .collect();
+    assert!(said.len() == 1 && said[0].contains("`wall`"), "{said:?}");
+}

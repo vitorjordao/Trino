@@ -735,8 +735,10 @@ pub fn shot_scenes(
                     stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;
                 }
             }
-            // The scene's plants (issue #374), thinned as a game thins them.
-            let plants = trino_core::foliage::FoliageView::new(cam.eye);
+            // The scene's plants (issue #374), thinned as a game at the
+            // renderer's preset thins them (High's without one).
+            let preset = r.quality().unwrap_or(trino_core::QualitySettings::HIGH);
+            let plants = trino_core::foliage::FoliageView::with_quality(cam.eye, &preset);
             for blob in foliage.iter().filter(|b| b.format == "TFOL") {
                 if let Ok(f) = trino_core::foliage::Foliage::parse(&blob.bytes) {
                     f.draw(&mut r, &plants);

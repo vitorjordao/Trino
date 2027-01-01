@@ -110,6 +110,21 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                     .is_some_and(|d| !d.bakes_for(target))
             })
             .collect();
+        // (A name nothing has keeps plants off nothing: say so.)
+        for name in &rules.keep_off {
+            let layer = input.req.lib.physics.bit(name).unwrap_or(0);
+            let matched = input.resolved.items.iter().any(|it| {
+                it.tags.iter().any(|t| t == name)
+                    || it.collider.as_ref().is_some_and(|c| c.layer & layer != 0)
+            });
+            if !matched {
+                let said = format!(
+                    "{}: `keep_off` `{name}` is no tag or collider layer of anything in the scene",
+                    item.name
+                );
+                report.decisions.push(said);
+            }
+        }
         let mut missing = false;
         for (s, &absent) in rules.species.iter().zip(&absent) {
             if absent {

@@ -482,16 +482,21 @@ impl Report {
         }
         match trino_asset_pipeline::lods::report(&root.join("assets"), name) {
             Ok(levels) => self.levels = levels,
-            Err(e) => self.errors.push(format!("lods: {e}")),
+            // (The sockets are of the same file: it would be said twice.)
+            Err(e) => return self.errors.push(format!("lods: {e}")),
         }
         let loose = trino_asset_pipeline::lods::loose_sockets(&root.join("assets"), name);
-        for (socket, off) in loose.unwrap_or_default() {
+        let loose = loose.unwrap_or_else(|e| {
+            self.errors.push(format!("sockets: {e}"));
+            Vec::new()
+        });
+        for (socket, off) in loose {
             let why = match off.is_finite() {
                 true => format!("the mesh ends {:.1} mm from it", off * 1000.0),
                 false => "it faces nowhere".to_string(),
             };
             self.warnings.push(format!(
-                "socket `{socket}` holds nothing of the mesh: {why}, and only what is within \
+                "socket `{socket}` holds no end of the mesh: {why}, and only what is within \
                  1 mm of its plane stays in every level (two parts with different levels will \
                  show a gap)"
             ));

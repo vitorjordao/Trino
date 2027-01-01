@@ -3465,7 +3465,8 @@ pub fn platform_model_facts(assets_root: &Path, platform: crate::Platform) -> Mo
 /// What every platform is told alike: the boxes and submeshes of the PC's
 /// models. Of their levels only those `platform` makes from a master of its
 /// own: from the same master a level is the same mesh, and the platform's bake
-/// of it says as much.
+/// of it says as much. A model the platform does not bake has no such bake, so
+/// its levels are here too.
 pub(crate) fn platform_boxes(
     assets_root: &Path,
     manifest: &crate::Manifest,
@@ -3494,7 +3495,9 @@ fn baked_facts(
         Which::All => true,
         Which::Whole(of) => {
             let master = |p| crate::resolve_source(assets_root, p, &d.file).ok();
-            d.generated.is_none() || master(of) != master(platform)
+            d.generated.is_none()
+                || crate::tier::model_tier(d, of).is_none()
+                || master(of) != master(platform)
         }
         Which::Levels => d.generated.is_some() || d.lods.is_some(),
     };

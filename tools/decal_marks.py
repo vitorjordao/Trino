@@ -14,7 +14,8 @@ from ambientCG's CC0 leaking sets, the moss from its moss scan and the paint wea
 from its plaster scan; the soot and the crack are drawn by this script, which places everything.
 Each mark fades out before the sides of its strip and keeps 16 rows clear above and below, so a
 decal that takes a whole strip shows no edge. The downloads (31 MB) stay in the cache folder,
-each held to its SHA-256. Needs Pillow.
+each held to its SHA-256. Needs the Pillow of `PILLOW` (`pip install pillow==12.3.0`): another
+version may resample or encode differently and write other bytes than the committed sheets.
 """
 import argparse
 import hashlib
@@ -24,7 +25,11 @@ import pathlib
 import urllib.request
 import zipfile
 
+import PIL
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+# The version that wrote the committed sheets.
+PILLOW = "12.3.0"
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT, PAD = 1024, 2048, 16
@@ -489,6 +494,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--cache", type=pathlib.Path, required=True)
     a = p.parse_args()
+    if PIL.__version__ != PILLOW:
+        p.error(f"needs Pillow {PILLOW}, found {PIL.__version__}")
     a.cache.mkdir(parents=True, exist_ok=True)
     zips = {}
 

@@ -1068,3 +1068,12 @@ fn a_doors_leaf_receives_no_decal() {
     );
     assert_eq!(decals(&m.out).len(), 1);
 }
+
+/// Another Pillow may write other bytes than the committed sheets, so the
+/// marks' generator refuses it.
+#[test]
+fn the_mark_generator_pins_its_pillow() {
+    let script = include_str!("../../../tools/decal_marks.py");
+    assert!(script.contains("\nPILLOW = \"12.3.0\"\n"));
+    assert!(script.contains("if PIL.__version__ != PILLOW:"));
+}

@@ -176,7 +176,11 @@ The N64's image, linked from the Rust alone (`AGENTS.md`'s host proxy, the CI's 
 1 487 616 → 1 488 072 bytes, `.rodata` 138 074 → 138 158. The one new symbol is the trait's default of
 `Renderer::surface`, 8 bytes; the rest is the linker's inlining falling another way.
 
-The cost at 1080p and the error against the reference are in this section once they are measured.
+Against the relief of the height it was made from, a normal map's wall differs by 0.148 of 255 on average
+and 3 at most, where that relief moves the picture by 1.691 (base tier).
+
+**The cost at 1080p is not measured yet** (`surface_maps.rs::surface_maps_cost_at_1080p`; the issue asks for
+at most 1.0 ms on the integrated GPU).
 
 ## Consequences
 

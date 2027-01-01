@@ -1350,6 +1350,11 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// (a v13 reader takes bit 10 for shading), bits 6 and 7 of a surface's flags
 /// and the scroll in a node's first water word.
 ///
+/// Flag bits 20 to 25 (issue #373) have no version: they are zero in every older
+/// file, and a reader before them takes them as unset. They hold a draw's
+/// [`DrawFlags`](crate::DrawFlags) past `DECAL` and `CLAMP`: no shadow received,
+/// blend, order.
+///
 /// v15 (issue #259, ADR 0073): some node is a stylized liquid. v14's layout;
 /// what is new is a block of the surfaces section that holds a liquid
 /// ([`node_liquid`]), which a v14 reader would call damaged: the version says

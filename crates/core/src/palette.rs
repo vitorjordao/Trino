@@ -122,6 +122,25 @@ pub enum PaletteError {
     },
 }
 
+impl core::fmt::Display for PaletteError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::Magic => f.write_str("not a TPAL blob"),
+            Self::Version(v) => write!(f, "TPAL version {v} is not known"),
+            Self::Entries(n) => write!(
+                f,
+                "{n} index slots: 1 to {MAX_ENTRIES}, the last one a surface"
+            ),
+            Self::Flags(v) => write!(f, "flags {v:#04x} are not known"),
+            Self::Slot(i) => write!(f, "index {i}: a reserved byte or a layer out of place"),
+            Self::Layers { want, got } => write!(f, "{got} layers where {want} are due"),
+            Self::Length { want, got } => write!(f, "{got} bytes where {want} are due"),
+            Self::Value(name) => write!(f, "`{name}` is out of its range"),
+            Self::Tint { entry, tint } => write!(f, "index {entry}: tint slot {tint} (0 to 4)"),
+        }
+    }
+}
+
 /// One surface of a palette.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PaletteEntry {

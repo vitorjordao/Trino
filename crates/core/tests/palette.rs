@@ -105,6 +105,21 @@ fn a_damaged_palette_is_refused() {
     assert_eq!(SurfacePalette::parse(&[]).err(), Some(PaletteError::Magic));
 }
 
+/// A host shows why a table was refused (the browsers' self-test prints it).
+#[test]
+fn a_refusal_says_why() {
+    let why = |e: PaletteError| e.to_string();
+    assert_eq!(why(PaletteError::Magic), "not a TPAL blob");
+    assert_eq!(
+        why(PaletteError::Length { want: 80, got: 12 }),
+        "12 bytes where 80 are due"
+    );
+    assert_eq!(
+        why(PaletteError::Tint { entry: 2, tint: 5 }),
+        "index 2: tint slot 5 (0 to 4)"
+    );
+}
+
 #[test]
 fn an_unused_index_takes_no_layer() {
     // Surfaces 0 and 2: index 1 is free.

@@ -79,7 +79,7 @@ fn fs_tri_toon(in: LitOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_tri_toon_cut(in: LitOut) -> @location(0) vec4<f32> {
     let c = tri_toon_color(in);
-    if c.a < cut_at(u32(in.tex.x + 0.5) >> 8u) {
+    if cut_out(c.a, tri_cut(in.tex.x), in.clip.xy) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

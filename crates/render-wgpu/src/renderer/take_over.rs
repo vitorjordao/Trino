@@ -132,6 +132,7 @@ impl PcRenderer {
             tri2d_verts: _,
             scissor: _,
             alpha_cutoff: _,
+            fading: _,
             back_faces: _,
             translucent_shadows: _,
             layer_phases: _,

@@ -522,7 +522,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     trim_swap::Pick::Material(name) => name,
                     trim_swap::Pick::New(name, def) if !several => {
                         let own = Some(path.to_vec());
-                        cmds.push(Cmd::NewMaterial(name, Box::new(def), own));
+                        cmds.push(Cmd::NewMaterial(name, def, own));
                         continue;
                     }
                     trim_swap::Pick::New(name, def) => {

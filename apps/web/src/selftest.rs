@@ -858,6 +858,18 @@ impl Run {
                         }
                         Err(e) => self.failed = Some(e.into()),
                     }
+                    // A decal around a corner and over a sill (issue #373).
+                    match castle64::selftest::decals_picture(&mut GroupHost(host)) {
+                        Ok(()) => {
+                            reads.push((
+                                "decals_corner",
+                                Some(host.renderer.start_read_offscreen()),
+                            ));
+                            let group = castle64::selftest::DECALS_GROUP;
+                            trino_core::Platform::unload_group(&mut host.platform, group);
+                        }
+                        Err(e) => self.failed = Some(e.into()),
+                    }
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {

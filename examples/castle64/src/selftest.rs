@@ -9246,10 +9246,11 @@ pub const STEP_GROUPS: [trino_core::GroupId; 7] = [
     DOOR_GROUP,
 ];
 
-/// The `decals` step (issue #373): the wall of `scenes/selftest-decals` and
-/// the mesh the bake cut out of it for its mark, drawn as the scene's node
-/// draws it. Red where the mark is, the wall's gray above it. `false` where
-/// the frame can't be read back.
+/// The `decals` step (issue #373): the corner of two walls and a sill of
+/// `scenes/selftest-decals`, and the one mesh the bake cut out of the three
+/// for its mark, drawn as the scene's node draws it. Red where the mark is on
+/// each face, the walls' gray above it. `false` where the frame can't be read
+/// back.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn decals(host: &mut dyn GroupHost) -> Result<bool, &'static str> {
     load_until_ready(host, DECALS_GROUP)?;
@@ -9258,63 +9259,127 @@ pub fn decals(host: &mut dyn GroupHost) -> Result<bool, &'static str> {
     read
 }
 
+/// The `decals` step's picture, left on the screen for a host to keep
+/// (`tests/golden/{n64,web}/decals_corner.png`); unload [`DECALS_GROUP`] after.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals_picture(host: &mut dyn GroupHost) -> Result<(), &'static str> {
+    load_until_ready(host, DECALS_GROUP)?;
+    decals_frames(host.parts().0, true);
+    Ok(())
+}
+
+/// The picture's frames, with the mark or the walls alone: what a host times.
+/// [`DECALS_GROUP`] must be loaded.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals_frames(renderer: &mut dyn Renderer, mark: bool) {
+    decal_frame(renderer, mark, &[], &mut []);
+}
+
+/// Where [`decal_probe`] reads, from the screen's middle, in screen heights:
+/// the mark on the front wall, the side wall, the sill's top and its front;
+/// then the two walls above it.
+const DECAL_PROBES: [(f32, f32); 6] = [
+    (-0.001, -0.083),
+    (0.096, -0.053),
+    (0.019, 0.023),
+    (0.049, 0.078),
+    (-0.317, -0.28),
+    (0.284, -0.353),
+];
+
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn decal_probe(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+fn decal_frame(
+    renderer: &mut dyn Renderer,
+    marked: bool,
+    probes: &[(f32, f32)],
+    out: &mut [Color],
+) -> bool {
     // The bake's name for the mesh cut for `materials/selftest-decal` in the
     // cell `out` at order 0 (`products::gen_name`), written out: no
     // formatting in the base N64's image.
     let mark = ModelId::from_path("scenes/selftest_decals/gen/decal-8e5075d4");
     let wall = ModelId::from_path("models/selftest_decal_wall");
-    let caps = *renderer.caps();
-    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
     let camera = Camera3 {
-        eye: Vec3::new(0.0, 0.0, 3.0),
+        eye: Vec3::new(0.5, 0.35, 1.7),
+        target: Vec3::new(-0.3, -0.2, 0.2),
         ..probe_camera()
+    };
+    let light = Light {
+        dir: Vec3::new(-0.45, -0.7, -0.55),
+        ..DEFAULT_LIGHT
     };
     let scene = ProbeScene {
         camera,
-        light: &DEFAULT_LIGHT,
+        light: &light,
         post: None,
+    };
+    let front = Transform3::default();
+    let side = Transform3 {
+        position: Vec3::new(-0.6, 0.0, 2.1),
+        rotation: Vec3::new(0.0, core::f32::consts::FRAC_PI_2, 0.0),
+        ..Transform3::default()
+    };
+    let sill = Transform3 {
+        position: Vec3::new(0.1, -0.3, 0.25),
+        scale: Vec3::new(0.3, 0.05, 1.5),
+        ..Transform3::default()
     };
     // The node's place: the middle of the mesh, on whole sixteenths.
     let at = Transform3 {
-        position: Vec3::new(0.0, 0.0, 0.0625),
+        position: Vec3::new(-0.3125, -0.25, 0.4375),
         ..Transform3::default()
     };
     let params = ModelParams {
         tint: Color::rgb(220, 30, 30),
         texture: Some(SpriteId::from_path("sprites/decals")),
-        flags: trino_core::DrawFlags::DECAL.with(trino_core::DrawFlags::BLEND),
+        flags: trino_core::DrawFlags::DECAL
+            .with(trino_core::DrawFlags::CLAMP)
+            .with(trino_core::DrawFlags::BLEND),
         ..ModelParams::DEFAULT
     };
-    let still = Transform3::default();
+    let receiver = |at| ProbeDraw {
+        model: wall,
+        at,
+        params: &ModelParams::DEFAULT,
+    };
     let draws = [
-        ProbeDraw {
-            model: wall,
-            at: &still,
-            params: &ModelParams::DEFAULT,
-        },
+        receiver(&front),
+        receiver(&side),
+        receiver(&sill),
         ProbeDraw {
             model: mark,
             at: &at,
             params: &params,
         },
     ];
-    // The mark's middle, and the wall 40 cm above it (0.12 of the height
-    // through this camera; the sheet is clear there).
-    let (cx, cy) = (screen.x * 0.5, screen.y * 0.5);
-    let probes = [(cx, cy), (cx, cy - screen.y * 0.12)];
-    let mut seen = [Color::BLACK; 2];
-    if !probe_frames(renderer, &scene, &draws, &probes, &mut seen) {
+    let draws = &draws[..3 + marked as usize];
+    probe_frames(renderer, &scene, draws, probes, out)
+}
+
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn decal_probe(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
+    let mut probes = DECAL_PROBES;
+    for p in &mut probes {
+        *p = (w * 0.5 + p.0 * h, h * 0.5 + p.1 * h);
+    }
+    let mut seen = [Color::BLACK; 6];
+    if !decal_frame(renderer, true, &probes, &mut seen) {
         return Ok(false);
     }
-    let [on, off] = seen;
-    if !(on.r as i32 > on.g as i32 + 40) {
-        return Err("decals: the mark does not show on the wall");
+    let [front, side, top, edge, above, beside] = seen;
+    for on in [front, side, top, edge] {
+        if !(on.r as i32 > on.g as i32 + 40) {
+            return Err("decals: the mark does not go around the corner and over the sill");
+        }
     }
-    if (off.r as i32 - off.g as i32).abs() > 24 || off.g < 40 {
-        return Err("decals: the wall beside the mark is not the wall's");
+    for off in [above, beside] {
+        if (off.r as i32 - off.g as i32).abs() > 24 || off.g < 40 {
+            return Err("decals: the wall beside the mark is not the wall's");
+        }
     }
     Ok(true)
 }

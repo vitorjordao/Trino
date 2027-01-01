@@ -1,3 +1,3 @@
-// A plain wall: what the `decals` self-test step's decal is cut out of
-// (issue #373).
+// A plain box: the two walls and the sill the `decals` self-test step's decal is
+// cut out of (issue #373).
 (shape: Box(size: (4.0, 3.0, 0.2)), color: (170, 170, 170, 255), smooth: false)

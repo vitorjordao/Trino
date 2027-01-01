@@ -37,11 +37,30 @@ pub fn painted_color(color: [u8; 4], surf: [u8; 4]) -> [u8; 4] {
 }
 
 /// A painted instance's mask, borrowed from its blob: the model it is over
-/// and one surface per vertex, in the order of that model's baked mesh.
+/// and one surface per vertex, in the order of that model's baked mesh; then
+/// the same for each lighter mesh its levels of detail draw ([`meshes`]).
+///
+/// [`meshes`]: MaskBlob::meshes
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaskBlob<'a> {
     pub model: ModelId,
     pub surf: &'a [[u8; 4]],
+    /// The other meshes' sections: model, vertices, their surfaces.
+    more: &'a [u8],
+}
+
+/// One mesh's part of a mask: the model and its vertices' surfaces.
+pub type Section<'a> = (ModelId, &'a [[u8; 4]]);
+
+/// One section after the first, and what follows it.
+fn section(bytes: &[u8]) -> Option<(Section<'_>, &[u8])> {
+    let (head, body) = bytes.split_first_chunk::<8>()?;
+    let [a, b, c, d, e, f, g, h] = *head;
+    let len = (u32::from_le_bytes([e, f, g, h]) as u64).checked_mul(4)?;
+    let len = usize::try_from(len).ok()?;
+    let (surf, rest) = body.get(..len)?.as_chunks::<4>();
+    let model = ModelId(u32::from_le_bytes([a, b, c, d]));
+    rest.is_empty().then_some(((model, surf), &body[len..]))
 }
 
 impl<'a> MaskBlob<'a> {
@@ -53,11 +72,30 @@ impl<'a> MaskBlob<'a> {
         if &head[..4] != TPNM_MAGIC || word(4) != TPNM_VERSION as u32 {
             return None;
         }
-        let (surf, rest) = bytes[TPNM_HEADER..].as_chunks::<4>();
-        (rest.is_empty() && surf.len() as u64 == word(12) as u64).then_some(MaskBlob {
+        let body = &bytes[TPNM_HEADER..];
+        let len = usize::try_from((word(12) as u64).checked_mul(4)?).ok()?;
+        let (surf, _) = body.get(..len)?.as_chunks::<4>();
+        let more = &body[len..];
+        let mut left = more;
+        while !left.is_empty() {
+            (_, left) = section(left)?;
+        }
+        Some(MaskBlob {
             model: ModelId(word(8)),
             surf,
+            more,
         })
+    }
+
+    /// Every mesh the mask covers, the first one first.
+    pub fn meshes(&self) -> impl Iterator<Item = Section<'a>> {
+        let mut left = self.more;
+        let more = core::iter::from_fn(move || {
+            let (part, rest) = section(left)?;
+            left = rest;
+            Some(part)
+        });
+        core::iter::once((self.model, self.surf)).chain(more)
     }
 }
 
@@ -92,6 +130,21 @@ mod tests {
         assert_eq!(mask.model, ModelId(7));
         assert_eq!(mask.surf, [[1, 2, 3, 4], [5, 6, 7, 8]]);
         for n in 0..bytes.len() {
+            assert_eq!(MaskBlob::parse(&bytes[..n]), None, "{n}");
+        }
+        // A second mesh, a level of detail's.
+        let one = bytes.len();
+        bytes.extend_from_slice(&9u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[9, 9, 9, 9]);
+        {
+            let mask = MaskBlob::parse(&bytes).unwrap();
+            let mut meshes = mask.meshes();
+            assert_eq!(meshes.next(), Some((ModelId(7), mask.surf)));
+            assert_eq!(meshes.next(), Some((ModelId(9), &[[9u8; 4]][..])));
+            assert_eq!(meshes.next(), None);
+        }
+        for n in one + 1..bytes.len() {
             assert_eq!(MaskBlob::parse(&bytes[..n]), None, "{n}");
         }
         bytes[4] = 2;

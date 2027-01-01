@@ -90,6 +90,12 @@ the bound stream and drop the reject.
 
 `cargo xtask scene budget` counts those draws off the PC GPU path as `painted`.
 
+A painted instance keeps its paint at every level of detail: the bake takes each level's
+mesh through the same automatic masks and the paint by place, and the `TPNM` blob holds one
+section per mesh (a console gets a painted copy of each level). An impostor is a picture of
+the bare model, unpainted. The brush's preview covers the instance's own mesh; the levels
+follow with the products. A debug view (ADR 0119) shows the painted colors.
+
 `Entry` paint changes no color without a palette: the bake says so, and the draw stays on
 the GPU path, as does one whose colors weigh surface layers (`vertex_weights`: those are no
 look to recolor; the bake and the brush say those parts draw unpainted). A mask takes 4

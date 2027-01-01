@@ -724,6 +724,14 @@ pub fn mask_blob(model: ModelId, surf: &[[u8; 4]]) -> Vec<u8> {
     out
 }
 
+/// Add to a [`mask_blob`] the surfaces of another mesh the instance draws, a
+/// level of detail's.
+pub fn push_mask(blob: &mut Vec<u8>, model: ModelId, surf: &[[u8; 4]]) {
+    blob.extend_from_slice(&model.0.to_le_bytes());
+    blob.extend_from_slice(&(surf.len() as u32).to_le_bytes());
+    blob.extend(surf.iter().flatten());
+}
+
 /// A copy of a baked model with `colors` for its vertices' (a console's
 /// painted instance): every other byte, sections and all, is the model's.
 pub fn recolored(tmdl: &[u8], colors: &[[u8; 4]]) -> Option<Vec<u8>> {

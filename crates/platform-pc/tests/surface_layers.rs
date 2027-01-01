@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use trino_core::debug_view::DebugView;
 use trino_core::layers::{self, LayerBlend, SurfaceLayer, SurfaceLayers, Texel};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
@@ -968,4 +969,39 @@ fn a_painted_mask_leaves_weights_and_their_path_alone() {
     let held = r.mask_bytes();
     r.remove_mask(9);
     assert!(r.mask_bytes() < held, "removed masks take no memory");
+}
+
+/// A painted mask covers the meshes of its instance's levels of detail too,
+/// and the debug views show the painted colors (issue #372, ADR 0119).
+#[test]
+fn a_painted_mask_paints_a_level_and_shows_in_the_views() {
+    use trino_asset_pipeline::paint::{mask_blob, push_mask};
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    upload(&mut r, [255, 255, 255, 0]);
+    r.upload_mesh(PAINTED, floor_blob());
+    let vertices = Mesh::from_tmdl(&floor_blob()).unwrap().colors().len();
+    // The instance's model (PAINTED) plain, its level (FLOOR) all dirt.
+    let mut mask = mask_blob(PAINTED, &vec![[0, 0, 255, 0]; vertices]);
+    push_mask(&mut mask, FLOOR, &vec![[0, 255, 255, 0]; vertices]);
+    assert!(r.upload_mask(11, &mask));
+    let mut draw = |model: ModelId, mask: Option<u32>, view: DebugView| {
+        assert!(r.set_debug_view(view));
+        r.begin_frame(CLEAR);
+        r.set_camera(&camera());
+        r.set_light(&DEFAULT_LIGHT);
+        r.set_draw_mask(mask);
+        r.draw_model_matrix(model, &Mat34::IDENTITY, Material::VertexLit, &UNLIT);
+        r.set_draw_mask(None);
+        r.end_frame();
+        r.read_offscreen()
+    };
+    for view in [DebugView::Off, DebugView::Base, DebugView::Masks] {
+        let bare = draw(FLOOR, None, view);
+        assert!(draw(FLOOR, Some(11), view) != bare, "the level, {view:?}");
+        let model = draw(PAINTED, None, view);
+        assert!(draw(PAINTED, Some(11), view) == model, "plain, {view:?}");
+    }
 }

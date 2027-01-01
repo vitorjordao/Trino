@@ -1929,8 +1929,7 @@ impl Viewport {
         let brushing = self.brush.on && editing && !input.prefab && self.play.is_none() && !hand;
         let shaping = mode == GizmoMode::Shape && !brushing;
         // A part picked in the Kit tab takes the pointer: no handles to hit.
-        let placing =
-            input.kit.is_some() && editing && !hand && !brushing && self.play.is_none();
+        let placing = input.kit.is_some() && editing && !hand && !brushing && self.play.is_none();
         if placing {
             if let Some(m) = mouse {
                 let (from, dir) = proj.ray(m);

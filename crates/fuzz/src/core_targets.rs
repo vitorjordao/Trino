@@ -732,10 +732,12 @@ pub fn tpnm(data: &[u8]) {
     let Some(mask) = trino_core::paint::MaskBlob::parse(data) else {
         return;
     };
-    for surf in mask.surf {
-        keep(trino_core::paint::painted_color([200; 4], *surf));
+    for (model, surf) in mask.meshes() {
+        for surf in surf {
+            keep(trino_core::paint::painted_color([200; 4], *surf));
+        }
+        keep(model);
     }
-    keep(mask.model);
 }
 
 /// TIMP: every region, the view picked from a few angles, a draw.

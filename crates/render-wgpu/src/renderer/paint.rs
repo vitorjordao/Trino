@@ -19,6 +19,7 @@ use super::PcRenderer;
 /// A mask's vertex colors (`None`: the mesh's own), of one mesh revision.
 type MaskColors = (u64, Option<Arc<[[u8; 4]]>>);
 
+/// A mask's part over one mesh: the instance's model, or a level of detail's.
 struct Mask {
     model: ModelId,
     surf: Vec<[u8; 4]>,
@@ -29,7 +30,7 @@ struct Mask {
 
 #[derive(Default)]
 pub(super) struct Masks {
-    by_id: HashMap<u32, Mask>,
+    by_id: HashMap<u32, Vec<Mask>>,
     pub(super) current: Option<u32>,
 }
 
@@ -42,14 +43,14 @@ impl PcRenderer {
         let Some(mask) = MaskBlob::parse(blob) else {
             return false;
         };
-        self.masks.by_id.insert(
-            id,
-            Mask {
-                model: mask.model,
-                surf: mask.surf.to_vec(),
+        let meshes = (mask.meshes())
+            .map(|(model, surf)| Mask {
+                model,
+                surf: surf.to_vec(),
                 colors: None,
-            },
-        );
+            })
+            .collect();
+        self.masks.by_id.insert(id, meshes);
         // A shadow or a picture kept from before shows the old paint.
         self.mesh_rev += 1;
         true
@@ -61,7 +62,7 @@ impl PcRenderer {
 
     /// Bytes the masks take, beside the meshes they lie over.
     pub fn mask_bytes(&self) -> u64 {
-        (self.masks.by_id.values())
+        (self.masks.by_id.values().flatten())
             .map(|m| {
                 let colors = m.colors.as_ref().and_then(|(_, c)| c.as_deref());
                 (m.surf.len() + colors.map_or(0, <[_]>::len)) as u64 * 4
@@ -73,10 +74,8 @@ impl PcRenderer {
     /// over it. A mask of another length (the mesh changed since the bake)
     /// paints nothing.
     pub(super) fn mask_colors(&mut self, model: ModelId) -> Option<Arc<[[u8; 4]]>> {
-        let mask = self.masks.by_id.get_mut(&self.masks.current?)?;
-        if mask.model != model {
-            return None;
-        }
+        let meshes = self.masks.by_id.get_mut(&self.masks.current?)?;
+        let mask = meshes.iter_mut().find(|m| m.model == model)?;
         let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
         if let Some((made, colors)) = &mask.colors
             && *made == rev

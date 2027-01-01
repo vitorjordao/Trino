@@ -14,15 +14,16 @@
 use trino_core::paint::painted_color;
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
-use trino_scene::{DrawItem, Target};
+use trino_scene::{DrawItem, LodDraw, Target};
 
 use super::key::Fnv;
 use super::world::World;
 use super::{Edit, GenBlob, GenModel, Input, Kind, Problem, Products, StageReport, gen_name};
 use crate::ao::Bvh;
+use crate::model::MeshData;
 use crate::paint::{
     Channel, PLAIN, Paint, PaintMesh, add_mask, ground_amount, look, mask_blob, moss_amount,
-    occlusion_amount, paint_over, recolored, transfer, wet_amount,
+    occlusion_amount, paint_over, push_mask, recolored, transfer, wet_amount,
 };
 
 type Triangle = [[f32; 3]; 3];
@@ -224,12 +225,15 @@ fn fit(
     Ok(carried)
 }
 
-/// The surfaces `item` is drawn with: `None` when it has no mask at all.
+/// The surfaces `item` is drawn with over `own`: its model's mesh, or (with
+/// `level`) a lighter one of its levels of detail, which takes the paint by
+/// place with nothing to say about it.
 fn surfaces(
     input: &Input<'_, '_>,
     index: u32,
     item: &DrawItem,
     own: &PaintMesh,
+    level: bool,
     decisions: &mut Vec<String>,
 ) -> Result<Vec<[u8; 4]>, String> {
     let Some(art) = &item.art else {
@@ -252,7 +256,11 @@ fn surfaces(
             .side(&file)
             .ok_or_else(|| format!("no paint file `{file}`"))?;
         let paint = Paint::parse(&bytes).map_err(|e| format!("`{file}`: {e}"))?;
-        let paint = fit(paint, own, input.req.target, &item.name, decisions)?;
+        let paint = match level {
+            false => fit(paint, own, input.req.target, &item.name, decisions)?,
+            true if paint.matches(own) => paint,
+            true => transfer(&paint, own).0,
+        };
         for (v, surf) in out.iter_mut().enumerate() {
             paint_over(surf, &paint, v);
         }
@@ -266,7 +274,93 @@ fn hash(bytes: &[u8]) -> u64 {
     h.0
 }
 
-/// One painted item: its edit, and the blob or model copy it names.
+/// A lighter mesh the item's levels of detail draw, and its surfaces there.
+struct Level {
+    id: ModelId,
+    name: String,
+    mesh: MeshData,
+    surf: Vec<[u8; 4]>,
+}
+
+/// The meshes of `item`'s levels, each painted by place: an instance keeps
+/// its paint as it moves away (an impostor is a picture of the bare model).
+fn levels(
+    input: &Input<'_, '_>,
+    index: u32,
+    item: &DrawItem,
+    decisions: &mut Vec<String>,
+) -> Result<Vec<Level>, String> {
+    let mut out: Vec<Level> = Vec::new();
+    let own = item.model.as_ref().map(|(id, _)| id.0);
+    for l in &item.lod {
+        let LodDraw::Model(id, name) = &l.draw else {
+            continue;
+        };
+        if own == Some(id.0) || out.iter().any(|o| o.id == *id) {
+            continue;
+        }
+        let mesh = (input.req.meshes.tmdl(name))
+            .ok_or_else(|| format!("its level `{name}` has no mesh to paint"))
+            .and_then(|bytes| MeshData::from_tmdl(&bytes))?;
+        let surf = surfaces(input, index, item, &PaintMesh::of(&mesh), true, decisions)?;
+        out.push(Level {
+            id: *id,
+            name: name.clone(),
+            mesh,
+            surf,
+        });
+    }
+    Ok(out)
+}
+
+/// The copy of the model `name` a console draws with `surf` over `mesh`'s
+/// colors: its place in the products' models, `None` when no color changes.
+/// Equal copies are one.
+fn copy(
+    input: &Input<'_, '_>,
+    name: &str,
+    mesh: &MeshData,
+    surf: &[[u8; 4]],
+    groups: &[String],
+    out: &mut Products,
+    report: &mut StageReport,
+) -> Result<Option<usize>, String> {
+    let colors: Vec<[u8; 4]> = (mesh.colors.iter())
+        .zip(surf)
+        .map(|(&c, &s)| look(c, s))
+        .collect();
+    if colors == mesh.colors {
+        return Ok(None);
+    }
+    let made = named(input, name, colors.as_flattened(), groups);
+    if let Some(m) = out.models.iter().position(|m| m.name == made) {
+        out.models[m].from += 1;
+        return Ok(Some(m));
+    }
+    let tmdl = (input.req.meshes.tmdl(name))
+        .and_then(|bytes| recolored(&bytes, &colors))
+        .ok_or_else(|| format!("`{name}`: its baked mesh and its colors disagree"))?;
+    report.bytes += tmdl.len() as u64;
+    out.models.push(GenModel {
+        id: ModelId(asset_id(&made)),
+        name: made,
+        kind: Kind::Paint,
+        hash: hash(&tmdl),
+        tmdl,
+        groups: groups.to_vec(),
+        tris: (mesh.indices.len() / 3) as u32,
+        from: 1,
+    });
+    Ok(Some(out.models.len() - 1))
+}
+
+/// A product's name, from what it holds: equal masks of one model are one.
+fn named(input: &Input<'_, '_>, model: &str, bytes: &[u8], groups: &[String]) -> String {
+    let identity = format!("{model}/{:016x}/{}", hash(bytes), groups.join(","));
+    gen_name(input.req.scene, Kind::Paint, &identity)
+}
+
+/// One painted item: its edit, and the blob or model copies it names.
 fn one(
     input: &Input<'_, '_>,
     index: u32,
@@ -283,8 +377,10 @@ fn one(
         .ok_or_else(|| format!("`{name}` has no mesh to paint"))?;
     let own = PaintMesh::of(mesh);
     report.inputs += 1;
-    let surf = surfaces(input, index, item, &own, &mut report.decisions)?;
-    if surf.iter().all(|s| *s == PLAIN) {
+    let surf = surfaces(input, index, item, &own, false, &mut report.decisions)?;
+    let levels = levels(input, index, item, &mut report.decisions)?;
+    let plain = |surf: &[[u8; 4]]| surf.iter().all(|s| *s == PLAIN);
+    if plain(&surf) && levels.iter().all(|l| plain(&l.surf)) {
         return Ok(());
     }
     let tris = (mesh.indices.len() / 3) as u64;
@@ -296,11 +392,6 @@ fn one(
         &input.resolved.cell_groups,
         Some(item.cell),
     );
-    // Named by what it holds: equal masks of one model are one product.
-    let named = |bytes: &[u8]| {
-        let identity = format!("{name}/{:016x}/{}", hash(bytes), groups.join(","));
-        gen_name(req.scene, Kind::Paint, &identity)
-    };
     if item.colors_weigh_layers() {
         report.decisions.push(format!(
             "{}: its material blends layers by vertex color: those parts draw unpainted on \
@@ -319,8 +410,11 @@ fn one(
         }
         // (Its model is drawn as it was: a mask changes no triangle.)
         report.tris_out += tris;
-        let bytes = mask_blob(ModelId(model.0), &surf);
-        let made = named(&bytes);
+        let mut bytes = mask_blob(ModelId(model.0), &surf);
+        for l in levels.iter().filter(|l| !plain(&l.surf)) {
+            push_mask(&mut bytes, l.id, &l.surf);
+        }
+        let made = named(input, name, &bytes, &groups);
         let blob = match out.blobs.iter().position(|b| b.name == made) {
             Some(b) => b,
             None => {
@@ -338,54 +432,28 @@ fn one(
         out.edits.push((index, Edit::Mask { blob }));
         return Ok(());
     }
-    let colors: Vec<[u8; 4]> = mesh
-        .colors
-        .iter()
-        .zip(&surf)
-        .map(|(&c, &s)| look(c, s))
-        .collect();
-    if colors == mesh.colors {
+    let Some(base) = copy(input, name, mesh, &surf, &groups, out, report)? else {
         report.decisions.push(format!(
             "{}: its paint changes no color here (an entry needs a palette)",
             item.name
         ));
         return Ok(());
-    }
-    let made = named(colors.as_flattened());
-    let copy = match out.models.iter().position(|m| m.name == made) {
-        Some(m) => {
-            out.models[m].from += 1;
-            m
-        }
-        None => {
-            let tmdl = req
-                .meshes
-                .tmdl(name)
-                .and_then(|bytes| recolored(&bytes, &colors))
-                .ok_or_else(|| format!("`{name}`: its baked mesh and its colors disagree"))?;
-            report.bytes += tmdl.len() as u64;
-            report.tris_out += tris;
-            out.models.push(GenModel {
-                id: ModelId(asset_id(&made)),
-                name: made,
-                kind: Kind::Paint,
-                hash: hash(&tmdl),
-                tmdl,
-                groups,
-                tris: tris as u32,
-                from: 1,
-            });
-            out.models.len() - 1
-        }
     };
-    out.edits.push((
-        index,
-        Edit::Model {
-            model: copy,
-            // (Its far levels stay as the model's: unpainted.)
-            lod: item.lod.clone(),
-        },
-    ));
+    // The levels it moves away to, painted too.
+    let mut lod = item.lod.clone();
+    for l in &levels {
+        let Some(m) = copy(input, &l.name, &l.mesh, &l.surf, &groups, out, report)? else {
+            continue;
+        };
+        let painted = LodDraw::Model(out.models[m].id, out.models[m].name.clone());
+        for level in &mut lod {
+            if matches!(&level.draw, LodDraw::Model(id, _) if *id == l.id) {
+                level.draw.clone_from(&painted);
+            }
+        }
+    }
+    report.tris_out += tris;
+    out.edits.push((index, Edit::Model { model: base, lod }));
     Ok(())
 }
 

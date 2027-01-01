@@ -389,3 +389,44 @@ fn the_automatic_masks_are_the_same_everywhere() {
     });
     assert_eq!(hash, 7_368_508_989_157_668_457, "{surf:?}");
 }
+
+const FAR: &str = "(shape: Box(size: (2.0, 2.0, 2.0)), color: (90, 200, 220, 255), pivot: Bottom)";
+
+#[test]
+fn a_painted_instance_keeps_its_paint_at_a_level_of_detail() {
+    let dir = project("levels");
+    let mut models = models(&dir);
+    models.insert("models/box_far".to_string(), baked(&dir, "box_far", FAR));
+    let house = r#"(name: "house", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box", lod: [(distance: 10.0, path: Some("models/box_far"))])), auto_masks: [Ground(height: 0.6)]),"#;
+    let scene = scene(0.0, house);
+    let far = asset_id("models/box_far");
+
+    // The PC and the Web: one mask, over both meshes.
+    let (resolved, made) = make(&dir, &scene, &models, Target::Pc);
+    assert_eq!(made.problems, []);
+    assert_eq!(resolved.items[1].lod.len(), 1);
+    let mask = MaskBlob::parse(&made.blobs[0].bytes).unwrap();
+    let meshes: Vec<_> = mask.meshes().collect();
+    assert_eq!(meshes.len(), 2, "the model and its level");
+    assert_eq!(meshes[1].0.0, far);
+    for (model, surf) in [("models/box", meshes[0].1), ("models/box_far", meshes[1].1)] {
+        let low = dirt_at(&models[model], surf, 0.0);
+        let high = dirt_at(&models[model], surf, 2.0);
+        assert!(low.iter().all(|&d| d > 0), "{model}: {low:?}");
+        assert!(high.iter().all(|&d| d == 0), "{model}: {high:?}");
+    }
+
+    // A console: a painted copy of the level too.
+    let (mut resolved, made) = make(&dir, &scene, &models, Target::N64);
+    assert_eq!(made.problems, []);
+    assert_eq!(made.models.len(), 2);
+    products::apply(&mut resolved, &made);
+    let item = &resolved.items[1];
+    let trino_scene::LodDraw::Model(id, name) = &item.lod[0].draw else {
+        panic!("{:?}", item.lod[0]);
+    };
+    assert!(id.0 != far && name.contains("/gen/"), "{name}");
+    let copy = made.models.iter().find(|m| m.id == *id).unwrap();
+    assert!(copy.tmdl != models["models/box_far"]);
+    assert_eq!(item.lod[0].distance, 10.0);
+}

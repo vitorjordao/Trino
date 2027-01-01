@@ -227,10 +227,8 @@ shipping a 3D game first**, then by cost:
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
   - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
     `QualitySettings`, and the presets hold it.
-  - The PC's N64 and 3DS profiles draw the master of a `bake_light` sprite, without the shade the
-    consoles' bake has (a graded model has a twin for that; a sprite has none).
-  - `EntityStore::draw` and `Renderer::draw_model` know no table of sets: a game's own draws name
-    theirs in `ModelParams::layers`.
+  - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
+  - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
   - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC

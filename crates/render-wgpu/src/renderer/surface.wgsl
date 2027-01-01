@@ -91,7 +91,7 @@ fn surf_frame(dpx: vec3<f32>, dpy: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, n: v
     var f: SurfFrame;
     let det = dx.x * dy.y - dx.y * dy.x;
     let n2 = dot(n, n);
-    if !(abs(det) > 1e-12 && n2 > 1e-8) {
+    if !(abs(det) > 1e-5 * length(dx) * length(dy) && n2 > 1e-8) {
         return f;
     }
     f.n = n * inverseSqrt(n2);
@@ -207,15 +207,18 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
     let dh = vec2<f32>(dpdx(p.surf.w), dpdy(p.surf.w)) * surf_params.relief.x;
 
     // Slopes add up before the direction is unit again: a fine one rides a
-    // coarse one.
+    // coarse one. (A height needs no texture direction: layers weighed by the
+    // vertices have relief where the coordinates are one point.)
     p.normal = n;
-    if f.ok {
+    let n2 = dot(n, n);
+    if n2 > 1e-8 {
+        let up = n * inverseSqrt(n2);
         var slope = vec3<f32>(0.0);
-        if (maps & SURF_NORMAL) != 0u {
+        if f.ok && (maps & SURF_NORMAL) != 0u {
             slope = surf_map_gradient(textureSampleGrad(t_surf_normal, s_surf, p.uv, dx, dy).rg, f);
         }
-        slope += surf_height_gradient(dpx, dpy, dh, f.n);
-        p.normal = f.n - slope;
+        slope += surf_height_gradient(dpx, dpy, dh, up);
+        p.normal = up - slope;
     }
 
     p.occlusion = 1.0;

@@ -462,6 +462,91 @@ fn a_materials_maps_come_with_the_model() {
     }
 }
 
+/// Maps nothing would read are said by `scene check`: a name that is no
+/// material of the file, a material on a model without texture coordinates,
+/// and, where the project ships on a console, a texture without their shade.
+#[test]
+fn maps_that_shade_nothing_are_told() {
+    use trino_asset_pipeline::scene_check::{Checker, Level, scene_files};
+    let dir = tempfile::tempdir().unwrap();
+    let (root, assets) = (dir.path(), dir.path().join("assets"));
+    project_with_surfaces(root, 0, 0);
+    write_png(
+        &assets.join("shared/sprites/wall_n.png"),
+        8,
+        8,
+        [128, 128, 255, 255],
+    );
+    write_png(
+        &assets.join("shared/sprites/wall.png"),
+        8,
+        8,
+        [90, 80, 70, 255],
+    );
+    let material = "(version: 1, texture: Some(\"sprites/wall\"), \
+                    maps: (normal: \"sprites/wall_n\"))";
+    std::fs::write(assets.join("materials/brick.material.ron"), material).unwrap();
+    let says = |model: &str, sprite: &str, material: &str, project: Option<&str>| {
+        let manifest = format!(
+            "version = 1\n\n[sprites.wall_n]\nfile = \"sprites/wall_n.png\"\nkind = \"normal\"\n\
+             [sprites.wall]\nfile = \"sprites/wall.png\"\n{sprite}\n\
+             [models.house]\nfile = \"models/house.gltf\"\nsubmeshes = true\n{model}\n\
+             [scenes.s]\nfile = \"scenes/s.scene.ron\"\n"
+        );
+        std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+        let scene = format!(
+            "(version: 12, name: \"s\", entities: [(name: \"a\", \
+             model: Some((path: \"models/house\"{material})))])"
+        );
+        std::fs::write(root.join("scenes/s.scene.ron"), scene).unwrap();
+        let toml = root.join("trino.toml");
+        match project {
+            Some(t) => std::fs::write(toml, format!("[project]\nname = \"x\"\n{t}")).unwrap(),
+            None => drop(std::fs::remove_file(toml)),
+        }
+        let mut lib = trino_scene::Library::load(root);
+        lib.model_maps = trino_asset_pipeline::manifest_model_maps(&assets);
+        let mut check = Checker::new(root, &lib);
+        for file in scene_files(root) {
+            check.scene_file(&file);
+        }
+        let all = check.report.problems.into_iter();
+        all.map(|p| (p.level == Level::Error, p.entity, p.message))
+            .collect::<Vec<_>>()
+    };
+    let normal = "{ normal = \"sprites/wall_n\" }";
+    let brick = ", material: Some(\"materials/brick\")";
+
+    for good in ["wall", "#1", "#default"] {
+        let maps = format!("maps = {{ \"{good}\" = {normal} }}");
+        assert_eq!(says(&maps, "", "", None), [], "{good}");
+    }
+    for bad in ["wal", "#7"] {
+        let maps = format!("maps = {{ \"{bad}\" = {normal} }}");
+        let all = says(&maps, "", "", None);
+        assert_eq!(all.len(), 1, "{all:?}");
+        let (error, _, m) = &all[0];
+        assert!(*error && m.contains("[models.house]") && m.contains(&format!("`{bad}`")));
+        assert!(m.contains("house.gltf") && m.contains("wall"), "{m}");
+    }
+
+    let all = says("", "", brick, None);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let (error, entity, m) = &all[0];
+    assert!(*error && entity.as_deref() == Some(&[0][..]), "{all:?}");
+    assert!(m.contains("`models/house`") && m.contains("texture coordinates"));
+    let textured = "texture = \"sprites/wall\"";
+    assert_eq!(says(textured, "", brick, None), []);
+
+    let light = "bake_light = { normal = \"sprites/wall_n\" }";
+    let all = says(textured, "", brick, Some(""));
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(!all[0].0 && all[0].2.contains("`bake_light` on [sprites.wall]"));
+    assert_eq!(says(textured, light, brick, Some("")), []);
+    let pc = Some("platforms = [\"pc\", \"web\"]");
+    assert_eq!(says(textured, "", brick, pc), []);
+}
+
 /// What a glTF's own materials name, for the person who fills `maps` in.
 #[test]
 fn the_maps_a_gltf_names_are_listed() {

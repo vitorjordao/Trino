@@ -290,8 +290,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
     map.
   - `cargo xtask texture normal-from-height` and `pack-orm` make maps; `texture inspect` says when a normal
     map has its green flipped. `unity import` brings a URP material's normal, metallic and occlusion maps.
-  - A game that draws a baked or exported scene itself calls `scene::draw_nodes_surfaced` with the scene's
-    `surface_sets()`; `draw_nodes` draws the textures alone.
+  - A game that draws a baked or exported scene itself calls `BakedScene::draw`, `scene::draw_nodes_surfaced`
+    with the scene's `surface_sets()`, or `EntityStore::spawn_surfaced`; `draw_nodes` and `spawn_nodes` draw the
+    textures alone and a warning says so once.
+  - A custom quality file from before this has no `surface=`: it takes the one of the preset it is like.
   - The quality setting `surface`: off in Low.
 
 - **A rename or a move in the editor takes the references with it** (GitHub #357,

@@ -2236,10 +2236,11 @@ since #122.
     `ModelParams::layers` or `SubmeshSurface::layers`. The reference is `trino_core::surface_set`.
   - **Renderer:** `renderer/surface.rs` copies the base and the linear modules and replaces pieces of their
     fragment (`patched`, each asserted to be there once); `surface.wgsl` has the rest. Family chosen at record
-    time by `TexKey::has_maps`; pipelines at the first draw (`PrecompileRequest::with_surfaces` ahead).
+    time by `TexKey::has_maps`; pipelines at the first draw, or in the warm-up once a host
+    called `note_data_map` (`PrecompileRequest::with_surfaces`).
   - **Files:** `maps:` and `layers:` in `material.ron` (`scene/src/surface.rs`), TSCN v23 (`surface_sets()`, a
-    table of 104-byte sets), `scene::draw_nodes_surfaced(renderer, nodes, &view, sets)`; `draw_nodes` draws no
-    maps. `scene_check::material_problems` asks the manifest for each picture's kind. `[models.x] maps`
+    table of 104-byte sets), `scene::draw_nodes_surfaced(renderer, nodes, &view, sets)`, `BakedScene::draw`,
+    `EntityStore::spawn_surfaced`; `draw_nodes` draws no maps (`LayersId::UNNAMED`, a warning). `scene_check::material_problems` asks the manifest for each picture's kind. `[models.x] maps`
     (`ModelDecl::maps`) are for the entities without a material (`Library::model_maps`).
   - `QualitySettings::surface` (`SurfaceSetting`, off in Low: the layers alone).
   - Tests: `crates/platform-pc/tests/surface_maps.rs` (a whole frame against the reference,

@@ -860,6 +860,10 @@ pub struct PcRenderer {
     /// whether the game was told what mixing the two costs.
     base_lit: u32,
     mix_warned: bool,
+    /// A draw lost its maps for want of its scene's table, and that was said.
+    unnamed_warned: bool,
+    /// A sprite holds data maps ([`note_data_map`](Self::note_data_map)).
+    data_maps: bool,
     linear_gpu: Option<linear::LinearGpu>,
     /// The skies its lights mirror by table (issue #299, `sky.rs`).
     skies: sky::Skies,
@@ -3526,6 +3530,8 @@ impl PcRenderer {
             skies: sky::Skies::default(),
             base_lit: 0,
             mix_warned: false,
+            unnamed_warned: false,
+            data_maps: false,
             linear_gpu: None,
             linear_blend: trino_core::lit::LinearBlend::OFF,
             in_text: false,
@@ -4096,6 +4102,14 @@ impl PcRenderer {
         self.ask(request, Some(named))
     }
 
+    /// A texture of numbers was uploaded (a manifest `kind`, issue #365):
+    /// from here on every warm-up asked for builds the pipelines that draw
+    /// with maps too ([`trino_core::PrecompileRequest::with_surfaces`]). The
+    /// hosts call it as they load; a game without such textures builds none.
+    pub fn note_data_map(&mut self) {
+        self.data_maps = true;
+    }
+
     /// The float scene's format `request` names, if it names one.
     fn named_float(&self, request: &trino_core::PrecompileRequest) -> Option<wgpu::TextureFormat> {
         let packed = request.precision == trino_core::ScenePrecision::Bits32;
@@ -4109,6 +4123,10 @@ impl PcRenderer {
         request: &trino_core::PrecompileRequest,
         behind: Option<Option<wgpu::TextureFormat>>,
     ) -> trino_core::PrecompileStatus {
+        let request = &trino_core::PrecompileRequest {
+            surfaces: request.surfaces || self.data_maps,
+            ..*request
+        };
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
             self.warm = precompile::Warmup::new(self.paced);
         }
@@ -10392,6 +10410,14 @@ impl PcRenderer {
         let Some(s) = id.surface() else {
             return (params, None);
         };
+        if id == trino_core::LayersId::UNNAMED && self.caps.surface_maps && !self.unnamed_warned {
+            self.unnamed_warned = true;
+            eprintln!(
+                "[trino] surface maps: a scene's node was drawn without the maps of its \
+                 material: draw it by BakedScene::draw, draw_nodes_surfaced or \
+                 EntityStore::spawn_surfaced, with the scene's surface_sets()."
+            );
+        }
         let set = self.surfaces.get(s);
         let layers = trino_core::LayersId(set.map_or(0, |s| s.layers));
         let orm = set.is_some_and(|s| self.sprites.contains_key(&s.set.maps.orm.0));

@@ -341,10 +341,11 @@ model: Some((path: "models/house", materials: ["materials/wall", "materials/roof
   `water` is ignored on a range.
 - **A material with `maps` or `layers`** (normal, roughness and height maps, blended pictures; ADR 0121,
   `add-asset` › Data maps) draws them on the PC and the Web: each range may have its own. The editor, the
-  scene player and `scene shot` show them. A game that draws a baked or an exported scene itself calls
-  `scene::draw_nodes_surfaced(r, nodes, &NodeView { root, time, eye, visible, access }, sets)` with
-  `baked.surface_sets()` or the module's `surface_sets()`: `draw_nodes` and `EntityStore::draw` know no
-  table and draw the textures alone.
+  scene player and `scene shot` show them. A game that draws a baked scene itself calls
+  `baked.draw(r, &NodeView { root, time, eye, visible, access })`, an exported one
+  `scene::draw_nodes_surfaced(r, nodes, &view, surface_sets())`, and with entities
+  `store.spawn_surfaced(r, nodes, sets)`: `draw_nodes` and `spawn_nodes` know no table, draw the textures
+  alone and warn once.
 - Platform variants swap `model` and `material`, not `materials`: a variant that swaps in a
   model with another range count needs its own entity.
 - `scene budget` counts one draw per range (with each range's RSP/GPU plan); `draw_nodes` and

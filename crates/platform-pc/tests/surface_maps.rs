@@ -256,7 +256,10 @@ fn one(surface: Surface, uv: [Vec2; 4]) -> RefScene {
 
 /// Off the texel's middle the GPU's filter and its rates of change are
 /// approximations: a few pixels may be a step past the two the issue allows.
-const FEW: f32 = 0.002;
+const FEW: f32 = 0.0005;
+
+/// And how far the worst of them may be, in steps of 255.
+const WORST: f32 = 4.0;
 
 #[test]
 fn the_gpu_matches_the_reference() {
@@ -301,7 +304,7 @@ fn the_gpu_matches_the_reference() {
                 eprintln!("{name}, {tier}, {path}: {off:?}");
                 save(&format!("{name}, {tier}, {path}.png"), &frame);
                 assert!(off.pixels > 20_000, "{name}: {off:?}");
-                if off.over as f32 > FEW * off.pixels as f32 || off.worst > 4.0 {
+                if off.over as f32 > FEW * off.pixels as f32 || off.worst > WORST {
                     failed.push(format!("{name}, {tier}, {path}: {off:?}"));
                 }
             }
@@ -329,7 +332,8 @@ fn skinned(p: &Panel, place: &Mat34) -> Vec<u8> {
 
 /// Whatever way the wall is drawn it is the reference's wall, on both paths
 /// and both tiers: a copy of several, a skin, a mesh of this frame, a blended
-/// draw, light added to a black frame, a render target.
+/// draw, light added to a black frame, a render target, a mesh mirrored by its
+/// matrix, the back of a double-sided one.
 #[test]
 fn every_way_to_draw_matches_the_reference() {
     let _g = gpu();
@@ -346,7 +350,7 @@ fn every_way_to_draw_matches_the_reference() {
         Vec3::new(0.5, -0.7, 0.2),
     );
     r.upload_mesh(skin, skinned(&scene.panels[0], &place));
-    let screen = RenderTarget::new("targets/wall", SIZE.0, SIZE.1);
+    let screen = RenderTarget::new("targets/wall", SIZE.0 as u16, SIZE.1 as u16);
     let ways = [
         "instances",
         "skin",
@@ -354,6 +358,8 @@ fn every_way_to_draw_matches_the_reference() {
         "blended",
         "additive",
         "target",
+        "mirrored",
+        "its back",
     ];
     let mut failed = Vec::new();
     for linear in [None, Some(linear())] {
@@ -393,6 +399,29 @@ fn every_way_to_draw_matches_the_reference() {
                         let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(p.base);
                         r.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
                     }
+                    "mirrored" => {
+                        let over = |v: Vec3| Vec3::new(-v.x, v.y, v.z);
+                        let v = [0, 1, 2, 3].map(|k| DynVertex {
+                            uv: p.uv[k],
+                            ..DynVertex::new(over(p.p[k]), over(p.normal()), Color::WHITE)
+                        });
+                        let mesh = DynamicMesh::new(&v, &[0, 2, 1, 0, 3, 2]).textured(p.base);
+                        let flip = Mat34::from_rotation_scale_translation(
+                            Vec3::ZERO,
+                            Vec3::new(-1.0, 1.0, 1.0),
+                            Vec3::ZERO,
+                        );
+                        r.draw_mesh(&mesh, &flip, &params);
+                    }
+                    "its back" => {
+                        let v = [0, 1, 2, 3].map(|k| DynVertex {
+                            uv: p.uv[k],
+                            ..DynVertex::new(p.p[k], p.normal(), Color::WHITE)
+                        });
+                        let mesh = DynamicMesh::new(&v, &[0, 2, 1, 0, 3, 2]).textured(p.base);
+                        params.double_sided = true;
+                        r.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+                    }
                     _ => {
                         match way {
                             "blended" => params.flags = params.flags.with(DrawFlags::BLEND),
@@ -415,13 +444,233 @@ fn every_way_to_draw_matches_the_reference() {
                 eprintln!("{what}: {off:?}");
                 save(&format!("{what}.png"), &frame);
                 assert!(off.pixels > 20_000, "{what}: {off:?}");
-                if off.over as f32 > FEW * off.pixels as f32 || off.worst > 4.0 {
+                if off.over as f32 > FEW * off.pixels as f32 || off.worst > WORST {
                     failed.push(format!("{what}: {off:?}"));
                 }
             }
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// [`one`] seen so close that the panel is the whole picture, with no edge.
+fn close_up(surface: Surface, uv: [Vec2; 4]) -> RefScene {
+    let mut scene = one(surface, uv);
+    scene.camera.fov_y = 26f32.to_radians();
+    scene
+}
+
+/// The same picture with four samples a pixel, and drawn at half the size and
+/// stretched (the reference stretched the same way).
+#[test]
+fn samples_and_a_render_scale_match_the_reference() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let quality = |msaa, render_scale| QualitySettings {
+        msaa,
+        render_scale,
+        sharpen: 0.0,
+        dynamic_resolution: None,
+        ..QualitySettings::HIGH
+    };
+    let surface = Surface::of(maps()).with_layers(layers().with_relief(25));
+    let mut scene = close_up(surface, UPRIGHT);
+    scene.upload(&mut r);
+    let (w, h) = SIZE;
+    let mut failed = Vec::new();
+    for linear in [None, Some(linear())] {
+        scene.linear = linear;
+        let half = (w / 2, h / 2);
+        let small: Vec<[f32; 3]> = (0..half.0 * half.1)
+            .map(|i| scene.expect(half, (i % half.0, i / half.0)).unwrap())
+            .collect();
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let what = |way: &str| format!("{way}, linear {}, gpu {hw}", linear.is_some());
+            r.apply_quality(&quality(4, 1.0));
+            let frame = scene.draw(&mut r);
+            let off = compare(&scene, SIZE, &frame, 1);
+            eprintln!("{}: {off:?}", what("4 samples"));
+            assert_eq!(off.pixels, ((w - 2) * (h - 2)) as usize);
+            if off.over as f32 > FEW * off.pixels as f32 || off.worst > WORST {
+                failed.push(format!("{}: {off:?}", what("4 samples")));
+            }
+
+            r.apply_quality(&quality(1, 0.5));
+            let frame = scene.draw(&mut r);
+            save(&format!("{}.png", what("half size")), &frame);
+            let (mut over, mut worst) = (0, 0.0f32);
+            for (x, y) in (2..h - 2).flat_map(|y| (2..w - 2).map(move |x| (x, y))) {
+                let (sx, sy) = (x as f32 * 0.5 - 0.25, y as f32 * 0.5 - 0.25);
+                let (fx, fy) = (sx.fract(), sy.fract());
+                let at =
+                    |a: u32, b: u32| small[((sy as u32 + b) * half.0 + sx as u32 + a) as usize];
+                let c = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+                for k in 0..3 {
+                    let top = c[0][k] + (c[1][k] - c[0][k]) * fx;
+                    let low = c[2][k] + (c[3][k] - c[2][k]) * fx;
+                    let want = ((top + (low - top) * fy) * 255.0).round();
+                    let d = (f32::from(frame[((y * w + x) * 4) as usize + k]) - want).abs();
+                    over += (d > 2.0) as usize;
+                    worst = worst.max(d);
+                }
+            }
+            eprintln!("{}: {over} over, worst {worst}", what("half size"));
+            if over as f32 > FEW * (w * h) as f32 || worst > WORST {
+                failed.push(format!("{}: {over} over, worst {worst}", what("half size")));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A map saved again shows in the next frame, as the reference has it.
+#[test]
+fn a_map_written_again_shows() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let mut scene = one(Surface::of(maps()), UPRIGHT);
+    scene.upload(&mut r);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut last = scene.draw(&mut r);
+        for name in [NORMAL, ORM] {
+            let p = scene.pictures.get_mut(&sprite(name)).unwrap();
+            p.rgba.rotate_left(4 * 5);
+            r.upload_sprite(sprite(name), SIDE, SIDE, &p.rgba);
+            let frame = scene.draw(&mut r);
+            assert!(frame != last, "{name}, gpu {hw}");
+            let off = compare(&scene, SIZE, &frame, 1);
+            eprintln!("{name}, gpu {hw}: {off:?}");
+            assert!(off.worst <= WORST, "{name}, gpu {hw}: {off:?}");
+            assert!(off.over as f32 <= FEW * off.pixels as f32, "{off:?}");
+            last = frame;
+        }
+    }
+}
+
+/// More lights in a frame than the base tier's table holds: the draws past it
+/// are lit by their vertices, without the set, and are counted.
+#[test]
+fn a_draw_without_a_light_state_is_plain_and_counted() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    const STATES: u32 = 40;
+    let scene = close_up(Surface::of(maps()), UPRIGHT);
+    scene.upload(&mut r);
+    let p = &scene.panels[0];
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut draw = |from: u32, plain: bool| {
+            let frame = scene.draw_by(&mut r, |r| {
+                let mut params = p.params_in(r);
+                if plain {
+                    (params.layers, params.gloss) = (LayersId::NONE, 0);
+                }
+                for k in from..STATES {
+                    r.set_light(&skew(0.2 + k as f32 * 0.01));
+                    // The last one in front of the others.
+                    let back = Vec3::new(0.0, 0.0, (STATES - 1 - k) as f32 * 0.1);
+                    let one = Vec3::new(1.0, 1.0, 1.0);
+                    let m = Mat34::from_rotation_scale_translation(Vec3::ZERO, one, back);
+                    r.draw_model_matrix(p.model, &m, Material::VertexLit, &params);
+                }
+            });
+            (frame, r.frame_times().surface_refused)
+        };
+        let (crowded, refused) = draw(0, false);
+        assert!(refused > 0 && refused < STATES, "gpu {hw}: {refused}");
+        let (with, none) = draw(STATES - 1, false);
+        let (plain, _) = draw(STATES - 1, true);
+        assert_eq!(none, 0, "gpu {hw}");
+        assert!(with != plain, "gpu {hw}: the maps show when there is room");
+        assert!(crowded == plain, "gpu {hw}: {:?}", diff(&crowded, &plain));
+    }
+}
+
+/// A picture of which the wall shows a ten-thousandth part has its normal map
+/// all the same.
+#[test]
+fn a_picture_seen_from_very_close_keeps_its_slopes() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let speck = UPRIGHT.map(|t| Vec2::new(t.x * 1e-4, t.y * 1e-4));
+    let mut scene = one(Surface::of(maps()), speck);
+    // (Leaning one way all over: the speck is of one texel.)
+    let leaning = Picture::of(SIDE, |_, _| [0.8, 0.3, 1.0, 1.0]);
+    scene.pictures.insert(sprite(NORMAL), leaning);
+    scene.upload(&mut r);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        scene.panels[0].surface = Surface::of(maps());
+        let frame = scene.draw(&mut r);
+        let off = compare(&scene, SIZE, &frame, 1);
+        assert!(off.worst <= WORST, "gpu {hw}: {off:?}");
+        scene.panels[0].surface = Surface::of(SurfaceMaps::new(SpriteId(0), sprite(ORM)));
+        let flat = scene.draw(&mut r);
+        let (mean, _) = diff(&frame, &flat);
+        assert!(mean > 1.0, "gpu {hw}: {mean}");
+    }
+}
+
+/// Layers weighed by the vertices on a mesh without texture coordinates keep
+/// their relief when the set has maps too.
+#[test]
+fn relief_needs_no_texture_coordinates() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let mut scene = one(Surface::NONE, [Vec2::new(0.3, 0.3); 4]);
+    let of = |c: [f32; 4]| Picture::of(SIDE, |_, _| c);
+    let rough = 1.0 - f32::from(scene.panels[0].params.gloss) / 255.0;
+    let flat = 128.0 / 255.0;
+    (scene.pictures).insert(sprite(NORMAL), of([flat, flat, 1.0, 1.0]));
+    (scene.pictures).insert(sprite(ORM), of([1.0, rough, 0.0, 1.0]));
+    (scene.pictures).insert(sprite(SAND), of([0.8, 0.7, 0.5, 1.0]));
+    (scene.pictures).insert(sprite(BASE), of([0.5, 0.4, 0.35, 1.0]));
+    scene.upload(&mut r);
+    let p = &scene.panels[0];
+    let painted = |mm| {
+        SurfaceLayers::painted()
+            .with(
+                0,
+                SurfaceLayer::new(sprite(SAND), 1.0, LayerBlend::Height { sharpness: 90 }),
+            )
+            .with_relief(mm)
+    };
+    for linear in [None, Some(linear())] {
+        scene.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut draw = |mm, maps: SurfaceMaps| {
+                let surface = Surface::of(maps).with_layers(painted(mm));
+                scene.draw_by(&mut r, |r| {
+                    let params = surface.over(r, &p.params);
+                    let v = [0, 1, 2, 3].map(|k| DynVertex {
+                        uv: p.uv[k],
+                        ..DynVertex::new(p.p[k], p.normal(), Color::rgb([0, 255, 255, 0][k], 0, 0))
+                    });
+                    let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(p.base);
+                    r.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+                })
+            };
+            let what = format!("linear {}, gpu {hw}", linear.is_some());
+            let want = draw(200, SurfaceMaps::NONE);
+            save(&format!("painted, {what}.png"), &want);
+            assert!(want != draw(0, SurfaceMaps::NONE), "{what}: no relief");
+            let (mean, max) = diff(&want, &draw(200, maps()));
+            assert!(max <= 1, "{what}: {mean} {max}");
+        }
+    }
 }
 
 /// Water takes no set, and a console's look none at all: byte for byte the
@@ -759,6 +1008,28 @@ fn a_material_file_draws_as_the_set_in_code() {
                 };
                 draw_nodes_surfaced(r, &nodes, &view, baked.surface_sets());
             });
+            let whole = want_scene.draw_by(&mut r, |r| {
+                let view = NodeView {
+                    root: &Mat34::IDENTITY,
+                    time: 0.0,
+                    eye,
+                    visible: u64::MAX,
+                    access: &NodeAccess::NONE,
+                };
+                baked.draw(r, &view);
+            });
+            assert!(whole == want, "its own draw: {:?}", diff(&whole, &want));
+            let store = want_scene.draw_by(&mut r, |r| {
+                let mut store = trino_core::EntityStore::<1>::new();
+                store.spawn_surfaced(r, baked.nodes(), baked.surface_sets());
+                store.draw(r, &Mat34::IDENTITY, 0.0, eye);
+            });
+            assert!(store == want, "as entities: {:?}", diff(&store, &want));
+            // Without the table: the texture alone, as if there were no maps.
+            let bare = want_scene.draw_by(&mut r, |r| {
+                trino_core::scene::draw_nodes(r, &nodes, &Mat34::IDENTITY, 0.0, eye);
+            });
+            assert!(bare != want);
             assert!(file == want, "the file: {:?}", diff(&file, &want));
             assert!(game == want, "the baked scene: {:?}", diff(&game, &want));
         }
@@ -793,6 +1064,43 @@ fn a_frame_without_sets_builds_no_pipeline() {
         scene.panels[0].surface.maps = maps();
         scene.draw(&mut r);
         assert!(built(&r) > before, "the first map builds its own");
+    }
+}
+
+/// A project with data maps has what draws them built at the load, and the
+/// first wall costs the frame no pipeline.
+#[test]
+fn a_data_map_has_the_warm_up_build_its_pipelines() {
+    let _g = gpu();
+    use trino_core::{LinearPasses, PrecompileRequest};
+    for lit in [None, Some(linear())] {
+        let mut request = PrecompileRequest::CURRENT.blocking();
+        if lit.is_some() {
+            request = request.with_linear(LinearPasses::default());
+        }
+        let jobs = |noted: bool| {
+            let mut r = renderer()?;
+            let mut scene = one(Surface::NONE, UPRIGHT);
+            scene.linear = lit;
+            scene.upload(&mut r);
+            if noted {
+                r.note_data_map();
+            }
+            let jobs = r.precompile(&request).total;
+            // (What the frame itself builds at its first draw.)
+            scene.draw(&mut r);
+            let before = r.pipeline_counts().render_thread;
+            scene.panels[0].surface = Surface::of(maps());
+            scene.draw(&mut r);
+            Some((jobs, r.pipeline_counts().render_thread - before))
+        };
+        let Some((without, late)) = jobs(false) else {
+            return;
+        };
+        let (with, hitch) = jobs(true).unwrap();
+        assert!(with > without, "{with} jobs, {without} without maps");
+        assert!(late > 0, "not asked for: built at the draw");
+        assert_eq!(hitch, 0, "linear {}", lit.is_some());
     }
 }
 

@@ -231,6 +231,9 @@ pub(crate) fn upload_tspr(
     blob: &[u8],
 ) -> Result<(), String> {
     let (w, h, px, chain) = pack::read_sprite_mips(blob)?;
+    if chain.is_some_and(|alpha| !alpha.is_color()) {
+        renderer.note_data_map();
+    }
     match chain {
         Some(alpha) => renderer.upload_sprite_mipmapped_with(id, w, h, px, alpha),
         None => renderer.upload_sprite(id, w, h, px),
@@ -257,6 +260,9 @@ pub(crate) fn upload_ktx2(
     // phone with ASTC, whose blocks UASTC's are, takes those, and one without
     // the texels as they are.
     let data = !trino_core::mip::ktx2_mip_alpha(ktx2).is_color();
+    if data {
+        renderer.note_data_map();
+    }
     let target = match target {
         TextureTarget::Etc2 if data => {
             if renderer.supports_compressed(CompressedFormat::Astc4x4) {

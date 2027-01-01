@@ -440,7 +440,8 @@ pub struct Off {
     pub mean: f32,
 }
 
-/// Every `step`th pixel of the frame against the reference.
+/// Every `step`th pixel of the frame against the reference, rounded to a byte
+/// as the frame is.
 pub fn compare(scene: &RefScene, size: (u32, u32), frame: &[u8], step: u32) -> Off {
     let mut off = Off::default();
     let mut sum = 0.0;
@@ -451,10 +452,8 @@ pub fn compare(scene: &RefScene, size: (u32, u32), frame: &[u8], step: u32) -> O
             };
             let i = ((y * size.0 + x) * 4) as usize;
             let d = (0..3)
-                .map(|c| (f32::from(frame[i + c]) - want[c] * 255.0).abs())
+                .map(|c| (f32::from(frame[i + c]) - (want[c] * 255.0).round()).abs())
                 .fold(0.0, f32::max);
-            // (Half a step is the frame's own rounding.)
-            let d = (d - 0.5).max(0.0);
             off.pixels += 1;
             sum += d;
             off.over += (d > 2.0) as usize;

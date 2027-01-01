@@ -501,8 +501,10 @@ mod reference {
         pub ok: bool,
     }
 
-    /// The smallest area of texture per pixel a frame is made from.
-    const MIN_AREA: f32 = 1e-12;
+    /// The smallest sine between a texture coordinate's changes along the two
+    /// directions a frame is made from: under it they are one line. (Not an
+    /// area: a map over a kilometre seen close changes by 1e-7 a pixel.)
+    const MIN_SINE: f32 = 1e-5;
 
     /// The frame of a flat triangle: its corners and their texture
     /// coordinates. A flat triangle's rates of change are the same at every
@@ -529,7 +531,8 @@ mod reference {
         };
         let det = duvx.x * duvy.y - duvx.y * duvy.x;
         let n2 = n.dot(n);
-        if !(det.abs() > MIN_AREA && n2 > 1e-8) {
+        let long = |d: Vec2| sqrt(d.x * d.x + d.y * d.y);
+        if !(det.abs() > MIN_SINE * long(duvx) * long(duvy) && n2 > 1e-8) {
             return none;
         }
         let n = n * (1.0 / sqrt(n2));
@@ -681,7 +684,15 @@ mod tests {
         close(wide.t, -y);
         close(wide.b, -x);
         assert!((wide.per_m.x - 0.25).abs() < 1e-5, "{:?}", wide.per_m);
-        // No picture, no frame.
+        // One seen close, or spread over kilometres, as any other.
+        for k in [1e-3, 1e-7, 1e-12] {
+            let close_up = frame(WALL, uvs(|u, v| (v * k, -u * k)), OUT);
+            assert!(close_up.ok, "{k}");
+            close(close_up.t, -y);
+            close(close_up.b, x);
+        }
+        // No picture, no frame, and none in one that is a line.
+        assert!(!frame(WALL, uvs(|u, v| (u + v, 2.0 * (u + v))), OUT).ok);
         assert!(!frame(WALL, uvs(|_, _| (0.5, 0.5)), OUT).ok);
         assert!(!frame(WALL, uvs(|u, v| (u, v)), Vec3::ZERO).ok);
     }

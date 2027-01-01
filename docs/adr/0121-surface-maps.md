@@ -27,7 +27,7 @@ color and its bytes, on every platform, are the ones it had.
 | `normal` | RG, green up (glTF) | vectors, renormalized | BC5, BC7, RGBA8 | UASTC | angle: mean and p99 |
 | `orm` | R occlusion, G roughness, B metal | plain mean | BC1, BC7, RGBA8 | UASTC | worst channel's PSNR |
 | `height` | R | plain mean | BC4, BC7, RGBA8 | UASTC | PSNR of R |
-| `mask` | R when gray, else the channels it has | plain mean | BC4, BC7, RGBA8 | UASTC | PSNR |
+| `mask` | every channel it uses; R alone when green and blue are 0 | plain mean | BC4, BC7, RGBA8 | UASTC | PSNR |
 | `nrh` | RG normal, B roughness, A height (#367) | plain mean | BC7, RGBA8 | UASTC | angle and PSNR |
 
 - ADR 0017 left BC4 and BC5 out because wgpu has no swizzle for a *color* texture. The shaders
@@ -111,14 +111,18 @@ layers: (mask: "sprites/road_ctl", mask_repeats: 16.0, untile: true, relief_mm: 
 
 Both blocks are optional and absent from a file that doesn't use them; `MATERIAL_VERSION` stays 1.
 `scene check` asks the manifest too: a picture that isn't declared, or whose `kind` is another,
-is an error that says what to write where.
+is an error that says what to write where. So is a key of `[models.x] maps` that is no material of
+the glTF, and maps on a model that bakes without coordinates. A material with maps in a project that
+ships a console, whose color has no `bake_light`, is a warning.
 
 **TSCN v23**, only for a scene with such a material, on the PC and the Web: 8 bytes of the
 environment point at a table of sets (104 bytes each, each once). A submesh's record names its set
 in spare bits; a whole model's has a small block in the place where the submeshes' records go. The
 pack already holds the fields of parallax and palette. `BakedScene::surface_sets()` is the table,
 and `scene::draw_nodes_surfaced(renderer, nodes, &view, sets)` draws with it; `draw_nodes` knows no
-table and draws the base textures. Exported code has `surface_sets()` beside `NODES`.
+table and draws the base textures: such a node carries `LayersId::UNNAMED`, and the renderer says so
+once. `BakedScene::draw(renderer, &view)` has the table at hand, `EntityStore::spawn_surfaced(renderer,
+nodes, sets)` gives each entity its set. Exported code has `surface_sets()` beside `NODES`.
 
 **The maps a glTF names** are not baked from the file: a picture has one name and one entry, in
 the manifest. `[models.x] maps = { "<material name | #index | #default>" = { normal = "sprites/..",
@@ -135,7 +139,9 @@ step for parallax (#366). `Off` draws the layers alone, as they drew before: the
 
 `bake_light = { normal, orm, dir, ambient }` on the **color** sprite multiplies the occlusion and a
 soft directional shade of the normal map into the color at the bake for the N64 and the 3DS, scaled
-so that a flat open texel keeps its color. The master stays free of painted light.
+so that a flat open texel keeps its color. The master stays free of painted light. The PC bakes that
+picture beside it (`<id>.graded.sprite`) for its N64 profile and the editor's N64 look, and the 3DS's
+in its 3DS preview; a package for players has neither.
 
 ## Measured
 
@@ -188,10 +194,11 @@ at most 1.0 ms on the integrated GPU).
   painted light: alone it looks flat and pale.
 - A scene file that exported submeshes writes one field more (`SubmeshSurface::layers`): export it
   again.
-- A game draws its baked scenes' maps by `draw_nodes_surfaced`. `EntityStore::draw` has no table,
-  as it never had the surfaces of submeshes.
-- The PC's N64 profile draws a `bake_light` sprite's master, without the light the console's own
-  bake has.
+- A game draws its baked scenes' maps by `BakedScene::draw`, `draw_nodes_surfaced` or
+  `EntityStore::spawn_surfaced`. An entity has one set: `EntityStore::draw` never had the surfaces of
+  submeshes.
+- A project with a data map has the surface pipelines built at the load (`PcRenderer::note_data_map`,
+  called where a host uploads one), whatever scene comes first.
 
 ## Rejected
 

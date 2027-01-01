@@ -602,13 +602,18 @@ impl SubmeshSurfaces {
 
     /// Ask `renderer` for the surfaces these name in `sets`
     /// ([`Renderer::surface`]), so that [`as_slice`](Self::as_slice) draws
-    /// with them.
+    /// with them. One that is not in `sets` is [`crate::LayersId::UNNAMED`].
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     pub fn intern(&mut self, renderer: &mut dyn Renderer, sets: crate::SurfaceSets<'_>) {
         for i in 0..self.len {
-            if let Some(set) = self.set(i).and_then(|k| sets.get(k)) {
+            let Some(place) = self.set(i) else {
+                continue;
+            };
+            if let Some(set) = sets.get(place) {
                 self.list[i].layers = renderer.surface(&set);
                 self.list[i].detail = set.detail;
+            } else {
+                self.list[i].layers = crate::LayersId::UNNAMED;
             }
         }
     }
@@ -839,7 +844,7 @@ impl SceneNode {
 
     /// 1 + the place of its whole model's surface in the scene's table.
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-    fn surface_name(&self) -> Option<usize> {
+    pub(crate) fn surface_name(&self) -> Option<usize> {
         let block = self.surfaces.filter(|b| b[0] == MAPS_BLOCK)?;
         Some(rd_u32(block, 4) as usize)
     }
@@ -1890,6 +1895,19 @@ impl BakedScene {
         tscn_validate_sets(self.bytes, self.env, self.strings, self.node_count)
     }
 
+    /// Draw its nodes as `view` sees them, each in the whole of its material:
+    /// [`draw_nodes_surfaced`] with the scene's own table. What a game that
+    /// draws a baked scene as it is calls.
+    pub fn draw(&self, renderer: &mut dyn Renderer, view: &NodeView) {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let sets = self.surface_sets();
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let sets = crate::SurfaceSets::NONE;
+        for node in self.nodes() {
+            draw_nodes_surfaced(renderer, core::slice::from_ref(&node), view, sets);
+        }
+    }
+
     /// The lights the scene's nodes carry (v16, issue #176, ADR 0088): what
     /// [`SceneNode::light`] counts into, and a
     /// [`LightPicker`](crate::LightPicker) chooses from. None when the
@@ -2291,8 +2309,8 @@ pub fn draw_nodes_in(
 /// #96): semantic slots in their color-vision mode, and in high contrast
 /// each outlined node's ring before it (one more unlit draw per node).
 ///
-/// A material with maps is drawn as its texture: [`draw_nodes_surfaced`] draws
-/// the maps.
+/// A material with maps is drawn as its texture, and the renderer says so
+/// once: [`draw_nodes_surfaced`] and [`BakedScene::draw`] draw the maps.
 pub fn draw_nodes_with(
     renderer: &mut dyn Renderer,
     nodes: &[SceneNode],
@@ -2369,6 +2387,8 @@ pub fn draw_nodes_surfaced(
                 params = toon.over(renderer, &params);
             } else if let Some(surface) = node.surface(sets) {
                 params = surface.over(renderer, &params);
+            } else if node.surface_name().is_some_and(|n| n != 0) {
+                params.layers = crate::LayersId::UNNAMED;
             }
         }
         if let Some((clip, speed)) = node.anim {
@@ -2400,7 +2420,7 @@ pub fn draw_nodes_surfaced(
         #[allow(unused_mut)]
         let mut surfaces = node.submesh_surfaces();
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if let (false, Some(s)) = (sets.is_empty(), &mut surfaces) {
+        if let Some(s) = &mut surfaces {
             s.intern(renderer, sets);
         }
         match (pick, surfaces) {

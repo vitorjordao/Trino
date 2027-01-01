@@ -77,14 +77,23 @@ impl Entity {
         user: 0,
     };
 
-    /// A live copy of an exported scene node.
+    /// A live copy of an exported scene node. A node whose material has maps
+    /// (issue #365) is drawn without them until it is given them:
+    /// [`EntityStore::spawn_surfaced`], or
+    /// `node.surface(sets).map(|s| s.over(renderer, &node.params))`.
     pub fn from_node(node: &SceneNode) -> Self {
+        #[allow(unused_mut)]
+        let mut params = node.params;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if node.surface_name().is_some_and(|n| n != 0) {
+            params.layers = crate::LayersId::UNNAMED;
+        }
         Entity {
             name: node.name,
             tags: node.tags,
             matrix: node.matrix,
             model: node.model,
-            params: node.params,
+            params,
             anim: node.anim,
             collider: node.collider,
             lod: node.lod,
@@ -250,6 +259,31 @@ impl<const N: usize> EntityStore<N> {
         nodes
             .into_iter()
             .take_while(|n| self.spawn(Entity::from_node(n)).is_some())
+            .count()
+    }
+
+    /// [`spawn_iter`](Self::spawn_iter) with the maps of the nodes' materials
+    /// (issue #365, ADR 0121): `sets` is the scene's table
+    /// ([`BakedScene::surface_sets`](crate::BakedScene::surface_sets), or the
+    /// exported module's `surface_sets()`). A renderer's ids are good for as
+    /// long as it lives. A model with a material per submesh keeps none of
+    /// them as an entity: draw its node.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn spawn_surfaced(
+        &mut self,
+        renderer: &mut dyn Renderer,
+        nodes: impl IntoIterator<Item = SceneNode>,
+        sets: crate::SurfaceSets<'_>,
+    ) -> usize {
+        nodes
+            .into_iter()
+            .take_while(|n| {
+                let mut e = Entity::from_node(n);
+                if let Some(s) = n.surface(sets) {
+                    e.params = s.over(renderer, &n.params);
+                }
+                self.spawn(e).is_some()
+            })
             .count()
     }
 

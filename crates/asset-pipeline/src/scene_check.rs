@@ -13,7 +13,7 @@ use trino_scene::{
     Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
-use crate::Manifest;
+use crate::{Manifest, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -150,6 +150,8 @@ pub struct Checker<'a> {
     /// A kind's keys have one type in the whole project, not only in one
     /// scene.
     kinds: KindTypes,
+    /// Whether a model is baked with texture coordinates, for those asked about.
+    uvs: HashMap<String, bool>,
     /// The project's levels in several files, found when the first file is
     /// asked for.
     levels: Option<Levels>,
@@ -427,9 +429,9 @@ impl<'a> Checker<'a> {
     /// The project itself: what did not load, and its prefabs.
     pub fn new(root: &'a Path, lib: &'a Library) -> Checker<'a> {
         let mut report = Report::default();
-        let mut project = |message: String| {
+        let mut say = |level: Level, message: String| {
             report.problems.push(Problem {
-                level: Level::Error,
+                level,
                 file: None,
                 entity: None,
                 name: String::new(),
@@ -440,6 +442,7 @@ impl<'a> Checker<'a> {
                 shared: false,
             });
         };
+        let mut project = |message: String| say(Level::Error, message);
         lib.errors.iter().cloned().for_each(&mut project);
         // A project may have no manifest yet; one that doesn't load is an
         // error (every check below that needs it would pass unseen).
@@ -455,12 +458,19 @@ impl<'a> Checker<'a> {
         };
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
+            model_map_problems(root, m)
+                .into_iter()
+                .for_each(&mut project);
+            for note in console_map_notes(root, lib, m) {
+                say(Level::Warning, note);
+            }
         }
         let mut check = Checker {
             root,
             lib,
             manifest,
             kinds: KindTypes::default(),
+            uvs: HashMap::new(),
             levels: None,
             asked: HashSet::new(),
             checked: HashSet::new(),
@@ -777,6 +787,7 @@ impl<'a> Checker<'a> {
         if let Some(manifest) = &self.manifest {
             platform_problems(scene, lib, manifest, &mut found);
             product_problems(self.root, lib, manifest, &mut found);
+            unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
         }
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
@@ -852,6 +863,122 @@ pub fn material_problems(lib: &Library, manifest: &Manifest) -> Vec<String> {
         }
     }
     out
+}
+
+/// `[models.x] maps` keys that are no material of the model's file: nothing
+/// would be shaded by them.
+pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, decl) in manifest.models.iter().filter(|(_, d)| !d.maps.is_empty()) {
+        let Ok(source) = crate::resolve_source(&root.join("assets"), Platform::Pc, &decl.file)
+        else {
+            continue;
+        };
+        // (None: not a glTF, one surface whatever its name.)
+        let names = crate::model::material_names(&source);
+        if names.is_empty() {
+            continue;
+        }
+        let known = |key: &str| {
+            let place = key.strip_prefix('#').and_then(|n| n.parse::<usize>().ok());
+            key == "#default"
+                || place.is_some_and(|i| i < names.len())
+                || names.iter().any(|n| n == key)
+        };
+        for key in decl.maps.keys().filter(|k| !known(k)) {
+            out.push(format!(
+                "[models.{name}] maps: `{key}` is no material of {} (it has {})",
+                decl.file,
+                names.join(", ")
+            ));
+        }
+    }
+    out
+}
+
+/// Materials whose maps the project's consoles leave out, and whose texture
+/// does not have their shade either.
+fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
+    // (Without the list a project is made for the PC and both consoles. The
+    // engine's own folder has no file, and ships nothing.)
+    let Ok(ship) = crate::ship::Ship::load(root) else {
+        return Vec::new();
+    };
+    let listed = &ship.platforms;
+    let consoles = listed.is_empty() || listed.iter().any(|p| p == "n64" || p == "3ds");
+    if !consoles || !crate::ship::path(root).is_file() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (logical, def) in &lib.materials {
+        let maps = def.maps.iter().flat_map(|m| m.slots());
+        if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
+            continue;
+        }
+        let Some(name) = def
+            .texture
+            .as_deref()
+            .map(|t| t.trim_start_matches("sprites/"))
+        else {
+            continue;
+        };
+        if manifest
+            .sprites
+            .get(name)
+            .is_some_and(|s| s.bake_light.is_none())
+        {
+            out.push(format!(
+                "{logical}: the consoles draw `sprites/{name}` without the material's \
+                 maps: `bake_light` on [sprites.{name}] paints their shade in there"
+            ));
+        }
+    }
+    out
+}
+
+/// Draws whose maps nothing reads: the model is baked without texture
+/// coordinates.
+fn unread_maps(
+    root: &Path,
+    items: &[trino_scene::DrawItem],
+    manifest: &Manifest,
+    uvs: &mut HashMap<String, bool>,
+    found: &mut FileProblems,
+) {
+    for item in items {
+        if item.surface.is_none() && item.sets.iter().all(Option::is_none) {
+            continue;
+        }
+        let levels = item.lod.iter().filter_map(|l| match &l.draw {
+            trino_scene::LodDraw::Model(_, p) => Some(p),
+            _ => None,
+        });
+        for path in item.model.iter().map(|(_, p)| p).chain(levels) {
+            let name = path.strip_prefix("models/").unwrap_or(path);
+            let Some(decl) = manifest.models.get(name).filter(|d| d.maps.is_empty()) else {
+                continue;
+            };
+            let has = *uvs.entry(name.to_string()).or_insert_with(|| {
+                let pc = Platform::Pc;
+                let source = crate::resolve_source(&root.join("assets"), pc, &decl.file);
+                let opts = decl.options_for(pc, name);
+                let blob = source.ok().and_then(|s| crate::bake_model(&s, &opts).ok());
+                let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
+                // (A model that does not bake is the bake's to say.)
+                mesh.is_none_or(|m| m.is_ok_and(|m| m.has_uvs()))
+            });
+            if !has {
+                found.error(
+                    Some(&item.owner),
+                    format!(
+                        "{}: its material's maps are not drawn on `{path}`, baked without \
+                         texture coordinates: give [models.{name}] a `texture` (or `maps`)",
+                        item.name
+                    ),
+                );
+            }
+        }
+    }
 }
 
 /// Models a platform draws that its manifest does not bake for it (the

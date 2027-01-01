@@ -79,6 +79,12 @@ impl LayersId {
     /// No layers: the draw shows its texture alone.
     pub const NONE: LayersId = LayersId(0);
 
+    /// The id of a surface its scene's table was not there to name: what
+    /// [`crate::scene::draw_nodes`] and [`crate::Entity::from_node`] give a
+    /// node whose material has maps. It draws as [`NONE`](Self::NONE), and a
+    /// renderer that could have drawn the maps says so once.
+    pub const UNNAMED: LayersId = LayersId(0xFFFF);
+
     /// The bit that tells a toon surface's id from a set of layers'.
     const TOON: u16 = 0x4000;
 

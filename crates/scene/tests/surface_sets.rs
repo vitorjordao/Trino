@@ -315,7 +315,13 @@ fn a_cutoff_and_levels_of_detail_keep_the_surface() {
         path: Some("models/post_far".into()),
         ..LodDef::default()
     };
-    s.entities[0].model.as_mut().unwrap().lod.push(level);
+    s.entities[0]
+        .model
+        .as_mut()
+        .unwrap()
+        .lod
+        .levels_mut()
+        .push(level);
     let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
     assert!(warnings.is_empty(), "{warnings:?}");
     let scene = BakedScene::parse(leak(blob)).unwrap();

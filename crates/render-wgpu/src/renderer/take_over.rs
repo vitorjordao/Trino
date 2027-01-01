@@ -229,6 +229,8 @@ impl PcRenderer {
             last_times,
             ao_view,
             mix_warned,
+            unnamed_warned,
+            data_maps,
             skies,
             blend_copies,
             shadow_view,
@@ -343,6 +345,8 @@ impl PcRenderer {
         self.flash_monitor = *flash_monitor;
         self.flash_frames = *flash_frames;
         self.mix_warned = *mix_warned;
+        self.unnamed_warned = *unnamed_warned;
+        self.data_maps = *data_maps;
 
         // The quality as it was, dynamic resolution where it had got to.
         self.quality.refresh_hz = quality.refresh_hz;

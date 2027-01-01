@@ -360,8 +360,10 @@ fn a_scenes_nodes_draw_with_the_sets_they_name() {
     let mut n64 = Log::new(Caps::N64);
     draw_nodes_surfaced(&mut n64, &nodes, &view, sets);
     assert_eq!(plain.draws.len(), 3);
-    for (a, b) in plain.draws.iter().zip(&n64.draws) {
-        assert_eq!((a.1.layers, b.1.layers), (LayersId::NONE, LayersId::NONE));
+    // (The renderer is told which ones lost their maps.)
+    let lost = [LayersId::UNNAMED, LayersId::NONE, LayersId::UNNAMED];
+    for ((a, b), lost) in plain.draws.iter().zip(&n64.draws).zip(lost) {
+        assert_eq!((a.1.layers, b.1.layers), (lost, LayersId::NONE));
         assert_eq!(a.1.submesh, b.1.submesh);
     }
     assert_eq!(nodes[0].surface(sets), None, "one per submesh");
@@ -387,6 +389,14 @@ fn a_whole_models_surface_goes_with_every_level_of_it() {
     assert_eq!(node.surface(SurfaceSets::NONE), None);
     assert!(node.submesh_surfaces().is_none());
     assert_eq!(node.alpha_cutoff_byte(), Some(40));
+    // As an entity: with the table its maps, without it a name for none.
+    let mut store = trino_core::EntityStore::<2>::new();
+    let mut pc = Log::new(Caps::PC);
+    assert_eq!(store.spawn_surfaced(&mut pc, [node], sets), 1);
+    store.spawn_nodes(&[node]);
+    let layers: Vec<_> = store.iter().map(|(_, e)| e.params.layers).collect();
+    assert_eq!(layers, [LayersId::of_surface(0), LayersId::UNNAMED]);
+    assert_eq!(LayersId::UNNAMED.surface(), Some(LayersId::MAX));
     for (eye, model) in [(0.0, 77), (50.0, 78)] {
         let view = NodeView {
             root: &Mat34::IDENTITY,

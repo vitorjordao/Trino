@@ -91,6 +91,33 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
+  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
+  reaches are left out of the ROM; no golden or ceiling moved.
+- **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
+  drew the change at its next input. The file watchers ask for the frame; an idle editor still
+  draws none.
+- **The scene player (`TRINO_SCENE`) loads the scene's asset groups** (GitHub #381): what it
+  `requires`, and its cells' as they come into view. A grouped model drew nothing there.
+- **`cargo xtask scene budget` counts the blob and planar shadows the frame draws** (GitHub
+  #381). A caster with no receiver under it (a slope) or whose shadow is out of sight was
+  counted, and on the N64 charged, though the consoles draw nothing for it. `--json` has
+  `shadows.undrawn`.
+- **A variant's `visible: Some(false)` takes an entity's look, not its collider** (GitHub #381,
+  [ADR 0009](docs/adr/0009-platform-aware-authoring.md) §1: only `disabled` removes gameplay).
+  Until now the platform lost the collider and the character too, and a floor hidden on the N64
+  let the player fall. A hidden entity with one now stays there as a node without a model, which
+  references still name; its cells, portals, props, lights and sounds leave as before. To take
+  the collider away too, use `disabled: true`. An entity's own `visible: false` is unchanged: it
+  is out everywhere.
+- **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
+  `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
+  the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no
+  `disabled` on the others. The editor's Problems tab follows. A folder without a `trino.toml`
+  (the engine's own) is checked for all.
+- **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
+  measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
+  `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.
 - **An entity's level of detail holds on for 10 % of its distance** (every target,
   [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
@@ -330,6 +357,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **A material at its real size in the editor** (ADR 0119 §6): on a plane, a cylinder, a sphere and an
   outside corner, beside a figure of 1.8 m and a rule, in the scene's light and in the consoles' looks.
 - **`scene shot` draws impostors** at the distances where a scene shows them; it left them out before.
+- **`cargo xtask scene check` says when a camera sees nothing of what it is under or in**
+  (GitHub #381): a warning names the entity whose surface the camera is below (a terrain from
+  underneath, the inside of a model) or whose solid collider it is inside. A camera over a
+  floor is taken to be in a room. `scene check --json` prints the scenes, errors and warnings
+  as JSON; the editor's Problems tab lists the warnings too.
+- **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
+  #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
+  collider is on the PC and not on a console the project builds.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

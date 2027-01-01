@@ -470,6 +470,9 @@ struct Ctx<'a> {
     around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
+    /// A platform's variant hides what is being visited: its colliders and
+    /// characters stay, nothing else does.
+    unseen: bool,
     /// What the entities being visited inherit (issue #381).
     art: Inherited,
     /// Where `out.items` begins in the scene's list ([`resolve_part`]).
@@ -520,6 +523,7 @@ impl<'a> Ctx<'a> {
             out: Resolved::default(),
             around: Around::default(),
             cell: NO_CELL,
+            unseen: false,
             art: Inherited::default(),
             base: 0,
             cells: Vec::new(),
@@ -783,10 +787,12 @@ pub fn resolve_part(
     let mut list = &scene.entities;
     let (mut parent, mut p2, mut name) = (Mat34::IDENTITY, Parent2D::ROOT, String::new());
     let mut art = Inherited::default();
+    let mut unseen = false;
     for &i in above {
         let e = list.get(i)?;
         p2 = p2.place(&e.transform);
         art = art.with(e, e.platforms.get(target));
+        unseen |= !Variant::shows(e.platforms.get(target), e.visible);
         if !name.is_empty() {
             name.push('/');
         }
@@ -803,6 +809,7 @@ pub fn resolve_part(
     // (A proxy's root above is left unknown: its items then differ, and all
     // is resolved again.)
     ctx.art = art;
+    ctx.unseen = unseen;
     ctx.base = range.start;
     ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
@@ -926,6 +933,33 @@ impl DrawItem {
     fn casts(&self) -> bool {
         self.light.is_some_and(|l| l.shadow.strength > 0.0)
     }
+}
+
+/// Has it a collision, which a platform that only hides it keeps? Such an
+/// entity is still there to be named ([`crate::clip::On`]).
+pub(crate) fn is_solid(e: &Entity) -> bool {
+    e.collider.is_some() || e.character.is_some()
+}
+
+/// What a platform that hides an entity keeps of it: its place, its
+/// collision and what is under it, loosened and laid along a run as where it
+/// is seen: a wall is in one place on every platform. The model stays for the
+/// bounds of an `Auto` collider, and is not drawn.
+fn collision_only(e: &Entity) -> Entity {
+    let mut bare = Entity::new(e.name.as_str());
+    bare.visible = e.visible;
+    bare.tags = e.tags.clone();
+    bare.transform = e.transform;
+    bare.platforms = e.platforms.clone();
+    bare.model = e.model.clone();
+    bare.collider = e.collider.clone();
+    bare.character = e.character.clone();
+    bare.prefab = e.prefab.clone();
+    bare.kit = e.kit.clone();
+    bare.run = e.run.clone();
+    bare.loosen = e.loosen;
+    bare.children = e.children.clone();
+    bare
 }
 
 /// World half extents of a local box (`size` = full size) under `m`: the
@@ -1229,9 +1263,25 @@ fn visit(
     from_prefab: bool,
 ) {
     let variant = e.platforms.get(ctx.target);
-    if !Variant::shows(variant, e.visible) {
+    // The eye and `disabled` leave an entity out. A platform's `visible:
+    // Some(false)` takes away its look, not its collision (ADR 0009 §1): the
+    // entity and what it holds stay as far as they have a collider or a
+    // character.
+    let shown = Variant::shows(variant, e.visible);
+    if Variant::removes(variant, e.visible) {
         return;
     }
+    let outer_unseen = ctx.unseen;
+    let unseen = outer_unseen || !shown;
+    ctx.unseen = unseen;
+    let whole = e;
+    let bare;
+    let e = if unseen {
+        bare = collision_only(e);
+        &bare
+    } else {
+        e
+    };
     let mut transform = e.transform;
     if let Some(scale) = variant.and_then(|v| v.scale) {
         transform.scale = scale;
@@ -1252,6 +1302,7 @@ fn visit(
         }
         (m, _) => m.as_ref(),
     };
+    let model_c = model_c.filter(|_| !unseen);
     let name = if parent_name.is_empty() {
         e.name.clone()
     } else {
@@ -1569,8 +1620,8 @@ fn visit(
         lod = auto_levels(ctx.lib, ctx.target, &m.path, &matrix, auto, say);
     }
     // Variants are a look, not gameplay: the collider stays the PC one
-    // (the base model's bounds, the base scale), so a game's simulation is
-    // the same on every target. Only `disabled` removes it.
+    // (the base model's bounds, the base scale), hidden or not, so a game's
+    // simulation is the same on every target. Only `disabled` removes it.
     let collider = e.collider.as_ref().map(|c| {
         let c = resolve_collider(ctx, &name, e.model.as_ref(), c);
         let s = |i: usize| e.transform.scale[i] / transform.scale[i];
@@ -1670,12 +1721,20 @@ fn visit(
     for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
-    ctx.out.warnings.extend(crate::carried_problems(e, &name));
+    // (What its file says wrong is so on a platform that hides it too.)
+    ctx.out
+        .warnings
+        .extend(crate::carried_problems(whole, &name));
     let outer_art = ctx.art;
     ctx.art = outer_art.with(e, variant);
-    let art = art_of(ctx, e, &name, variant, outer_art);
+    let mut art = art_of(ctx, e, &name, variant, outer_art);
+    if unseen {
+        // (Nothing of it is merged, painted or stood in for.)
+        art = None;
+        ctx.art.proxy_root = outer_art.proxy_root;
+    }
     let at = ctx.out.items.len() as u32;
-    ctx.out.items.push(DrawItem {
+    let item = DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
         tags: e.tags.clone(),
@@ -1713,7 +1772,11 @@ fn visit(
         sets,
         alpha_cutoff,
         art,
-    });
+    };
+    // (What is not seen is an item only for its collision.)
+    if !unseen || is_solid(e) {
+        ctx.out.items.push(item);
+    }
 
     if let Some(inst) = &e.prefab {
         if ctx.around.is_circle(&inst.path) {
@@ -1771,7 +1834,8 @@ fn visit(
     }
 
     if let Some(run) = &e.run {
-        place_run(ctx, e, run, owner, at, &base_matrix, &name);
+        // (Its line is in its props, which an unseen one's copy has not.)
+        place_run(ctx, whole, run, owner, at, &base_matrix, &name);
     }
 
     // (What a child warns about is the child's.)
@@ -1799,6 +1863,7 @@ fn visit(
     }
     ctx.cell = outer_cell;
     ctx.art = outer_art;
+    ctx.unseen = outer_unseen;
 }
 
 /// The pieces of the run of `e`, each an ordinary instance under it.

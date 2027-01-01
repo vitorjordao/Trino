@@ -535,6 +535,7 @@ impl ApplicationHandler for App {
                     // An editor scene isn't a `Game`: its own frame.
                     let input = players.players[0];
                     let zone = trino_core::trace::Zone::begin("groups");
+                    player.stream_groups(&mut ctx.platform);
                     ctx.groups
                         .pump(&mut ctx.renderer, &mut ctx.audio, &mut ctx.platform);
                     zone.end();

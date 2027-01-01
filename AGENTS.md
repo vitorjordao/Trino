@@ -2590,8 +2590,8 @@ cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
 cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
-cargo xtask physics check [scene.ron ..] [--json]                    # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
-cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
+cargo xtask physics check [scene.ron ..] [--platform p] [--json]     # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
+cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--platform p] [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
 cargo xtask physics layers [add|remove <name> | set <a> <b> on|off] [--json]   # assets/physics.ron (the editor's Project › Physics)
 cargo xtask texture inspect <sprites/x> [--platform pc|n64|3ds] [--json]   # format (auto: why), candidates, bytes, PSNR, memory share
 cargo xtask texture report [--platform pc|n64|3ds] [--json]                # every texture, biggest first, totals vs RGBA8
@@ -2841,6 +2841,20 @@ cargo test --workspace
 - **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
   ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
   --drop x,y,z`.
+- **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
+  Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
+  `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
+  portals and props leave with the look (`prefab_told` holds that). What else asks "is it there"
+  takes the same rule: references name a hidden solid entity (`clip::On`, `follow_random`), and a
+  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`).
+- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
+  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
+  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
+  per-part materials there.
+- **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
+  below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
+  models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
+  x,y,z`. A camera with a floor under it counts as in a room, whatever is over it.
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
   with what Trino does today and the issue of each gap, a review list, and a runnable house on a
@@ -3031,6 +3045,12 @@ cargo test --workspace
   once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
   hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
   and hidden, before calling GUI work done.
+- **An idle window draws nothing, so another thread asks for its frame.** Whatever arrives on
+  a channel that `App::ui` drains (a watcher, a worker) is followed by
+  `ctx.request_repaint()` from the sending thread, on a cloned `egui::Context`; until then a
+  changed file showed only at the next key or pointer event (#381). Never poll faster
+  instead. Test it without stepping the harness: `Context::has_requested_repaint`
+  (`ui_tests.rs::an_outside_write_wakes_the_idle_window`).
 - **winit on macOS delivers a redraw after `ActiveEventLoop::exit()`:** a game that had asked to
   quit got one update more, and its last call came after it. A window loop returns at once while
   `event_loop.exiting()` (`trino-runner-pc`, `apps/pc`).

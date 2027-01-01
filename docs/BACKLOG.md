@@ -362,8 +362,8 @@ shipping a 3D game first**, then by cost:
 
 ## Left by projected decals (GitHub #373, ADR 0129)
 
-- The editor cuts a dragged decal with the whole product job; `cut_one` on a kept `World`
-  would follow the box frame by frame.
+- The editor cuts a dragged decal with the whole product job, so the picture is a job
+  behind the box (about 21 ms of job on 10,000 entities).
 - Overlapping decals of different `order` can swap on the painter-sorted targets.
 - A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
   parallax (a warning for that waits for #366).

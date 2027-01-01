@@ -1981,7 +1981,6 @@ impl App {
             let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
             let models = project.models.values();
             crate::products::Work {
-                resolved: resolved.clone(),
                 lib: trino_scene::Library::clone(lib),
                 models: models
                     .map(|m| (m.logical.clone(), m.tmdl.clone()))

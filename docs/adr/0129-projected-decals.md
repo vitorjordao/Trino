@@ -80,8 +80,13 @@ facing it. A surface that is not `static` becomes it in the same undo step, and 
 says so before the drop; one that cannot (it is animated, or the game's) refuses. With
 Shift the material goes on the model, as any other. Add component has **Decal**, and the Inspector edits every field. The products
 are made off the UI thread; while only a projector moves, the last cut stays drawn until
-the next one is ready. The same `cut_one` is public for a worker that cuts a single
-projector against a kept `World`; the editor does not use one yet.
+the next one is ready, so a drag is followed a job behind. The job keeps its copy of the
+resolved scene and the next one copies into it only the items that changed: a whole copy
+of 10,000 was what the UI thread paid for each job (see Measured). The design's other way,
+`cut_one` of the dragged projector against a kept `World`, was not taken: that `World`
+borrows a copy of the scene too, and one projector's cut cannot replace its triangles in a
+mesh it shares with the rest of its sheet. `cut_one` is public and the editor does not use
+it.
 
 ### 7. The starter sheet
 

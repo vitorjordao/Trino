@@ -147,9 +147,8 @@ impl Overlay {
     }
 }
 
-/// What the job reads, handed to its thread.
+/// What the job reads besides the resolved scene, handed to its thread.
 pub struct Work {
-    pub resolved: Resolved,
     pub lib: Library,
     /// The PC's baked models by logical path, shared with the project.
     pub models: Vec<(String, Arc<Vec<u8>>)>,
@@ -163,7 +162,7 @@ pub struct Work {
 
 impl Work {
     /// `None` when `cancel` stopped it.
-    fn make(self, cancel: &AtomicBool) -> Option<Overlay> {
+    fn make(self, resolved: &Resolved, cancel: &AtomicBool) -> Option<Overlay> {
         let loaded;
         let models: BTreeMap<String, Arc<Vec<u8>>> = self.models.into_iter().collect();
         let baked = MapMeshes {
@@ -195,8 +194,26 @@ impl Work {
             stages: Stages::ALL,
             cancel: Some(cancel),
         };
-        let made = products::generate_or_stop(&self.resolved, &req)?;
-        Some(Overlay::new(&self.resolved, made))
+        let made = products::generate_or_stop(resolved, &req)?;
+        Some(Overlay::new(resolved, made))
+    }
+}
+
+/// `held` made what `now` is, by copying the items that differ: a copy of
+/// 10,000 items is 4.5 ms of the UI thread, and a drag changes a few.
+fn follow(held: Option<Resolved>, now: &Resolved) -> Resolved {
+    match held {
+        Some(held) if held.items.len() == now.items.len() => {
+            let mut to = now.but_items();
+            to.items = held.items;
+            for (to, from) in to.items.iter_mut().zip(&now.items) {
+                if to != from {
+                    to.clone_from(from);
+                }
+            }
+            to
+        }
+        _ => now.clone(),
     }
 }
 
@@ -214,7 +231,9 @@ fn items_of(resolved: &Resolved) -> u64 {
 /// A view's products: made on a thread, the originals drawn until they come.
 #[derive(Default)]
 pub struct Shown {
-    job: Later<(Target, Option<Overlay>)>,
+    job: Later<(Target, Option<Overlay>, Resolved)>,
+    /// The scene as the last job read it, back from its thread ([`follow`]).
+    held: Option<Resolved>,
     /// What runs is of, and what stops it.
     running: Option<((Content, Target), Arc<AtomicBool>)>,
     /// The content and target the products are up to date with.
@@ -265,6 +284,7 @@ impl Shown {
             self.overlay = None;
             self.over = None;
             self.seen = None;
+            self.held = None;
             self.said.clear();
         }
         // (Both counts only grow.)
@@ -278,6 +298,7 @@ impl Shown {
             self.cancel(Some(now));
             self.overlay = None;
             self.over = None;
+            self.held = None;
             self.have = Some(now);
             self.said.clear();
             return Vec::new();
@@ -298,18 +319,25 @@ impl Shown {
             self.over = None;
         }
         let mut started = None;
+        let mut held = self.held.take();
         let got = self.job.start(ctx, content, None, live, || {
             let work = work();
+            let scene = follow(held.take(), resolved);
             let stop = Arc::new(AtomicBool::new(false));
             started = Some(stop.clone());
-            move || (target, work.make(&stop))
+            move || {
+                let made = work.make(&scene, &stop);
+                (target, made, scene)
+            }
         });
+        self.held = held;
         if let Some(stop) = started {
             self.running = Some((now, stop));
         }
-        let Some((of, (made_for, made))) = got else {
+        let Some((of, (made_for, made, scene))) = got else {
             return Vec::new();
         };
+        self.held = Some(scene);
         self.running = None;
         let current = (of, made_for) == now;
         let Some(overlay) = made.filter(|_| current || (live && made_for == target)) else {
@@ -383,7 +411,6 @@ mod tests {
 
         fn frame_with(&mut self, rev: u64, files: u64, target: Target) {
             let work = || Work {
-                resolved: self.resolved.clone(),
                 lib: Library::default(),
                 models: Vec::new(),
                 meshes: None,
@@ -450,6 +477,16 @@ mod tests {
         time("items_of", &mut || {
             std::hint::black_box(items_of(&resolved));
         });
+        let mut held = Some(resolved.clone());
+        let mut moved = resolved.clone();
+        moved.items[0].matrix.m[0][3] += 1.0;
+        let mut flip = false;
+        time("the job's copy brought up to date, one moved", &mut || {
+            flip = !flip;
+            let now = if flip { &moved } else { &resolved };
+            held = Some(follow(held.take(), now));
+        });
+        assert!(held == Some(if flip { moved } else { resolved.clone() }));
         time("copy of the resolved scene", &mut || {
             std::hint::black_box(resolved.clone());
         });
@@ -460,6 +497,21 @@ mod tests {
         time("resolve", &mut || {
             std::hint::black_box(resolve_for(&scene, &lib, 0.0, Target::Pc));
         });
+    }
+
+    #[test]
+    fn the_jobs_copy_follows_the_scene() {
+        let (_dir, mut now) = project(3);
+        let mut held = follow(None, &now);
+        assert!(held == now);
+        now.items[2].matrix.m[0][3] += 1.0;
+        now.items[3].name = "renamed".into();
+        now.linear_light = true;
+        held = follow(Some(held), &now);
+        assert!(held == now, "a moved item, a renamed one, a setting");
+        now.items.pop();
+        held = follow(Some(held), &now);
+        assert!(held == now, "one fewer");
     }
 
     #[test]

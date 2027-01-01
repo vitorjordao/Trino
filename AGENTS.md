@@ -2613,6 +2613,20 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
+  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
+  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
+  per-part materials there.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
+  makes a house, a street or a room with the tools there are. Stages with gates, decision tables
+  with what Trino does today and the issue of each gap, a review list, and a runnable house on a
+  slope (`references/cottage.py`: outside, room, light copy, from one drawing). For people:
+  `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
+  (#365–#377) updates the skill's "What Trino does today" table in the same PR.
+
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

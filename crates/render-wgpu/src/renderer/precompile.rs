@@ -163,7 +163,8 @@ pub(crate) struct Asked {
 pub(crate) enum Built {
     MsScene(Family<SCENE_PIPES>),
     ShadowPipes(u32, Box<shadow::ShadowPipes>),
-    Ao(bool, Box<ao::AoPass>),
+    /// With MSAA, the depth's copy comes along (ADR 0137).
+    Ao(bool, Box<ao::AoPass>, Option<ao::DepthCopy>),
     ShadowMap(bool, Box<shadow_map::MapPass>),
     Atmosphere(bool, bool, Box<atmosphere::AtmosPass>),
     Upscale(Box<upscale::Upscale>),
@@ -290,6 +291,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         JobKind::Ao(ms) => Built::Ao(
             ms,
             Box::new(ao::AoPass::new(d, OFFSCREEN_FORMAT, ms, i.webgl2 && !ms)),
+            ms.then(|| ao::DepthCopy::new(d)),
         ),
         JobKind::ShadowMap(ms) => Built::ShadowMap(
             ms,

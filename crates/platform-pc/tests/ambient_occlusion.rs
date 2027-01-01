@@ -11,8 +11,9 @@ use std::path::PathBuf;
 use trino_asset_pipeline::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    AmbientOcclusion, AoQuality, AoTier, Color, Fog, Material, ModelId, ModelParams, PostSettings,
-    Renderer, ShadowCast, ShadowSettings, SpriteId, SpriteParams, Tonemap, Transform3, Vec2, Vec3,
+    AmbientOcclusion, AoQuality, AoTier, Color, DynRes, Fog, Material, ModelId, ModelParams,
+    PostSettings, QualityPreset, QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId,
+    SpriteParams, Tonemap, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{AoView, PcRenderer, SimProfile};
 
@@ -695,4 +696,112 @@ fn msaa_at_half_resolution_reads_the_copy() {
     assert_eq!(r.scene_memory().ao_depth, 800 * 600 * 4);
     r.set_internal_size(1280, 960);
     assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
+}
+
+/// The copy is of each pixel's first sample (ADR 0137), the one the passes
+/// read before. A near slab's top edge lies a quarter of the way down a row:
+/// it covers that row's other three samples and not the first, which sees the
+/// wall behind, in the corner the slab occludes. Another sample, or the
+/// nearest of the four, would make the row the slab's open face.
+#[test]
+fn the_depth_copy_takes_the_first_sample() {
+    const WALL: ModelId = ModelId(0x2010);
+    const SLAB: ModelId = ModelId(0x2011);
+    /// The row the slab's edge crosses, above the middle: its top is unseen.
+    const ROW: u32 = 100;
+    const NEAR_FACE: f32 = 2.5;
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let slab = |size, color| prim(Shape::Box { size }, color, Pivot::Center, 1);
+    r.upload_mesh(WALL, slab([20.0, 20.0, 0.2], [170, 170, 170, 255]));
+    r.upload_mesh(SLAB, slab([20.0, 4.0, 0.2], [220, 40, 40, 255]));
+    r.set_internal_size(320, 240);
+    r.set_msaa(true);
+    assert_eq!(r.msaa(), 4);
+    let camera = Camera3 {
+        eye: Vec3::ZERO,
+        target: Vec3::new(0.0, 0.0, 1.0),
+        fov_y: core::f32::consts::FRAC_PI_3,
+        ..Camera3::DEFAULT
+    };
+    let focal = 120.0 / (camera.fov_y * 0.5).tan();
+    let edge = (120.0 - (ROW as f32 + 0.25)) * NEAR_FACE / focal;
+    let ao = AmbientOcclusion { radius: 1.0, ..AO };
+    let mut draw = |view| {
+        r.set_ao_view(view);
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera);
+        r.set_light(&SUN);
+        r.set_ambient_occlusion(Some(&ao));
+        for (mesh, y, z) in [(WALL, 0.0, 3.1), (SLAB, edge - 2.0, NEAR_FACE + 0.1)] {
+            r.draw_model(
+                mesh,
+                &Transform3 {
+                    position: Vec3::new(0.0, y, z),
+                    ..Transform3::default()
+                },
+                Material::VertexLit,
+                &ModelParams::DEFAULT,
+            );
+        }
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let (color, mask) = (draw(AoView::Off), draw(AoView::Mask));
+    shots(&r, "ao_msaa_first_sample", &mask);
+    // A row's mean over the middle columns, past the sample rotation.
+    let row = |img: &[u8], y: u32, channel: usize| {
+        (144..176)
+            .map(|x| at(&r, img, x, y)[channel] as i32)
+            .sum::<i32>()
+            / 32
+    };
+    // The geometry is as meant: one sample of the row is the wall.
+    let [wall, mixed, near] = [ROW - 3, ROW, ROW + 3].map(|y| row(&color, y, 1));
+    assert!(wall - near > 40, "{wall} {near}");
+    assert!(
+        (mixed - (wall + 3 * near) / 4).abs() <= 6,
+        "not one sample in four: {wall} {mixed} {near}"
+    );
+    let [above, edge_row, face] = [ROW - 1, ROW, ROW + 3].map(|y| row(&mask, y, 0));
+    println!("mask: {above} above, {edge_row} on the edge, {face} on the face");
+    assert!(face - above > 40, "the corner: {above} against {face}");
+    assert!(
+        (edge_row - above).abs() * 2 < face - edge_row,
+        "the edge row is not the wall's: {above} {edge_row} {face}"
+    );
+}
+
+/// Dynamic resolution's steps allocate nothing: the occlusion's targets and
+/// the depth's copy serve the range's top from the first frame, its steps at
+/// half and at full resolution alike.
+#[test]
+fn dynamic_resolution_steps_allocate_no_occlusion_targets() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    r.set_internal_size(1280, 960);
+    r.apply_quality(&QualitySettings {
+        msaa: 4,
+        dynamic_resolution: Some(DynRes {
+            target_us: 10_000_000,
+            min_scale: 0.5,
+            max_scale: 1.0,
+        }),
+        ..QualitySettings::preset(QualityPreset::High)
+    });
+    assert_eq!(r.msaa(), 4);
+    let mut held = None;
+    // The smallest first: targets sized by a frame would have to grow.
+    for scale in [0.5, 1.0, 0.56, 0.75, 0.5] {
+        r.set_render_scale(scale);
+        let _ = frame(&mut r, Some(Some(AO)), false);
+        assert_eq!(r.scene_memory().ao_depth, 1280 * 960 * 4, "{scale}");
+        let now = r.video_memory().targets;
+        assert_eq!(*held.get_or_insert(now), now, "a step to {scale} allocated");
+    }
 }

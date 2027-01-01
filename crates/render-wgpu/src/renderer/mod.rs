@@ -814,6 +814,9 @@ pub struct PcRenderer {
     ao_pass: Option<ao::AoPass>,
     /// The same over the multisampled depth (MSAA on).
     ao_pass_ms: Option<ao::AoPass>,
+    /// The multisampled depth's copy, built with the first occlusion that
+    /// reads one (or by the warm-up), shared by every pass that does.
+    ao_copy: Option<ao::DepthCopy>,
     /// This frame's atmosphere (`set_atmosphere`, clamped, `None` when it
     /// draws nothing; cleared at `begin_frame`) and its passes by
     /// [`atmos_slot`] (8-bit or HDR scene × single or multisampled depth),
@@ -3410,6 +3413,7 @@ impl PcRenderer {
             ao_view: AoView::Game,
             ao_pass: None,
             ao_pass_ms: None,
+            ao_copy: None,
             atmos: None,
             atmos_passes: [None, None, None, None],
             light_sets: lights::LightSets::default(),
@@ -4768,11 +4772,12 @@ impl PcRenderer {
                     None => *slot = Some(*p),
                 }
             }
-            B::Ao(false, p) => {
+            B::Ao(false, p, _) => {
                 self.ao_pass.get_or_insert(*p);
             }
-            B::Ao(true, p) => {
+            B::Ao(true, p, copy) => {
                 self.ao_pass_ms.get_or_insert(*p);
+                self.ao_copy = self.ao_copy.take().or(copy);
             }
             B::Atmosphere(hdr, ms, p) => {
                 self.atmos_passes[atmos_slot(hdr, ms)].get_or_insert(*p);
@@ -8941,6 +8946,7 @@ impl PcRenderer {
                 &self.device,
                 &self.queue,
                 &mut encoder,
+                &mut self.ao_copy,
                 depth,
                 color,
                 linear_scene,

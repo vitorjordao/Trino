@@ -69,6 +69,7 @@ impl PcRenderer {
             no_layers: _,
             ao_pass: _,
             ao_pass_ms: _,
+            ao_copy: _,
             atmos_passes: _,
             linear_gpu: _,
             blend_gpu: _,

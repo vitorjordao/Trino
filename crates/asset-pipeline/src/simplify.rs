@@ -1943,7 +1943,7 @@ mod tests {
     fn a_rigid_seam_never_mixes_its_joints() {
         for torso_first in [false, true] {
             // Two roofs in one line. The point where their ridges meet may
-            // only go along the ridge, to a point that is one part's own.
+            // only go along the ridge, to a point that is one roof's own.
             let roof = |x0| {
                 let ridge = |_: f32, v: f32| if v == 0.5 { 0.2 } else { 0.0 };
                 wall([2, 2], x0, [4.0, 3.0], ridge, |_, _| [200; 4])
@@ -1957,17 +1957,15 @@ mod tests {
             m.indices.extend(arm.indices.iter().map(|i| i + at));
             // (One color and no texture: nothing but the joints parts them.)
             m.uvs.clear();
-            let inside = |p: &[f32; 3]| p[0] == 2.0 || p[0] == 6.0;
-            let stays = m.positions.iter().map(|p| f32::from(u8::from(inside(p))));
-            m.lod_priority = stays.collect();
             let whole = simplify(&m, &SimplifyOptions::with_error(0.04));
+            let middle = |p: &[f32; 3]| p[0] == 4.0 && p[1] == 1.5;
             assert!(
-                whole.output_tris < whole.input_tris,
+                places(&whole.mesh, middle).is_empty(),
                 "without joints it goes"
             );
             m.skeleton = two_joints((0..2 * at).map(|v| u8::from(v >= at)).collect());
             let r = simplify(&m, &SimplifyOptions::with_error(0.04));
-            assert_eq!(r.output_tris, r.input_tris);
+            assert_eq!(places(&r.mesh, middle).len(), 1);
             let of = &r.mesh.skeleton.as_ref().unwrap().joint_of_vertex;
             for t in r.mesh.indices.as_chunks::<3>().0 {
                 let j = t.map(|v| of[v as usize]);

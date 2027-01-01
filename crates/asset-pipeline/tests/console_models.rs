@@ -180,10 +180,10 @@ fn bake_cost() {
         out += line;
         out.push('\n');
         if line.starts_with("[models.") && line.matches('.').count() == 1 {
-            out += "lods = {}\n";
+            out += "lods = { levels = 3 }\n";
         }
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     for entry in std::fs::read_dir(&engine).unwrap() {
         let from = entry.unwrap().path();
         if from.is_dir() {

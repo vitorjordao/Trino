@@ -543,6 +543,9 @@ impl ApplicationHandler for App {
                     for (id, tmdl) in player.take_uploads() {
                         ctx.renderer.upload_mesh(id, tmdl);
                     }
+                    for (id, mask) in player.take_masks() {
+                        ctx.renderer.upload_mask(id, &mask);
+                    }
                     player.render(&mut ctx.renderer);
                 } else if let Some(game) = &mut ctx.showcase {
                     trino_runner_pc::frame::game_frame(

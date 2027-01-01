@@ -48,6 +48,8 @@ pub struct ScenePlayer {
     /// does not have yet.
     products: Option<Products>,
     uploads: Vec<(ModelId, Vec<u8>)>,
+    /// Painted masks (`TPNM`) the renderer is to register with them.
+    masks: Vec<(u32, Vec<u8>)>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -225,6 +227,7 @@ impl ScenePlayer {
             reported: Vec::new(),
             products: None,
             uploads: Vec::new(),
+            masks: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
@@ -271,12 +274,21 @@ impl ScenePlayer {
             eprintln!("scene: {}", p.message);
         }
         self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        self.masks = (made.blobs.iter())
+            .filter(|b| b.format == "TPNM")
+            .map(|b| (b.id, b.bytes.clone()))
+            .collect();
         self.products = made.problems.is_empty().then_some(made);
     }
 
     /// The meshes the renderer is to register before the next frame.
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
+    }
+
+    /// The painted masks the renderer is to register before the next frame.
+    pub fn take_masks(&mut self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut self.masks)
     }
 
     pub fn title(&self) -> String {
@@ -387,9 +399,11 @@ impl ScenePlayer {
             ..Camera3::DEFAULT
         };
         let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
-        if let Some(made) = &self.products {
-            products::apply(&mut resolved, made);
-        }
+        // What each item draws over its model (issue #372).
+        let masks = match &self.products {
+            Some(made) => products::apply_with_masks(&mut resolved, made),
+            None => Vec::new(),
+        };
         // Through one of the scene's own cameras (issue #339).
         if self
             .through
@@ -434,7 +448,7 @@ impl ScenePlayer {
         let sources = resolved.light_sources(visible);
         self.lamps.pick(&view, caps, dt, sources);
         self.lamps.apply(r);
-        for item in &resolved.items {
+        for (index, item) in resolved.items.iter().enumerate() {
             if !trino_core::vis::in_view(item.cell, visible)
                 || through
                     .as_ref()
@@ -450,7 +464,9 @@ impl ScenePlayer {
                     Some(&camera),
                 );
                 let params = item.params_for(&access);
+                r.set_draw_mask(masks.get(index).copied().flatten());
                 item.draw_with(r, id, &item.matrix, &params, &access);
+                r.set_draw_mask(None);
             }
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));

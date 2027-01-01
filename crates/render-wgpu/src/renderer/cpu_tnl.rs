@@ -93,6 +93,9 @@ pub struct CpuJob {
     /// The first alpha an opaque textured draw keeps
     /// (`Renderer::set_alpha_cutoff`, ADR 0085), 0..=255.
     pub cutoff: Option<u8>,
+    /// A painted instance's vertex colors, in place of the mesh's
+    /// (issue #372).
+    pub mask: Option<std::sync::Arc<[[u8; 4]]>>,
 }
 
 /// What the emissive of a triangle's draw adds to each corner's color when
@@ -306,6 +309,10 @@ fn run_job(
         return TnlStats::default();
     };
     let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
+    let mesh = match &job.mask {
+        Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
+        None => mesh,
+    };
     let mesh = poses.attach(mesh, job.model, job.params.anim);
     if let JobKind::HullOutline { outline, linear } = job.kind {
         let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
@@ -938,6 +945,7 @@ mod tests {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    mask: None,
                 }
             })
             .collect();
@@ -985,6 +993,7 @@ mod tests {
             offset: [0, 0],
             back_faces: false,
             cutoff: None,
+            mask: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]
             .into_iter()

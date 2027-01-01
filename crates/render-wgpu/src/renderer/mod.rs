@@ -30,6 +30,7 @@ mod linear;
 mod memory;
 pub use memory::{MemoryPolicy, MeshUpload, VideoMemory};
 mod once;
+mod paint;
 pub(crate) mod pipes;
 mod post;
 pub use post::PostView;
@@ -730,6 +731,8 @@ pub struct PcRenderer {
     tex_filter: TexFilter,
     /// TMDL blobs with their validated layout (parsed once, at register).
     meshes: HashMap<u32, (Vec<u8>, MeshLayout)>,
+    /// Painted instances' masks (issue #372).
+    masks: paint::Masks,
     /// [`Renderer::draw_mesh`]'s slots: the `meshes` keys the frame's
     /// dynamic meshes take (the k-th of a frame takes slot k, its GPU
     /// stream or its blob rewritten in place) with the memory of a blob not
@@ -3371,6 +3374,7 @@ impl PcRenderer {
             no_layers,
             tex_filter,
             meshes: HashMap::new(),
+            masks: Default::default(),
             dyn_slots: Vec::new(),
             dyn_used: 0,
             dyn_limit: trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME as usize,
@@ -5975,9 +5979,13 @@ impl PcRenderer {
     }
 
     /// A baked blob the host loads: when it is a grading LUT (`TLUT`
-    /// magic), also upload it as one (its handle is the blob's). Returns
-    /// whether it was a LUT; a broken one is logged and skipped.
+    /// magic), also upload it as one (its handle is the blob's), and a
+    /// painted mask (`TPNM`, issue #372) as one. Returns whether it was a
+    /// LUT; a broken one is logged and skipped.
     pub fn take_lut_blob(&mut self, id: u32, bytes: &[u8]) -> bool {
+        if bytes.starts_with(trino_core::paint::TPNM_MAGIC) && !self.upload_mask(id, bytes) {
+            eprintln!("[trino] painted mask {id:08x}: not a TPNM this engine reads");
+        }
         if !bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
             return false;
         }
@@ -10635,6 +10643,7 @@ impl Renderer for PcRenderer {
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
         self.scene_asked = false;
         self.alpha_cutoff = None;
+        self.masks.current = None;
         self.back_faces = false;
         self.translucent_shadows = false;
         self.skies.begin_frame();
@@ -11355,6 +11364,7 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
+        let mask = self.mask_colors(model);
         let lamps = self.lamps_reach(model, params, std::iter::once(matrix));
         let refused = self.times.light_refused;
         let (own, liquid) = match self.liquid_draw(params, lamps) {
@@ -11582,6 +11592,7 @@ impl Renderer for PcRenderer {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    mask: None,
                 });
                 return;
             }
@@ -11742,7 +11753,11 @@ impl Renderer for PcRenderer {
             let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
             let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
             let active = self.gpu_tnl_active();
-            let decided = pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active);
+            let decided = match mask {
+                // Its colors are the mask's: the CPU path reads them.
+                Some(_) => Err(PcGpuReject::Painted),
+                None => pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active),
+            };
             // One whose texture blends may still go there, if its order among
             // the batch's others doesn't show: the flush knows.
             let mut both = None;
@@ -11949,6 +11964,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                mask: None,
             });
             // Emit the opaque hull before the main job when there is no `both`
             // record (so front faces win equal-depth ties), or after `both`'s
@@ -11980,6 +11996,8 @@ impl Renderer for PcRenderer {
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
+                // (Colors that weigh surface layers are not a color.)
+                mask: mask.clone().filter(|_| !painted),
             });
             if both.is_some()
                 && let Some(hj) = hull_job
@@ -12159,6 +12177,10 @@ impl Renderer for PcRenderer {
         self.runtime_texture_version(sprite)
     }
 
+    fn set_draw_mask(&mut self, mask: Option<u32>) {
+        self.masks.current = mask;
+    }
+
     fn set_alpha_cutoff(&mut self, cutoff: Option<f32>) {
         self.alpha_cutoff = cutoff
             .filter(|_| self.caps.draw_modes)
@@ -12223,7 +12245,10 @@ impl Renderer for PcRenderer {
         if !self.meshes.contains_key(&model.0) {
             return;
         }
-        if !self.gpu_tnl_active() || (self.screen == 0 && self.stereo.recording) {
+        if !self.gpu_tnl_active()
+            || (self.screen == 0 && self.stereo.recording)
+            || self.masks.current.is_some()
+        {
             // The trait's loop, counted (the CPU path and the console
             // profiles).
             for i in instances {
@@ -12537,6 +12562,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                mask: None,
             });
             return;
         }

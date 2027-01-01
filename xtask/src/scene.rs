@@ -248,6 +248,17 @@ fn export_code(
         return Err(format!("{}: {}", input.display(), p.message));
     }
     products::apply(&mut resolved, &made);
+    let painted = (made.edits.iter())
+        .filter(|(_, e)| matches!(e, products::Edit::Mask { .. }))
+        .count();
+    if painted > 0 {
+        eprintln!(
+            "warning: {}: {painted} painted instance(s) draw unpainted from exported code on {}: \
+             only a baked scene ([scenes.*], TSCN) carries the masks there (ADR 0128)",
+            input.display(),
+            target.key()
+        );
+    }
     Ok(codegen::to_rust_of(&scene, lib, &resolved, target))
 }
 

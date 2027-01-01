@@ -644,12 +644,17 @@ pub fn shot_scenes(
         };
         let mut resolved = trino_scene::resolve_for(scene, &lib, time, target);
         // The scene's products (issue #381), from the bake above.
+        let mut masks = Vec::new();
         if trino_asset_pipeline::products::wanted(&resolved) {
             let made = shot_products(root, family, &resolved, &lib, target, label)?;
             for m in &made.models {
                 r.upload_mesh(m.id, m.tmdl.clone());
             }
-            trino_asset_pipeline::products::apply(&mut resolved, &made);
+            // (Painted instances, issue #372.)
+            for b in made.blobs.iter().filter(|b| b.format == "TPNM") {
+                r.upload_mask(b.id, &b.bytes);
+            }
+            masks = trino_asset_pipeline::products::apply_with_masks(&mut resolved, &made);
         }
         let env = &scene.environment;
         let through = match camera {
@@ -703,7 +708,7 @@ pub fn shot_scenes(
             r.set_post(resolved.post.as_ref());
             lamps.apply(&mut r);
             stats.glows = 0;
-            for item in &resolved.items {
+            for (index, item) in resolved.items.iter().enumerate() {
                 if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
                     continue;
                 }
@@ -711,7 +716,9 @@ pub fn shot_scenes(
                     if let Some(c) = item.alpha_cutoff {
                         r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
                     }
+                    r.set_draw_mask(masks.get(index).copied().flatten());
                     r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
+                    r.set_draw_mask(None);
                     if item.alpha_cutoff.is_some() {
                         r.set_alpha_cutoff(None);
                     }

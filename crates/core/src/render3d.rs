@@ -1265,6 +1265,12 @@ impl<'a> Mesh<'a> {
         self.submeshes.len().max(1)
     }
 
+    /// The vertex colors, one per vertex.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn colors(&self) -> &'a [[u8; 4]] {
+        self.colors
+    }
+
     /// This mesh as [`ModelParams::submesh`] `sel` selects it: `0` is the
     /// mesh itself; `n` ≥ 1 is submesh `n - 1` alone, with its own indices,
     /// default texture, bounds and opacity (the vertices stay shared, so

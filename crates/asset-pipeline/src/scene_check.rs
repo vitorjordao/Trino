@@ -871,6 +871,8 @@ fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut
     let assets = root.join("assets");
     let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
+    // The consoles that hold painted copies of models.
+    let mut painted = Vec::new();
     for target in Target::EVERY {
         let resolved = resolve_for(found.scene, lib, 0.0, target);
         if !products::wanted(&resolved) {
@@ -889,11 +891,33 @@ fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut
             stages: Stages::ALL,
             cancel: None,
         };
-        for p in products::generate(&resolved, &req).problems {
+        let made = products::generate(&resolved, &req);
+        if made.models.iter().any(|m| m.kind == products::Kind::Paint) {
+            painted.push(target);
+        }
+        for p in made.problems {
             if said.insert((p.owner.clone(), p.message.clone())) {
                 let at = (!p.owner.is_empty()).then_some(&p.owner[..]);
                 found.error(at, format!("[{}] {}", target.key(), p.message));
             }
+        }
+    }
+    // A copy per painted instance is RAM (issue #372): past the tier's
+    // budget the scene fails here, as it would at load.
+    let groups = crate::groups::scene_groups(found.scene);
+    let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+    for target in painted {
+        let platform = Platform::of(target);
+        // (A scene that does not bake is said by what refuses it.)
+        let Ok((plan, _)) = crate::memory::plan_of_the_rest(&assets, platform, target.hw_tier())
+        else {
+            continue;
+        };
+        if let Err(why) = plan.check(&groups) {
+            found.error(
+                None,
+                format!("[{}] with its painted copies: {why}", target.key()),
+            );
         }
     }
 }

@@ -118,13 +118,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
-    // Why the scene's camera draws this cell, or does not (issue #377).
-    let why_cell = crate::interior::why_cell(
-        &app.resolved,
-        path,
-        &app.doc.scene.environment.core_camera(),
-        trino_core::Vec2::new(320.0, 240.0),
+    // Why the scene's camera draws this cell, or does not (issue #377). Asked
+    // only of a cell: the answer reads every item.
+    let is_cell = matches!(
+        app.doc.scene.get(path).and_then(|e| e.vis.as_ref()),
+        Some(VisComponent::Cell { .. })
     );
+    let why_cell = is_cell.then(|| {
+        crate::interior::why_cell(
+            &app.resolved,
+            path,
+            &app.doc.scene.environment.core_camera(),
+            trino_core::Vec2::new(320.0, 240.0),
+        )
+    });
+    let why_cell = why_cell.flatten();
     let impostor_names: Vec<String> = app.lib.impostors.keys().cloned().collect();
     // Collision (issue #66): the models with a `collision` mesh and the
     // project's layers.

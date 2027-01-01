@@ -112,6 +112,12 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
   by zone, the base way and the new one in turns: `cargo test --release -p trino-platform-pc
   --features trino-core/trace --test linear_frame -- --ignored --nocapture` (`TRINO_POWER=low` for
   the integrated GPU, `TRINO_BENCH_SIZE`, `TRINO_BENCH_FRAMES`).
+- **The occlusion's zones (ADR 0137):** `ao depth` (MSAA only: the depth's copy), `ao raw`,
+  `ao blur`, `ao apply`. Under MSAA compare the four together against three at 1x. A pass
+  that reads a multisampled texture in a loop is worth a copy first on an integrated GPU.
+- **Before a GPU timing, warm the clock** (a few seconds of full load; `pp_dpm_sclk` or
+  the hwmon's `freq1_input`), say the clock beside the number, and alternate A and B in
+  both orders in one run: an iGPU's clock moves a frame by 2x.
 - Put zones at stage boundaries and per draw call, **never inside the T&L** (the N64
   I-cache: `build n64` fails if `tessellate_joints::<false, false, false>` passes 16 KB or a build
   without `--trace` links the recorder).

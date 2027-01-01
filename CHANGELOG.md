@@ -84,6 +84,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **Ambient occlusion under MSAA costs about what it does without** (PC,
+  [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). The gather and the blur
+  read one single-sampled copy of the depth instead of the multisampled one, so an MSAA frame's
+  occlusion moves a little; without MSAA the picture is the same. `SceneMemory` has a new field,
+  `ao_depth`. Switching MSAA off and on no longer leaves the post stack's occlusion and shadow
+  composite on the old depth.
+
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A

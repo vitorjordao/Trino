@@ -36,6 +36,7 @@ pub mod determinism;
 pub mod dynamic_mesh;
 pub mod entity;
 pub mod fixed_step;
+pub mod foliage;
 pub mod frame_time;
 pub mod game;
 pub mod gradient;

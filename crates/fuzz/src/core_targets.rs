@@ -1148,6 +1148,28 @@ pub fn tcol(data: &[u8]) {
     ));
 }
 
+/// TFOL: a scene's foliage patches.
+pub fn tfol(data: &[u8]) {
+    let Ok(f) = trino_core::foliage::Foliage::parse(data) else {
+        return;
+    };
+    for i in 0..=f.species_count() {
+        keep(f.species(i).map(|s| s.model.0));
+    }
+    // Patches may share runs and runs plants: bound the walk.
+    let mut budget = 4096usize;
+    for patch in f.patches().take(256) {
+        for run in patch.runs().take(64) {
+            assert!((run.species as usize) < f.species_count());
+            keep(run.plant(run.len()).is_none());
+            for p in run.plants().take(budget) {
+                keep(p.matrix());
+                budget -= 1;
+            }
+        }
+    }
+}
+
 /// TPHY: the layer matrix.
 pub fn tphy(data: &[u8]) {
     let Some(m) = trino_core::physics::LayerMatrix::parse(data) else {

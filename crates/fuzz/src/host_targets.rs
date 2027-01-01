@@ -193,7 +193,7 @@ pub fn ron_scene(data: &[u8]) {
 
 /// Every other RON format an agent or the editor writes: materials, UI
 /// screens, string tables, achievements and its lock, palettes, physics
-/// layers, animation graphs (scenes and prefabs: [`ron_scene`]).
+/// layers, foliage rules, animation graphs (scenes and prefabs: [`ron_scene`]).
 pub fn ron(data: &[u8]) {
     use trino_scene as s;
     let Some(t) = text(data) else { return };
@@ -206,6 +206,7 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    keep(s::foliage::FoliageRules::from_ron(t).is_ok());
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
     if let Ok(d) = s::tuning::TuningDef::from_ron(t) {

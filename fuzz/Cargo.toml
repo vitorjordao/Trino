@@ -163,6 +163,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tfol"
+path = "fuzz_targets/tfol.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tbnd"
 path = "fuzz_targets/tbnd.rs"
 test = false

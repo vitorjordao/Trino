@@ -200,6 +200,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Magic(&[b"TPHY"]),
     },
     Target {
+        name: "tfol",
+        formats: &["TFOL"],
+        run: c::tfol,
+        max_len: 1 << 14,
+        seeds: Seeds::Committed,
+    },
+    Target {
         name: "tbnd",
         formats: &["TBND"],
         run: c::tbnd,

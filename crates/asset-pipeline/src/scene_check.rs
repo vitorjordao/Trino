@@ -849,6 +849,9 @@ impl<'a> Checker<'a> {
             for (at, w) in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(Some(&at), w);
             }
+            for w in crate::groups::texture_problems(scene, lib, manifest) {
+                found.error(None, w);
+            }
         }
         floating(lib, &r, &mut found);
         cut_limits(scene, lib, &mut found);

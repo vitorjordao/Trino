@@ -1259,8 +1259,14 @@ fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
         return;
     };
     let stone = "materials/stone";
-    h.state_mut().lib.materials.get_mut(stone).unwrap().decal = true;
+    let def = h.state_mut().lib.materials.get_mut(stone).unwrap();
+    def.decal = true;
+    // (A texture of a group that is not `boot`'s.)
+    def.texture = Some("sprites/decal_marks".into());
     h.run_steps(3);
+    let requires = |h: &Harness<'static, App>| h.state().doc.scene.requires.clone();
+    let loaded = requires(&h);
+    assert!(!loaded.iter().any(|g| g == "decal_marks"), "{loaded:?}");
     let before = h.state().doc.scene.entities.len();
     let on_slab = on_screen(&h, -1.0, 60.0, 0.0);
     drag_tile(&mut h, "stone", on_slab, egui::Modifiers::NONE);
@@ -1291,10 +1297,13 @@ fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
         found.unwrap().fixed
     };
     assert_eq!(slab(&h), Some(true));
+    // And the scene loads the group of the mark's texture.
+    assert!(requires(&h).iter().any(|g| g == "decal_marks"));
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     h.run_steps(4);
     assert_eq!(h.state().doc.scene.entities.len(), before);
     assert_eq!(slab(&h), None);
+    assert_eq!(requires(&h), loaded);
     // With Shift it is the model's material, as any other.
     drag_tile(&mut h, "stone", on_slab, egui::Modifiers::SHIFT);
     assert_eq!(h.state().doc.scene.entities.len(), before);

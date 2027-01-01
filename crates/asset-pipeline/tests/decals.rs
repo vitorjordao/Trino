@@ -9,6 +9,7 @@ use trino_asset_pipeline::model::MeshData;
 use trino_asset_pipeline::products::{
     self, Edit, GenModel, Kind, Products, Request, SourceMeshes, Stages, World,
 };
+use trino_asset_pipeline::scene_check::Checker;
 use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::{DrawFlags, Vec3};
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
@@ -985,4 +986,47 @@ fn the_paint_wear_has_no_ink_outline() {
     assert!(light.len() > 10_000, "{}", light.len());
     let dark = light[light.len() / 100];
     assert!(dark >= 95, "1% of the paint is darker than {dark}");
+}
+
+/// A mark's texture in a group the scene does not load would draw white in
+/// the game: `assets check` and `scene check` say so.
+#[test]
+fn a_decals_texture_must_be_in_a_group_the_scene_loads() {
+    let dir = project();
+    let root = dir.path();
+    let manifest_file = root.join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest_file).unwrap();
+    let grouped = "file = \"red.png\"\ngroups = [\"marks\"]\n[groups.marks]\n";
+    std::fs::write(
+        &manifest_file,
+        text.replace("file = \"red.png\"\n", grouped),
+    )
+    .unwrap();
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "")
+        .replace("materials/mark", "materials/red");
+    let said = |requires: &str| {
+        let scene = format!("(version: 18, name: \"s\", {requires}entities: [{ROOM}{mark}])");
+        write(root, "scenes/s.scene.ron", &scene);
+        let lib = Library::load(root);
+        let manifest = Manifest::load(&manifest_file).unwrap();
+        let scene = Scene::from_ron(&scene).unwrap();
+        let assets = trino_asset_pipeline::groups::scene_problems(&scene, &lib, &manifest);
+        let mut check = Checker::new(root, &lib);
+        check.scene_file(&root.join("scenes/s.scene.ron"));
+        let scene: Vec<String> = check
+            .report
+            .problems
+            .into_iter()
+            .map(|p| p.message)
+            .filter(|m| m.contains("sprites/red"))
+            .collect();
+        (assets, scene)
+    };
+    let (assets, scene) = said("");
+    assert!(
+        matches!(&assets[..], [m] if m.contains("sprites/red")),
+        "{assets:?}"
+    );
+    assert_eq!(scene, assets);
+    assert_eq!(said("requires: [\"boot\", \"marks\"], "), (vec![], vec![]));
 }

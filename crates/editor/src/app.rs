@@ -2043,6 +2043,39 @@ impl App {
         }
     }
 
+    /// A mark whose texture is in a group the scene does not load would draw
+    /// white in the game (issue #373): the scene requires its group, in the
+    /// step of what put the mark there. A prefab has no `requires`.
+    fn require_textures(&mut self, material: &str) {
+        if matches!(self.doc.kind, DocKind::Prefab { .. }) {
+            return;
+        }
+        let Some(manifest) = self.budget_manifest() else {
+            return;
+        };
+        let Some(def) = self.lib.materials.get(material) else {
+            return;
+        };
+        let known = manifest.logicals();
+        let mut loaded = self.doc.whole().requires.clone();
+        for (_, path) in def.sprites() {
+            if !known.iter().any(|k| k == path) || manifest.in_boot(path) {
+                continue;
+            }
+            let groups = manifest.groups_of(path);
+            if groups.iter().any(|g| loaded.contains(g)) {
+                continue;
+            }
+            if let Some(group) = groups.into_iter().next() {
+                self.log.info(format!(
+                    "the scene now requires the group `{group}`, for {path}"
+                ));
+                loaded.push(group.clone());
+                self.doc.scene.requires.push(group);
+            }
+        }
+    }
+
     /// The budgets are the scene's as it is, and no thread works on more.
     #[cfg(test)]
     pub fn all_made(&self, unasked: bool) -> bool {
@@ -3360,6 +3393,7 @@ impl App {
                     e.fixed = Some(true);
                     self.log.info(format!("{} is now static", e.name));
                 }
+                let material = entity.decal.as_ref().map(|d| d.material.clone());
                 self.run(
                     Cmd::Create {
                         parent: None,
@@ -3367,6 +3401,9 @@ impl App {
                     },
                     ctx,
                 )?;
+                if let Some(material) = material {
+                    self.require_textures(&material);
+                }
             }
             Cmd::Delete(path) => {
                 if self.doc.is_root(&path) {

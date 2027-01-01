@@ -475,8 +475,33 @@ pub fn effect_problems(
     out
 }
 
+/// The sprites the materials name, by id: a resolved draw keeps ids only.
+fn material_sprites(lib: &Library) -> std::collections::HashMap<trino_core::SpriteId, &str> {
+    lib.materials
+        .values()
+        .flat_map(|m| m.sprites())
+        .map(|(_, path)| (trino_core::SpriteId::from_path(path), path))
+        .collect()
+}
+
+/// The textures a resolved draw samples, its color's and its maps'.
+fn textures_of(item: &trino_scene::DrawItem) -> Vec<trino_core::SpriteId> {
+    let p = &item.params;
+    let mut out: Vec<trino_core::SpriteId> = p.texture.into_iter().collect();
+    out.extend(p.detail.map(|d| d.sprite));
+    for s in item.surface.iter().chain(item.sets.iter().flatten()) {
+        out.extend(s.sprites());
+    }
+    for s in &item.surfaces {
+        out.extend(s.texture);
+        out.extend(s.detail.map(|d| d.sprite));
+    }
+    out
+}
+
 /// The assets `scene` draws on some platform, each with the cell it sits
-/// in (`NO_CELL` outside every cell): models, LOD levels, sprites and
+/// in (`NO_CELL` outside every cell): models, LOD levels, sprites, the
+/// textures of the materials (a decal's too) and
 /// particle effects as every target resolves them (prefabs and variants included), the scene's
 /// sounds, and the assets its entities' `props` name (issue #174: a game
 /// loads what an `Asset` field names, so its group must be loaded too).
@@ -488,8 +513,21 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
         }
     };
     let mut from_props: Vec<String> = Vec::new();
+    let textures = material_sprites(lib);
     for target in Target::EVERY {
         for item in resolve_for(scene, lib, 0.0, target).items {
+            if item.model.is_some() {
+                for path in textures_of(&item).iter().filter_map(|t| textures.get(t)) {
+                    add(path, item.cell);
+                }
+            }
+            // (A projector has no model: the bake's mesh draws its material.)
+            let decal = item.art.as_ref().and_then(|a| a.decal.as_ref());
+            if let Some(m) = decal.and_then(|d| lib.materials.get(&d.material)) {
+                for (_, path) in m.sprites() {
+                    add(path, item.cell);
+                }
+            }
             for f in item.blocks().flat_map(|p| &p.fields) {
                 for a in f.value.assets().into_iter().filter(|a| !a.is_empty()) {
                     add(a, item.cell);
@@ -558,7 +596,6 @@ pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<
         }
     }
     let declared = manifest.group_names();
-    let cells = resolve_for(scene, lib, 0.0, Target::Pc).cell_groups;
     let mut named: Vec<(String, String)> = scene
         .requires
         .iter()
@@ -575,6 +612,26 @@ pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<
             ));
         }
     }
+    let missing = unloaded(scene, lib, manifest);
+    out.extend(missing.into_iter().map(|(_, message)| message));
+    out
+}
+
+/// The [`scene_problems`] that are a material's texture: `scene check` says
+/// these too (the file names the material, not the texture or its group).
+pub fn texture_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
+    let textures = material_sprites(lib);
+    let is_texture = |path: &str| textures.contains_key(&trino_core::SpriteId::from_path(path));
+    let missing = unloaded(scene, lib, manifest).into_iter();
+    missing
+        .filter_map(|(path, message)| is_texture(&path).then_some(message))
+        .collect()
+}
+
+/// The assets the scene draws and loads in no group, each with what is said.
+fn unloaded(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<(String, String)> {
+    let cells = resolve_for(scene, lib, 0.0, Target::Pc).cell_groups;
+    let mut out = Vec::new();
     for (path, cell) in scene_assets(scene, lib) {
         // Not a manifest asset (an impostor, a missing file): other checks'.
         if !manifest.logicals().contains(&path) || manifest.in_boot(&path) {
@@ -593,13 +650,14 @@ pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<
         } else {
             format!(" or cell {}'s {:?}", cell, cell_groups)
         };
-        out.push(format!(
+        let message = format!(
             "draws `{path}` (groups {groups:?}), loaded by none of the scene's \
              groups ({:?}{place}): it would not draw. Add one of its groups to `requires`, \
              or put it in one (`cargo xtask assets group {path} {}`)",
             scene.requires,
             scene.requires.last().map_or("boot", String::as_str),
-        ));
+        );
+        out.push((path, message));
     }
     out
 }

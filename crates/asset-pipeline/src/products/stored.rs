@@ -213,7 +213,7 @@ struct Node {
     cell: u8,
     material: Option<String>,
     params: Params,
-    lod: Vec<(f32, Option<usize>)>,
+    lod: Vec<(f32, f32, Option<usize>)>,
     blob: Option<usize>,
 }
 

@@ -77,7 +77,7 @@ pub use edit::{Edited, Opened};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds, ModelLod, PrefabVariant};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
-pub use lod::{LodDraw, LodItem, LodNow, auto_levels, auto_start};
+pub use lod::{LodDraw, LodItem, LodNow, auto_level, auto_levels, auto_start};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{

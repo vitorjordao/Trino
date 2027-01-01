@@ -249,11 +249,7 @@ pub fn auto_levels(
         // (No fact known of the model: another check says it is not there.)
         return out;
     };
-    let pixels = if auto.pixels > 0.0 { auto.pixels } else { 1.0 };
-    let scale = matrix.max_scale();
-    let far = pixels_per_metre() * scale / pixels;
-    // (Never 0: that is what tells these levels from those written by hand.)
-    let reach = reach_of(matrix, bounds).max(1e-3);
+    let (far, reach) = auto_scale(matrix, bounds, auto.pixels);
     match lib.model_lods.get(path) {
         Some(levels) => out.extend(levels.iter().map(|l| LodItem {
             distance: (l.error * far).max(1e-3),
@@ -291,6 +287,27 @@ pub fn auto_levels(
         out.push(LodItem::at(cull, LodDraw::Cull));
     }
     out
+}
+
+/// The distance and the reach of one level: `error` metres from a model with
+/// the box `bounds`, placed by `matrix`, drawn from where that is `pixels` (0: one)
+/// of the nominal picture.
+pub fn auto_level(
+    matrix: &Mat34,
+    bounds: &crate::ModelBounds,
+    error: f32,
+    pixels: f32,
+) -> (f32, f32) {
+    let (far, reach) = auto_scale(matrix, bounds, pixels);
+    ((error * far).max(1e-3), reach)
+}
+
+/// How far a metre of error goes, and how far the object reaches (never 0:
+/// that is what tells these levels from those written by hand).
+fn auto_scale(matrix: &Mat34, bounds: &crate::ModelBounds, pixels: f32) -> (f32, f32) {
+    let pixels = if pixels > 0.0 { pixels } else { 1.0 };
+    let far = pixels_per_metre() * matrix.max_scale() / pixels;
+    (far, reach_of(matrix, bounds).max(1e-3))
 }
 
 /// The farthest a point of the box is from the origin of `matrix`.

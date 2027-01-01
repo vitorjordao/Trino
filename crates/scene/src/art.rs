@@ -578,6 +578,10 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
             say("`paint` names no file".into());
         } else if path.ends_with(".tpnt") {
             say(format!("`paint` is written without `.tpnt`: `{path}`"));
+        } else if !["paint/", "assets/"].iter().any(|d| path.starts_with(d)) {
+            say(format!(
+                "`paint` is not under `paint/` or `assets/`, which the bake watches: `{path}`"
+            ));
         }
     }
     for m in &e.auto_masks {

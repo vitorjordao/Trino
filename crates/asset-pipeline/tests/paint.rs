@@ -360,7 +360,8 @@ fn a_face_added_behind_takes_no_paint() {
     fill(&mut paint, &front, Channel::Dirt, full(200), None);
     let mut both = front.clone();
     both.positions.extend_from_slice(&front.positions);
-    both.normals.extend(std::iter::repeat_n([0.0, -1.0, 0.0], n));
+    both.normals
+        .extend(std::iter::repeat_n([0.0, -1.0, 0.0], n));
     // The same triangles wound the other way.
     let behind = front.indices.as_chunks::<3>().0.iter();
     both.indices.extend(behind.flat_map(|t| {

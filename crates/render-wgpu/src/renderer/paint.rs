@@ -19,8 +19,9 @@ use super::PcRenderer;
 struct Mask {
     model: ModelId,
     surf: Vec<[u8; 4]>,
-    /// The colors it gives, and the mesh's revision they were made from.
-    colors: Option<(u64, Arc<[[u8; 4]]>)>,
+    /// The colors it gives (`None`: the mesh's own, as paint of the palette
+    /// entry alone does), and the mesh's revision they were made from.
+    colors: Option<(u64, Option<Arc<[[u8; 4]]>>)>,
 }
 
 #[derive(Default)]
@@ -58,7 +59,10 @@ impl PcRenderer {
     /// Bytes the masks take, beside the meshes they lie over.
     pub fn mask_bytes(&self) -> u64 {
         (self.masks.by_id.values())
-            .map(|m| (m.surf.len() + m.colors.as_ref().map_or(0, |(_, c)| c.len())) as u64 * 4)
+            .map(|m| {
+                let colors = m.colors.as_ref().and_then(|(_, c)| c.as_deref());
+                (m.surf.len() + colors.map_or(0, <[_]>::len)) as u64 * 4
+            })
             .sum()
     }
 
@@ -74,7 +78,7 @@ impl PcRenderer {
         if let Some((made, colors)) = &mask.colors
             && *made == rev
         {
-            return Some(colors.clone());
+            return colors.clone();
         }
         let (tmdl, layout) = self.meshes.get(&model.0)?;
         let base = Mesh::from_layout(tmdl, layout);
@@ -85,7 +89,9 @@ impl PcRenderer {
             .zip(&mask.surf)
             .map(|(&c, &s)| painted_color(c, s))
             .collect();
+        // A mask that recolors nothing leaves the draw where it was.
+        let colors = (colors[..] != *base.colors()).then_some(colors);
         mask.colors = Some((rev, colors.clone()));
-        Some(colors)
+        colors
     }
 }

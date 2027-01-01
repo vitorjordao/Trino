@@ -382,6 +382,8 @@ pub struct Viewport {
     uploaded_gen: u64,
     /// The key of the products whose meshes the renderer holds.
     uploaded_products: u64,
+    /// The masks it holds, the products' and the brush's.
+    masks: Vec<u32>,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
     /// Why the last frame was drawn, for a test that expected none.
@@ -653,6 +655,7 @@ impl Viewport {
             wire_lines: 0,
             uploaded_gen: u64::MAX,
             uploaded_products: 0,
+            masks: Vec::new(),
             rendered: None,
             flash: None,
             #[cfg(test)]
@@ -1269,6 +1272,7 @@ impl Viewport {
             }
             for (id, blob) in &o.mask_blobs {
                 self.renderer.upload_mask(*id, blob);
+                self.masks.push(*id);
             }
             self.uploaded_products = o.key;
         }
@@ -1276,6 +1280,20 @@ impl Viewport {
         self.brush.products(input.products.map(|o| o.key));
         for (id, blob) in self.brush.uploads() {
             self.renderer.upload_mask(id, &blob);
+            self.masks.push(id);
+        }
+        // Those nothing names any more go (a stroke's, an older scene's).
+        if let Some(o) = input.products {
+            self.masks.sort_unstable();
+            self.masks.dedup();
+            let (renderer, brush) = (&mut self.renderer, &self.brush);
+            self.masks.retain(|&id| {
+                let named = brush.shows(id) || o.mask_blobs.iter().any(|(m, _)| *m == id);
+                if !named {
+                    renderer.remove_mask(id);
+                }
+                named
+            });
         }
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;

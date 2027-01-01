@@ -954,4 +954,18 @@ fn a_painted_mask_leaves_weights_and_their_path_alone() {
     assert_eq!(bare.1, 1);
     assert_eq!(painted.1, 1, "still on the GPU path");
     assert_eq!(painted.0, bare.0);
+
+    // Nor does paint of the palette entry alone, on any floor.
+    let mask = trino_asset_pipeline::paint::mask_blob(FLOOR, &vec![[3, 0, 255, 0]; vertices]);
+    assert!(r.upload_mask(10, &mask));
+    r.begin_frame(CLEAR);
+    r.set_camera(&camera());
+    r.set_draw_mask(Some(10));
+    r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, Material::VertexLit, &UNLIT);
+    r.set_draw_mask(None);
+    r.end_frame();
+    assert_eq!(r.stats().tnl.pc_gpu_draws, 1, "nothing to recolor");
+    let held = r.mask_bytes();
+    r.remove_mask(9);
+    assert!(r.mask_bytes() < held, "removed masks take no memory");
 }

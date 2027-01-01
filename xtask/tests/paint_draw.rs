@@ -24,7 +24,7 @@ const SLAB: &str =
 
 const SCENE: &str = r#"(version: 18, name: "s", entities: [
     (name: "ground", static: true, transform: (pos: (0.0, -0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/slab"))),
-    (name: "painted", transform: (pos: (-1.2, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), paint: Some("painted")),
+    (name: "painted", transform: (pos: (-1.2, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), paint: Some("paint/painted")),
     (name: "risen", transform: (pos: (1.2, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), auto_masks: [Ground(height: 2.0)]),
 ])"#;
 
@@ -52,7 +52,8 @@ fn editor_player_and_bake_draw_the_same() {
     };
     let top = Where::parse("y > 1.0").unwrap();
     assert!(fill(&mut paint, &mesh, Channel::Dirt, texel, Some(&top)) > 0);
-    std::fs::write(dir.join("painted.tpnt"), paint.write()).unwrap();
+    std::fs::create_dir_all(dir.join("paint")).unwrap();
+    std::fs::write(dir.join("paint/painted.tpnt"), paint.write()).unwrap();
     std::fs::write(dir.join("s.scene.ron"), SCENE).unwrap();
 
     let scene = Scene::from_ron(SCENE).unwrap();

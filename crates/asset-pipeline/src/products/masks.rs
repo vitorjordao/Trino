@@ -11,6 +11,7 @@
 //! ([`trino_core::paint::MaskBlob`], then `painted_color` over the model's
 //! own colors), on a console the model of its [`Edit::Model`].
 
+use trino_core::paint::painted_color;
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
 use trino_scene::{DrawItem, Target};
@@ -61,9 +62,8 @@ impl Around {
 /// `yard/ground/tile_3`)?
 pub fn is_ground(item: &DrawItem) -> bool {
     let named = |part: &str| {
-        part.strip_prefix("ground").is_some_and(|rest| {
-            rest.is_empty() || rest.starts_with(|c: char| !c.is_alphabetic())
-        })
+        part.strip_prefix("ground")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| !c.is_alphabetic()))
     };
     item.tags.iter().any(|t| t == "ground") || item.name.split('/').any(named)
 }
@@ -309,6 +309,14 @@ fn one(
         ));
     }
     if matches!(req.target, Target::Pc | Target::Web) {
+        let recolors = |s: &[u8; 4]| painted_color([255; 4], *s) != [255; 4];
+        if !surf.iter().any(recolors) {
+            report.decisions.push(format!(
+                "{}: paint of the palette entry alone does not show on the PC and the Web \
+                 until the palette's shader",
+                item.name
+            ));
+        }
         // (Its model is drawn as it was: a mask changes no triangle.)
         report.tris_out += tris;
         let bytes = mask_blob(ModelId(model.0), &surf);
@@ -388,9 +396,9 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     };
     let (edits, blobs, models) = (out.edits.len(), out.blobs.len(), out.models.len());
     let asks_ground = |i: &DrawItem| {
-        i.art.as_ref().is_some_and(|a| {
-            (a.auto_masks.iter()).any(|m| matches!(m, AutoMask::Ground { .. }))
-        })
+        i.art
+            .as_ref()
+            .is_some_and(|a| (a.auto_masks.iter()).any(|m| matches!(m, AutoMask::Ground { .. })))
     };
     let items = &input.resolved.items;
     if items.iter().any(asks_ground) && !items.iter().any(is_ground) {

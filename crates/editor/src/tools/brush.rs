@@ -206,6 +206,11 @@ impl Brush {
         !self.previews.is_empty()
     }
 
+    /// Whether the view draws the brush's mask `id`.
+    pub fn shows(&self, id: u32) -> bool {
+        self.previews.iter().any(|p| p.id == id)
+    }
+
     /// The renderer lost what it held (another profile): send it again.
     pub fn forget(&mut self) {
         self.previews.clear();
@@ -687,8 +692,10 @@ impl Brush {
                 ui.add(radius.logarithmic(true).text("size"));
                 ui.add(egui::Slider::new(&mut s.strength, 0.0..=1.0).text("strength"));
                 ui.add(egui::Slider::new(&mut s.falloff, 0.0..=1.0).text("falloff"));
-                ui.checkbox(&mut s.through, "Through")
-                    .on_hover_text("Also paint the sides turned away from you");
+                ui.checkbox(&mut s.through, "Through").on_hover_text(
+                    "Also paint the sides turned away from you. Without it only a side's \
+                         facing is tested: one hidden behind another surface is painted",
+                );
                 if ui
                     .button("Fill")
                     .on_hover_text("The whole of each selected instance")

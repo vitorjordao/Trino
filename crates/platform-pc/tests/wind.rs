@@ -48,8 +48,7 @@ fn headless() -> Option<PcRenderer> {
             r.upload_mesh(FLOOR, floor());
             r.upload_mesh(BLADE, blade());
             r.upload_mesh(CARD, card());
-            let texels =
-                |f: fn(u32) -> [u8; 4]| (0..64).flat_map(f).collect::<Vec<u8>>();
+            let texels = |f: fn(u32) -> [u8; 4]| (0..64).flat_map(f).collect::<Vec<u8>>();
             r.upload_sprite(
                 MASK,
                 8,
@@ -316,9 +315,8 @@ fn a_swaying_cutout_card_keeps_its_pixels() {
     let Some(mut r) = headless() else {
         return;
     };
-    let shot = |r: &mut PcRenderer, wind| {
-        cards(r, wind, textured(MASK), Some(0.5), |_| 0.4, no_fade)
-    };
+    let shot =
+        |r: &mut PcRenderer, wind| cards(r, wind, textured(MASK), Some(0.5), |_| 0.4, no_fade);
     let still = shot(&mut r, None);
     oracle(&mut r, "cutout", |r| shot(r, Some(WIND)));
     let moved = changed(&shot(&mut r, Some(WIND)), &still);
@@ -332,9 +330,8 @@ fn a_change_of_level_does_not_read_as_sway() {
         return;
     };
     // Still cards in a change of level: the wind is not theirs.
-    let still = |r: &mut PcRenderer, wind| {
-        cards(r, wind, ModelParams::DEFAULT, None, |_| 0.0, fading)
-    };
+    let still =
+        |r: &mut PcRenderer, wind| cards(r, wind, ModelParams::DEFAULT, None, |_| 0.0, fading);
     let calm = still(&mut r, None);
     let blown = still(&mut r, Some(WIND));
     assert!(changed(&blown, &calm) == 0.0, "a still card moved");

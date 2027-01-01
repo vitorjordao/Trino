@@ -587,7 +587,9 @@ fn the_packed_maps_keep_their_channels_in_bc7() {
         r#"(version: 1, entries: [(index: 0, name: "a", color: "sprites/a")])"#,
     )
     .unwrap();
-    for (cell, floor) in [(8, [0.0; 4]), (4, [0.0; 4]), (2, [0.0; 4])] {
+    // Floors 1 dB under what was measured; features of two texels are
+    // near noise, which no block format keeps.
+    for (cell, floor) in [(8, 36.0), (4, 29.9), (2, 24.0)] {
         let rgba = noisy_maps(SIDE, cell);
         let layer = palette::Layer {
             logical: "surfaces/q/maps/0".into(),
@@ -620,7 +622,7 @@ fn the_packed_maps_keep_their_channels_in_bc7() {
             psnr[0], psnr[1], psnr[2], psnr[3]
         );
         for c in 0..4 {
-            assert!(psnr[c] >= floor[c], "channel {c}: {psnr:?}");
+            assert!(psnr[c] >= floor, "channel {c}: {psnr:?}");
         }
     }
 }

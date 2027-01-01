@@ -182,7 +182,7 @@ CARVE = {"cornice": carve_cornice, "beam": carve_beam, "plank": carve_plank,
 
 # ---- the two materials ----
 
-def stone_color(name, x, y, v, part, groove, height):
+def stone_color(name, x, y, v, part, groove, height, pitting=0.30):
     base = np.array([0.80, 0.72, 0.59])
     tone = _hash(part, np.full_like(part, 7), 11)[..., None]
     warm = _hash(part, np.full_like(part, 9), 12)[..., None]
@@ -193,7 +193,7 @@ def stone_color(name, x, y, v, part, groove, height):
     c = c * (0.86 + 0.28 * big) * (0.90 + 0.20 * mid) * (0.94 + 0.12 * fine)
     # Pits and shell marks in the limestone, and grime where water stops.
     pits = smooth(0.74, 0.86, noise(x, y, 4, 4, 21) * 0.6 + noise(x, y, 8, 8, 22) * 0.4)[..., None]
-    c = c * (1 - 0.30 * pits)
+    c = c * (1 - pitting * pits)
     stain = smooth(0.55, 0.85, fbm(x, y, 64, 128, 31))[..., None]
     c = c * (1 - 0.16 * stain * np.array([0.8, 0.9, 1.0]))
     mortar = np.array([0.56, 0.51, 0.43]) * (0.85 + 0.3 * noise(x, y, 2, 2, 40))[..., None]
@@ -234,6 +234,12 @@ def oak_color(name, x, y, v, part, groove, height):
 
 
 SHEETS = {"stone": stone_color, "wood": oak_color}
+
+
+def street_color(*args):
+    """The old street's copy of the stone sheet (issue #361): a wall of small blocks read as
+    terrazzo with the doorway's pits, so they are half as dark here."""
+    return stone_color(*args, pitting=0.14)
 
 
 def normals(height):
@@ -322,11 +328,11 @@ def write_png(path, img):
 CONSOLES = {"n64": 8, "3ds": 2}
 
 
-def save(img, name, color):
+def save(img, name, color, into="trims"):
     consoles = CONSOLES.items() if color else []
     for folder, k in [("shared", 1), *consoles]:
         a = img if k == 1 else shrink(img, k, color)
-        write_png(os.path.join(REPO, "assets", folder, "trims", f"{name}.png"), a)
+        write_png(os.path.join(REPO, "assets", folder, into, f"{name}.png"), a)
     print(f"painted {name}")
 
 
@@ -336,6 +342,8 @@ def sheets():
         save(color, name, True)
     # The reliefs are the strips', the same on every sheet.
     save(normal, "doorway_n", False)
+    color, _ = paint(street_color)
+    save(color, "dressed", True, "old_street")
 
 
 # ---- the doorway ----

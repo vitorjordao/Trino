@@ -133,7 +133,8 @@ def trim_dressed(obj):
             # to block); a long one takes it whole, margins and all.
             spare = BLOCK[1] - BLOCK[0] - spans[along]
             strip, offset = "beam", BLOCK[0] + spread(0.0, spare, index, 7) if spare > 0 else sum(BLOCK) / 2 - spans[along] / 2
-        TRIM["map_faces"](obj, [index], strip, along="xyz"[along], offset=offset, layout=LAYOUT)
+        turn = "-" if spread(0.0, 1.0, index, 9) < 0.5 else ""   # and half of them mirrored
+        TRIM["map_faces"](obj, [index], strip, along=turn + "xyz"[along], offset=offset, layout=LAYOUT)
 
 
 def clear():

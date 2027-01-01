@@ -37,7 +37,13 @@ def bump(x, z, top, seed, amp=0.035, side=0.35):
     return amp * e * (0.35 + fbm(x * 1.7 + seed * 3.1, z * 1.7, seed))
 
 
-def rubble(m, seed, top=CELL, keep=None, inside=True, xs=None, zs=None, stones=7, foot=0.0, col=RUBBLE):
+# No mason lets a stone stand out of the dressed work: this far from a part's two ends (the
+# quoins reach 0.6 m along a house's walls, a wall's piers less), and a joint's width from
+# frames and the plinth.
+QUOIN, PIER, JOINT = 0.66, 0.30, 0.06
+
+
+def rubble(m, seed, top=CELL, keep=None, inside=True, xs=None, zs=None, stones=7, foot=0.0, col=RUBBLE, clear=(), end=QUOIN):
     xs = xs or steps(-HALF, HALF, 12)
     zs = zs or steps(foot, top, 12)
 
@@ -57,9 +63,10 @@ def rubble(m, seed, top=CELL, keep=None, inside=True, xs=None, zs=None, stones=7
     for i in range(stones):   # stones that stand out of the face, the texture going on over them
         for t in range(12):
             w, h = spread(0.24, 0.46, seed, i, t, 1), spread(0.13, 0.24, seed, i, t, 2)
-            x = spread(-HALF + w / 2 + 0.05, HALF - w / 2 - 0.05, seed, i, t, 3)
-            z = spread(foot + h, top - h, seed, i, t, 4)
-            if not keep or all(keep(x + a * w * 0.75, z + b * h * 0.9) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            x = spread(-HALF + end + w / 2, HALF - end - w / 2, seed, i, t, 3)
+            z = spread(foot + h / 2 + 0.14, top - h, seed, i, t, 4)
+            framed = any(x + w / 2 > a and x - w / 2 < b and z + h / 2 > c and z - h / 2 < d for a, b, c, d in clear)
+            if not framed and (not keep or all(keep(x + a * w * 0.75, z + b * h * 0.9) for a in (-1, 0, 1) for b in (-1, 0, 1))):
                 m.stone((x, 0.02, z), (w, 0.14 + spread(0, 0.05, seed, i, 5), h), "stone", 0.035, 0.012,
                         seed * 31 + i, skip="+y", col=tone(x, z))
                 break
@@ -93,7 +100,9 @@ def wall_door():
     m = Mesh("wall_door")
     r = DOOR_W + 0.13
     keep = lambda x, z: not (abs(x) < r and z < (DOOR_SPRING + math.sqrt(max(0, r * r - x * x)) if z > DOOR_SPRING else 9))
-    rubble(m, 4, keep=keep, xs=steps(-HALF, HALF, 24), zs=steps(0, CELL, 24), stones=5)
+    reach = DOOR_W + 0.38 + JOINT   # the jambs' and the arch's stones, and a joint
+    rubble(m, 4, keep=keep, xs=steps(-HALF, HALF, 24), zs=steps(0, CELL, 24), stones=5,
+           clear=[(-reach, reach, 0.0, DOOR_SPRING + reach)])
     deep = STONE_T + 0.09
     z = 0.0
     for i in range(5):
@@ -182,7 +191,8 @@ def wall_stone_window():
     """A small window in the stone: a lintel, a sill and jambs of cut stone."""
     m = Mesh("wall_stone_window")
     x, z0, z1 = 0.40, 1.15, 2.10
-    rubble(m, 9, keep=hole(-x - 0.1, x + 0.1, z0 - 0.1, z1 + 0.15), xs=steps(-HALF, HALF, 24), zs=steps(0, CELL, 24), stones=5)
+    rubble(m, 9, keep=hole(-x - 0.1, x + 0.1, z0 - 0.1, z1 + 0.15), xs=steps(-HALF, HALF, 24), zs=steps(0, CELL, 24), stones=5,
+           clear=[(-x - 0.27 - JOINT, x + 0.27 + JOINT, z0 - 0.18 - JOINT, z1 + 0.27 + JOINT)])
     deep = STONE_T + 0.08
     m.stone((0, deep / 2 - 0.10, z0 - 0.09), (1.16, deep + 0.05, 0.18), jitter=0.01, seed=101, col=DRESSED)
     m.stone((0, deep / 2 - 0.055, z1 + 0.13), (1.30, deep, 0.27), jitter=0.012, seed=102, col=DRESSED)
@@ -246,7 +256,7 @@ def foundation():
         x, i = x + w, i + 1
     for i in range(9):
         w, h = spread(0.3, 0.55, i, 250), spread(0.18, 0.3, i, 251)
-        px, pz = spread(-1.15, 1.15, i, 252), -0.5 - 3.2 * (i + 0.5) / 9
+        px, pz = spread(-HALF + QUOIN + w / 2, HALF - QUOIN - w / 2, i, 252), -0.5 - 3.2 * (i + 0.5) / 9
         m.stone((px, -batter(pz) + 0.02, pz), (w, 0.20, h), "stone", 0.045, 0.015, 260 + i, col=tone(px, pz), skip="+y")
     m.socket("foundation.side", (-HALF, 0, 0), 180)
     m.socket("foundation.side", (HALF, 0, 0), 0)
@@ -744,7 +754,7 @@ def garden_wall():
     top, t = 1.05, 0.19
     for s in (-1, 1):
         q = Mesh("face")
-        rubble(q, 430 + s, top=top, inside=False, xs=steps(-HALF, HALF, 10), zs=steps(-0.8, top, 7), stones=6, foot=-0.8)
+        rubble(q, 430 + s, top=top, inside=False, xs=steps(-HALF, HALF, 10), zs=steps(-0.8, top, 7), stones=6, foot=-0.8, end=PIER)
         m.join(q, Place(0, s * t, 0, 0 if s < 0 else 180))
     capstones(m, -HALF, HALF, 0, top - 0.01, 0.50, 433)
     m.socket("run.side", (-HALF, 0, 0), 180)
@@ -793,7 +803,7 @@ def retaining_segment(seed=460, name="retaining_a"):
     m.sheet(xs, zs, at, "stone", uv=lambda x, z: (x / 3 + u0, z / 3), col=tone)
     for i in range(6):
         w, h = spread(0.26, 0.5, seed, i, 1), spread(0.16, 0.28, seed, i, 2)
-        x, z = spread(-0.75 + w / 2, 0.75 - w / 2, seed, i, 3), 0.15 + 2.2 * (i + rnd(seed, i, 4)) / 6
+        x, z = spread(-0.75 + PIER + w / 2, 0.75 - PIER - w / 2, seed, i, 3), 0.15 + 2.2 * (i + rnd(seed, i, 4)) / 6
         m.stone((x, -lean(z) + 0.02, z), (w, 0.15, h), "stone", 0.045, 0.014, seed + i, col=tone(x, z), skip="+y")
     m.face([(-0.75, 0.45, HOLD), (0.75, 0.45, HOLD), (0.75, 0, HOLD), (-0.75, 0, HOLD)], "stone", out=(0, 0, 1))
     m.face([(-0.75, 0.45, HOLD - 0.9), (0.75, 0.45, HOLD - 0.9), (0.75, 0.45, HOLD), (-0.75, 0.45, HOLD)], "stone", out=(0, 1, 0))
@@ -936,7 +946,9 @@ def lantern():
     """An iron lantern on a bracket; it hangs 0.35 m out of the wall behind it (y = 0)."""
     m = Mesh("lantern")
     m.beam((0, 0.02, 0.28), (0, -0.40, 0.34), 0.03, 0.03, mat="iron", col=IRON, seg=3, bend=(0, 0.04), bevel=0.005, rough=0)
-    m.beam((0, 0.0, 0.02), (0, -0.26, 0.31), 0.02, 0.02, up=(1, 0, 0), mat="iron", col=IRON, seg=3, bend=(0.03, 0), bevel=0.004, rough=0)
+    m.beam((0, 0.0, 0.02), (0, -0.26, 0.355), 0.02, 0.02, up=(1, 0, 0), mat="iron", col=IRON, seg=3, bend=(0.03, 0), bevel=0.004, rough=0)
+    m.stone((0, -0.012, 0.17), (0.085, 0.055, 0.44), "iron", 0.008, 0.0, 2, col=IRON)   # the plate both bars stand in
+    m.beam((0, -0.35, 0.37), (0, -0.35, 0.235), 0.012, 0.012, up=(1, 0, 0), mat="iron", col=IRON, seg=1, bevel=0.002, rough=0)
     c = (0, -0.35, 0)
     for k in range(4):
         x, y = (0.075, 0.075, -0.075, -0.075)[k], (0.075, -0.075, -0.075, 0.075)[k]

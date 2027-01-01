@@ -109,6 +109,19 @@ impl GroupIndex {
         index: &mut String,
     ) -> Result<(), String> {
         let groups = manifest.bundles_of(logical);
+        self.route_to(manifest, &groups, logical, lines, index)
+    }
+
+    /// [`Self::route`] for an asset the manifest does not name (a scene's
+    /// product), whose groups the caller knows.
+    pub fn route_to(
+        &mut self,
+        manifest: &Manifest,
+        groups: &[String],
+        logical: &str,
+        lines: &str,
+        index: &mut String,
+    ) -> Result<(), String> {
         for line in lines.lines() {
             let parsed = Line::parse(line)
                 .ok_or_else(|| format!("`{logical}`: unreadable index line `{line}`"))?;
@@ -128,7 +141,7 @@ impl GroupIndex {
             self.file_group
                 .entry(parsed.file.clone())
                 .or_insert_with(|| groups[0].clone());
-            for g in &groups {
+            for g in groups {
                 self.groups
                     .entry(g.clone())
                     .or_default()

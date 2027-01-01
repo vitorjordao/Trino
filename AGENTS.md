@@ -30,6 +30,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `animation` | animation graphs (`assets/anim/*.anim.ron`: states, blend spaces, transitions), clip events and root motion, keyframe compression (`ANMC`), foot IK by tier; `anim check/simulate`, the Animation tab's Graph mode |
 | `blender-asset` | modeling / coloring / rigging / animating a model in Blender for Trino's real limits; export + `model inspect` gate |
 | `character-art` | making a character, creature or any model with a face or a bending limb: stages with gates and a person's approval (`cargo xtask art`), the base body (`tools/blender/body_tools.py`), planned edge loops per body part, topology checks (`topo_check`, `model inspect --topology`), measures instead of coordinates read off pictures |
+| `environment-art` | making a place — a house, a street, a room, a village on a slope: stages with gates from study and drawing to kit, grey blockout, models, assembly, dirt, light and measured cost; when to model, texture or paint a detail; how to judge your own pictures; what the engine can't do yet and the issue that will (#381); a runnable example house (`references/cottage.py`) |
 | `scene-authoring` | writing scenes, prefabs, materials as text; `scene check`; exporting scenes to console code |
 | `gameplay-state` | how a game holds what it simulates: the game struct, fixed arrays per kind, `EntityStore<N>`, columns for crowds, services over slices, `state_hash`/snapshots/hot reload; why there is no dynamic ECS (ADR 0049, `docs/ENTITIES.md`) |
 | `accessibility` | color vision through semantic palettes (`assets/palettes.ron`) and icons, captions, text scale and high contrast, motion/flash/hold helpers; `access check/shot`, the editor's Accessibility tab |
@@ -2297,6 +2298,17 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
+  (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
+  `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
+  `blender-asset` skill, `references/buildings.md`. `masks` writes #367's `_ENTRY`, `_DIRT`,
+  `_OCCL`, `_WET`. `cargo xtask blender arch-smoke [--json]` runs them on a small house
+  twice (same bytes), gates it with `model inspect` and checks the bake keeps the chamfers'
+  custom normals. After the review of PR #441 it also runs the whole chain on a house with
+  thick walls and a door: `foundation` lays a sill in such a doorway, `stitch_corner` solves
+  U over the whole run (bent walls match; one reveal edge keeps a break it names), `age`
+  holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
+  keys are refused.
 
 - **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
   the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
@@ -2546,6 +2558,7 @@ cargo xtask test 3ds --bless                     # rewrite the Azahar golden fra
 TRINO_BLESS=1 cargo test -p xtask --test perf_budget   # rewrite the T&L work baseline (review the TOML!)
 cargo xtask build 3ds --selftest && cargo xtask test 3ds --no-build   # CI's build/boot split
 cargo xtask blender smoke                        # Blender toolkit end to end (needs Blender)
+cargo xtask blender arch-smoke [--no-render] [--json]  # the building helpers twice: same bytes (needs Blender)
 ```
 
 Run modes: `TRINO_SCENE=scenes/x.scene.ron cargo run -p trino-app-pc` plays a scene
@@ -2640,6 +2653,46 @@ cargo test --workspace
   scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
 - **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
   textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
+- **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
+  (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
+  per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone
+  (ADR 0127 §2).
+- **A chamfer strip must not weigh in its vertex normals** (ADR 0127 §4): area weights over
+  every face tilted a box's flat faces 5 degrees.
+- **`Mesh.from_pydata` makes every face flat** unless told `shade_flat=False` (Blender 5.2):
+  a tool that rebuilds a mesh must pass it, then restore `sharp_face`.
+- **A vertex group's names live on the mesh** (Blender 5.2): swap an object's mesh for a
+  rebuilt one and its groups are gone, so `if o.vertex_groups:` is false and nothing
+  fails. Save the names before; shape keys go the same way.
+- **`bmesh.ops.bevel` mixes the custom attributes of several vertices**: a source index
+  stored on each vertex names the wrong one once the mesh has loops. Take the source from
+  positions after the bevel.
+- **`bmesh.ops.bevel` is not bit-for-bit repeatable:** the UVs it interpolates differ in
+  their last bit between two Blender runs. A tool whose exports must repeat rounds them.
+- **numpy's dot products are not the same bytes twice** (BLAS picks its summation order by
+  where an array sits in memory): an iterative solver in a tool whose output must repeat
+  sums them with `math.fsum`.
+- **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
+  review found by running the helpers in the documented order on walls with a thickness,
+  aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
+- **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
+  Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
+  A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
+  and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
+- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
+  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
+  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
+  per-part materials there.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
+  makes a house, a street or a room with the tools there are. Stages with gates, decision tables
+  with what Trino does today and the issue of each gap, a review list, and a runnable house on a
+  slope (`references/cottage.py`: outside, room, light copy, from one drawing). For people:
+  `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
+  (#365–#377) updates the skill's "What Trino does today" table in the same PR.
+
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

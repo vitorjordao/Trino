@@ -49,6 +49,7 @@ pub mod origin;
 pub mod par;
 pub mod particles;
 pub mod primitive;
+pub mod products;
 pub mod profile;
 pub mod quality;
 pub mod record;

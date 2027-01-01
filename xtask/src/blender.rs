@@ -18,6 +18,9 @@
 //! street (issue #361): its kit, its ground and, when asked, its prefabs and
 //! scene (`old_street.rs`).
 //!
+//! `cargo xtask blender arch-smoke [--no-render] [--json]` — the building
+//! helpers (issue #371) on a small house, twice (`arch_smoke.rs`).
+//!
 //! `cargo xtask blender smoke [--no-render]` — run the toolkit's smoke scripts
 //! headless and print one report: `smoke_test.py` builds a static prop and a
 //! rigid-part character, exports them and gates them with the engine's own bake
@@ -26,8 +29,9 @@
 //! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels,
 //! `smoke_body.py` every build of the base body to that check, `smoke_ref.py`
 //! the model sheet tools to a sheet with known answers, `smoke_bend.py` holds
-//! `bend_quads` to known angles, and `smoke_mesh.py` repairs a damaged file
-//! until `model intake` calls it ready. Skips cleanly (exit 0) when Blender is
+//! `bend_quads` to known angles, `smoke_mesh.py` repairs a damaged file
+//! until `model intake` calls it ready, and `smoke_arch.py` holds the building
+//! helpers to planted defects. Skips cleanly (exit 0) when Blender is
 //! absent, so it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -80,13 +84,14 @@ fn find_blender() -> Option<PathBuf> {
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     match args {
         ["smoke", rest @ ..] => smoke(root, rest),
+        ["arch-smoke", rest @ ..] => crate::arch_smoke::run(root, find_blender(), rest),
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
         ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
         ["old-street", rest @ ..] => crate::old_street::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots] | old-street [--only a,b] [--layout] [--paint]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots] | old-street [--only a,b] [--layout] [--paint]"
             );
             ExitCode::FAILURE
         }
@@ -102,6 +107,7 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_ref.py",
     "smoke_bend.py",
     "smoke_mesh.py",
+    "smoke_arch.py",
 ];
 
 const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];
@@ -126,7 +132,12 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
                 .args(["--background", "--factory-startup", "--python"])
                 .arg(root.join("tools/blender").join(script))
                 .arg("--")
-                .arg(&out)
+                // The building helpers' files keep to a folder of their own.
+                .arg(if *script == "smoke_arch.py" {
+                    out.join("arch")
+                } else {
+                    out.clone()
+                })
                 .args(rest)
                 .current_dir(root)
                 .stdout(Stdio::piped())

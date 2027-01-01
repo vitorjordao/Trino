@@ -222,7 +222,8 @@ fn variants_lod_and_impostors_change_each_platforms_frame() {
                 ..Default::default()
             },
             ..Default::default()
-        }],
+        }]
+        .into(),
         ..ModelComponent::new("models/c64_boar")
     });
     boar.platforms.n3ds = Some(trino_scene::Variant {

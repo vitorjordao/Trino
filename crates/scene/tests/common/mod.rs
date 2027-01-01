@@ -128,7 +128,8 @@ pub fn scene() -> Scene {
                         path: Some("models/hat-far".into()),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
                 ..model("models/hat")
             }),
     );

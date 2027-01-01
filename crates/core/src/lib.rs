@@ -92,6 +92,7 @@ pub mod sprite_alpha;
 pub mod stereo;
 pub mod surface;
 pub mod target;
+pub mod texel_density;
 pub mod text;
 pub mod threads;
 pub mod tilemap;

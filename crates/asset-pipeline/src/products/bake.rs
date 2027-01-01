@@ -57,17 +57,29 @@ impl SceneBake<'_, '_> {
             // (The key holds everything read: no file is an input.)
             let settings = (PRODUCTS_VERSION, key(&resolved, &req));
             let side = format!("{id:08x}.products");
+            let mut fresh = None;
             let unit = self.session.unit(
                 &format!("gen:{logical}"),
                 &settings,
                 || Some(Vec::new()),
-                || self.write(&generate(&resolved, &req), logical, decl, &side),
+                || {
+                    let made = generate(&resolved, &req);
+                    let unit = self.write(&made, logical, decl, &side);
+                    fresh = Some(made);
+                    unit
+                },
             )?;
             entries = unit.entries;
-            let path = self.out_dir.join(&side);
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            made = load_saved(&text, &resolved)?;
+            made = match fresh {
+                Some(made) => made,
+                // (A unit kept: what applies is in its side file.)
+                None => {
+                    let path = self.out_dir.join(&side);
+                    let text = std::fs::read_to_string(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    load_saved(&text, &resolved)?
+                }
+            };
         }
         if decl.blob {
             let blob = write_tscn(&decl.file, &scene, &mut resolved, &made)?;
@@ -139,10 +151,15 @@ impl SceneBake<'_, '_> {
         for b in &made.blobs {
             put(&b.name, b.id, "blob", b.format, &b.bytes, &b.groups)?;
         }
-        self.session.write(side, save_text(made)?.as_bytes())?;
+        // Only a recorded bake reads it again: a package holds no side file.
+        let mut extra = Vec::new();
+        if self.session.recording() {
+            self.session.write(side, save_text(made)?.as_bytes())?;
+            extra.push(side.to_string());
+        }
         Ok(UnitBake {
             entries,
-            extra: vec![side.to_string()],
+            extra,
             ..UnitBake::default()
         })
     }

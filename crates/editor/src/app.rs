@@ -839,6 +839,10 @@ pub struct Tally {
     pub pictures: usize,
 }
 
+/// The folders the scene's products read (issue #381) that nothing else
+/// watches.
+const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -900,8 +904,9 @@ pub struct App {
     pub resolved_game: Resolved,
     /// The problems of the parts put away.
     pub away: crate::kept::Away,
-    pub scene_view: Viewport,
-    pub game_view: Viewport,
+    // The two views are 10 KB each: on the heap, or one more panel passes `App`'s limit.
+    pub scene_view: Box<Viewport>,
+    pub game_view: Box<Viewport>,
     pub thumbs: Thumbnailer,
     /// The pictures the panels showed this frame, to be made at its end.
     pub wanted: Wanted,
@@ -1115,6 +1120,8 @@ pub struct App {
     /// `assets/n64/...` override), or `None` for a model that platform does
     /// not bake. With the project generation it was read at.
     pub console_models: (u64, std::sync::Arc<ConsoleModels>),
+    /// The selection's texel density reading (issue #363).
+    pub texel: crate::texel::TexelCache,
     /// eframe's wgpu device (panels with their own preview renderer).
     pub render_state: eframe::egui_wgpu::RenderState,
 }
@@ -1444,6 +1451,18 @@ impl App {
             }
             watched.trees.push(PathBuf::from(dir));
         }
+        // What the scene's products read beside these (issue #381), where the
+        // project has it.
+        for dir in PRODUCT_DIRS {
+            let path = Path::new(dir);
+            if !path.is_dir() {
+                continue;
+            }
+            if let Err(e) = file_watcher.watch(path, RecursiveMode::Recursive) {
+                log.warn(format!("cannot watch {dir}: {e}"));
+            }
+            watched.trees.push(PathBuf::from(dir));
+        }
         // trino.toml (the Project tab's Packaging page, issue #61).
         let toml = Path::new("trino.toml");
         if toml.is_file()
@@ -1491,8 +1510,8 @@ impl App {
             resolved: Resolved::default(),
             resolved_game: Resolved::default(),
             away: Default::default(),
-            scene_view,
-            game_view,
+            scene_view: Box::new(scene_view),
+            game_view: Box::new(game_view),
             thumbs,
             wanted: Default::default(),
             material_thumbs: Default::default(),
@@ -1638,6 +1657,7 @@ impl App {
             ripples: trino_core::RippleBuffer::new(),
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
+            texel: Default::default(),
             budget_job: Default::default(),
             products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
@@ -1909,23 +1929,24 @@ impl App {
             }
         };
         let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
-        let consoles = &self.console_models.1;
-        self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
+        let said = self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
             let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
             let models = project.models.values();
-            let models = models.filter_map(|m| match consoles.get(&(target, m.id)) {
-                Some(own) => own.clone().map(|b| (m.logical.clone(), b)),
-                None => Some((m.logical.clone(), m.tmdl.to_vec())),
-            });
             crate::products::Work {
                 resolved: resolved.clone(),
                 lib: trino_scene::Library::clone(lib),
-                models: models.collect(),
+                models: models
+                    .map(|m| (m.logical.clone(), m.tmdl.clone()))
+                    .collect(),
                 root: project.root.clone(),
                 file: file.to_string_lossy().into_owned(),
                 target,
             }
         });
+        for problem in said {
+            self.log
+                .warn(format!("scene products ({}): {problem}", target.key()));
+        }
     }
 
     /// `budgets` for the scene as it is, or on their way for a large one.
@@ -2569,6 +2590,17 @@ impl App {
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
                 }
+            } else if PRODUCT_DIRS
+                .iter()
+                .any(|d| s.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
+            {
+                // A painted mask, a kit, the foliage rules: what the
+                // products are made from is new.
+                self.project.generation += 1;
+                self.log.toast(
+                    Level::Ok,
+                    format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                );
             } else if s.starts_with("ui/") && s.ends_with(".ui.ron") {
                 // A UI screen edited outside (an agent, a text editor,
                 // `cargo xtask ui`): the UI tab follows.

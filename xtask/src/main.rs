@@ -8,6 +8,7 @@ mod access;
 mod agents;
 mod anim;
 mod anim_fit;
+mod arch_smoke;
 mod art;
 mod assets_cmd;
 mod audio;
@@ -360,6 +361,10 @@ commands:
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
                        when Blender is not installed
+  blender arch-smoke [--no-render] [--json]
+                       the building helpers (tools/blender/arch_tools.py) on a
+                       small house, twice: same bytes, model inspect, custom
+                       normals through the bake
   blender lamplighter [pc] [3ds] [n64] [--sheet | --shots [--out <dir>]]
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or

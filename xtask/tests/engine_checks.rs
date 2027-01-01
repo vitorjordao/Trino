@@ -299,6 +299,28 @@ fn the_linear_sky_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `cascades` step (ADR 0135): the native profile shows a shadow near
+/// and one far on both T&L paths; the console profiles have one map or none.
+#[test]
+fn the_cascades_step_probes_the_native_profile_only() {
+    use castle64::selftest::{DynamicProbe, cascades};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let want = if profile == SimProfile::Native {
+            DynamicProbe::Probed
+        } else {
+            DynamicProbe::NoneHere
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(cascades(&mut renderer), Ok(want), "GPU path {gpu}");
+        }
+    }
+}
+
 /// The `linear blend` step: the native profile shows the numbers worked out
 /// by hand on both T&L paths; the console profiles have no such tier.
 #[test]

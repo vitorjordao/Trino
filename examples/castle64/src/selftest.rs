@@ -165,6 +165,17 @@ pub fn engine_checks(
         }
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:lamp shadow none on this target\n"),
     }
+    // (PC and Web only: no byte of it in a console's image.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    match cascades(renderer)? {
+        DynamicProbe::Probed => {
+            platform.log("TRINO_STEP:cascades ok (a shadow near and one far, over kept maps)\n")
+        }
+        DynamicProbe::Skipped => {
+            platform.log("TRINO_STEP:cascades drawn (probed on a read back later)\n")
+        }
+        DynamicProbe::NoneHere => platform.log("TRINO_STEP:cascades none on this target\n"),
+    }
     match linear_blend(renderer)? {
         DynamicProbe::Probed => {
             platform.log("TRINO_STEP:linear blend ok (a panel and two panes)\n")
@@ -5079,6 +5090,114 @@ pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static
         }
     }
     Ok(DynamicProbe::Probed)
+}
+
+/// The sun's cascades ([`ShadowSettings::cascades`], ADR 0135): frames of
+/// [`cascades_frame`], three alike, so the last draws over the far maps the
+/// first two left in the atlas. The consoles have no shadow map.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn cascades(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    let caps = *renderer.caps();
+    if caps.shadow_tier != ShadowTier::Map || caps.max_dynamic_vertices == 0 {
+        return Ok(DynamicProbe::NoneHere);
+    }
+    for _ in 0..3 {
+        cascades_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    Ok(
+        match check_cascades(size, |x, y| renderer.read_pixel(x, y))? {
+            true => DynamicProbe::Probed,
+            false => DynamicProbe::Skipped,
+        },
+    )
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CASCADES_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -3.0),
+    target: Vec3::new(0.0, 0.0, 4.0),
+    fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
+};
+
+/// Where the floor is probed, each point in a shadow and beside it: one 4 m
+/// from the eye (the first of three maps over 60 m) and one 24 m away.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CASCADES_PROBES: [(Vec3, Vec3); 2] = [
+    (Vec3::ZERO, Vec3::new(1.5, 0.0, 0.0)),
+    (Vec3::new(0.0, 0.0, 22.0), Vec3::new(4.0, 0.0, 22.0)),
+];
+
+/// A floor under two sheets, one near and one far, each throwing its shadow
+/// aside of itself, with three cascades.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn cascades_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, z)| DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE));
+    let quad = DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]);
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&CASCADES_CAMERA);
+    // 0.8 along x for 0.6 down: a shadow lands 4/3 of a height aside.
+    renderer.set_light(&Light {
+        dir: Vec3::new(0.8, -0.6, 0.0),
+        ambient: 0.4,
+        ..Light::DEFAULT
+    });
+    renderer.set_shadows(Some(&ShadowSettings {
+        distance: 60.0,
+        cascades: 3,
+        ..ShadowSettings::DEFAULT
+    }));
+    let mut sheet = |at: Vec3, half: f32, shadow| {
+        let mut m = Mat34::IDENTITY;
+        for (axis, to) in [at.x, at.y, at.z].into_iter().enumerate() {
+            m.m[axis][axis] = half;
+            m.m[axis][3] = to;
+        }
+        let params = ModelParams {
+            double_sided: true,
+            shadow,
+            ..ModelParams::DEFAULT
+        };
+        renderer.draw_mesh(&quad, &m, &params);
+    };
+    sheet(Vec3::new(0.0, 0.0, 30.0), 40.0, ShadowCast::None);
+    sheet(Vec3::new(-2.0, 1.5, 0.0), 0.5, ShadowCast::Mesh);
+    sheet(Vec3::new(-2.0, 1.5, 22.0), 1.5, ShadowCast::Mesh);
+    renderer.end_frame();
+}
+
+/// [`cascades_frame`]'s probes in a picture of `size`: each shadowed point
+/// darker than the floor beside it. `false` where `read` gives no pixel.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_cascades(
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let view = CASCADES_CAMERA.view();
+    let half = CASCADES_CAMERA.fov_y * 0.5;
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let focal = cos(half) / sin(half) * h * 0.5;
+    let mut luma = |p: Vec3| {
+        let v = view.transform_point(p);
+        let at = (w * 0.5 + v.x * focal / v.z, h * 0.5 - v.y * focal / v.z);
+        read(at.0 as u32, at.1 as u32).map(|c| (c.r as i32 * 3 + c.g as i32 * 6 + c.b as i32) / 10)
+    };
+    let why = [
+        "cascades: no shadow near the camera",
+        "cascades: no shadow far from the camera",
+    ];
+    for ((shadowed, lit), why) in CASCADES_PROBES.into_iter().zip(why) {
+        let (Some(a), Some(b)) = (luma(shadowed), luma(lit)) else {
+            return Ok(false);
+        };
+        if a + 30 > b {
+            return Err(why);
+        }
+    }
+    Ok(true)
 }
 
 /// What each frame of the `lamp shadow` step shows at the picture's middle:

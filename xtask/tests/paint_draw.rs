@@ -14,6 +14,7 @@ use trino_core::{
     Camera3, Color, DEFAULT_LIGHT, Eye, Mat34, Material, ModelId, Renderer, StereoSettings, Vec3,
     asset_id,
 };
+use trino_platform_pc::StereoView;
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -137,6 +138,7 @@ fn editor_player_and_bake_draw_the_same() {
             &mut NodeOpts {
                 access: &NodeAccess::NONE,
                 masks: baked.masks(),
+                ..NodeOpts::none()
             },
         );
     });
@@ -157,6 +159,8 @@ fn editor_player_and_bake_draw_the_same() {
     for blob in &made.blobs {
         assert!(stereo.upload_mask(blob.id, &blob.bytes));
     }
+    // (The preview off is a mono frame, whatever the game asks for.)
+    stereo.set_stereo_view(StereoView::Anaglyph);
     let eye = |r: &mut PcRenderer, painted: bool| {
         r.begin_frame(Color::BLACK);
         r.set_stereo(Some(&StereoSettings::new(0.35, 5.2)));

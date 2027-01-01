@@ -166,6 +166,12 @@ impl TexKey {
         }
     }
 
+    /// The draw reads a surface's maps (`surface.rs`): its slot is a
+    /// surface's, which only a draw lit per pixel keeps.
+    pub fn has_maps(&self) -> bool {
+        trino_core::LayersId(self.layers).surface().is_some()
+    }
+
     /// This key with its layers' `phase`.
     pub fn scrolled(self, phase: u16) -> TexKey {
         TexKey { phase, ..self }
@@ -255,6 +261,46 @@ impl TriKind {
             | K::ToonLinearAdd(_)
             | K::ToonLinearMultiply(_) => Some(true),
             _ => None,
+        }
+    }
+
+    /// Lit per pixel by one light, without bands: the base tier's (`false`) or
+    /// the linear one's. What a surface with maps draws as (`surface.rs`).
+    pub fn per_pixel(self) -> Option<bool> {
+        use TriKind as K;
+        match self {
+            K::Lit | K::LitCut | K::LitBlend | K::LitAdd | K::LitMultiply => Some(false),
+            K::Linear(_)
+            | K::LinearCut(_)
+            | K::LinearBlend(_)
+            | K::LinearAdd(_)
+            | K::LinearMultiply(_) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The block of sets a linear draw without bands reads.
+    pub fn linear_block(self) -> Option<u8> {
+        use TriKind as K;
+        match self {
+            K::Linear(b)
+            | K::LinearCut(b)
+            | K::LinearBlend(b)
+            | K::LinearAdd(b)
+            | K::LinearMultiply(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The slot of its pipeline in `surface::SurfacePipes::tri`.
+    pub fn surface_slot(self) -> usize {
+        use TriKind as K;
+        match self {
+            K::LitBlend | K::LinearBlend(_) => 1,
+            K::LitAdd | K::LinearAdd(_) => 2,
+            K::LitCut | K::LinearCut(_) => 3,
+            K::LitMultiply | K::LinearMultiply(_) => 4,
+            _ => 0,
         }
     }
 

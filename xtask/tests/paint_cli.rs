@@ -51,7 +51,7 @@ fn fill_info_and_transfer_follow_a_changed_model() {
     let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
     write(
         "trino.toml",
-        "[project]\nname = \"paint-cli\"\nplatforms = [\"pc\"]\n",
+        "[project]\nname = \"paint-cli\"\ntitle = \"Paint\"\nplatforms = [\"pc\"]\n",
     );
     write(
         "assets/manifest.toml",

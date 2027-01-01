@@ -246,6 +246,17 @@ cargo xtask scene check            # each console tier's memory with its painted
 
 Each component ends up in `SceneNode` / `Entity`, and in TSCN and codegen. Keep these
 rules in mind:
+- **Let the bake make the levels** (ADR 0132): `lods = { levels = 3, error = [0.004, 0.012,
+  0.04] }` on the model in the manifest, then `lod: Auto` on the entity instead of a list. Each
+  level starts where its error is one pixel for the entity's scale, the camera's angle, the
+  picture's lines and the quality preset's `lod_bias`. `Auto(pixels: 2.0)` allows two pixels (half
+  the distance), `cull: 300.0` draws nothing past 300 m, `impostor: "impostors/hut"` ends the chain
+  in a billboard. `scene check` names the entity whose model has no `lods`. A list written by hand
+  keeps its distances.
+- A level once drawn stays until the camera is 10 % nearer than its start, and on the PC and the
+  Web it comes in over 0.25 s. Code that walks nodes itself keeps a `LodState` per node
+  (`draw_nodes_opts` with `NodeOpts::lod`), or one per slot for `EntityStore::draw_in_opts`: one set for
+  each view. `EntityStore::draw` and `draw_in` remember nothing and change at once.
 - **LOD levels resolve per platform** (`LodDef::distance_on`): `At(d)` moves a level,
   `Never` skips it (the previous level keeps drawing). An impostor level needs the
   impostor baked; otherwise `scene check` warns and that level draws nothing. Games draw a
@@ -388,6 +399,13 @@ model: Some((path: "models/house", materials: ["materials/wall", "materials/roof
   count differs from the model's submeshes). At most 8. Works on
   prefab parts and through prefab overrides. An unknown material is a warning; a material's
   `water` is ignored on a range.
+- **A material with `maps` or `layers`** (normal, roughness and height maps, blended pictures; ADR 0121,
+  `add-asset` › Data maps) draws them on the PC and the Web: each range may have its own. The editor, the
+  scene player and `scene shot` show them. A game that draws a baked scene itself calls
+  `baked.draw(r, &NodeView { root, time, eye, visible, access })`, an exported one
+  `scene::draw_nodes_surfaced(r, nodes, &view, surface_sets())`, and with entities
+  `store.spawn_surfaced(r, nodes, sets)`: `draw_nodes` and `spawn_nodes` know no table, draw the textures
+  alone and warn once.
 - Platform variants swap `model` and `material`, not `materials`: a variant that swaps in a
   model with another range count needs its own entity.
 - `scene budget` counts one draw per range (with each range's RSP/GPU plan); `draw_nodes` and

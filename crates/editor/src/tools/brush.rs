@@ -66,14 +66,15 @@ impl Settings {
     }
 }
 
+/// Each instance's automatic surface, as the thread hands them back.
+type Surfaces = Vec<(usize, Vec<[u8; 4]>)>;
+
 /// One instance being painted.
 struct Instance {
     item: usize,
     owner: Vec<usize>,
     name: String,
     model: ModelId,
-    /// The model's mesh, and the same placed as the instance.
-    own: PaintMesh,
     world: PaintMesh,
     /// The `paint:` path, and whether the scene names it already.
     path: String,
@@ -126,7 +127,7 @@ pub struct Brush {
     /// The products' key when the stroke ended: another one has its paint.
     ended_over: Option<u64>,
     /// The automatic masks of the stroke, on their way.
-    coming: Option<Receiver<Vec<(usize, Vec<[u8; 4]>)>>>,
+    coming: Option<Receiver<Surfaces>>,
     /// Fill was pressed in the panel.
     pub fill: bool,
     /// Where the panel was drawn: a press there is the panel's.
@@ -252,7 +253,6 @@ impl Brush {
                 stroke: Stroke::new(&paint, s.channel, s.tool, s.byte()),
                 base: vec![PLAIN; own.positions.len()],
                 auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
-                own,
                 path,
                 named: named.is_some(),
                 was,

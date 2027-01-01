@@ -345,6 +345,8 @@ fn a_surface_block_round_trips_every_field() {
         emissive_strength: EmissiveStrength::new(4.0),
         metal: 0xA5,
         flags: trino_core::DrawFlags::DECAL.with(trino_core::DrawFlags::CLAMP),
+        // (An id is a renderer's own: a block names a set of the scene's.)
+        layers: trino_core::LayersId::NONE,
     };
     let b = SubmeshSurface::of(&ModelParams::DEFAULT);
     let block = node_surfaces(&[a, b]);

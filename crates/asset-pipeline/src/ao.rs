@@ -86,7 +86,7 @@ impl AoBake {
 
 /// Shortest decimal that round-trips, always with a decimal point (TOML
 /// floats).
-fn num(v: f32) -> String {
+pub(crate) fn num(v: f32) -> String {
     let s = format!("{v}");
     if s.contains('.') { s } else { format!("{s}.0") }
 }

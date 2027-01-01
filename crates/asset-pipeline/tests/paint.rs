@@ -347,5 +347,5 @@ fn a_painted_file_is_the_same_everywhere() {
     let hash = all.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
-    assert_eq!(hash, 0, "{} bytes", all.len());
+    assert_eq!(hash, 7_816_030_027_029_883_656, "{} bytes", all.len());
 }

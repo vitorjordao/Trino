@@ -121,7 +121,7 @@ The keys and buttons are Unity's.
 | Other cameras, Camera Preview | The Camera component: its picture shows in the Scene view while it is selected, and **Look through** shows the scene from it |
 | Particle System | An effect (Assets › Particles) and the Particle effect component that plays it |
 | Tags | Tags on the entity (Inspector) |
-| Static / LOD Group | The LOD component: a chain of lighter meshes per platform |
+| Static / LOD Group | The LOD component: a chain of lighter meshes per platform, made by the bake (the model's Inspector › Levels of detail) or by hand |
 
 ## 5. Scenes
 
@@ -159,6 +159,8 @@ fields the engine evaluates the same way on every target:
 | Transparent / Additive | Tint alpha below 255, or `blend: Add` |
 | Smoothness | `gloss` (highlights from local lights) |
 | Metallic | `metal` (PC and Web) |
+| Normal map | `maps: (normal: ..)`, a sprite with `kind = "normal"` (PC and Web) |
+| Metallic map with smoothness, occlusion map | One picture, `maps: (orm: ..)`, `kind = "orm"` (PC and Web) |
 | Detail map | `detail` |
 | Offset animated by a script | `uv_scroll` |
 | Wrap Mode: Clamp | `wrap: Clamp` |

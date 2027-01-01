@@ -35,6 +35,12 @@ struct IndexEntry {
     /// A sprite's N64 format (PC bakes, GitHub #125).
     #[serde(default)]
     n64_format: Option<String>,
+    /// A generated level of detail (issue #376): of which model, and how far
+    /// from it in metres.
+    #[serde(default)]
+    lod_of: Option<String>,
+    #[serde(default)]
+    lod_error: Option<f32>,
 }
 
 /// A sprite's PC blocks (`<id>.bc`, `crate::texture::BcFormat`): level 0,
@@ -57,6 +63,9 @@ pub struct LoadedSprite {
     /// What the 3DS samples from the sprite's 3DS format, when that format
     /// loses something (`crate::texture`): the PC's 3DS profile draws it.
     pub preview_3ds: Option<Vec<u8>>,
+    /// What the N64 draws of a sprite with `bake_light`: the light of its
+    /// maps painted in. The PC's N64 profile draws it.
+    pub graded: Option<Vec<u8>>,
     /// The PC's BCn blocks, when the sprite's PC format is BCn: the native
     /// profile uploads them where the GPU samples BC.
     pub compressed: Option<CompressedSprite>,
@@ -95,10 +104,12 @@ impl LoadedSprite {
     }
 
     /// The pixels a renderer simulating `platform` should upload: the 3DS
-    /// preview on the 3DS, the master everywhere else.
+    /// preview on the 3DS, the painted twin on the N64, the master everywhere
+    /// else.
     pub fn pixels_for(&self, platform: crate::Platform) -> &[u8] {
         match (platform, &self.preview_3ds) {
             (crate::Platform::N3ds, Some(p)) => p,
+            (crate::Platform::N64, _) => self.graded.as_ref().unwrap_or(&self.rgba),
             _ => &self.rgba,
         }
     }
@@ -246,6 +257,15 @@ pub fn texture_formats(out_dir: &Path) -> Result<Vec<(u32, trino_core::TexelForm
         .collect())
 }
 
+/// The levels of detail a bake made (the manifest's `lods`, issue #376): each
+/// one's logical path, the model it is of, and how far it is from that
+/// model's mesh in metres.
+pub fn generated_lods(out_dir: &Path) -> Result<Vec<(String, String, f32)>, String> {
+    let index = read_index(out_dir)?;
+    let level = |e: IndexEntry| Some((e.logical, e.lod_of?, e.lod_error?));
+    Ok(index.assets.into_iter().filter_map(level).collect())
+}
+
 fn load_where(out_dir: &Path, keep: impl Fn(&IndexEntry) -> bool) -> Result<LoadedAssets, String> {
     let (assets, errors) = load_where_report(out_dir, keep)?;
     match errors.into_iter().next() {
@@ -356,6 +376,23 @@ fn push_entry(
         "sprite" if bytes.starts_with(BLOCKS) => {
             let s =
                 BlockSprite::parse(&bytes).ok_or_else(|| format!("{}: bad BCn sprite", what()))?;
+            // (Its N64 look, when its `bake_light` or its grading gives it one.)
+            let graded = match variants.graded {
+                Some(t) => {
+                    let size = [s.width.to_le_bytes(), s.height.to_le_bytes()].concat();
+                    let texels = (s.width as u64)
+                        .checked_mul(s.height as u64)
+                        .and_then(|n| n.checked_mul(4)?.checked_add(12));
+                    if texels != Some(t.len() as u64)
+                        || !t.starts_with(b"TSPR")
+                        || t[4..12] != size[..]
+                    {
+                        return Err(format!("{}: bad N64 twin", what()));
+                    }
+                    Some(t[12..].to_vec())
+                }
+                None => None,
+            };
             out.sprites.push(LoadedSprite {
                 logical,
                 id,
@@ -364,6 +401,7 @@ fn push_entry(
                 rgba: Vec::new(),
                 alpha: s.traits.alpha,
                 preview_3ds: None,
+                graded,
                 compressed: Some(CompressedSprite {
                     format: s.format,
                     data: s.blocks.to_vec(),
@@ -387,6 +425,7 @@ fn push_entry(
                 alpha: SpriteAlpha::of_rgba(&rgba),
                 rgba,
                 preview_3ds: None,
+                graded: None,
                 compressed: None,
                 mipmaps: info.levels > 1,
                 mip_alpha: trino_core::mip::ktx2_mip_alpha(&bytes),
@@ -413,18 +452,21 @@ fn push_entry(
             {
                 return Err(format!("{}: truncated sprite data", what()));
             }
-            let preview_3ds = match variants.preview_3ds {
+            // A picture of the same size, as another platform shows it.
+            let twin = |bytes: Option<Vec<u8>>, name: &str| match bytes {
                 Some(bytes) => {
                     if bytes.len() != 12 + rgba.len()
                         || !bytes.starts_with(b"TSPR")
                         || bytes[4..12] != rest[0..8]
                     {
-                        return Err(format!("{}: bad 3DS preview", what()));
+                        return Err(format!("{}: bad {name}", what()));
                     }
-                    Some(bytes[12..].to_vec())
+                    Ok(Some(bytes[12..].to_vec()))
                 }
-                None => None,
+                None => Ok(None),
             };
+            let preview_3ds = twin(variants.preview_3ds, "3DS preview")?;
+            let graded = twin(variants.graded, "N64 twin")?;
             let compressed = match variants.compressed {
                 Some(bytes) => {
                     let bad = || format!("{}: bad BCn blob", what());
@@ -460,6 +502,7 @@ fn push_entry(
                 alpha: SpriteAlpha::of_rgba(&rgba),
                 rgba,
                 preview_3ds,
+                graded,
                 compressed,
                 ktx2,
                 mipmaps: chain.is_some(),

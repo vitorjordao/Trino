@@ -23,6 +23,7 @@ use trino_core::{
 
 use super::affine::{Placed, Pose};
 use super::batch::TexKey;
+use super::cut::Cut;
 use super::joints::Poses;
 use super::{LinearTri, NO_SURFACE, SurfTri};
 
@@ -90,9 +91,10 @@ pub struct CpuJob {
     pub offset: [u16; 2],
     /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
     pub back_faces: bool,
-    /// The first alpha an opaque textured draw keeps
-    /// (`Renderer::set_alpha_cutoff`, ADR 0085), 0..=255.
-    pub cutoff: Option<u8>,
+    /// What an opaque draw leaves out: under its texture's cutoff
+    /// (`Renderer::set_alpha_cutoff`, ADR 0085), or to the other level of a
+    /// change of detail (ADR 0132).
+    pub cutoff: Option<Cut>,
     /// A painted instance's vertex colors, in place of the mesh's
     /// (issue #372).
     pub mask: Option<std::sync::Arc<[[u8; 4]]>>,

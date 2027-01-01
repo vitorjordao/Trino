@@ -323,7 +323,7 @@ fn a_damaged_block_sprite_is_refused() {
     }
     // Width, height, format, chain, alpha class; and a chain's blocks that
     // say they are one level.
-    for (at, value) in [(4, 31), (4, 0), (8, 64), (12, 9), (16, 3), (17, 3), (16, 0)] {
+    for (at, value) in [(4, 31), (4, 0), (8, 64), (12, 9), (16, 5), (17, 3), (16, 0)] {
         let mut bad = good.clone();
         bad[at] = value;
         assert!(read(&bad).is_err(), "byte {at} = {value}");

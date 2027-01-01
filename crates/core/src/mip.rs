@@ -22,15 +22,22 @@
 //! - a texture whose alpha is **data** (a height, a gloss, a mask on an
 //!   opaque surface) asks for the plain mean instead ([`MipAlpha::Data`]):
 //!   its low-alpha texels are as visible as the others, and the weighting
-//!   would fade them out of every smaller level.
+//!   would fade them out of every smaller level;
+//! - a texture that is **data** in every channel (roughness, a height, a
+//!   mask: issue #365) averages its bytes as they are ([`MipAlpha::Linear`]),
+//!   and a normal map averages the directions its red and green hold and
+//!   makes the sum unit again ([`MipAlpha::Normal`]).
 //!
 //! The consoles ignore chains (`Caps::mipmaps`): the N64's TMEM and the
 //! 3DS's bakes keep one level, and the PC's console profiles sample level
 //! 0 so they keep drawing what the consoles draw.
 
 use crate::access::color::{to_linear, to_srgb};
+use crate::math3d::sqrt;
 
-/// What a chain's alpha means, so how its colors are averaged.
+/// What a chain's texels mean, so how they are averaged. The first two are
+/// colors, told apart by their alpha (the manifest's `mip_alpha`); the last
+/// two are data maps (its `kind`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MipAlpha {
     /// Opacity: each color weighs by its alpha, so a transparent texel's
@@ -40,21 +47,57 @@ pub enum MipAlpha {
     /// Data on an opaque surface (the height a `SurfaceLayers` layer blends
     /// by, a gloss, a mask): every color weighs the same.
     Data,
+    /// No color at all (occlusion, roughness, metal, a height, masks): the
+    /// plain mean of each channel's bytes.
+    Linear,
+    /// A tangent-space normal map: the mean of the directions, unit again.
+    /// Red and green alone say the direction, as a shader reads it, so the
+    /// chain of a map decoded from two channels (BC5) is the master's.
+    Normal,
 }
 
 impl MipAlpha {
-    pub const ALL: [MipAlpha; 2] = [MipAlpha::Opacity, MipAlpha::Data];
+    pub const ALL: [MipAlpha; 4] = [
+        MipAlpha::Opacity,
+        MipAlpha::Data,
+        MipAlpha::Linear,
+        MipAlpha::Normal,
+    ];
+    /// What a color texture's `mip_alpha` may say.
+    pub const COLORS: [MipAlpha; 2] = [MipAlpha::Opacity, MipAlpha::Data];
 
-    /// The manifest's word for it (`mip_alpha = "data"`).
+    /// Are the texels colors (sRGB codes)? Else they are numbers, and a file
+    /// that says how to read its bytes says linear.
+    pub const fn is_color(self) -> bool {
+        matches!(self, MipAlpha::Opacity | MipAlpha::Data)
+    }
+
+    /// The manifest's word for it (`mip_alpha = "data"`), and the KTX2
+    /// entry's ([`MipAlpha::ktx2_entry`]).
     pub const fn name(self) -> &'static str {
         match self {
             MipAlpha::Opacity => "opacity",
             MipAlpha::Data => "data",
+            MipAlpha::Linear => "linear",
+            MipAlpha::Normal => "normal",
         }
     }
 
+    /// The manifest's `mip_alpha`: a data map's chain follows its `kind`.
     pub fn parse(name: &str) -> Option<MipAlpha> {
-        MipAlpha::ALL.into_iter().find(|a| a.name() == name)
+        MipAlpha::COLORS.into_iter().find(|a| a.name() == name)
+    }
+
+    /// The key/value data of a KTX2 file with this chain: the entry's
+    /// length, `TrinoMipAlpha` and the name (each ended by a zero), padded
+    /// to 4 bytes. An opacity chain has none.
+    pub const fn ktx2_entry(self) -> &'static [u8] {
+        match self {
+            MipAlpha::Opacity => b"",
+            MipAlpha::Data => b"\x13\0\0\0TrinoMipAlpha\0data\0\0",
+            MipAlpha::Linear => b"\x15\0\0\0TrinoMipAlpha\0linear\0\0\0\0",
+            MipAlpha::Normal => b"\x15\0\0\0TrinoMipAlpha\0normal\0\0\0\0",
+        }
     }
 }
 
@@ -66,21 +109,18 @@ pub const fn sprite_tag(chain: Option<MipAlpha>) -> &'static [u8; 4] {
         None => b"TSPR",
         Some(MipAlpha::Opacity) => b"TSPM",
         Some(MipAlpha::Data) => b"TSPD",
+        Some(MipAlpha::Linear) => b"TSPL",
+        Some(MipAlpha::Normal) => b"TSPN",
     }
 }
 
 /// The chain a baked sprite asks for ([`sprite_tag`]); `None` when `blob`
 /// is not one.
 pub fn sprite_chain(blob: &[u8]) -> Option<Option<MipAlpha>> {
-    [None, Some(MipAlpha::Opacity), Some(MipAlpha::Data)]
-        .into_iter()
+    core::iter::once(None)
+        .chain(MipAlpha::ALL.into_iter().map(Some))
         .find(|&c| blob.starts_with(sprite_tag(c)))
 }
-
-/// The key/value data of a KTX2 file whose chain is a [`MipAlpha::Data`]
-/// one: the entry's length, `TrinoMipAlpha` and `data` (each ended by a
-/// zero), padded to 4 bytes. Any other file has none.
-pub const KTX2_DATA_ALPHA: &[u8; 24] = b"\x13\0\0\0TrinoMipAlpha\0data\0\0";
 
 /// How a KTX2 file's chain was averaged, for a loader that makes it again
 /// from level 0 (a GPU without a compressed format).
@@ -93,11 +133,11 @@ pub fn ktx2_mip_alpha(file: &[u8]) -> MipAlpha {
         let (at, len) = (word(56)?, word(60)?);
         file.get(at..at.checked_add(len)?)
     };
-    if data() == Some(&KTX2_DATA_ALPHA[..]) {
-        MipAlpha::Data
-    } else {
-        MipAlpha::Opacity
-    }
+    let entry = data().unwrap_or(b"");
+    MipAlpha::ALL
+        .into_iter()
+        .find(|a| a.ktx2_entry() == entry)
+        .unwrap_or_default()
 }
 
 /// The smaller side of a chain's last level: one 4×4 block.
@@ -158,8 +198,7 @@ pub fn downsample_rgba8(src: &[u8], w: u32, h: u32, dst: &mut [u8]) {
     downsample_rgba8_with(src, w, h, dst, MipAlpha::Opacity);
 }
 
-/// [`downsample_rgba8`] with the alpha's meaning said: [`MipAlpha::Data`]
-/// averages every quad's colors unweighted.
+/// [`downsample_rgba8`] with the texels' meaning said ([`MipAlpha`]).
 pub fn downsample_rgba8_with(src: &[u8], w: u32, h: u32, dst: &mut [u8], mean: MipAlpha) {
     let (w, h) = (w as usize, h as usize);
     let (dw, dh) = (w / 2, h / 2);
@@ -168,6 +207,14 @@ pub fn downsample_rgba8_with(src: &[u8], w: u32, h: u32, dst: &mut [u8], mean: M
         for x in 0..dw {
             let at = |dx: usize, dy: usize| ((y * 2 + dy) * w + x * 2 + dx) * 4;
             let quad = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+            if !mean.is_color() {
+                let texel = mean_data(
+                    quad.map(|i| [src[i], src[i + 1], src[i + 2], src[i + 3]]),
+                    mean,
+                );
+                dst[(y * dw + x) * 4..][..4].copy_from_slice(&texel);
+                continue;
+            }
             let mut alpha = 0u32;
             for &i in &quad {
                 alpha += src[i + 3] as u32;
@@ -193,6 +240,62 @@ pub fn downsample_rgba8_with(src: &[u8], w: u32, h: u32, dst: &mut [u8], mean: M
     }
 }
 
+/// The mean of a data map's 2×2 quad: each channel's bytes, and for
+/// [`MipAlpha::Normal`] the color channels from the unit sum of the four
+/// directions (the bytes of a flat quad stay as they are).
+fn mean_data(quad: [[u8; 4]; 4], mean: MipAlpha) -> [u8; 4] {
+    let mut out = [0u8; 4];
+    for (c, o) in out.iter_mut().enumerate() {
+        let sum: u32 = quad.iter().map(|p| p[c] as u32).sum();
+        *o = ((sum + 2) / 4) as u8;
+    }
+    if mean != MipAlpha::Normal || quad.iter().all(|p| p[..2] == quad[0][..2]) {
+        return out;
+    }
+    let (mut x, mut y, mut z) = (0.0f32, 0.0f32, 0.0f32);
+    for p in &quad {
+        let n = decode_normal([p[0], p[1]]);
+        x += n[0];
+        y += n[1];
+        z += n[2];
+    }
+    // Four directions of the upper half: the sum is never short but where
+    // they lie in the surface and cancel out. That is a flat texel.
+    let len = sqrt(x * x + y * y + z * z);
+    let n = if len > 1e-3 {
+        [x / len, y / len, z / len]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    for (o, v) in out.iter_mut().zip(n) {
+        *o = encode_unit(v);
+    }
+    out
+}
+
+/// The unit direction a normal map's red and green hold (glTF: +X right,
+/// +Y up, +Z out of the surface), blue left out as shaders do. Two channels
+/// past unit length lie in the surface.
+///
+/// 128 is the middle, exactly: the flat texel every tool writes, (128, 128),
+/// is flat here and in the shaders, where `2 * t - 1` leans it by 0.3
+/// degrees. At the ends the two readings differ by less than half a step.
+pub fn decode_normal(rg: [u8; 2]) -> [f32; 3] {
+    let [x, y] = rg.map(|v| (v as f32 - 128.0) / 127.0);
+    let flat = x * x + y * y;
+    if flat < 1.0 {
+        [x, y, sqrt(1.0 - flat)]
+    } else {
+        let len = sqrt(flat);
+        [x / len, y / len, 0.0]
+    }
+}
+
+/// A part of a unit direction (-1..=1) as the byte [`decode_normal`] reads.
+pub fn encode_unit(v: f32) -> u8 {
+    (v * 127.0 + 128.5).clamp(0.0, 255.0) as u8
+}
+
 /// Fill a whole RGBA8 chain in place: `chain` holds level 0 (`w`×`h`) at
 /// its start and is [`rgba8_chain_bytes`] long; every later level is made
 /// from the one before it. Returns `false` (and writes nothing) when the
@@ -201,7 +304,7 @@ pub fn fill_rgba8_chain(chain: &mut [u8], w: u32, h: u32) -> bool {
     fill_rgba8_chain_with(chain, w, h, MipAlpha::Opacity)
 }
 
-/// [`fill_rgba8_chain`] with the alpha's meaning said.
+/// [`fill_rgba8_chain`] with the texels' meaning said.
 pub fn fill_rgba8_chain_with(chain: &mut [u8], w: u32, h: u32, mean: MipAlpha) -> bool {
     if !chainable(w, h) || chain.len() != rgba8_chain_bytes(w, h) {
         return false;
@@ -313,26 +416,98 @@ mod tests {
 
     #[test]
     fn names_tags_and_the_ktx2_entry_read_back() {
-        for a in MipAlpha::ALL {
+        for a in MipAlpha::COLORS {
             assert_eq!(MipAlpha::parse(a.name()), Some(a));
         }
-        assert_eq!(MipAlpha::parse("gloss"), None);
-        for c in [None, Some(MipAlpha::Opacity), Some(MipAlpha::Data)] {
-            assert_eq!(sprite_chain(sprite_tag(c)), Some(c));
+        for bad in ["gloss", "linear", "normal"] {
+            assert_eq!(MipAlpha::parse(bad), None);
+        }
+        assert_eq!(sprite_chain(sprite_tag(None)), Some(None));
+        for a in MipAlpha::ALL {
+            assert_eq!(sprite_chain(sprite_tag(Some(a))), Some(Some(a)));
         }
         assert_eq!(sprite_chain(b"TSP"), None);
         assert_eq!(sprite_chain(b"TMDL"), None);
         // A KTX2 header with the entry at 80, then damaged ones.
-        let mut file = vec![0u8; 80];
-        file[56..60].copy_from_slice(&80u32.to_le_bytes());
-        file[60..64].copy_from_slice(&24u32.to_le_bytes());
-        file.extend_from_slice(KTX2_DATA_ALPHA);
-        assert_eq!(ktx2_mip_alpha(&file), MipAlpha::Data);
-        for n in 0..file.len() {
-            assert_eq!(ktx2_mip_alpha(&file[..n]), MipAlpha::Opacity, "{n}");
+        for a in MipAlpha::ALL {
+            let entry = a.ktx2_entry();
+            assert!(entry.len().is_multiple_of(4), "{a:?}");
+            if let Some(len) = entry.first_chunk::<4>() {
+                let text = &entry[4..][..u32::from_le_bytes(*len) as usize];
+                let want = [b"TrinoMipAlpha\0", a.name().as_bytes(), b"\0"].concat();
+                assert_eq!(text, want);
+            }
+            let mut file = vec![0u8; 80];
+            file[56..60].copy_from_slice(&80u32.to_le_bytes());
+            file[60..64].copy_from_slice(&(entry.len() as u32).to_le_bytes());
+            file.extend_from_slice(entry);
+            assert_eq!(ktx2_mip_alpha(&file), a);
+            for n in 0..file.len() {
+                assert_eq!(ktx2_mip_alpha(&file[..n]), MipAlpha::Opacity, "{n}");
+            }
+            file[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert_eq!(ktx2_mip_alpha(&file), MipAlpha::Opacity);
         }
-        file[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert_eq!(ktx2_mip_alpha(&file), MipAlpha::Opacity);
+    }
+
+    /// Roughness 0 beside 255 is 128 on average, not the 188 light would be;
+    /// alpha is one more channel.
+    #[test]
+    fn a_data_map_averages_its_bytes() {
+        let src = [
+            0, 10, 200, 0, 255, 20, 100, 255, //
+            0, 30, 200, 0, 255, 40, 100, 255,
+        ];
+        let mut dst = [0u8; 4];
+        downsample_rgba8_with(&src, 2, 2, &mut dst, MipAlpha::Linear);
+        assert_eq!(dst, [128, 25, 150, 128]);
+    }
+
+    /// Two slopes of 45 degrees facing each other are flat ground from far;
+    /// two at right angles lean between them, unit long: worked out by hand,
+    /// (0.7071, 0, 0.7071) and (0, 0.7071, 0.7071) add up to
+    /// (0.4082, 0.4082, 0.8165).
+    #[test]
+    fn a_normal_map_averages_directions_and_stays_unit() {
+        let enc = encode_unit;
+        let tilt = |x: f32, y: f32, blue: u8| [enc(x), enc(y), blue, 255];
+        let mean = |a: [u8; 4], b: [u8; 4]| {
+            let src = [a, b, a, b].concat();
+            let mut dst = [0u8; 4];
+            downsample_rgba8_with(&src, 2, 2, &mut dst, MipAlpha::Normal);
+            dst
+        };
+        let near = |got: [u8; 4], want: [u8; 4]| {
+            let off = got.iter().zip(want).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(off <= Some(1), "{got:?}, not {want:?}");
+        };
+        let s = core::f32::consts::FRAC_1_SQRT_2;
+        near(
+            mean(tilt(s, 0.0, 218), tilt(-s, 0.0, 218)),
+            [128, 128, 255, 255],
+        );
+        let lean = [enc(0.4082), enc(0.4082), enc(0.8165), 255];
+        near(mean(tilt(s, 0.0, 218), tilt(0.0, s, 218)), lean);
+        // What blue says changes nothing: a BC5 map decodes it as 0.
+        near(mean(tilt(s, 0.0, 0), tilt(0.0, s, 0)), lean);
+        // Opposite directions in the surface itself cancel out: flat.
+        near(
+            mean([255, 128, 128, 255], [0, 128, 128, 255]),
+            [128, 128, 255, 255],
+        );
+        // A flat map keeps its bytes on every level.
+        let mut chain = vec![0u8; rgba8_chain_bytes(16, 16)];
+        for p in chain.as_chunks_mut::<4>().0 {
+            *p = [128, 128, 255, 255];
+        }
+        assert!(fill_rgba8_chain_with(&mut chain, 16, 16, MipAlpha::Normal));
+        assert!(
+            chain
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [128, 128, 255, 255])
+        );
     }
 
     #[test]

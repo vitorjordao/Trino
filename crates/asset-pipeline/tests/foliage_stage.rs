@@ -428,7 +428,11 @@ fn a_room_moved_over_a_lawn_is_baked_again() {
     };
     let open = bake();
     assert!(under_the_room(&open) > 50, "{}", under_the_room(&open));
-    std::fs::write(dir.path().join("scenes/yard.scene.ron"), yard_with_room(0.0)).unwrap();
+    std::fs::write(
+        dir.path().join("scenes/yard.scene.ron"),
+        yard_with_room(0.0),
+    )
+    .unwrap();
     assert_eq!(under_the_room(&bake()), 0, "grass stands in the room");
 }
 
@@ -485,5 +489,37 @@ fn the_key_holds_everything_the_scatter_reads() {
     let everywhere = key(SCENE, &lib, &kept);
     decl.platforms = Some(vec!["n64".to_string()]);
     kept.models.insert("tuft".to_string(), decl);
-    assert_ne!(key(SCENE, &lib, &kept), everywhere, "the manifest's platforms");
+    assert_ne!(
+        key(SCENE, &lib, &kept),
+        everywhere,
+        "the manifest's platforms"
+    );
+}
+
+/// A game loads a scene's groups: the species' models are part of what the
+/// scene draws, so `assets check` says when their group is not loaded.
+#[test]
+fn a_species_group_the_scene_does_not_load_is_a_problem() {
+    use trino_asset_pipeline::groups::scene_problems;
+    let dir = project(-40.0);
+    let manifest = "version = 1\n\n[groups.plants]\n\n[models.ground]\nfile = \"ground.prim.ron\"\n\n\
+                    [models.tuft]\nfile = \"tuft.prim.ron\"\ngroups = [\"plants\"]\n";
+    std::fs::write(dir.path().join("assets/manifest.toml"), manifest).unwrap();
+    let manifest = Manifest::load(&dir.path().join("assets/manifest.toml")).unwrap();
+    let lib = Library::load(dir.path());
+    let scene = Scene::from_ron(&yard_with_room(-40.0)).unwrap();
+    let said = scene_problems(&scene, &lib, &manifest);
+    assert!(
+        said.len() == 1 && said[0].contains("draws `models/tuft`"),
+        "{said:?}"
+    );
+    let loads = yard_with_room(-40.0).replace(
+        r#"name: "yard","#,
+        r#"name: "yard", requires: ["boot", "plants"],"#,
+    );
+    let scene = Scene::from_ron(&loads).unwrap();
+    assert_eq!(
+        scene_problems(&scene, &lib, &manifest),
+        Vec::<String>::new()
+    );
 }

@@ -2360,7 +2360,7 @@ since #122.
   with `decal: true` dropped on a wall in the editor make a projector. Starter sheet
   `sprites/decals` (`tools/decal_sheet.py`, four strips picked by `rect`), material
   `materials/grime`; self-test step `decals`. Not done: run-time decals, characters,
-  receivers' LODs and surface maps (the decal's own material's maps go on its mesh, PC and
+  receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
   Web, through `GenNode::surface`).
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
@@ -3887,6 +3887,12 @@ cargo test --workspace
   - The editor measures memory plans on a worker keyed on the manifest's text and the
     bake generation (`groups::Groups::plans`); a UI test waits on `measured()` after the
     Memory tab drew once.
+- **A group the self-test loads inside one call goes in `DOWNLOADED_GROUPS`**
+  (`castle64::selftest`): a browser answers no request in the middle of one, and the step
+  fails with "a group never got ready" there alone (#373).
+- **A TSCN node keeps the `DrawFlags` the encoder names and no other** (bits 10, 11 and
+  20 to 25): a mark added there without its bit works in the editor and from exported code
+  and is lost in every baked game (#373).
 - **On the N64, `FrameStats::tris` leaves out RSP triangles** (the 3DS and PC count their
   hardware paths; GitHub #129). A self-test that proves "something was drawn" sums
   `tris + tnl.rsp_tris`; a CPU-vs-RSP pixel check also asserts `tnl.rsp_draws > 0`, or a

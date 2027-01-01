@@ -22,7 +22,8 @@ decal: Some((material: "materials/leak", size: (0.6, 1.8, 0.4), angle: 60.0, fad
 
 The entity's transform is the projector: it projects along its local -Z, `size` is the
 whole box, depth last. `angle` leaves out faces turned further away. `fade` is the part of
-the depth at either end over which the vertex alpha goes to nothing. `on` names tags or
+the depth at either end over which the vertex alpha goes to nothing; a face that crosses
+where that band starts is cut there too, since alpha is a vertex's. `on` names tags or
 collision layers; empty is everything. `rect` is the part of the texture it shows, so one
 sheet of marks laid out as a trim serves many decals in one draw. The entity has no model.
 
@@ -36,12 +37,21 @@ receiver's. Points are placed with `world::place`, as every product places them,
 and its receiver coincide bit for bit and the depth bias works. No offset is added.
 
 A receiver is `static`, opaque, not water and not a decal. Only originals are cut, never a
-cluster, a proxy or foliage.
+cluster, a proxy or foliage. What is not static is skipped, and `scene check` warns; a
+decal with nothing else under it is refused. Boxes smaller than a quarter unit (a world
+drawn at 1/64) weld and drop slivers in proportion.
 
 ### 3. One mesh per order, material and cell
 
 Decals of one `order`, material and cell are one mesh and one node, drawn with
-`DrawFlags::DECAL | BLEND`. The node's name hashes the material, the cell's name and the
+`DrawFlags::DECAL | BLEND | CLAMP`. The cell is the receiver's, not the projector's: a
+decal is culled and loaded with what it lies on, wherever the entity sits (the editor
+drops it at the root). A projector inside one cell that cuts a surface of another gets a
+warning.
+
+A baked scene keeps the blend and the order: TSCN node flag bits 20 to 25 hold the
+`DrawFlags` past the two it had. They were zero in every file, so no version moved, and an
+older reader takes them as unset. The node's name hashes the material, the cell's name and the
 order, so adding a decal renames no other product. The projector leaves the export: consoles
 load a mesh and no component.
 
@@ -57,15 +67,18 @@ nothing. `scene check` says so when no vertex changes.
 
 ### 5. What `scene check` says
 
-A decal that touches nothing; one that would lie on a receiver that is not `static`; one
-that cuts more than the limit; a water or liquid material; a `Burn` that colors no vertex
-or cannot read the texture. The first four are judged per platform, from that platform's
-own meshes.
+Refused: a decal that touches nothing; one with nothing under it but what is not `static`;
+one that cuts more than the limit; a water or liquid material; a `Burn` that colors no
+vertex or cannot read the texture. Warned: a part of it over something not `static`; a
+receiver with levels of detail; a receiver in another cell than the projector's. Each is
+judged per platform, from that platform's own meshes.
 
 ### 6. The editor
 
 A material with `decal: true` dropped from Assets on a surface makes a projector there,
-facing it. Add component has **Decal**, and the Inspector edits every field. The products
+facing it. A surface that is not `static` becomes it in the same undo step, and the view
+says so before the drop; one that cannot (it is animated, or the game's) refuses. With
+Shift the material goes on the model, as any other. Add component has **Decal**, and the Inspector edits every field. The products
 are made off the UI thread; while only a projector moves, the last cut stays drawn until
 the next one is ready. The same `cut_one` is public for a worker that cuts a single
 projector against a kept `World`; the editor does not use one yet.
@@ -82,11 +95,11 @@ On the N64 the sheet is `CI4`. A textured draw there is alpha tested, not blende
 
 ## What doesn't work
 
-- **Order between decals that overlap** is the order they are added in, lowest `order`
-  first. The consoles and the PC's console profiles sort blended triangles by their
+- **Order between decals that overlap** is their `order`, on the PC's native picture and
+  the Web. The consoles and the PC's console profiles sort blended triangles by their
   farthest corner, so two overlapping decals can come out the other way there.
-- **A receiver with LODs**: the decal is cut from the base mesh and does not follow the
-  lighter levels.
+- **A receiver with LODs**: the decal is cut from the base mesh, so it floats or sinks at
+  a lighter level and stays when the receiver is culled. `scene check` says so.
 - **Dynamic, skinned and moving receivers** get nothing.
 - **Soft edges on the N64**: `fade` and a translucent tint don't blend there.
 - **The receiver's surface maps** (#365): the decal's mesh carries its own material's maps and

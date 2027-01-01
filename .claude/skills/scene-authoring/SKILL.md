@@ -179,8 +179,12 @@ A leak, a stain, a crack or a poster cut onto whatever static geometry is behind
 - The N64 draws decals on the CPU (64 triangles at most each): leave the small ones out
   (`platforms: (n64: Some((disabled: true)))`) or burn them into the wall's vertex colors
   (`platforms: (n64: Some((decal: Some(Burn))))`, which needs vertices where the mark is).
-- `cargo xtask scene check` names a decal that touches nothing, lies on something not static
-  or cuts too many triangles.
+- `cargo xtask scene check` refuses a decal that touches nothing, lies on nothing static or
+  cuts too many triangles; it warns of a receiver with LODs (the decal does not follow
+  them), a loose thing it skips and a receiver in another cell.
+- The mesh is in its receiver's cell, so the projector may sit anywhere in the tree.
+- In the editor, dropping a `decal: true` material on a surface makes the projector and makes
+  that surface `static` (one undo step); with Shift the material goes on the model.
 
 ## Gameplay components (all optional)
 

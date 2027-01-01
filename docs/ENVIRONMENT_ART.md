@@ -122,20 +122,20 @@ Platforms).
 | Shade in corners | On the screen, or baked | Baked (`ao` on the model) | Baked |
 | A decal | Yes | Yes | Yes; plan for 8 in view at 60 frames a second |
 
-## What is not there yet
+## What is there, and what is not
 
 Trino draws a wall with a color texture, vertex colors and the sun's light per vertex or per pixel.
+On the PC and the Web a material can also carry normal and roughness maps and layered pictures; the
+consoles draw the color. Kits with sockets and their check, trim sheets, lighter copies made by the
+bake, and doors that hide a room work today.
+
 These are planned, in the epic [#381](https://github.com/vitorjordao/Trino/issues/381), and
-**do not work today**: normal and roughness maps
-([#365](https://github.com/vitorjordao/Trino/issues/365)), parallax
-([#366](https://github.com/vitorjordao/Trino/issues/366)), kits with sockets and their check
-([#370](https://github.com/vitorjordao/Trino/issues/370)), decals thrown over any shape
-([#373](https://github.com/vitorjordao/Trino/issues/373)), plants
+**do not work today**: parallax ([#366](https://github.com/vitorjordao/Trino/issues/366)), decals
+thrown over any shape ([#373](https://github.com/vitorjordao/Trino/issues/373)), plants
 ([#374](https://github.com/vitorjordao/Trino/issues/374)), terrain
-([#375](https://github.com/vitorjordao/Trino/issues/375)), lighter copies made for you
-([#376](https://github.com/vitorjordao/Trino/issues/376)) and doors that hide a room
-([#377](https://github.com/vitorjordao/Trino/issues/377)). Plan a place for what exists, and keep the
-drawing: a wall made for today takes the maps later.
+([#375](https://github.com/vitorjordao/Trino/issues/375); until then the ground is a mesh made in
+Blender) and merging far houses ([#378](https://github.com/vitorjordao/Trino/issues/378)). Plan a
+place for what exists, and keep the drawing.
 
 ## Other people's work
 

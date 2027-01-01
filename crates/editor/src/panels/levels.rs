@@ -42,8 +42,8 @@ pub fn made(project: &Project, consoles: &ConsoleModels, model: &str) -> Vec<Lev
                 starts: starts(error, &bounds),
             };
             for t in PLATFORMS {
-                if let Some(own) = consoles.level_errors.get(&(t, m.id)) {
-                    level.set_error(t, *own, &bounds);
+                if let Some(own) = consoles.own.get(&(t, m.id)).and_then(|m| m.error) {
+                    level.set_error(t, own, &bounds);
                 }
             }
             level

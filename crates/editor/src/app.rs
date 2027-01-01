@@ -2,7 +2,7 @@
 //! menus / toolbar / status bar, file sync (hot reload of scenes, prefabs,
 //! materials and assets), shortcuts and undo.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::Receiver;
@@ -2068,6 +2068,17 @@ impl App {
     fn follow_lods(&mut self) {
         if self.project.follow_lods() {
             self.lib.model_lods = self.project.model_lods();
+            self.follow_own_lods();
+        }
+    }
+
+    /// The levels of the platforms with masters of their own, for everything
+    /// that resolves a scene for one: the budgets, the Game view.
+    fn follow_own_lods(&mut self) {
+        let own = self.console_models.1.own_lods(&self.project);
+        // (Writing to it is news to all that is made from the library.)
+        if own != self.lib.own_lods {
+            self.lib.own_lods = own;
         }
     }
 
@@ -6924,9 +6935,55 @@ pub fn screenshot_from_env() -> Option<(u64, PathBuf)> {
 #[derive(Default)]
 pub struct ConsoleModels {
     bakes: HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>,
-    /// How far a generated level of detail is from the mesh of that
-    /// platform's own master, metres (issue #376).
-    pub level_errors: HashMap<(trino_scene::Target, u32), f32>,
+    /// The models a platform bakes from a master of its own, a tier's under
+    /// its console's.
+    pub own: HashMap<(trino_scene::Target, u32), OwnModel>,
+}
+
+/// What the levels of detail ask of such a model (issue #376).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnModel {
+    pub tris: usize,
+    /// How far a generated level is from that master's mesh, metres.
+    pub error: Option<f32>,
+}
+
+impl ConsoleModels {
+    /// The levels each platform draws of the models it has a master of its
+    /// own for (`Library::own_lods`): what `cargo xtask scene budget` draws
+    /// there.
+    pub fn own_lods(&self, project: &Project) -> [BTreeMap<String, Vec<trino_scene::ModelLod>>; 4] {
+        let mut out: [BTreeMap<String, Vec<trino_scene::ModelLod>>; 4] = Default::default();
+        for (&(target, id), own) in &self.own {
+            let of = project.model_by_id(trino_core::ModelId(id));
+            let Some((of, _)) = of
+                .and_then(|m| m.lod.as_ref())
+                .filter(|_| own.error.is_some())
+            else {
+                continue;
+            };
+            let here = &mut out[target.index()];
+            if here.contains_key(of) {
+                continue;
+            }
+            let tris = |m: &crate::project::ModelAsset| {
+                self.own.get(&(target, m.id)).map_or(m.tris, |o| o.tris)
+            };
+            let levels = project.models.values().filter_map(|m| {
+                let (_, error) = m.lod.as_ref().filter(|(o, _)| o == of)?;
+                let own = self.own.get(&(target, m.id)).and_then(|o| o.error);
+                Some(trino_scene::ModelLod {
+                    path: m.logical.clone(),
+                    error: own.unwrap_or(*error),
+                    tris: tris(m),
+                })
+            });
+            let full = project.models.get(of).map_or(usize::MAX, tris);
+            let drawn = pipeline::model::useful_levels(full, levels.collect());
+            here.insert(of.clone(), drawn);
+        }
+        out
+    }
 }
 
 impl std::ops::Deref for ConsoleModels {
@@ -6976,8 +7033,10 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
                     pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
                 });
                 let (blob, error) = made.unzip();
-                if let Some(error) = error.flatten() {
-                    all.level_errors.insert((t, id), error);
+                let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
+                if let Some(Ok(mesh)) = mesh {
+                    let (tris, error) = (mesh.index_count / 3, error.flatten());
+                    all.own.insert((t.base(), id), OwnModel { tris, error });
                 }
                 out.insert((t, id), blob);
             }
@@ -7197,6 +7256,14 @@ impl eframe::App for App {
         {
             self.tally = Tally::default();
         }
+        // (First: the levels a console draws are in the library.)
+        if self.console_models.0 != self.project.generation {
+            self.console_models = (
+                self.project.generation,
+                std::sync::Arc::new(console_models(&self.project.assets_dir())),
+            );
+            self.follow_own_lods();
+        }
         let work = self.resolve_kept();
         self.settle_parts();
         let content = self.content();
@@ -7241,12 +7308,6 @@ impl eframe::App for App {
         }
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
-        if self.console_models.0 != self.project.generation {
-            self.console_models = (
-                self.project.generation,
-                std::sync::Arc::new(console_models(&self.project.assets_dir())),
-            );
-        }
         self.keep_budgets(&ctx, content);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
@@ -8062,18 +8123,44 @@ mod tests {
              lods = { levels = 1, error = [0.05] }\n",
         )
         .unwrap();
+        let mut project = Project::new(dir.path().to_path_buf());
+        for line in project.bake_and_load() {
+            line.unwrap();
+        }
         let m = console_models(&assets);
-        let id = trino_core::asset_id("models/ball.lod1");
-        let own = m.level_errors[&(Target::N64, id)];
-        assert!(!m.level_errors.contains_key(&(Target::N3ds, id)));
-        let said = &pipeline::lods::report(&assets, "ball").unwrap()[0];
-        let start = |t| said.starts.iter().find(|s| s.0 == t).unwrap().1;
-        assert_ne!(own, said.error, "the two masters' levels are as far off");
-        // (Both consoles have 240 lines: the starts differ by the error alone.)
-        let pixels = 240.0 / (2.0 * 30f32.to_radians().tan());
-        let apart = (own - said.error) * pixels;
-        let got = start(Target::N64) - start(Target::N3ds);
-        assert!((got - apart).abs() < 0.02, "{got} {apart}");
+        let made = crate::panels::levels::made(&project, &m, "models/ball");
+        let said = pipeline::lods::report(&assets, "ball").unwrap();
+        assert_eq!(made, said, "the Inspector and `model inspect`");
+        let (pc, n64) = (said[0].starts[0].1, said[0].starts[3].1);
+        assert_eq!(said[0].starts[3].0, Target::N64);
+        assert_ne!(said[0].errors[3], said[0].errors[0], "two masters");
+
+        // The budgets draw it from there too: between where the N64's own
+        // level starts and where the PC's would on 240 lines.
+        let as_pc = said[0].starts[2].1;
+        assert!((n64 - as_pc).abs() > 0.1, "{n64} {as_pc} {pc}");
+        let far = (n64 + as_pc) * 0.5;
+        let scene = trino_scene::Scene::from_ron(&format!(
+            "(version: 18, name: \"yard\", environment: (camera: (eye: (0.0, 0.0, -{far:.3}), \
+             target: (0.0, 0.0, 0.0), fov: 60.0)), entities: [\
+             (name: \"ball\", model: Some((path: \"models/ball\", lod: Auto)))])"
+        ))
+        .unwrap();
+        let lib = Library {
+            model_bounds: project.model_bounds(),
+            model_lods: project.model_lods(),
+            own_lods: m.own_lods(&project),
+            ..Library::default()
+        };
+        let budgets = crate::budget::budgets_of(&scene, &lib, &|t, id| match m.get(&(t, id.0)) {
+            Some(own) => own.as_deref(),
+            None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
+        });
+        let level = |t| crate::budget::budget_of(&budgets, t).lod[1];
+        for t in [Target::N64, Target::N64Expanded] {
+            assert_eq!(level(t), u32::from(n64 < as_pc), "{t:?}");
+        }
+        assert_eq!(level(Target::N3ds), u32::from(as_pc < n64));
     }
 
     #[test]

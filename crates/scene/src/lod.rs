@@ -250,7 +250,8 @@ pub fn auto_levels(
         return out;
     };
     let (far, reach) = auto_scale(matrix, bounds, auto.pixels);
-    match lib.model_lods.get(path) {
+    let own = lib.own_lods[target.base().index()].get(path);
+    match own.or_else(|| lib.model_lods.get(path)) {
         Some(levels) => out.extend(levels.iter().map(|l| LodItem {
             distance: (l.error * far).max(1e-3),
             reach,

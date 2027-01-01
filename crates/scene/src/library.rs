@@ -60,6 +60,11 @@ pub struct Library {
     /// first (issue #376). Filled with `model_bounds`; with no bounds known an
     /// `Auto` chain is not checked and has no level.
     pub model_lods: BTreeMap<String, Vec<ModelLod>>,
+    /// The same of the models a platform ([`crate::Target::index`]) makes
+    /// other levels of, from a master of its own; they go before `model_lods`
+    /// there. For a tool that resolves one library for every platform (the
+    /// editor): one that fills a library for each leaves it empty.
+    pub own_lods: [BTreeMap<String, Vec<ModelLod>>; 4],
     /// `models/<name>` -> what each of its submeshes is shaded by when the
     /// entity gives the model no material (the manifest's `[models.x] maps`,
     /// issue #365), one entry for a model without submeshes. Filled like

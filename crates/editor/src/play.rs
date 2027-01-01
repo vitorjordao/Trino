@@ -350,6 +350,11 @@ impl PlaySession {
         game.linear_blend = scene.environment.core_linear_blend();
         game.stereo = scene.environment.core_stereo();
         game.post = scene.environment.core_post();
+        // Nor the sun's cascades (ADR 0135): the scene's own.
+        if let (Some(s), Some(authored)) = (&mut game.shadows, scene.environment.core_shadows()) {
+            s.cascades = authored.cascades;
+            s.cascade_split = authored.cascade_split;
+        }
         // Mesh colliders: their baked triangles (leaked like the scene).
         for (&id, bytes) in collision {
             if game.attach_mesh(id, Box::leak(bytes.clone().into_boxed_slice())) == 0 {
@@ -699,6 +704,26 @@ mod tests {
         let mut lib = trino_scene::Library::load(&root);
         lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
         PlaySession::start(&scene, &lib, trino_scene::Target::Pc, (320, 240)).unwrap()
+    }
+
+    /// TSCN has no cascades (ADR 0135): Play here takes the scene's.
+    #[test]
+    fn play_here_keeps_the_scenes_cascades() {
+        let mut scene = trino_scene::Scene::new("street");
+        scene.environment.shadows = Some(trino_scene::ShadowsDef {
+            cascades: 3,
+            cascade_split: 0.5,
+            ..Default::default()
+        });
+        let s = PlaySession::start(
+            &scene,
+            &Default::default(),
+            trino_scene::Target::Pc,
+            (320, 240),
+        )
+        .unwrap();
+        let shadows = s.game.shadows.unwrap();
+        assert_eq!((shadows.cascades, shadows.cascade_split), (3, 0.5));
     }
 
     /// Record a run with two simulated players, replay it on a fresh

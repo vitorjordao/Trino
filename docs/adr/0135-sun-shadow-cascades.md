@@ -22,9 +22,11 @@ Consoles keep blobs and planar shadows: this is the PC and the Web only.
 - The default of 1 means no existing game changes. A game opts in with 2 to 4, or with 0
   to follow the player's preset.
 - Scenes: `environment.shadows.cascades` and `cascade_split` (scene v18). TSCN does not
-  carry them: a `BakedScene` on the PC draws one map, and the bake warns when the scene
-  asked for more. Prefabs have no shadow settings, so
-  the prefab version does not change.
+  carry them: a `BakedScene` on the PC and the Web draws one map, unless the game sets
+  `ShadowSettings::cascades` itself. `cargo xtask scene check` says so for a scene that
+  `[scenes.*]` bakes (a warning: the bake takes any warning of its own for a refusal), and
+  the editor's Play here copies the count from the scene, as it does AO and linear light.
+  Prefabs have no shadow settings, so the prefab version does not change.
 
 ### 2. One cascade is the old path
 

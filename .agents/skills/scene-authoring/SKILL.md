@@ -222,7 +222,8 @@ rules in mind:
   texels tens of centimetres wide and thin beams break. Set `cascades: 0` (or 3) and keep
   `distance` as far as shadows must show; Inspector › Shadows prints the texel size near
   and far, and View › Shadow view › debug paints each cascade. A `BakedScene` does not
-  carry the count: a game that loads TSCN sets `ShadowSettings::cascades` itself.
+  carry the count: a game that loads TSCN sets `ShadowSettings::cascades` itself (`scene
+  check` warns; Play here copies it from the scene).
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.

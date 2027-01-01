@@ -784,6 +784,7 @@ impl<'a> Checker<'a> {
             found.out.last_mut().expect("just said").resolved = true;
         }
         if let Some(manifest) = &self.manifest {
+            baked_cascades(self.root, manifest, &mut found);
             platform_problems(scene, lib, manifest, &mut found);
             product_problems(self.root, lib, manifest, &mut found);
         }
@@ -812,6 +813,28 @@ impl<'a> Checker<'a> {
         }
         self.report.problems.append(&mut found.out);
         r.items.len()
+    }
+}
+
+/// A scene `[scenes.*]` bakes that asks for sun cascades (ADR 0135): TSCN has
+/// no field for them, so the baked scene draws one map on the PC and the Web
+/// (the consoles have one anyway). Said here and not by the bake, which takes
+/// every warning for a refusal.
+fn baked_cascades(root: &Path, manifest: &Manifest, found: &mut FileProblems) {
+    let shadows = found.scene.environment.shadows.as_ref();
+    if !shadows.is_some_and(|s| s.enabled && s.cascades != 1) {
+        return;
+    }
+    let path = found.places.file;
+    let file = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    if manifest.scenes.values().any(|d| d.blob && d.file == file) {
+        found.say(
+            Level::Warning,
+            None,
+            "shadows.cascades: the baked scene keeps one map on the PC and the Web; set \
+             ShadowSettings::cascades in the game"
+                .into(),
+        );
     }
 }
 

@@ -493,18 +493,21 @@ fn codegen_and_tscn_carry_post_and_glows() {
     );
 }
 
-/// TSCN has no field for the sun's cascades (ADR 0135): the bake says so.
+/// TSCN has no field for the sun's cascades (ADR 0135): the blob keeps one
+/// map without a warning, which every bake takes for a refusal (`scene check`
+/// says it instead).
 #[test]
-fn a_baked_scene_says_it_drops_the_cascades() {
+fn a_baked_scene_drops_the_cascades_without_a_warning() {
     let lib = trino_scene::Library::default();
-    for (cascades, warns) in [(1, 0), (3, 1), (0, 1)] {
+    for cascades in [1, 3, 0] {
         let mut scene = trino_scene::Scene::new("street");
         scene.environment.shadows = Some(trino_scene::ShadowsDef {
             cascades,
             ..Default::default()
         });
-        let (_, warnings) = trino_scene::bake::to_tscn(&scene, &lib);
-        let about = warnings.iter().filter(|w| w.contains("cascades")).count();
-        assert_eq!(about, warns, "{cascades}: {warnings:?}");
+        let (blob, warnings) = trino_scene::bake::to_tscn(&scene, &lib);
+        assert_eq!(warnings, Vec::<String>::new(), "{cascades}");
+        let baked = trino_core::BakedScene::parse(blob.leak()).unwrap();
+        assert_eq!(baked.shadows().unwrap().cascades, 1, "{cascades}");
     }
 }

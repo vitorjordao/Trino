@@ -101,12 +101,17 @@ fn pal_tap(e: u32, share: f32, at: mat3x2<f32>, planar: mat3x2<f32>, mixed: f32)
     var color = textureSampleGrad(t_pal_color, s_pal, t.uv, layer, t.dx, t.dy).rgb;
     var maps = textureSampleGrad(t_pal_maps, s_pal, t.uv, layer, t.dx, t.dy);
     if (flags & 1u) != 0u {
-        let turn = mat2x2<f32>(-0.6895405, 0.7242471, -0.7242471, -0.6895405) * UNTILE_SCALE;
+        let round = mat2x2<f32>(-0.6895405, 0.7242471, -0.7242471, -0.6895405);
+        let turn = round * UNTILE_SCALE;
         let uv = turn * t.uv + vec2<f32>(0.5, 0.25);
         let dx = turn * t.dx;
         let dy = turn * t.dy;
         color = mix(color, textureSampleGrad(t_pal_color, s_pal, uv, layer, dx, dy).rgb, mixed);
-        maps = mix(maps, textureSampleGrad(t_pal_maps, s_pal, uv, layer, dx, dy), mixed);
+        var other = textureSampleGrad(t_pal_maps, s_pal, uv, layer, dx, dy);
+        // Its directions are the turned texture's: turn them back. (Up the
+        // picture is against v, so the turn reads forward.)
+        other = vec4<f32>((round * (other.xy * 255.0 - 128.0) + 128.0) / 255.0, other.zw);
+        maps = mix(maps, other, mixed);
     }
     t.color = color;
     t.maps = maps;
@@ -130,7 +135,8 @@ fn pal_turn_hue(c: vec3<f32>, turns: f32) -> vec3<f32> {
     let s = pal_sin_turns(turns);
     let k = pal_sin_turns(turns + 0.25);
     let along = (c.r + c.g + c.b) * (1.0 - k) / 3.0;
-    return c * k + 0.57735026 * (c.brg - c.gbr) * s + vec3<f32>(along);
+    // (A strong color turns past black.)
+    return max(c * k + 0.57735026 * (c.brg - c.gbr) * s + vec3<f32>(along), vec3<f32>(0.0));
 }
 
 // Everything the palette says of a pixel, as `surf_pixel` says a surface's.

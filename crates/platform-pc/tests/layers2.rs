@@ -7,13 +7,18 @@
 #[path = "common/surface_ref.rs"]
 mod surface_ref;
 
+use surface_ref::{Hit, Panel, Picture, RefScene, decoded};
+
 use std::path::PathBuf;
 
 use trino_core::layers::{self, LayerBlend, SurfaceLayer, SurfaceLayers, Texel};
+use trino_core::lit::{Ambient, LinearLight};
+use trino_core::math3d;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
+use trino_core::surface_set as set;
 use trino_core::{
     Color, DynVertex, DynamicMesh, Light, Mat34, Material, ModelId, ModelParams, Renderer,
-    SpriteId, TexFilter, Vec2, Vec3,
+    SpriteId, Surface, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -249,6 +254,364 @@ fn below_the_waterline_a_wall_darkens() {
                 "above {line}: {a:?} {b:?}"
             );
             golden(&wet, name);
+        }
+    }
+}
+
+/// A wall leaning so that it faces all three axes: its middle, its direction
+/// and its corners.
+const TILTED: ModelId = ModelId(73);
+const CENTER: Vec3 = Vec3::new(0.0, 2.0, 0.0);
+
+fn leaning() -> Vec3 {
+    Vec3::new(0.48, 0.55, -0.68).normalized()
+}
+
+fn tilted() -> Vec<u8> {
+    let n = leaning();
+    let right = Vec3::new(0.0, 1.0, 0.0).cross(n).normalized();
+    let up = n.cross(right);
+    let v: Vec<DynVertex> = [(-2.5, -2.0), (2.5, -2.0), (-2.5, 2.0), (2.5, 2.0)]
+        .iter()
+        .map(|&(x, y)| DynVertex::new(CENTER + right * x + up * y, n, Color::WHITE))
+        .collect();
+    let mesh = DynamicMesh::new(&v, &[0, 2, 1, 1, 2, 3]).textured(WHITE);
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    assert_eq!(mesh.write_tmdl(&mut blob), Ok(blob.len()));
+    blob
+}
+
+fn eye() -> Vec3 {
+    Vec3::new(0.0, 2.0, -6.0)
+}
+
+/// Where the ray through pixel (`x`, `y`) meets the plane through [`CENTER`]
+/// facing `n`.
+fn on_plane(x: u32, y: u32, n: Vec3) -> Vec3 {
+    // (The camera's own sine and cosine: the waterline is a millimetre fine.)
+    let half = 55f32.to_radians() * 0.5;
+    let focal = math3d::cos(half) / math3d::sin(half) * H as f32 * 0.5;
+    let d = Vec3::new(
+        (x as f32 + 0.5 - W as f32 * 0.5) / focal,
+        -(y as f32 + 0.5 - H as f32 * 0.5) / focal,
+        1.0,
+    );
+    eye() + d * ((CENTER - eye()).dot(n) / d.dot(n))
+}
+
+/// The light of `surface_ref` for a pixel of these walls, in bytes.
+struct Lit {
+    scene: RefScene,
+    panel: Panel,
+}
+
+impl Lit {
+    fn new(light: Light, linear: Option<LinearLight>) -> Lit {
+        Lit {
+            scene: RefScene {
+                camera: Camera3 {
+                    eye: eye(),
+                    target: CENTER,
+                    fov_y: 55f32.to_radians(),
+                    ..Camera3::DEFAULT
+                },
+                light,
+                linear,
+                lamps: Vec::new(),
+                panels: Vec::new(),
+                pictures: Default::default(),
+            },
+            panel: Panel {
+                model: TILTED,
+                p: [Vec3::ZERO; 4],
+                uv: [Vec2::new(0.0, 0.0); 4],
+                base: WHITE,
+                surface: Surface::NONE,
+                params: ModelParams::DEFAULT,
+            },
+        }
+    }
+
+    fn pixel(&self, world: Vec3, n: Vec3, color: [f32; 3], gloss: f32) -> [f32; 3] {
+        let shaded = set::Shaded {
+            gloss,
+            metal: 0.0,
+            occlusion: 1.0,
+        };
+        let texel = Vec3::new(color[0], color[1], color[2]);
+        let hit = Hit {
+            panel: 0,
+            world,
+            uv: Vec2::new(0.0, 0.0),
+        };
+        let out = match &self.scene.linear {
+            Some(l) => {
+                let albedo = decoded(texel);
+                self.scene
+                    .linear_pixel(l, &self.panel, &hit, n, albedo, &shaded)
+            }
+            None => self
+                .scene
+                .base_pixel(&self.panel, &hit, n, n, texel, &shaded, false),
+        };
+        out.map(|v| v * 255.0)
+    }
+}
+
+/// The base tier under `light`, then the linear tier.
+fn tiers(light: Light) -> [(&'static str, Lit, Option<LinearLight>); 2] {
+    let linear = LinearLight {
+        sun: Vec3::new(0.7, 0.7, 0.6),
+        ambient: Ambient::Flat(Vec3::new(0.3, 0.3, 0.35)),
+        ..LinearLight::DEFAULT
+    };
+    [
+        ("base", Lit::new(light, None), None),
+        ("linear", Lit::new(light, Some(linear)), Some(linear)),
+    ]
+}
+
+/// One frame of `model` under `light` and the tier's lighting.
+fn lit_frame(
+    r: &mut PcRenderer,
+    model: ModelId,
+    set: &SurfaceLayers,
+    line: Option<f32>,
+    light: Light,
+    linear: Option<&LinearLight>,
+) -> Vec<u8> {
+    r.begin_frame(CLEAR);
+    r.set_camera(&Camera3 {
+        eye: eye(),
+        target: CENTER,
+        fov_y: 55f32.to_radians(),
+        ..Camera3::DEFAULT
+    });
+    r.set_light(&light);
+    r.set_linear_light(linear);
+    r.set_waterline(line);
+    let layers = r.surface_layers(set);
+    let params = ModelParams {
+        filter: TexFilter::Bilinear,
+        double_sided: true,
+        layers,
+        ..ModelParams::DEFAULT
+    };
+    r.draw_model_matrix(model, &Mat34::IDENTITY, Material::VertexLit, &params);
+    r.end_frame();
+    r.read_offscreen()
+}
+
+fn off(px: &[u8], x: u32, y: u32, want: [f32; 3]) -> f32 {
+    let i = ((y * W + x) * 4) as usize;
+    (0..3)
+        .map(|k| (f32::from(px[i + k]) - want[k].round()).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_triplanar_slot_blends_the_planes_by_the_normal() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    r.upload_mesh(TILTED, tilted());
+    let slot = SurfaceLayer::new(PICTURE, 1.0, LayerBlend::Multiply).triplanar(2.0);
+    let set = SurfaceLayers::painted().with(0, slot);
+    let picture = Picture {
+        side: SIDE,
+        rgba: picture(),
+    };
+    let n = leaning();
+    let white = Texel::new(1.0, 1.0, 1.0, 1.0);
+    let color = |world: Vec3| {
+        let mut t = [0.0; 3];
+        for (uv, w) in slot.samples(Vec2::new(0.0, 0.0), world, n) {
+            assert!(w > 0.08, "all three planes weigh: {w}");
+            let got = picture.at(uv);
+            t = core::array::from_fn(|k| t[k] + got[k] * w);
+        }
+        let t = Texel::new(t[0], t[1], t[2], 1.0);
+        let none = [0.0; 4];
+        layers::shade4(
+            &set,
+            white,
+            white,
+            white,
+            none.map(|_| 1.0),
+            [t, white, white, white],
+        )
+        .rgb
+    };
+    for (name, lit, linear) in tiers(EVEN) {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let got = lit_frame(&mut r, TILTED, &set, None, EVEN, linear.as_ref());
+            let mut worst = 0.0f32;
+            for y in (60..126).step_by(3) {
+                for x in (100..180).step_by(3) {
+                    let world = on_plane(x, y, n);
+                    let want = lit.pixel(world, n, color(world), 0.0);
+                    worst = worst.max(off(&got, x, y, want));
+                }
+            }
+            assert!(worst <= 2.0, "{name}, hw {hw}: {worst} off");
+        }
+    }
+}
+
+#[test]
+fn below_the_waterline_a_surface_is_darker_and_shines() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    // One green layer over the white base: the color is a constant.
+    let slot = SurfaceLayer::new(GREEN, 1.0, LayerBlend::Multiply);
+    let set = SurfaceLayers::painted().with(0, slot).wetting();
+    // A sun whose mirror image falls on the wall's foot.
+    let sun = Light {
+        dir: Vec3::new(0.0, -0.3, 1.0).normalized(),
+        ambient: 0.4,
+        ..DEFAULT_LIGHT
+    };
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let color = Texel::from_bytes(GREEN_RGBA).rgb;
+    let line = 1.0;
+    let mut shone = 0.0f32;
+    for (name, lit, linear) in tiers(sun) {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let got = lit_frame(&mut r, WALL, &set, Some(line), sun, linear.as_ref());
+            let mut worst = 0.0f32;
+            // A column through the water's edge.
+            for y in 60..146 {
+                let world = on_plane(W / 2, y, n);
+                let wet = layers::wetness(world.y, line);
+                let albedo = layers::wet_color(color, wet);
+                let gloss = layers::wet_gloss(0.0, wet);
+                let want = lit.pixel(world, n, albedo, gloss);
+                worst = worst.max(off(&got, W / 2, y, want));
+                let matte = lit.pixel(world, n, albedo, 0.0);
+                shone = shone.max(want[1] - matte[1]);
+            }
+            assert!(worst <= 2.0, "{name}, hw {hw}: {worst} off");
+        }
+    }
+    assert!(shone > 5.0, "no highlight to speak of: {shone}");
+}
+
+#[test]
+fn the_controls_alpha_weighs_the_fourth_slot() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let mask = SpriteId(84);
+    let control = [0, 0, 0, 100];
+    r.upload_sprite_mipmapped(mask, SIDE, SIDE, &control.repeat((SIDE * SIDE) as usize));
+    let fourth = SurfaceLayer::new(GREEN, 1.0, LayerBlend::Multiply);
+    let set = SurfaceLayers::new(mask, 1.0).with(3, fourth);
+    let white = Texel::new(1.0, 1.0, 1.0, 1.0);
+    let green = Texel::from_bytes(GREEN_RGBA);
+    let control = Texel::from_bytes(control);
+    let want = layers::shade4(
+        &set,
+        white,
+        white,
+        control,
+        [1.0; 4],
+        [white, white, white, green],
+    );
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    for (name, lit, linear) in tiers(EVEN) {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let got = lit_frame(&mut r, WALL, &set, None, EVEN, linear.as_ref());
+            let (x, y) = (W / 2, H / 2);
+            let want = lit.pixel(on_plane(x, y, n), n, want.rgb, 0.0);
+            let worst = off(&got, x, y, want);
+            assert!(worst <= 2.0, "{name}, hw {hw}: {worst} off");
+        }
+    }
+}
+
+#[test]
+fn vertex_colors_weigh_the_slots() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let solid = |r: &mut PcRenderer, id: SpriteId, c: [u8; 4]| {
+        r.upload_sprite_mipmapped(id, SIDE, SIDE, &c.repeat((SIDE * SIDE) as usize));
+    };
+    let (red, blue) = (SpriteId(85), SpriteId(86));
+    let (red_rgba, blue_rgba) = ([200, 50, 40, 255], [60, 80, 210, 255]);
+    solid(&mut r, red, red_rgba);
+    solid(&mut r, blue, blue_rgba);
+    let slot = |id| SurfaceLayer::new(id, 1.0, LayerBlend::Multiply);
+    let set = SurfaceLayers::painted()
+        .with(0, slot(red))
+        .with(1, slot(GREEN))
+        .with(2, slot(blue));
+    // Bottom left, bottom right, top left, top right: each slot's own corner.
+    let corners: [[f32; 3]; 4] = [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0],
+    ];
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let v: Vec<DynVertex> = [(-4.0, 0.0), (4.0, 0.0), (-4.0, 4.0), (4.0, 4.0)]
+        .iter()
+        .zip(corners)
+        .map(|(&(x, y), c)| {
+            let [cr, cg, cb] = c.map(|v| (v * 255.0) as u8);
+            DynVertex::new(Vec3::new(x, y, 0.0), n, Color::rgb(cr, cg, cb))
+        })
+        .collect();
+    let mesh = DynamicMesh::new(&v, &[0, 2, 1, 1, 2, 3]).textured(WHITE);
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    assert_eq!(mesh.write_tmdl(&mut blob), Ok(blob.len()));
+    r.upload_mesh(WALL, blob);
+    // The vertex color where the ray meets the wall (two triangles, split
+    // from bottom right to top left).
+    let painted = |x: f32, y: f32| -> [f32; 3] {
+        let (u, v) = ((x + 4.0) / 8.0, y / 4.0);
+        let w = if u + v <= 1.0 {
+            [1.0 - u - v, u, v, 0.0]
+        } else {
+            [0.0, 1.0 - v, 1.0 - u, u + v - 1.0]
+        };
+        core::array::from_fn(|k| (0..4).map(|i| w[i] * corners[i][k]).sum())
+    };
+    let white = Texel::new(1.0, 1.0, 1.0, 1.0);
+    let texels = [red_rgba, GREEN_RGBA, blue_rgba].map(Texel::from_bytes);
+    for (name, lit, linear) in tiers(EVEN) {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let got = lit_frame(&mut r, WALL, &set, None, EVEN, linear.as_ref());
+            let mut worst = 0.0f32;
+            for y in (60..140).step_by(5) {
+                for x in (50..270).step_by(7) {
+                    let world = on_plane(x, y, n);
+                    let [cr, cg, cb] = painted(world.x, world.y);
+                    let want = layers::shade4(
+                        &set,
+                        white,
+                        white,
+                        white,
+                        [cr, cg, cb, 1.0],
+                        [texels[0], texels[1], texels[2], white],
+                    );
+                    let want = lit.pixel(world, n, want.rgb, 0.0);
+                    worst = worst.max(off(&got, x, y, want));
+                }
+            }
+            assert!(worst <= 2.0, "{name}, hw {hw}: {worst} off");
+            if linear.is_none() && hw {
+                golden(&got, "layers2_weights");
+            }
         }
     }
 }

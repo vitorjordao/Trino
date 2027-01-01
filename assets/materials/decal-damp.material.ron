@@ -1,6 +1,6 @@
 // The starter damp foot mark (issue #373): the `damp` strip of
 // assets/trims/decals.trim.ron. On a decal:
-// rect: (0.0, 0.25, 1.0, 0.4375), size: (2.0, 0.75, 0.3).
+// rect: (0.0, 0.25, 1.0, 0.4375), size: (2.0, 0.75, 0.5).
 (
     version: 1,
     texture: Some("sprites/decal_marks"),

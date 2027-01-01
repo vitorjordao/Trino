@@ -790,6 +790,13 @@ mod tests {
             take_strip(&mut decal, &lib, &trims);
             assert_eq!(decal.rect, Some([0.0, v[0], 1.0, v[1]]), "{name}");
             assert_eq!(decal.size, [size[0], size[1], 0.5], "{name}");
+            // The material's comment says what the drop gives.
+            let file = root.join(format!("assets/materials/decal-{name}.material.ron"));
+            let text = std::fs::read_to_string(file).unwrap();
+            let [u, t, w, b] = decal.rect.unwrap();
+            let [x, y, z] = decal.size;
+            let said = format!("rect: ({u:?}, {t:?}, {w:?}, {b:?}), size: ({x:?}, {y:?}, {z:?}).");
+            assert!(text.contains(&said), "{name}: {said}");
         }
         // A material of no sheet stays as it was.
         let mut plain = new_decal("materials/grime");

@@ -346,6 +346,12 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
+
+The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,
+sheet swapping and a doorway with two sheets (`xtask/tests/trim_*.rs`). Left: nothing samples
+the sheets' normal maps yet (#365); the doorway is not in the old street scene (#361).
+
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 
 | What | Where it is checked |

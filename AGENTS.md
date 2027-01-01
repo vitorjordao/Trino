@@ -2297,6 +2297,18 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Trim sheets (2027-01-01, ADR 0125, GitHub #369, skills `add-asset`,
+  `blender-asset`):** `assets/trims/<layout>.trim.ron` (`trino_scene::trim`: size,
+  density, maps, strips with padding, sheets) is the one place strips are written.
+  `cargo xtask trim check [--platform] [--json]` (sizes, maps, side tiling, the mip a
+  strip bleeds from and at what distance, console survival) and `trim template`;
+  `model inspect` checks the UVs of every submesh on a sheet (face and strip named);
+  `tools/blender/trim_tools.py` (`map_faces`, `report`, in `blender smoke`). A sheet
+  swap is a material swap (the prefab `material` override); the Inspector's **Trim
+  sheet** offers the layout's sheets only. Content: `doorway.trim.ron`, stone and oak
+  sheets and a doorway (`tools/blender/trim_doorway.py`),
+  `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. The normal
+  maps are named by the layout and not sampled yet (#365).
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -3942,6 +3954,12 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
+- **A trim strip's mip level `L` mixes rows on a grid from the sheet's top**, not from
+  the strip: a strip off the `2^L` grid bleeds earlier than its padding suggests, and
+  the sheet wraps top to bottom (`TrimLayout::bleed_level` does both).
+- **A "do the sides tile" check must compare the seam with the sharpest column step
+  inside, not a percentile:** a joint drawn on the sheet's edge failed a p99 rule
+  though the same joint tiled inside.
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.

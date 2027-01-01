@@ -537,6 +537,42 @@ A compiler error that names a `.tuning.ron` line means the export is missing, no
 wrong. Never edit the generated file. A field renamed under a running game is refused
 (`TRINO_TUNING:`) until the game is built again.
 
+## Trim sheets (issue #369, ADR 0125)
+
+A sheet of horizontal strips many models share. The strips are text, not pixels:
+`assets/trims/<layout>.trim.ron` (the shipped one is `doorway.trim.ron`).
+
+```ron
+(
+    size: (512, 512),            // the PC sheet
+    density: 256,                // pixels per metre
+    maps: [normal],              // maps beyond color: normal, orm, height
+    strips: [
+        (name: "cornice", y: 0, h: 128, pad: 8),
+        (name: "bevel", y: 448, h: 32, pad: 4, use: Bevel),
+    ],
+    sheets: [(color: "sprites/trim_stone", normal: "sprites/trim_stone_n")],
+)
+```
+
+- **Strip heights that make a layout reusable:** each about half the one before
+  (128, 128, 128, 64, 32, 32 of 512), a last row for odd parts. A model then picks
+  the strip its part's height fits, and any sheet of the layout dresses it.
+- **Padding** is inside the strip: faces use `y + pad .. y + h - pad`, and the
+  padding repeats the strip's own border. Pad 8 bleeds from mip 5, pad 4 from mip 4.
+- **Every sheet paints the same thing in the same strip**, or a swap looks wrong.
+- **Sheets tile sideways**, each strip on its own.
+- Sprites: `mipmaps = true` for the PC and the Web; the consoles' smaller sheets
+  in `assets/n64/` and `assets/3ds/` (same proportions; N64 64×64 `CI4`, which is
+  three to six strips).
+- `cargo xtask trim template <layout> --out guide.png`, paint over it, then
+  `cargo xtask trim check [--platform n64|3ds|web] [--json]`: strips, sizes, maps,
+  tiling, the distance each strip bleeds at, what survives on a console.
+- `cargo xtask model inspect models/<name>` checks the UVs of every submesh that
+  samples a sheet: across strips, in padding, stretch, density.
+- A sheet swap is a material swap (a material per sheet; on a prefab, the
+  `material` override). The Inspector's "Trim sheet" offers the layout's sheets.
+
 ## Origin of anything not made here
 
 Write it in the same edit that declares the asset, while you still know it:

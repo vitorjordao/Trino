@@ -233,6 +233,33 @@ identical UVs and PNG bytes).
 - Every input RGB, palette entry, sheet image and saved PNG (`tex.save(...)`) is **sRGB 0..255**.
 - `to_vertex` converts averaged sRGB samples to **linear** before writing `Col` (`BYTE_COLOR` on `CORNER`), matching `Painter` and the glTF `COLOR_0` spec; the engine's bake converts `COLOR_0` back to display sRGB bytes so PC textured draws and console vertex-colored draws match the sheet.
 
+### Trim sheets: map by strip name (`trim_tools.py`, issue #369)
+
+A part that repeats a profile (cornice, jamb, plank, beam) takes a strip of a trim
+layout instead of a texture of its own (`add-asset` › Trim sheets).
+
+```python
+ns = {"__name__": "trino_trim", "REPO": repo}
+for f in ("trino_export.py", "trim_tools.py"):
+    exec(open(os.path.join(repo, "tools", "blender", f)).read(), ns)
+ns["REPO"] = repo
+layout = ns["load_layout"]("doorway")        # the file the engine checks against
+ns["map_faces"](obj, [0, 1, 2], "cornice", along="x", layout=layout)
+ns["report"](obj, layout)                    # faces by strip; across, padding, none
+```
+
+- `along` is the world axis that runs along the strip. A row of quads is
+  straightened (a curved cornice, an arch); other islands are unfolded flat.
+- A face taller than its strip shrinks, keeping its shape (`fit="auto"`); a
+  `Bevel` strip takes a chamfer of any width.
+- Model a rounded edge as one 45° chamfer on the `bevel` strip: two triangles that
+  catch the light as a rounding.
+- Export a plain material; the sheet is the manifest's `texture`, so the `.glb`
+  carries no picture.
+- Gate: `cargo xtask model inspect models/<name>` (or `--trim <layout>` on a file
+  the manifest does not declare). `tools/blender/trim_doorway.py` is the worked
+  example: the two sheets and the doorway.
+
 ## Stage 3 — Rig (animated only)
 
 - **Rigid parts:** hierarchy root → parts. `part_report` must say `ok` (≤ 32 nodes).

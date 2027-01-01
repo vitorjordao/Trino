@@ -50,8 +50,11 @@ drops it at the root). A projector inside one cell that cuts a surface of anothe
 warning.
 
 A baked scene keeps the blend and the order: TSCN node flag bits 20 to 25 hold the
-`DrawFlags` past the two it had. They were zero in every file, so no version moved, and an
-older reader takes them as unset. The node's name hashes the material, the cell's name and the
+`DrawFlags` past the two it had. No version moved: an older reader takes them as unset.
+One mark there existed before this ADR: an entity with `shadow: (unshadowed: true)` now
+keeps `NO_SHADOW_RECEIVE` (bit 20) in the bake, which dropped it before, so such a scene
+bakes other bytes and, under linear light, the baked game leaves the sun's shadow off it
+as the scene player did. No scene of the repository sets it. The node's name hashes the material, the cell's name and the
 order, so adding a decal renames no other product. The projector leaves the export: consoles
 load a mesh and no component.
 

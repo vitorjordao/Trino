@@ -71,6 +71,8 @@ pub struct World<'a> {
     boxes: Vec<Option<Aabb>>,
     /// XZ cell -> the items whose box meets it, ascending.
     grid: BTreeMap<(i32, i32), Vec<u32>>,
+    /// The items over more of the grid than it holds: asked of every query.
+    wide: Vec<u32>,
 }
 
 impl<'a> World<'a> {
@@ -78,6 +80,7 @@ impl<'a> World<'a> {
         let mut models: BTreeMap<String, Option<Model>> = BTreeMap::new();
         let mut boxes = Vec::with_capacity(resolved.items.len());
         let mut grid: BTreeMap<(i32, i32), Vec<u32>> = BTreeMap::new();
+        let mut wide = Vec::new();
         for (i, item) in resolved.items.iter().enumerate() {
             let model = item.model.as_ref().and_then(|(_, name)| {
                 models
@@ -98,8 +101,13 @@ impl<'a> World<'a> {
                 .and_then(|m| m.bounds)
                 .map(|(lo, hi)| world_box(&item.matrix, lo, hi));
             if let Some(b) = &b {
-                for key in cells(b) {
-                    grid.entry(key).or_default().push(i as u32);
+                match cells(b) {
+                    Some(over) => {
+                        for key in over {
+                            grid.entry(key).or_default().push(i as u32);
+                        }
+                    }
+                    None => wide.push(i as u32),
                 }
             }
             boxes.push(b);
@@ -109,6 +117,7 @@ impl<'a> World<'a> {
             models,
             boxes,
             grid,
+            wide,
         }
     }
 
@@ -145,6 +154,7 @@ impl<'a> World<'a> {
     /// The items whose box meets `b`, ascending, appended to `out`.
     pub fn in_box(&self, b: &Aabb, out: &mut Vec<u32>) {
         let start = out.len();
+        out.extend_from_slice(&self.wide);
         let (ax, az) = cell_of(b.min.x, b.min.z);
         let (bx, bz) = cell_of(b.max.x, b.max.z);
         // (A box over more of the grid than there is asks the other way.)
@@ -285,23 +295,24 @@ fn cell_of(x: f32, z: f32) -> (i32, i32) {
     let down = |v: f32| {
         let v = v / GRID_CELL;
         let t = v as i32;
-        if (t as f32) > v { t - 1 } else { t }
+        if (t as f32) > v {
+            t.saturating_sub(1)
+        } else {
+            t
+        }
     };
     (down(x), down(z))
 }
 
-/// The grid cells a box meets. A box past 256 cells a side (a sky dome) is in
-/// those around its middle only: nothing is cut from it.
-fn cells(b: &Aabb) -> impl Iterator<Item = (i32, i32)> {
-    const MOST: i32 = 256;
-    let (mut ax, mut az) = cell_of(b.min.x, b.min.z);
-    let (mut bx, mut bz) = cell_of(b.max.x, b.max.z);
-    let (mx, mz) = cell_of((b.min.x + b.max.x) * 0.5, (b.min.z + b.max.z) * 0.5);
-    ax = ax.max(mx.saturating_sub(MOST / 2));
-    bx = bx.min(mx.saturating_add(MOST / 2));
-    az = az.max(mz.saturating_sub(MOST / 2));
-    bz = bz.min(mz.saturating_add(MOST / 2));
-    (ax..=bx).flat_map(move |x| (az..=bz).map(move |z| (x, z)))
+/// The grid cells a box meets, `None` for one past 256 cells (1024 m) a side.
+fn cells(b: &Aabb) -> Option<impl Iterator<Item = (i32, i32)>> {
+    const MOST: i64 = 256;
+    let (ax, az) = cell_of(b.min.x, b.min.z);
+    let (bx, bz) = cell_of(b.max.x, b.max.z);
+    if bx as i64 - ax as i64 >= MOST || bz as i64 - az as i64 >= MOST {
+        return None;
+    }
+    Some((ax..=bx).flat_map(move |x| (az..=bz).map(move |z| (x, z))))
 }
 
 fn meets(a: &Aabb, b: &Aabb) -> bool {

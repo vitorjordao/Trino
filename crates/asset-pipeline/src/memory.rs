@@ -386,8 +386,6 @@ pub fn plan_of_the_rest(
     }
     let mut bounds = BTreeMap::new();
     let mut submeshes = BTreeMap::new();
-    // What the scenes' products are made from (issue #381).
-    let mut baked_models = BTreeMap::new();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
         // Not in this build, or only on the other tier.
@@ -407,7 +405,6 @@ pub fn plan_of_the_rest(
             submeshes.insert(logical.clone(), ranges);
         }
         add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
-        baked_models.insert(logical, blob);
     }
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
@@ -432,11 +429,15 @@ pub fn plan_of_the_rest(
         return Err(format!("library error: {e}"));
     }
     let mut generated = Vec::new();
+    // What the scenes' products are made from (issue #381): a model is baked
+    // again, and held, only when a scene that makes some asks for it.
+    let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
     // (No console draws a surface with maps.)
     let maps = match platform {
         Platform::Pc | Platform::Web => {
+            use crate::products::MeshSource;
             crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
-                baked_models.get(&format!("models/{name}")).cloned()
+                Some(meshes.tmdl(&format!("models/{name}"))?.into_owned())
             })
         }
         _ => Default::default(),
@@ -451,10 +452,6 @@ pub fn plan_of_the_rest(
             maps.clone(),
         )
         .and_then(|lib| {
-            let meshes = crate::products::MapMeshes {
-                models: &baked_models,
-                project,
-            };
             let req = crate::products::Request {
                 scene: name,
                 target,

@@ -1027,25 +1027,25 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
 }
 
 /// What a scene's products (issue #381) refuse, on each platform that makes
-/// some, from the PC's baked meshes.
+/// some, from that platform's own meshes, baked here from the masters (no
+/// baked folder to be missing or stale).
 fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
-    use crate::products::{self, DirMeshes, Request, Stages};
+    use crate::products::{self, Request, SourceMeshes, Stages};
     let path = found.places.file;
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();
-    let mut baked = None;
+    let assets = root.join("assets");
+    let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
     for target in Target::EVERY {
         let resolved = resolve_for(found.scene, lib, 0.0, target);
         if !products::wanted(&resolved) {
             continue;
         }
-        let dir = root.join("target/assets/pc");
-        let Ok(meshes) = baked.get_or_insert_with(|| DirMeshes::read(&dir, root)) else {
-            let why = "scene products not checked: bake the project first (cargo xtask assets pc)";
-            found.say(Level::Warning, None, why.into());
-            return;
-        };
+        let platform = Platform::of(target);
+        let meshes = baked
+            .entry(platform.key())
+            .or_insert_with(|| SourceMeshes::new(&assets, platform, manifest));
         let req = Request {
             scene: products::scene_name(manifest, &file),
             target,

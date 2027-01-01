@@ -24,6 +24,7 @@ mod key;
 mod masks;
 mod merge;
 mod proxy;
+mod source;
 mod stored;
 pub mod world;
 
@@ -42,6 +43,7 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
@@ -136,15 +138,22 @@ impl MeshSource for DirMeshes {
     }
 }
 
-/// Meshes already in memory, by logical path (`models/<name>`).
-pub struct MapMeshes<'a> {
-    pub models: &'a BTreeMap<String, Vec<u8>>,
+/// Meshes already in memory, by logical path (`models/<name>`): owned, or
+/// borrowed from where they are.
+pub struct MapMeshes<'a, B = Vec<u8>> {
+    pub models: &'a BTreeMap<String, B>,
     pub project: &'a Path,
 }
 
-impl MeshSource for MapMeshes<'_> {
+impl<B> MeshSource for MapMeshes<'_, B>
+where
+    B: std::ops::Deref + Sync,
+    B::Target: AsRef<[u8]>,
+{
     fn tmdl(&self, model: &str) -> Option<Cow<'_, [u8]>> {
-        self.models.get(model).map(|b| Cow::Borrowed(b.as_slice()))
+        self.models
+            .get(model)
+            .map(|b| Cow::Borrowed((**b).as_ref()))
     }
 
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
@@ -369,7 +378,8 @@ fn side_files(art: &ArtItem) -> Vec<String> {
         files.push(format!("{paint}.tpnt"));
     }
     if let Some(f) = &art.foliage {
-        files.push(f.rules.clone());
+        // (`rules: "foliage/lawn"` is `assets/foliage/lawn.foliage.ron`.)
+        files.push(format!("assets/{}.foliage.ron", f.rules));
         if let FoliageArea::Map { file, .. } = &f.area {
             files.push(format!("assets/foliage/{file}"));
         }
@@ -429,13 +439,39 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
             run(&input, &mut out);
         }
     }
-    finish(&mut out);
+    finish(&mut out, resolved);
     (!stopped()).then_some(out)
 }
 
+/// What of `item` a [`Edit::Drop`] would lose.
+fn held_by(item: &DrawItem, referred: bool) -> Option<&'static str> {
+    [
+        (
+            !item.art.as_ref().is_some_and(|a| a.fixed),
+            "is not `static`",
+        ),
+        (item.collider.is_some(), "has a collider"),
+        (item.receiver.is_some(), "receives shadows"),
+        (item.sound.is_some(), "has a sound"),
+        (item.sprite.is_some(), "has a sprite"),
+        (item.light.is_some(), "has a light"),
+        (item.glow.is_some(), "has a glow"),
+        (item.vis.is_some(), "is a cell or a portal"),
+        (item.camera.is_some(), "is a camera"),
+        (item.particles.is_some(), "has particles"),
+        (item.character.is_some(), "is a character"),
+        (item.anim_graph.is_some(), "plays a graph"),
+        (item.blocks().next().is_some(), "has props"),
+        (!item.tags.is_empty(), "has tags"),
+        (referred, "is what a prop refers to"),
+    ]
+    .into_iter()
+    .find_map(|(held, why)| held.then_some(why))
+}
+
 /// Sort what the stages made, point the edits and nodes at the new places,
-/// and say what clashes.
-fn finish(p: &mut Products) {
+/// and say what clashes and what an edit may not do.
+fn finish(p: &mut Products, resolved: &Resolved) {
     fn sort<T>(v: &mut Vec<T>, name: impl Fn(&T) -> &str) -> Vec<usize> {
         let mut order: Vec<usize> = (0..v.len()).collect();
         order.sort_by(|&a, &b| name(&v[a]).cmp(name(&v[b])).then(a.cmp(&b)));
@@ -466,6 +502,23 @@ fn finish(p: &mut Products) {
         }
     }
     p.edits.sort_by_key(|(item, _)| *item);
+    let referred = key::referred(resolved);
+    for (index, edit) in &mut p.edits {
+        let i = *index as usize;
+        let Some(item) = resolved.items.get(i) else {
+            continue;
+        };
+        if matches!(edit, Edit::Drop)
+            && let Some(why) = held_by(item, referred.contains(&i))
+        {
+            p.problems.push(Problem {
+                owner: item.owner.clone(),
+                message: format!("{}: a scene product drops it, but it {why}", item.name),
+            });
+            // (Nothing of it is lost while the bake says so.)
+            *edit = Edit::NoModel;
+        }
+    }
     let mut clashes = Vec::new();
     for pair in p.edits.windows(2) {
         if pair[0].0 == pair[1].0 {
@@ -719,5 +772,40 @@ pub(crate) fn write_tscn(
     match warnings.first() {
         Some(w) => Err(format!("scene `{file}`: {w}")),
         None => Ok(blob),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_scene::Scene;
+
+    #[test]
+    fn a_drop_that_would_lose_something_is_a_problem() {
+        let scene = Scene::from_ron(
+            r#"(version: 18, name: "s", entities: [
+                (name: "plain", static: true),
+                (name: "solid", static: true, collider: Some((shape: Box(size: (1.0, 1.0, 1.0))))),
+                (name: "free"),
+            ])"#,
+        )
+        .unwrap();
+        let resolved = trino_scene::resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+        let mut p = Products {
+            edits: vec![(0, Edit::Drop), (1, Edit::Drop), (2, Edit::Drop)],
+            ..Products::default()
+        };
+        finish(&mut p, &resolved);
+        let said: Vec<&str> = p.problems.iter().map(|p| p.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "solid: a scene product drops it, but it has a collider",
+                "free: a scene product drops it, but it is not `static`",
+            ]
+        );
+        assert_eq!(p.problems[0].owner, vec![1]);
+        let edits: Vec<&Edit> = p.edits.iter().map(|(_, e)| e).collect();
+        assert_eq!(edits, [&Edit::Drop, &Edit::NoModel, &Edit::NoModel]);
     }
 }

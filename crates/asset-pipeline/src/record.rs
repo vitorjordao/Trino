@@ -400,6 +400,11 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Whether a later bake can keep what this one makes.
+    pub(crate) fn recording(&self) -> bool {
+        self.on
+    }
+
     pub fn open(
         assets: &'a Path,
         platform: Platform,

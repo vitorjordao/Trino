@@ -102,4 +102,4 @@ pub use runtime::{
     Flow, Query, WebConfig, WebHost, fail, fetch, install_panic_hook, run, run_game,
 };
 #[cfg(target_arch = "wasm32")]
-pub use trino_render_wgpu::{PcRenderer, SimProfile, WebBackend};
+pub use trino_render_wgpu::{PaletteArray, PcRenderer, SimProfile, WebBackend};

@@ -37,10 +37,13 @@ mod levels;
 pub mod linear_sky;
 pub mod perf;
 pub mod progress;
+// (Standard Rust on these targets only, and none of it in a console's image.)
 pub mod selftest;
 pub mod soak;
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub mod surface_maps;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod surface_palette;
 
 use core::fmt::Write as _;
 use levels::{BlockKind, DoorColor, LEVELS, Level, TOTAL_STARS};

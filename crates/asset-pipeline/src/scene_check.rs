@@ -166,6 +166,7 @@ pub struct Checker<'a> {
     /// What is wrong in a variant's own file: said there, and not of every
     /// file with an instance of it.
     of_variants: BTreeSet<String>,
+    palette_models: PaletteModels,
     pub report: Report,
 }
 
@@ -485,6 +486,7 @@ impl<'a> Checker<'a> {
             checked: HashSet::new(),
             looked: HashMap::new(),
             of_variants: lib.said_of_variants(),
+            palette_models: PaletteModels::new(),
             report,
         };
         if let Some(manifest) = &check.manifest {
@@ -832,6 +834,15 @@ impl<'a> Checker<'a> {
             product_problems(self.root, lib, manifest, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
         }
+        if let Some(manifest) = &self.manifest {
+            palette_problems(
+                self.root,
+                &r.items,
+                manifest,
+                &mut self.palette_models,
+                &mut found,
+            );
+        }
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -1037,6 +1048,87 @@ fn unread_maps(
             }
         }
     }
+}
+
+/// What a palette model's bake says, once per model.
+type PaletteModels = HashMap<String, Result<usize, String>>;
+
+/// A surface palette (issue #367) between a model, its manifest and the
+/// materials drawn over it: a palette material on a model without one or with
+/// another one, and vertex entries the palette lacks.
+fn palette_problems(
+    root: &Path,
+    items: &[trino_scene::DrawItem],
+    manifest: &Manifest,
+    baked: &mut PaletteModels,
+    found: &mut FileProblems,
+) {
+    let mut said = HashSet::new();
+    for item in items {
+        let Some((_, path)) = &item.model else {
+            continue;
+        };
+        let name = path.strip_prefix("models/").unwrap_or(path);
+        let Some(decl) = manifest.models.get(name) else {
+            continue;
+        };
+        let mut sets = item.surface.iter().chain(item.sets.iter().flatten());
+        let material = sets.find_map(|s| s.palette.map(|p| p.id));
+        let mut problems = Vec::new();
+        match (&decl.palette, material) {
+            (None, Some(_)) => problems.push((
+                Level::Error,
+                format!(
+                    "a palette material, but [models.{name}] in assets/manifest.toml names no \
+                     palette"
+                ),
+            )),
+            (Some(of_model), Some(of_material))
+                if of_material.0 != trino_core::asset_id(of_model) =>
+            {
+                problems.push((
+                    Level::Error,
+                    format!(
+                        "its material names another palette than [models.{name}], which was \
+                         baked with `{of_model}`"
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        if decl.palette.is_some() {
+            let outcome = baked
+                .entry(name.to_string())
+                .or_insert_with(|| palette_model(root, manifest, name));
+            match outcome {
+                Err(e) => problems.push((Level::Error, format!("`{path}`: {e}"))),
+                Ok(0) => {}
+                Ok(n) => problems.push((
+                    Level::Warning,
+                    format!("`{path}`: {n} vertices have no surface value: they draw as index 0"),
+                )),
+            }
+        }
+        for (level, what) in problems {
+            let message = format!("{}: {what}", item.name);
+            if said.insert((item.owner.clone(), message.clone())) {
+                found.say(level, Some(item.owner.clone()), message);
+            }
+        }
+    }
+}
+
+/// Bake the palette model `name` as the PC does; how many of its vertices have
+/// no surface value.
+fn palette_model(root: &Path, manifest: &Manifest, name: &str) -> Result<usize, String> {
+    let assets = root.join("assets");
+    let decl = manifest.models.get(name).ok_or("not in the manifest")?;
+    let platform = crate::Platform::Pc;
+    let source = crate::resolve_source(&assets, platform, &decl.file)?;
+    let memo = crate::palette::PaletteMemo::default();
+    let options = manifest.model_options(&assets, platform, name, decl, &memo)?;
+    crate::model::bake_model(&source, &options)?;
+    Ok(crate::model::surf_facts(&source, &options)?.none)
 }
 
 /// Models a platform draws that its manifest does not bake for it (the

@@ -121,7 +121,19 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 if !report.decisions.contains(&said) {
                     report.decisions.push(said);
                 }
-            } else if meshes.get(input, &s.model).is_none() {
+            } else if let Some(mesh) = meshes.get(input, &s.model) {
+                // (A console's merged patch holds vertex colors alone.)
+                if most != u32::MAX && mesh.texture.is_some() {
+                    problem(format!(
+                        "`{}` is textured, and {}'s merged patches carry vertex colors only: \
+                         paint it with vertex colors, or keep it off that console (`platforms` \
+                         on its [models.*] entry)",
+                        s.model,
+                        target.label()
+                    ));
+                    missing = true;
+                }
+            } else {
                 problem(format!("no mesh of `{}` on {}", s.model, target.label()));
                 missing = true;
             }

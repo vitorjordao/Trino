@@ -546,3 +546,25 @@ fn a_mesh_lawn_does_not_grow_through_a_floor_over_it() {
     let under_roof = all.iter().filter(|p| p.y < 0.1 && within(4.0, p)).count();
     assert!(under_roof > 20, "{under_roof} under the roof");
 }
+
+/// A console's merged patches have no texture: a textured species is a
+/// problem there, said by name, and stays planted on the PC.
+#[test]
+fn a_textured_species_is_refused_on_a_console() {
+    let mut yard = Yard::new();
+    let mut textured = MeshData::from_tmdl(&tuft()).expect("tuft");
+    textured.uvs = vec![[0.0, 0.0]; textured.positions.len()];
+    textured.texture = Some(7);
+    yard.models
+        .insert("models/tuft".to_string(), textured.encode().expect("tuft"));
+    let (_, made) = yard.make(SCENE, Target::N3ds);
+    let said: Vec<&str> = made.problems.iter().map(|p| p.message.as_str()).collect();
+    assert!(
+        said.len() == 1 && said[0].contains("`models/tuft` is textured"),
+        "{said:?}"
+    );
+    assert!(made.models.is_empty(), "nothing merged without its texture");
+    let (_, made) = yard.make(SCENE, Target::Pc);
+    assert_eq!(made.problems, vec![]);
+    assert!(!plants(&made).is_empty());
+}

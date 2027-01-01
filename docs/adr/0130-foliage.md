@@ -113,7 +113,9 @@ These are estimates, not measured on hardware. Past it the products report a pro
 `scene check` and the bake fail and name the field to lower: a silent cap would leave a
 garden half empty without a word. On the base N64 nothing grows and the report says so. The
 design named it `max_foliage`; the unit is in the name because merged meshes cost triangles,
-not plants. A species whose model the manifest keeps off a target (`platforms`) is not planted
+not plants. A merged patch holds positions, normals and vertex colors: a textured species is a problem
+on a console, named, and not merged. A species whose model the manifest keeps off a target
+(`platforms`) is not planted
 there and the report says so; the engine's four plants are PC and Web only, so a console scene
 using them grows nothing and no ROM changes.
 

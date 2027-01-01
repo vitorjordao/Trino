@@ -127,10 +127,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     .iter()
                     .enumerate()
                     .map(|(i, p)| {
-                        let seconds = story.as_ref().map_or(0.0, |s| s.panel(i).seconds);
+                        let length = match story.as_ref().map(|s| s.panel(i)) {
+                            Some(s) if s.hold == trino_core::story::Hold::Input => {
+                                "waits for A".to_string()
+                            }
+                            s => format!("{:.1} s", s.map_or(0.0, |s| s.seconds)),
+                        };
                         let voice = if p.voice.is_some() { "voice" } else { "silent" };
                         let group = p.group.as_deref().unwrap_or("boot");
-                        format!("{}  {}  {seconds:.1} s, {voice}, {group}", i + 1, p.text)
+                        format!("{}  {}  {length}, {voice}, {group}", i + 1, p.text)
                     })
                     .collect()
             });

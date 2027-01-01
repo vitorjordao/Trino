@@ -14,7 +14,7 @@ use trino_core::story::{
 use trino_core::ui::UiStrings;
 use trino_core::{FontId, SpriteId, Vec2};
 use trino_scene::i18n::Langs;
-use trino_scene::story::{HoldDef, VOICE_TAIL, console_errors, to_tsto, validate};
+use trino_scene::story::{DEFAULT_SECONDS, HoldDef, VOICE_TAIL, console_errors, to_tsto, validate};
 pub use trino_scene::story::{STORY_DIR, StoryDef, story_files};
 
 use crate::{Manifest, Platform, resolve_source};
@@ -197,6 +197,16 @@ pub struct Checked {
 impl Checked {
     pub fn errors(&self) -> usize {
         self.issues.iter().filter(|i| !i.warning).count()
+    }
+}
+
+/// How long a preview shows a panel. One that waits for A lasts as long as
+/// its camera moves, nothing without one: a preview still has to show it,
+/// past its fade.
+pub fn preview_seconds(panel: &trino_core::story::StoryPanel<'_>) -> f32 {
+    match panel.hold {
+        trino_core::story::Hold::Input => panel.seconds.max(2.0 * panel.fade).max(DEFAULT_SECONDS),
+        _ => panel.seconds,
     }
 }
 

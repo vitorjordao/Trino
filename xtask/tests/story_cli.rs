@@ -209,6 +209,30 @@ fn the_story_looks_like_its_goldens() {
 }
 
 #[test]
+fn a_panel_that_waits_for_a_without_a_camera_is_not_previewed_black() {
+    let out = root().join("target/story-test/input.png");
+    let o = xtask(&[
+        "story",
+        "shot",
+        "xtask/tests/story_fixtures/input.story.ron",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    if gpu_missing(&o) {
+        return;
+    }
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    let (_, _, rgba) = trino_golden::read_png(&out).unwrap();
+    let pixels = rgba.as_chunks::<4>().0;
+    let lit = pixels
+        .iter()
+        .filter(|p| p[..3].iter().any(|&c| c > 40))
+        .count();
+    let all = pixels.len();
+    assert!(lit * 2 > all, "{lit} of {all} pixels show the picture");
+}
+
+#[test]
 fn reduced_motion_draws_one_picture_all_panel_long() {
     let shot = |at: &str, reduce: bool, name: &str| {
         let out = root().join(format!("target/story-test/{name}.png"));

@@ -200,8 +200,9 @@ impl StoryView {
 
     /// The seconds the time bar spans for the open panel.
     pub fn panel_seconds(&self) -> f32 {
-        self.story()
-            .map_or(0.0, |s| s.panel(self.panel).seconds.max(0.1))
+        self.story().map_or(0.0, |s| {
+            trino_asset_pipeline::story::preview_seconds(&s.panel(self.panel)).max(0.1)
+        })
     }
 
     /// What `loaded` holds, if it is the story and platform chosen.

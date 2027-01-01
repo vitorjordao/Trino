@@ -377,7 +377,8 @@ fn shot(project: &Project, name: &str, opts: &Opts, json: bool) -> Result<bool, 
     };
     let mut shots = Vec::new();
     for &i in &panels {
-        let at = opts.at.unwrap_or(story.panel(i).seconds * 0.5);
+        let length = pipeline::preview_seconds(&story.panel(i));
+        let at = opts.at.unwrap_or(length * 0.5);
         if at > story.panel(i).seconds && story.panel(i).hold != trino_core::story::Hold::Input {
             return Err(format!("--at {at}: panel {} is shorter", i + 1));
         }

@@ -133,6 +133,18 @@ fn inspect(root: &Path, logical: &str, platforms: &[Platform], json: bool) -> Ex
     ExitCode::SUCCESS
 }
 
+/// The PC's figures are of BC blocks, which not every GPU holds.
+const WITHOUT_BC: &str =
+    "pc memory is of BC blocks: a GPU without BC (or TRINO_BC=0) holds them decoded to RGBA8";
+
+fn holds_bc(entries: &[texture::TextureEntry]) -> bool {
+    entries.iter().any(|e| {
+        e.platforms.iter().any(|(p, r)| {
+            *p == Platform::Pc && r.as_ref().is_ok_and(|r| r.format.starts_with("BC"))
+        })
+    })
+}
+
 /// The bytes a platform would take with RGBA8 (the 3DS pads), for the
 /// report's savings; none on the N64 (no RGBA8 there).
 fn rgba8_bytes(p: Platform, w: u32, h: u32) -> Option<u64> {
@@ -155,7 +167,7 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
     let size = |e: &texture::TextureEntry| {
         e.platforms
             .iter()
-            .filter_map(|(_, r)| r.as_ref().ok().map(|r| r.bytes))
+            .filter_map(|(_, r)| r.as_ref().ok().map(|r| r.memory_bytes))
             .max()
             .unwrap_or(0)
     };
@@ -195,6 +207,8 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
                 "platform": p.key(),
                 "bytes": bytes,
                 "rgba8_bytes": rgba8,
+                // (The N64 holds one texture at a time in TMEM: no total.)
+                "memory_bytes": (p != Platform::N64).then(|| texture::memory_total(&entries, p)),
                 "auto": reports().filter(|r| r.auto).count(),
                 "formats": formats,
             })
@@ -219,9 +233,15 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
         if let Some(a) = &art {
             doc["art"] = art_json(a);
         }
+        if holds_bc(&entries) {
+            doc["note"] = WITHOUT_BC.into();
+        }
         println!("{}", serde_json::to_string_pretty(&doc).unwrap());
     } else {
-        println!("{} textures, biggest first", entries.len());
+        println!(
+            "{} textures, biggest first (in memory, mips included)",
+            entries.len()
+        );
         for e in &entries {
             let cells: Vec<String> = e
                 .platforms
@@ -251,13 +271,19 @@ fn report(root: &Path, platforms: &[Platform], json: bool) -> ExitCode {
             let rgba8 = t["rgba8_bytes"]
                 .as_u64()
                 .map_or(String::new(), |b| format!(" (RGBA8: {b} B)"));
+            let memory = t["memory_bytes"]
+                .as_u64()
+                .map_or(String::new(), |b| format!(", {b} B in memory with mips"));
             println!(
-                "  total {:<4} {} B{rgba8}, {} by auto: {}",
+                "  total {:<4} {} B{rgba8}{memory}, {} by auto: {}",
                 t["platform"].as_str().unwrap(),
                 t["bytes"],
                 t["auto"],
                 t["formats"]
             );
+        }
+        if holds_bc(&entries) {
+            println!("  {WITHOUT_BC}");
         }
         if let Some(a) = &art {
             print_art(a);

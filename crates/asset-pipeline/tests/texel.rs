@@ -12,7 +12,7 @@ use trino_core::math3d::Mat34;
 use trino_core::render3d::Mesh;
 use trino_core::texel_density::Verdict;
 use trino_core::{LayerBlend, ModelParams, SpriteId, SurfaceLayer, SurfaceLayers};
-use trino_scene::{Library, Scene};
+use trino_scene::{Library, Scene, Target};
 
 const ART: &str = "[art]\ntexel_density = { pc = 512, n64 = 32 }\n";
 
@@ -120,12 +120,13 @@ fn tmp() -> tempfile::TempDir {
     tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
 }
 
-fn surfaces(root: &Path, platform: Platform, scene: &str) -> texel::SceneSurfaces {
+fn surfaces(root: &Path, target: impl Into<Target>, scene: &str) -> texel::SceneSurfaces {
     let manifest = manifest(root).unwrap();
     let lib = Library::load(root);
     assert!(lib.errors.is_empty(), "{:?}", lib.errors);
     let scene = Scene::from_ron(scene).unwrap();
-    ProjectArt::load(&root.join("assets"), &manifest, platform).scene(&scene, &lib, &manifest)
+    let art = ProjectArt::load(&root.join("assets"), &manifest, target.into());
+    art.scene(&scene, &lib, &manifest)
 }
 
 #[track_caller]
@@ -281,7 +282,8 @@ fn off_target_is_worst_first_by_area_on_screen() {
     assert_eq!(order, ["near", "far", "behind"], "{:?}", s.off_target());
     assert_eq!(s.off_target()[2].screen_px, 0.0);
     assert_eq!(s.off_target()[2].px_per_texel, 0.0);
-    let lines = s.report_lines(&|_| (1, 1));
+    assert!(s.off_target()[0].screen_px > s.off_target()[1].screen_px);
+    let lines = s.report_lines(usize::MAX, &|_| (1, 1));
     assert!(
         lines[0].starts_with("near (models/cube submesh 0, base sprites/big 512x512): 205 px/m"),
         "{}",
@@ -292,8 +294,9 @@ fn off_target_is_worst_first_by_area_on_screen() {
         "{}",
         lines[0]
     );
+    // Its UVs don't repeat, so there is no tiling to offer.
     assert!(
-        lines[0].contains("tile it 2.5 times more often"),
+        lines[0].ends_with("px on screen, overdraw included; paint it 1024x1024"),
         "{}",
         lines[0]
     );
@@ -305,13 +308,13 @@ fn resizing_help_names_a_size_and_a_tiling() {
     project(dir.path(), ART);
     let scene = scene_text(&[entity("cube", "models/cube", 0.0, 1.0, "")]);
     let s = surfaces(dir.path(), Platform::N64, &scene);
-    let line = &s.report_lines(&|_| (1, 1))[0];
+    let line = &s.report_lines(1, &|_| (1, 1))[0];
     // 512 px/m against 32: a sixteenth of the size.
     assert!(
         line.contains("32x32 at the same tiling gives 32 px/m"),
         "{line}"
     );
-    let line = &s.report_lines(&|_| (4, 2))[0];
+    let line = &s.report_lines(1, &|_| (4, 2))[0];
     assert!(
         line.contains("repeats 4x2 within itself: 128x256"),
         "{line}"
@@ -328,8 +331,8 @@ fn resizing_help_names_a_size_and_a_tiling() {
     // not exactly): sixteen times the side, not thirty-two.
     let scene = scene_text(&[entity("cube", "models/cube", 0.0, 16.0, "")]);
     let s = surfaces(dir.path(), Platform::Pc, &scene);
-    let line = &s.report_lines(&|_| (1, 1))[0];
-    assert!(line.ends_with("or paint it 8192x8192"), "{line}");
+    let line = &s.report_lines(1, &|_| (1, 1))[0];
+    assert!(line.ends_with("; paint it 8192x8192"), "{line}");
 
     // A picture whose left half is its right half, and one whose isn't.
     let mut two = Vec::new();
@@ -377,4 +380,196 @@ fn wrong_art_keys_and_values_are_named() {
     std::fs::write(&path, text).unwrap();
     let e = manifest(dir.path()).unwrap_err();
     assert!(e.contains("models/house: texel_density pc: -5"), "{e}");
+}
+
+/// A 4 m right triangle facing +Z, its UVs over `repeats` of the texture.
+fn ground(root: &Path, name: &str, repeats: f32) {
+    let mut g = Gltf::new();
+    let pos = g.f32s("VEC3", &[-1.5, -1.5, 0.0, 2.5, -1.5, 0.0, -1.5, 2.5, 0.0]);
+    let nrm = g.f32s("VEC3", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    let uv = g.f32s("VEC2", &[0.0, 0.0, repeats, 0.0, 0.0, repeats]);
+    let idx = g.u16s("SCALAR", &[0, 1, 2]);
+    g.write(
+        &root.join(format!("assets/shared/models/{name}.gltf")),
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"meshes": [{{"primitives": [{{"attributes": {{"POSITION": {pos}, "NORMAL": {nrm},
+"TEXCOORD_0": {uv}}}, "indices": {idx}}}]}}]"#
+        ),
+    );
+    let path = root.join("assets/manifest.toml");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "[models.{name}]\nfile = \"models/{name}.gltf\"\ntexture = \"sprites/trim\"\n"
+    ));
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn tiling_is_offered_only_where_it_tiles_and_no_size_past_max_texture() {
+    let dir = tmp();
+    let line = |art: &str, model: &str| {
+        project(dir.path(), art);
+        ground(dir.path(), "tiled", 4.0);
+        ground(dir.path(), "once", 1.0);
+        let scene = scene_text(&[entity("g", &format!("models/{model}"), 0.0, 1.0, "")]);
+        surfaces(dir.path(), Platform::Pc, &scene).report_lines(1, &|_| (1, 1))[0].clone()
+    };
+    let limit = format!("{ART}max_texture = {{ pc = 256 }}\n");
+
+    // 64 texels over four repeats of 4 m: 64 px/m against 512.
+    let tiled = line(ART, "tiled");
+    assert!(
+        tiled.ends_with("tile it 8.0 times more often (no new memory), or paint it 512x512"),
+        "{tiled}"
+    );
+    let tiled = line(&limit, "tiled");
+    assert!(
+        tiled.ends_with("tile it 8.0 times more often (no new memory)"),
+        "{tiled}"
+    );
+
+    // One repeat: an unwrap or an atlas, which tiling would break.
+    let once = line(ART, "once");
+    assert!(
+        once.ends_with("; paint it 2048x2048") && !once.contains("tile"),
+        "{once}"
+    );
+    let once = line(&limit, "once");
+    assert!(
+        once.contains("it needs 2048x2048, past max_texture 256") && !once.contains("paint"),
+        "{once}"
+    );
+}
+
+#[test]
+fn a_stretched_unwrap_is_larger_than_seen_only_if_its_sparser_axis_is() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let front = |x: f32| {
+        let scene = scene_text(&[entity("cube", "models/cube", 0.0, 1.0, "").replace(
+            "scale: (1.0, 1.0, 1.0)",
+            &format!("scale: ({x:?}, 1.0, 1.0)"),
+        )]);
+        surfaces(dir.path(), Platform::Pc, &scene).surfaces[0].px_per_texel
+    };
+    // Four times as wide: a quarter of the texels per meter along U, so a
+    // texel of U covers four times the pixels. (The mean of the two axes
+    // only halves.)
+    let ratio = front(4.0) / front(1.0);
+    assert!((ratio - 4.0).abs() < 0.05, "{ratio}");
+}
+
+#[test]
+fn a_spread_is_measured_once_per_mesh_and_matrix_and_nothing_unseen_is_covered() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let mut entities: Vec<String> = (0..10)
+        .map(|i| entity(&format!("c{i}"), "models/cube", i as f32 * 0.1, 1.0, ""))
+        .collect();
+    entities.push(entity("big", "models/cube", 0.0, 2.0, ""));
+    // Behind the camera, and far off to a side.
+    entities.push(entity("behind", "models/cube", 40.0, 1.0, ""));
+    entities.push(entity("aside", "models/cube", 300.0, 2.0, ""));
+    let s = surfaces(dir.path(), Platform::Pc, &scene_text(&entities));
+    assert_eq!(s.surfaces.len(), 13);
+    assert_eq!((s.spreads_measured, s.culled), (2, 2), "{s:?}");
+    for x in &s.surfaces[..10] {
+        near(x.spread.median, 512.0);
+        assert!(x.screen_px > 0.0, "{x:?}");
+    }
+    assert_eq!(s.surfaces[12].screen_px, 0.0);
+    near(s.surfaces[12].spread.median, 256.0);
+}
+
+#[test]
+fn a_picture_is_read_once_per_texture_and_only_for_what_is_over() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let many: Vec<String> = (0..12)
+        .map(|i| entity(&format!("c{i}"), "models/cube", i as f32 * 0.1, 1.0, ""))
+        .collect();
+    let calls = std::cell::Cell::new(0);
+    let periods = |_: &str| {
+        calls.set(calls.get() + 1);
+        (1, 1)
+    };
+    // 512 px/m against 32 on the N64: all over, one texture.
+    let s = surfaces(dir.path(), Platform::N64, &scene_text(&many));
+    assert_eq!(s.report_lines(3, &periods).len(), 3);
+    assert_eq!(calls.get(), 1);
+    // Under target, the picture is not read at all.
+    let under = entity("big", "models/cube", 0.0, 4.0, "");
+    let s = surfaces(dir.path(), Platform::Pc, &scene_text(&[under]));
+    assert_eq!(s.report_lines(3, &periods).len(), 1);
+    assert_eq!(calls.get(), 1);
+
+    // Across scenes, one decode a platform.
+    let m = manifest(dir.path()).unwrap();
+    let assets = dir.path().join("assets");
+    let mut known = texel::Periods::default();
+    for _ in 0..3 {
+        known.get(&assets, &m, "sprites/big", Platform::N64);
+        known.get(&assets, &m, "sprites/big", Platform::Pc);
+    }
+    assert_eq!(known.decodes, 2);
+}
+
+#[test]
+fn an_expanded_tier_is_measured_with_its_own_variants() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let scene = scene_text(&[entity("c", "models/cube", 0.0, 1.0, "").replace(
+        "name: \"c\",",
+        "name: \"c\", platforms: Some((n64_expanded: Some((model: Some(\"models/house\"))))),",
+    )]);
+    let models = |target: Target| -> Vec<String> {
+        let s = surfaces(dir.path(), target, &scene);
+        s.surfaces.iter().map(|x| x.model.clone()).collect()
+    };
+    assert_eq!(models(Target::N64), ["models/cube"]);
+    assert_eq!(
+        models(Target::N64Expanded),
+        ["models/house", "models/house"]
+    );
+}
+
+/// ADR 0120's cost figure:
+/// `cargo test --release -p trino-asset-pipeline --test texel -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn ten_thousand_entities() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let entities: Vec<String> = (0..10_000)
+        .map(|i| {
+            let (x, z) = ((i % 100) as f32 * 2.0 - 100.0, (i / 100) as f32 * -2.0);
+            entity(&format!("c{i}"), "models/cube", x, 1.0, "").replace(
+                &format!("pos: ({x:?}, 0.0, 0.0)"),
+                &format!("pos: ({x:?}, 0.0, {z:?})"),
+            )
+        })
+        .collect();
+    let m = manifest(dir.path()).unwrap();
+    let lib = Library::load(dir.path());
+    let scene = Scene::from_ron(&scene_text(&entities)).unwrap();
+    let art = ProjectArt::load(&dir.path().join("assets"), &m, Target::Pc);
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        let resolved = trino_scene::resolve_for(&scene, &lib, 0.0, Target::Pc);
+        let resolving = start.elapsed();
+        let start = std::time::Instant::now();
+        let s = art.scene(&scene, &lib, &m);
+        println!(
+            "10000 entities: {:.1} ms, of which resolve {:.1} ms; {} surfaces, {} spreads, {} culled",
+            start.elapsed().as_secs_f64() * 1e3,
+            resolving.as_secs_f64() * 1e3,
+            s.surfaces.len(),
+            s.spreads_measured,
+            s.culled
+        );
+        assert_eq!((resolved.items.len(), s.surfaces.len()), (10_000, 10_000));
+        assert_eq!(s.spreads_measured, 1);
+        assert!(s.culled > 0);
+    }
 }

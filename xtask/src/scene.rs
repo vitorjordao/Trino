@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use trino_asset_pipeline::scene_check::{self, Checker};
-use trino_asset_pipeline::texel::{self, ProjectArt, Textures, periods_of};
+use trino_asset_pipeline::texel::{self, Periods, ProjectArt, Textures};
 use trino_scene::{Library, Scene, Target, codegen, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
@@ -156,24 +156,27 @@ fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> V
     }
     let mut out = Vec::new();
     let project = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
+    let periods = std::cell::RefCell::new(Periods::default());
     for platform in trino_asset_pipeline::Platform::ALL {
         if project.and_then(|t| t.get(platform)).is_none() {
             continue;
         }
-        let art = ProjectArt::load(&assets, &manifest, platform);
+        let art = ProjectArt::load(&assets, &manifest, platform.into());
         for (path, _) in &report.scenes {
             let Ok(scene) = Scene::load(&root.join(path)) else {
                 continue;
             };
-            let lines = art
-                .scene(&scene, lib, &manifest)
-                .report_lines(&|t| periods_of(&assets, &manifest, t, platform));
+            let surfaces = art.scene(&scene, lib, &manifest);
+            let lines = surfaces.report_lines(TEXEL_LISTED, &|t| {
+                periods.borrow_mut().get(&assets, &manifest, t, platform)
+            });
+            let off = surfaces.off_target().len();
             let at = format!("{}: [{}] texel density:", path.display(), platform.key());
-            out.extend(lines.iter().take(TEXEL_LISTED).map(|l| format!("{at} {l}")));
-            if lines.len() > TEXEL_LISTED {
+            out.extend(lines.iter().map(|l| format!("{at} {l}")));
+            if off > TEXEL_LISTED {
                 out.push(format!(
                     "{at} ... and {} more (scene budget lists all)",
-                    lines.len() - TEXEL_LISTED
+                    off - TEXEL_LISTED
                 ));
             }
         }
@@ -325,6 +328,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     let mut rows = Vec::new();
     // Texel density (issue #363), per row; `None` without a target.
     let mut texel = Vec::new();
+    let periods = std::cell::RefCell::new(Periods::default());
     for target in targets {
         let platform = trino_asset_pipeline::Platform::of(target);
         // Each platform's own models (console overrides included; a tier
@@ -365,7 +369,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 .and_then(|t| t.get(platform))
                 .map(|_| {
                     let textures = Textures::load(&assets, &manifest, platform);
-                    texel::scene_surfaces(&scene, &lib, &manifest, platform, &textures, &|id| {
+                    texel::scene_surfaces(&scene, &lib, &manifest, target, &textures, &|id| {
                         meshes.get(&id.0).map(Vec::as_slice)
                     })
                 }),
@@ -627,7 +631,9 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         }
         if let Some(t) = texel {
             let platform = trino_asset_pipeline::Platform::of(b.target);
-            let lines = t.report_lines(&|l| periods_of(&assets, &manifest, l, platform));
+            let lines = t.report_lines(usize::MAX, &|l| {
+                periods.borrow_mut().get(&assets, &manifest, l, platform)
+            });
             println!(
                 "       texel density: {} of {} textured surfaces off target",
                 lines.len(),

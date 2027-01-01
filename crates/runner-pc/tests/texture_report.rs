@@ -2,6 +2,7 @@
 //! (`TRINO_TEXTURES`, issue #363): the same project baked, uploaded by the
 //! runner and measured by the report, mip chains included.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::{Platform, bake_all, texture};
@@ -65,6 +66,19 @@ fn counted(renderer: &PcRenderer) -> u64 {
     field.split(' ').next().unwrap().parse().unwrap()
 }
 
+/// Says why nothing was compared, past the harness's capture; with
+/// `TRINO_REQUIRE_GPU` on Linux (CI's job) that is a failure.
+fn skip(why: &str, required: bool) {
+    assert!(
+        !(required && std::env::var_os("TRINO_REQUIRE_GPU").is_some()),
+        "TRINO_REQUIRE_GPU set: {why}"
+    );
+    let _ = writeln!(
+        std::io::stderr(),
+        "SKIPPED texture_report: nothing was compared: {why}"
+    );
+}
+
 #[test]
 fn the_report_counts_what_trino_textures_counts() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -73,10 +87,13 @@ fn the_report_counts_what_trino_textures_counts() {
     bake_all(&assets, Platform::Pc, &out).unwrap_or_else(|e| panic!("{e}"));
     let mut renderer = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(r) => r,
-        Err(e) => return eprintln!("skipping: no GPU ({e})"),
+        Err(e) => return skip(&format!("no GPU ({e})"), true),
     };
     if !renderer.supports_bc() {
-        return eprintln!("skipping: this GPU samples no BC, the runner uploads decoded pixels");
+        return skip(
+            "this GPU samples no BC, the runner uploads decoded pixels",
+            cfg!(target_os = "linux"),
+        );
     }
     // What the renderer holds of its own before the project's textures.
     let before = counted(&renderer);
@@ -86,7 +103,6 @@ fn the_report_counts_what_trino_textures_counts() {
 
     let entries = texture::report_project(&assets, &[Platform::Pc]).unwrap();
     assert_eq!(entries.len(), 6);
-    let mut reported = 0;
     for e in &entries {
         let r = e.platforms[0].1.as_ref().unwrap();
         let chained = !matches!(e.logical.as_str(), "sprites/plain" | "fonts/small");
@@ -96,7 +112,10 @@ fn the_report_counts_what_trino_textures_counts() {
         }
         let id = trino_core::SpriteId::from_path(&e.logical);
         assert_eq!(renderer.sprite_bytes(id), r.memory_bytes, "{}", e.logical);
-        reported += r.memory_bytes;
     }
-    assert_eq!(counted(&renderer) - before, reported);
+    // The total the command prints.
+    assert_eq!(
+        counted(&renderer) - before,
+        texture::memory_total(&entries, Platform::Pc)
+    );
 }

@@ -146,7 +146,77 @@ fn a_declared_target_is_read_by_every_command() {
     project(dir, "[art]\ntexture_budget_mb = { pc = 0.0001 }\n");
     let o = xtask(dir, &["texture", "report"]);
     assert!(!o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("boot"), "{}", text(&o));
+    assert!(text(&o).contains("OVER"), "{}", text(&o));
+}
+
+#[test]
+fn the_report_totals_and_sorts_by_memory_mips_included() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = tmp.path();
+    project(dir, "");
+    // The same pixels with a chain, last by name: as big on disk, bigger in
+    // memory.
+    let manifest = dir.join("assets/manifest.toml");
+    let mut declared = std::fs::read_to_string(&manifest).unwrap();
+    declared.push_str("[sprites.zmipped]\nfile = \"textures/check.png\"\nmipmaps = true\n");
+    std::fs::write(manifest, declared).unwrap();
+
+    let o = xtask(dir, &["texture", "report", "--platform", "pc", "--json"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let doc = json(&o);
+    let of = |i: usize| &doc["textures"][i]["platforms"][0];
+    assert_eq!(doc["textures"][0]["texture"], "sprites/zmipped", "{doc}");
+    let memory = |i: usize| of(i)["memory_bytes"].as_u64().unwrap();
+    assert!(memory(0) > memory(1), "{doc}");
+    let total = memory(0) + memory(1);
+    assert_eq!(doc["totals"][0]["memory_bytes"].as_u64(), Some(total));
+    assert!(doc["note"].as_str().unwrap().contains("RGBA8"), "{doc}");
+
+    let o = xtask(dir, &["texture", "report", "--platform", "pc"]);
+    let out = text(&o);
+    assert!(
+        out.contains(&format!("{total} B in memory with mips")) && out.contains("decoded to RGBA8"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_expanded_console_is_budgeted_with_its_own_variants() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = tmp.path();
+    project(dir, "[art]\ntexel_density = { n64 = 32 }\n");
+    let manifest = dir.join("assets/manifest.toml");
+    let mut declared = std::fs::read_to_string(&manifest).unwrap();
+    declared
+        .push_str("[models.other]\nfile = \"models/cube.prim.ron\"\ntexture = \"sprites/check\"\n");
+    std::fs::write(manifest, declared).unwrap();
+    let scene = dir.join("scenes/room.scene.ron");
+    let text_of = std::fs::read_to_string(&scene).unwrap().replace(
+        "name: \"box\",",
+        "name: \"box\", platforms: Some((n64_expanded: Some((model: Some(\"models/other\"))))),",
+    );
+    std::fs::write(scene, text_of).unwrap();
+
+    let texel = |platform: &str| {
+        let o = xtask(
+            dir,
+            &[
+                "scene",
+                "budget",
+                "scenes/room.scene.ron",
+                "--platform",
+                platform,
+                "--json",
+            ],
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let found = json(&o).to_string();
+        let at = found.find("\"texel_density\"").expect("a reading");
+        found[at..].to_string()
+    };
+    assert!(texel("n64").contains("models/cube"));
+    let expanded = texel("n64_expanded");
+    assert!(expanded.contains("models/other"), "{expanded}");
 }
 
 #[test]

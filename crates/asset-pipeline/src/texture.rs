@@ -884,6 +884,19 @@ pub fn report(platform: crate::Platform, choice: Choice, width: u32, height: u32
     }
 }
 
+/// What `platform` holds of `entries` in texture memory, mip chains
+/// included: `texture report`'s total, and on the PC what `TRINO_TEXTURES`
+/// counts for those textures.
+pub fn memory_total(entries: &[TextureEntry], platform: crate::Platform) -> u64 {
+    entries
+        .iter()
+        .flat_map(|e| &e.platforms)
+        .filter(|(p, _)| *p == platform)
+        .filter_map(|(_, r)| r.as_ref().ok())
+        .map(|r| r.memory_bytes)
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

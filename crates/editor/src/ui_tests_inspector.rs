@@ -587,15 +587,31 @@ fn inspector_rows_fit_the_window_with_every_card_open() {
     }
 }
 
-/// The Model component's texel density reading (issue #363): a line per
-/// platform the project targets for the selected entity, and nothing in a
-/// project without `[art] texel_density`.
+/// The texel density reading (issue #363): a line per platform the project
+/// targets for the selected entity, a prefab instance with its parts
+/// included, and nothing in a project without `[art] texel_density`.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn the_inspector_reads_the_selections_texel_density() {
     use crate::app::Cmd;
     let art = |declared: bool| {
         move |_: &std::path::Path, project: &std::path::Path| {
+            std::fs::write(
+                project.join("prefabs/stack.prefab.ron"),
+                "(version: 13, root: (name: \"stack\", children: [\
+                 (name: \"low\", model: Some((path: \"models/crate\"))),\
+                 (name: \"high\", transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                 scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/crate\")))]))",
+            )
+            .unwrap();
+            let path = project.join("scenes/showcase.scene.ron");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let text = text.replacen(
+                "entities: [",
+                "entities: [(name: \"stacked\", prefab: Some((path: \"prefabs/stack\"))),",
+                1,
+            );
+            std::fs::write(&path, text).unwrap();
             if !declared {
                 return;
             }
@@ -625,6 +641,17 @@ fn the_inspector_reads_the_selections_texel_density() {
             let lines = |text: &str| h.query_all_by_label_contains(text).count();
             assert_eq!(lines("px/m, target 512: under"), 2);
             assert_eq!(lines("px/m, target"), 3);
+        }
+        // A prefab instance reads its parts: four surfaces on the PC.
+        let stacked = find(&h.state().doc.scene, "stacked");
+        h.state_mut().cmds.push(Cmd::Select(Some(stacked)));
+        h.run_steps(6);
+        assert_eq!(
+            h.query_all_by_label_contains("px/m, target").count(),
+            if declared { 3 } else { 0 }
+        );
+        if declared {
+            assert_eq!(h.query_all_by_label_contains("(+1 more)").count(), 3);
         }
         leave_temp_project(&repo);
     }

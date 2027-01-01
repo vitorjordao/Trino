@@ -874,6 +874,11 @@ const STORY_SOURCES: [(&str, bool); 3] = [
     ("assets/3ds", true),
 ];
 
+/// Asks the text files' watcher to follow one more folder (a scene opened
+/// from outside `scenes/`), with its subfolders when `true`. It owns the
+/// watcher.
+pub(crate) type WatchFolder = Box<dyn FnMut(&Path, bool) -> bool>;
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -1041,10 +1046,8 @@ pub struct App {
     pub(crate) asset_events: Receiver<pipeline::watch::Changed>,
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
-    /// The text files' watcher, asked to follow one more folder (a scene
-    /// opened from outside `scenes/`), with its subfolders when `true`. It
-    /// owns the watcher.
-    pub(crate) watch_folder: Box<dyn FnMut(&Path, bool) -> bool>,
+    /// The text files' watcher.
+    pub(crate) watch_folder: WatchFolder,
     /// What the file watcher follows: what `App::new` registered, and the
     /// folders [`App::watch_folder`] added since.
     watched: crate::scenes::Watched,

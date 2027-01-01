@@ -2302,10 +2302,12 @@ since #122.
   `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
   check|stress|list`: pure checks over the baked TMDL per platform (origin, footprint,
   foundation, borders, coplanar faces), and a deterministic stress scene with its sheet.
-  Runs along a path are `trino_scene::run::expand`; `kit::loosen` keeps every socket within
-  what the parts hide; `kit::ground` finds floating foundations. The editor's **Kit** tab
-  (Window menu) snaps parts by socket, turns, changes variant and replaces, one undo step
-  each. Nothing of a kit reaches a console.
+  A scene's `run` (scene 18) is expanded by the resolve (`run::expand`) into ordinary pieces,
+  following entities tagged or layered `ground` (not mesh colliders). `loosen` turns matrix,
+  collider and children together, cut so no socket drifts past what the parts hide.
+  `scene check` names floating `foundation` parts (the entity's `kit`) and cut limits. The
+  editor's **Kit** tab (Window menu) snaps parts by socket, turns, changes variant and
+  replaces, and Arrange has Loosen, one undo step each. Nothing of a kit reaches a console.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key

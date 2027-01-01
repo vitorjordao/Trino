@@ -179,6 +179,9 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
     if scenes {
         list.walk(&project.join("scenes"), "scenes", &|_| true)?;
         list.walk(&project.join("prefabs"), "prefabs", &|_| true)?;
+        // A scene's runs are expanded from their kits (issue #370).
+        let kits = trino_scene::kit::KITS_DIR;
+        list.walk(&project.join(kits), kits, &|_| true)?;
         for (name, decl) in &manifest.scenes {
             let file = project.join(&decl.file);
             list.file(&file, &format!("scene:{name}"));
@@ -379,5 +382,24 @@ mod tests {
         assert_ne!(both, first);
         std::fs::write(&second, "(version: 11, name: \"south 2\")").unwrap();
         assert_ne!(hash(), both);
+    }
+
+    /// Issue #370: a run's pieces come from its kit, so a kit is an input of
+    /// a baked scene.
+    #[test]
+    fn a_kit_is_listed_for_a_project_that_bakes_scenes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(root.join("kits")).unwrap();
+        let manifest = "version = 1\n[scenes.bay]\nfile = \"scenes/bay.scene.ron\"\n";
+        std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
+        let hash = || inputs(&root.join("assets")).unwrap().hash;
+        let without = hash();
+        std::fs::write(root.join("kits/town.kit.ron"), "(a)").unwrap();
+        let with = hash();
+        assert_ne!(with, without);
+        std::fs::write(root.join("kits/town.kit.ron"), "(ab)").unwrap();
+        assert_ne!(hash(), with);
     }
 }

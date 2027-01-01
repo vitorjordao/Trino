@@ -2619,6 +2619,19 @@ impl App {
                         .log
                         .toast(Level::Error, format!("{}: {e}", p.display())),
                 }
+            } else if s.ends_with(trino_scene::kit::KIT_EXT) {
+                // A kit (issue #370): the tab and every run follow it.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        crate::kit::changed(self);
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.log.toast(Level::Error, e),
+                }
             } else if s.ends_with(".material.ron") || s.ends_with(".prefab.ron") {
                 match self.lib.reload_file(Path::new(""), &p) {
                     Ok(Some(logical)) => {
@@ -5205,6 +5218,7 @@ impl App {
 
     /// The *Arrange* menu (also reachable from the command palette).
     fn arrange_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::kit::KitCmd;
         use crate::ops::AlignTo;
         let n = self.doc.selection().len();
         ui.label(
@@ -5235,6 +5249,24 @@ impl App {
             {
                 self.cmds.push(Cmd::Distribute(axis));
             }
+        }
+        ui.separator();
+        // (Issue #370: a seeded turn, offset and scale over the authored
+        // transforms; again for another seed.)
+        if ui
+            .add_enabled(
+                n >= 1,
+                egui::Button::new(format!("{}  Loosen", icon::DICE_FIVE)),
+            )
+            .clicked()
+        {
+            self.cmds.push(Cmd::Kit(KitCmd::Loosen));
+        }
+        if ui
+            .add_enabled(n >= 1, egui::Button::new("Take loosening off"))
+            .clicked()
+        {
+            crate::kit::tighten(self);
         }
         ui.separator();
         if ui
@@ -5414,6 +5446,8 @@ impl App {
         add(label.into(), "GameObject", Cmd::Open(replace));
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
         add("Array…".into(), "Arrange", Cmd::Open(Dialog::array()));
+        use crate::kit::KitCmd;
+        add("Loosen".into(), "Arrange", Cmd::Kit(KitCmd::Loosen));
         for (axis, name) in [(0, "X"), (1, "Y"), (2, "Z")] {
             for (to, t) in [
                 (AlignTo::Min, "min"),
@@ -7632,11 +7666,10 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::SaveSnapSteps => app.save_snap_steps(),
             ViewAction::Drop(payload, at) => app.cmds.push(Cmd::AddAsset(payload, Some(at))),
             ViewAction::KitPointer(from, dir) => {
-                let at = crate::kit::pointed(app, from, dir);
-                app.kit.ghost = at.and_then(|at| crate::kit::snap(app, at));
+                app.kit.ghost = crate::kit::aim(app, from, dir).1;
             }
             ViewAction::KitPlace(from, dir) => {
-                if let Some(at) = crate::kit::pointed(app, from, dir) {
+                if let Some(at) = crate::kit::aim(app, from, dir).0 {
                     app.cmds.push(Cmd::Kit(crate::kit::KitCmd::Place(at)));
                 }
             }

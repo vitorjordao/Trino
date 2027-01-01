@@ -5,15 +5,17 @@
 //! `panels/kit.rs`.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use trino_core::{Mat34, ModelId, Vec3};
 use trino_scene::kit::geom::{PartGeom, part_geom};
 use trino_scene::kit::place::{Placement, placed};
 use trino_scene::kit::snap::{Snapped, Standing, snap_to};
-use trino_scene::kit::{self, Kit, Part};
-use trino_scene::{Entity, PrefabInstance, Target};
+use trino_scene::kit::{Kit, Part};
+use trino_scene::{Entity, Library, PrefabInstance, Target};
 
 use crate::app::{App, Cmd};
+use crate::project::Project;
 
 /// What the tab and its keys ask for.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,19 +30,15 @@ pub enum KitCmd {
     Replace,
     /// Put the picked part where the pointer is, in the world.
     Place(Vec3),
+    /// Arrange › Loosen the selection.
+    Loosen,
     Stop,
 }
 
 #[derive(Default)]
 pub struct KitState {
-    /// The chosen kit's file when it was read, and when it was last asked
-    /// after.
-    seen: Option<(Option<std::time::SystemTime>, f64)>,
-    /// The kits of the project, by name.
-    pub names: Vec<String>,
-    /// The one the tab shows.
+    /// The kit the tab shows, by name.
     pub chosen: Option<String>,
-    pub loaded: Option<Result<Kit, String>>,
     /// The part and variant picked: the next click in the Scene view puts it.
     pub armed: Option<(String, usize)>,
     /// Quarter turns asked for.
@@ -48,7 +46,7 @@ pub struct KitState {
     /// Where the picked part would go.
     pub ghost: Option<Snapped>,
     /// Each prefab's geometry in its own space, and the bake it is of.
-    geoms: HashMap<String, Result<PartGeom, String>>,
+    geoms: HashMap<String, Result<Rc<PartGeom>, String>>,
     of: Option<(u64, u64)>,
 }
 
@@ -60,57 +58,32 @@ impl KitState {
     }
 }
 
-/// Read the kits again (the tab's Refresh, or a change on disk).
-pub fn reload(app: &mut App) {
-    let names: Vec<String> = kit::kit_files(&app.project.root)
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect();
-    let chosen = app
-        .kit
-        .chosen
-        .clone()
-        .filter(|c| names.contains(c))
-        .or_else(|| names.first().cloned());
-    app.kit.loaded = chosen.as_ref().map(|name| {
-        Kit::load(
-            &app.project
-                .root
-                .join(kit::KITS_DIR)
-                .join(format!("{name}{}", kit::KIT_EXT)),
-        )
-    });
-    app.kit.names = names;
-    app.kit.chosen = chosen;
+/// The names of the project's kits that load.
+pub fn names(app: &App) -> Vec<String> {
+    let all = app.lib.kits.keys();
+    all.filter_map(|k| Some(k.strip_prefix("kits/")?.to_string()))
+        .collect()
+}
+
+/// The chosen kit's name in the library (`kits/<name>`), the first one until
+/// another is chosen.
+pub fn chosen_key(app: &App) -> Option<String> {
+    let named = app.kit.chosen.as_ref().map(|c| format!("kits/{c}"));
+    named
+        .filter(|k| app.lib.kits.contains_key(k))
+        .or_else(|| app.lib.kits.keys().next().cloned())
+}
+
+/// The chosen kit.
+pub fn chosen(app: &App) -> Option<&Kit> {
+    app.lib.kits.get(&chosen_key(app)?)
+}
+
+/// The kits changed: nothing read from them is kept.
+pub fn changed(app: &mut App) {
     app.kit.geoms.clear();
     app.kit.of = None;
-}
-
-fn stamp(app: &App) -> Option<std::time::SystemTime> {
-    let name = app.kit.chosen.as_ref()?;
-    let file = app
-        .project
-        .root
-        .join(kit::KITS_DIR)
-        .join(format!("{name}{}", kit::KIT_EXT));
-    std::fs::metadata(file).ok()?.modified().ok()
-}
-
-/// Read the kits on the tab's first frame, and again when the chosen file has
-/// changed (looked at once a second at most).
-pub fn follow(app: &mut App, now: f64) {
-    match app.kit.seen {
-        None => reload(app),
-        Some((seen, checked)) => {
-            if now - checked < 1.0 {
-                return;
-            }
-            if stamp(app) != seen {
-                reload(app);
-            }
-        }
-    }
-    app.kit.seen = Some((stamp(app), now));
+    app.kit.ghost = None;
 }
 
 pub fn apply(app: &mut App, cmd: KitCmd) {
@@ -133,6 +106,17 @@ pub fn apply(app: &mut App, cmd: KitCmd) {
             if let Some((part, logical)) = armed_prefab(app) {
                 let paths = replaceable(app, &part.name);
                 if !paths.is_empty() {
+                    // What each is now, in the same step.
+                    if let Some(kit) = chosen_key(app) {
+                        for path in &paths {
+                            if let Some(e) = app.doc.scene.get_mut(path) {
+                                e.kit = Some(trino_scene::art::KitRef {
+                                    kit: kit.clone(),
+                                    part: part.name.clone(),
+                                });
+                            }
+                        }
+                    }
                     app.cmds.push(Cmd::ReplaceWith {
                         paths,
                         logical,
@@ -150,13 +134,54 @@ pub fn apply(app: &mut App, cmd: KitCmd) {
                 });
             }
         }
+        KitCmd::Loosen => loosen(app),
         KitCmd::Stop => app.kit.disarm(),
     }
 }
 
-/// The chosen kit, when it loads.
-pub fn chosen(app: &App) -> Option<&Kit> {
-    app.kit.loaded.as_ref()?.as_ref().ok()
+/// Arrange › Loosen: a seeded turn, offset and scale on the selected
+/// entities, kept on each (`loosen`) so it can be done again or taken off.
+/// The limits are what a part of its kit hides.
+fn loosen(app: &mut App) {
+    use trino_scene::kit::loosen::{Limits, held};
+    let usual = Limits {
+        turn: 2.0,
+        offset: 0.03,
+        scale: 0.02,
+    };
+    for path in app.doc.selection() {
+        let Some(e) = app.doc.scene.get(&path) else {
+            continue;
+        };
+        let hide = (e.kit.as_ref())
+            .and_then(|k| app.lib.kits.get(&k.kit))
+            .map(Kit::hide);
+        let limits = match hide {
+            Some(hide) => held(&usual, &trino_scene::kit::scene::corners(&app.lib, e), hide),
+            None => usual,
+        };
+        // (Again: the next seed.)
+        let seed = e.loosen.map_or(1, |l| l.seed.wrapping_add(1));
+        if let Some(e) = app.doc.scene.get_mut(&path) {
+            e.loosen = Some(trino_scene::art::LoosenDef {
+                seed,
+                turn: limits.turn,
+                offset: limits.offset,
+                scale: limits.scale,
+            });
+        }
+    }
+}
+
+/// Take the selected entities' loosening off.
+pub fn tighten(app: &mut App) {
+    for path in app.doc.selection() {
+        if let Some(e) = app.doc.scene.get_mut(&path)
+            && e.loosen.is_some()
+        {
+            e.loosen = None;
+        }
+    }
 }
 
 /// The prefab of the picked part.
@@ -167,28 +192,38 @@ pub fn armed_prefab(app: &App) -> Option<(Part, String)> {
     Some((part.clone(), prefab.clone()))
 }
 
-/// `prefab`'s geometry in its own space.
-fn geom(app: &mut App, prefab: &str) -> Result<PartGeom, String> {
+/// `prefab`'s geometry in its own space, read from its bake once.
+fn cached(
+    state: &mut KitState,
+    project: &Project,
+    (lib, lib_rev): (&Library, u64),
+    prefab: &str,
+) -> Result<Rc<PartGeom>, String> {
     // (A new bake or an edited prefab makes it again.)
-    let of = (app.project.generation, app.lib.rev());
-    if app.kit.of != Some(of) {
-        app.kit.geoms.clear();
-        app.kit.of = Some(of);
+    let of = (project.generation, lib_rev);
+    if state.of != Some(of) {
+        state.geoms.clear();
+        state.of = Some(of);
     }
-    if let Some(g) = app.kit.geoms.get(prefab) {
+    if let Some(g) = state.geoms.get(prefab) {
         return g.clone();
     }
-    let models: HashMap<u32, &[u8]> = app
-        .project
+    let models: HashMap<u32, &[u8]> = project
         .models
         .iter()
         .map(|(logical, m)| (trino_core::asset_id(logical), &m.tmdl[..]))
         .collect();
-    let made = part_geom(&app.lib, prefab, Target::Pc, &|id: ModelId| {
+    let made = part_geom(lib, prefab, Target::Pc, &|id: ModelId| {
         models.get(&id.0).copied()
-    });
-    app.kit.geoms.insert(prefab.to_string(), made.clone());
+    })
+    .map(Rc::new);
+    state.geoms.insert(prefab.to_string(), made.clone());
     made
+}
+
+fn geom(app: &mut App, prefab: &str) -> Result<Rc<PartGeom>, String> {
+    let lib = (&*app.lib, app.lib.rev());
+    cached(&mut app.kit, &app.project, lib, prefab)
 }
 
 /// The turn and place of `m`, when it is a move and a turn about Y only.
@@ -204,80 +239,145 @@ fn upright(m: &Mat34) -> Option<Placement> {
         })
 }
 
-/// Every instance of a part of `kit` in the scene: its place in the tree, its
-/// part and prefab, and where it stands.
-pub fn parts_in(scene: &[Entity], kit: &Kit) -> Vec<(Vec<usize>, Part, String, Placement)> {
-    fn walk(
-        list: &[Entity],
-        kit: &Kit,
+/// Every instance of a part of `kit` in the scene: its part and prefab, and
+/// where it stands.
+fn parts_in<'a>(scene: &'a [Entity], kit: &'a Kit) -> Vec<(&'a Part, &'a str, Placement)> {
+    fn walk<'a>(
+        list: &'a [Entity],
+        kit: &'a Kit,
         parent: &Mat34,
-        path: &mut Vec<usize>,
-        out: &mut Vec<(Vec<usize>, Part, String, Placement)>,
+        out: &mut Vec<(&'a Part, &'a str, Placement)>,
     ) {
-        for (i, e) in list.iter().enumerate() {
-            path.push(i);
+        for e in list {
             let world = parent.mul(&e.transform.matrix());
             if let Some(p) = &e.prefab
                 && let Some(part) = kit.part_of(&p.path)
                 && let Some(at) = upright(&world)
             {
-                out.push((path.clone(), part.clone(), p.path.clone(), at));
+                out.push((part, p.path.as_str(), at));
             }
-            walk(&e.children, kit, &world, path, out);
-            path.pop();
+            walk(&e.children, kit, &world, out);
         }
     }
     let mut out = Vec::new();
-    walk(scene, kit, &Mat34::IDENTITY, &mut Vec::new(), &mut out);
+    walk(scene, kit, &Mat34::IDENTITY, &mut out);
     out
 }
 
-/// The parts standing, with their geometry in the world.
-fn standing<'k>(app: &mut App, kit: &'k Kit) -> Vec<Standing<'k>> {
-    let all = parts_in(&app.doc.scene.entities, kit);
+/// A part of the scene: where it stands, and its geometry in its own space.
+struct Here<'k> {
+    part: &'k Part,
+    geom: Rc<PartGeom>,
+    at: Placement,
+}
+
+fn here<'k>(app: &mut App, kit: &'k Kit) -> Vec<Here<'k>> {
     let mut out = Vec::new();
-    for (_, part, prefab, at) in all {
+    for (part, prefab, at) in parts_in(&app.doc.scene.entities, kit) {
         let Some(part) = kit.part(&part.name) else {
             continue;
         };
-        if let Ok(g) = geom(app, &prefab) {
-            out.push(Standing {
-                part,
-                geom: placed(&g, &at),
-            });
+        let lib = (&*app.lib, app.lib.rev());
+        if let Ok(geom) = cached(&mut app.kit, &app.project, lib, prefab) {
+            out.push(Here { part, geom, at });
         }
     }
     out
 }
 
-/// The nearest point of a ray on a standing part's faces.
-fn hit(standing: &[Standing], from: Vec3, dir: Vec3) -> Option<Vec3> {
-    let mut best: Option<f32> = None;
-    for tri in standing.iter().flat_map(|s| &s.geom.tris) {
-        let [a, b, c] = tri.0;
-        let (e1, e2) = (b - a, c - a);
-        let p = dir.cross(e2);
-        let det = e1.dot(p);
-        if det.abs() < 1e-9 {
-            continue;
-        }
-        let s = from - a;
-        let u = s.dot(p) / det;
-        let q = s.cross(e1);
-        let v = dir.dot(q) / det;
-        let t = e2.dot(q) / det;
-        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && best.is_none_or(|b| t < b) {
-            best = Some(t);
+/// The box of `geom`'s box where `at` puts it.
+fn around(geom: &PartGeom, at: &Placement) -> (Vec3, Vec3) {
+    let mut min = Vec3::new(f32::MAX, f32::MAX, f32::MAX);
+    let mut max = Vec3::new(f32::MIN, f32::MIN, f32::MIN);
+    for x in [geom.min.x, geom.max.x] {
+        for y in [geom.min.y, geom.max.y] {
+            for z in [geom.min.z, geom.max.z] {
+                let v = at.point(Vec3::new(x, y, z));
+                min = Vec3::new(min.x.min(v.x), min.y.min(v.y), min.z.min(v.z));
+                max = Vec3::new(max.x.max(v.x), max.y.max(v.y), max.z.max(v.z));
+            }
         }
     }
-    best.map(|t| from + dir * t)
+    (min, max)
+}
+
+/// Whether the ray meets the box before `best`.
+fn crosses(from: Vec3, dir: Vec3, min: Vec3, max: Vec3, best: f32) -> bool {
+    let (mut near, mut far) = (0.0f32, best);
+    for (o, d, lo, hi) in [
+        (from.x, dir.x, min.x, max.x),
+        (from.y, dir.y, min.y, max.y),
+        (from.z, dir.z, min.z, max.z),
+    ] {
+        if d.abs() < 1e-9 {
+            if o < lo || o > hi {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((lo - o) / d, (hi - o) / d);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
+}
+
+/// The nearest point of a ray on a standing part's faces: the ray is turned
+/// into each part's own space, and only where it meets its box.
+fn hit(here: &[Here], from: Vec3, dir: Vec3) -> Option<Vec3> {
+    let mut best = f32::MAX;
+    for h in here {
+        let (cos, sin) = (h.at.cos, h.at.sin);
+        let back = |d: Vec3| Vec3::new(cos * d.x - sin * d.z, d.y, sin * d.x + cos * d.z);
+        let (o, d) = (back(from - h.at.at), back(dir));
+        if !crosses(o, d, h.geom.min, h.geom.max, best) {
+            continue;
+        }
+        for tri in &h.geom.tris {
+            let [a, b, c] = tri.0;
+            let (e1, e2) = (b - a, c - a);
+            let p = d.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let s = o - a;
+            let u = s.dot(p) / det;
+            let q = s.cross(e1);
+            let v = d.dot(q) / det;
+            let t = e2.dot(q) / det;
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < best {
+                best = t;
+            }
+        }
+    }
+    (best < f32::MAX).then(|| from + dir * best)
+}
+
+/// The parts that can matter to one placed at `pointer`: those within `reach`
+/// of it, in the world. Only these are turned into the world.
+fn near<'k>(here: &[Here<'k>], pointer: Vec3, reach: f32) -> Vec<Standing<'k>> {
+    here.iter()
+        .filter(|h| {
+            let (min, max) = around(&h.geom, &h.at);
+            let d = |v: f32, lo: f32, hi: f32| (lo - v).max(v - hi).max(0.0);
+            let (x, y, z) = (
+                d(pointer.x, min.x, max.x),
+                d(pointer.y, min.y, max.y),
+                d(pointer.z, min.z, max.z),
+            );
+            x * x + y * y + z * z <= reach * reach
+        })
+        .map(|h| Standing {
+            part: h.part,
+            geom: placed(&h.geom, &h.at),
+        })
+        .collect()
 }
 
 /// Where the pointer's ray points: on a part, else on the ground.
-pub fn pointed(app: &mut App, from: Vec3, dir: Vec3) -> Option<Vec3> {
-    let kit = chosen(app)?.clone();
-    let standing = standing(app, &kit);
-    hit(&standing, from, dir).or_else(|| {
+fn pointed(here: &[Here], from: Vec3, dir: Vec3) -> Option<Vec3> {
+    hit(here, from, dir).or_else(|| {
         (dir.y < -1e-4).then(|| {
             let mut p = from + dir * (-from.y / dir.y);
             p.y = 0.0;
@@ -286,31 +386,53 @@ pub fn pointed(app: &mut App, from: Vec3, dir: Vec3) -> Option<Vec3> {
     })
 }
 
-/// Where the picked part goes with the pointer at `pointer`.
-pub fn snap(app: &mut App, pointer: Vec3) -> Option<Snapped> {
+/// Where the picked part goes with the pointer at `pointer`, among `here`.
+fn snapped(app: &mut App, kit: &Kit, here: &[Here], pointer: Vec3) -> Option<Snapped> {
     let (part, prefab) = armed_prefab(app)?;
-    let kit = chosen(app)?.clone();
-    let local = geom(app, &prefab).ok()?;
-    let standing = standing(app, &kit);
-    let part = kit.part(&part.name)?;
+    let local = geom(app, &prefab)
+        .map_err(|e| eprintln!("DBG geom {e}"))
+        .ok()?;
+    // (A part it can join touches it, and it reaches within a grid step of
+    // the pointer.)
+    let across = local.max - local.min;
+    let reach = kit.snap + across.dot(across).sqrt() + 1.0;
     Some(snap_to(
-        &kit,
-        &standing,
-        part,
+        kit,
+        &near(here, pointer, reach),
+        kit.part(&part.name)?,
         &local,
         pointer,
         app.kit.turns,
     ))
 }
 
+/// The point the pointer's ray finds, and where the picked part would go
+/// there.
+pub fn aim(app: &mut App, from: Vec3, dir: Vec3) -> (Option<Vec3>, Option<Snapped>) {
+    let Some(kit) = chosen(app).cloned() else {
+        return (None, None);
+    };
+    let here = here(app, &kit);
+    let at = pointed(&here, from, dir);
+    let snap = at.and_then(|at| snapped(app, &kit, &here, at));
+    (at, snap)
+}
+
 /// The entity that puts the picked part at `pointer` (one undo step when the
 /// app creates it).
 pub fn entity_at(app: &mut App, pointer: Vec3) -> Option<Entity> {
     let (part, prefab) = armed_prefab(app)?;
-    let at = snap(app, pointer)?.at;
+    let chosen_kit = chosen(app)?.clone();
+    let standing = here(app, &chosen_kit);
+    let at = snapped(app, &chosen_kit, &standing, pointer)?.at;
     let round = |v: f32| (v * 1000.0).round() / 1000.0 + 0.0;
+    let kit = chosen_key(app)?;
     let mut e = Entity::new(part.name.clone());
     e.prefab = Some(PrefabInstance::new(prefab));
+    e.kit = Some(trino_scene::art::KitRef {
+        kit,
+        part: part.name.clone(),
+    });
     e.transform.pos = [round(at.at.x), round(at.at.y), round(at.at.z)];
     e.transform.rot = [0.0, at.yaw_degrees(), 0.0];
     Some(e)
@@ -358,16 +480,28 @@ pub fn ghost_lines(app: &mut App) -> Vec<[Vec3; 2]> {
     lines
 }
 
-/// The selected instances of the chosen kit's parts.
-fn selected(app: &App) -> Vec<(Vec<usize>, Part, String, Placement)> {
+/// The selected instances of the chosen kit's parts. (Each is walked to from
+/// the root: the tab asks on every frame, whatever the scene holds.)
+fn selected(app: &App) -> Vec<(Vec<usize>, Part, String)> {
     let Some(kit) = chosen(app) else {
         return Vec::new();
     };
-    let sel = app.doc.selection();
-    parts_in(&app.doc.scene.entities, kit)
-        .into_iter()
-        .filter(|(path, ..)| sel.contains(path))
-        .collect()
+    let found = |path: Vec<usize>| {
+        let mut list = &app.doc.scene.entities;
+        let mut world = Mat34::IDENTITY;
+        let mut entity = None;
+        for &i in &path {
+            let e = list.get(i)?;
+            world = world.mul(&e.transform.matrix());
+            list = &e.children;
+            entity = Some(e);
+        }
+        let prefab = &entity?.prefab.as_ref()?.path;
+        let part = kit.part_of(prefab)?;
+        upright(&world)?;
+        Some((path, part.clone(), prefab.clone()))
+    };
+    app.doc.selection().into_iter().filter_map(found).collect()
 }
 
 /// Turn the picked part, or the selected ones, by `quarters`.
@@ -405,7 +539,7 @@ pub fn next_variant(app: &mut App) -> Vec<(Vec<usize>, String)> {
     }
     selected(app)
         .into_iter()
-        .filter_map(|(path, part, prefab, _)| {
+        .filter_map(|(path, part, prefab)| {
             let at = part.prefabs.iter().position(|p| *p == prefab)?;
             let next = part.prefabs.get((at + 1) % part.prefabs.len())?;
             (*next != prefab).then(|| (path, next.clone()))
@@ -423,7 +557,7 @@ pub fn replaceable(app: &App, part: &str) -> Vec<Vec<usize>> {
     };
     selected(app)
         .into_iter()
-        .filter(|(_, p, ..)| p.kind == kind)
+        .filter(|(_, p, _)| p.kind == kind)
         .map(|(path, ..)| path)
         .collect()
 }

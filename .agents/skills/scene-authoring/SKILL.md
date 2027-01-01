@@ -126,6 +126,16 @@ Assembling as text:
   break kits as a scene (open it in the editor) and its sheet.
 - `cargo xtask kit list [--json]` lists the project's kits.
 - Replacing a part: change its `prefab.path` to another part of the same kind; its overrides stay.
+- Say what an instance is with `kit: Some((kit: "kits/town", part: "footing"))` (scene 18). The
+  Kit tab writes it. `scene check` then names each `foundation` part that floats above the ground,
+  the ground being the entities tagged `ground` (or on the `ground` physics layer) with a box or
+  ramp collider.
+- A run: an entity with a `points` prop (`Vec3s`, drawn as a path gizmo) and
+  `run: Some((kit: "kits/town", name: "retaining_wall", seed: 3, ground: Slope))` becomes the
+  pieces on resolve. `ground` is `None` (follow the path's own heights), `Slope` or `Step`.
+- `loosen: Some((seed: 1, turn: 2.0, offset: 0.03, scale: 0.02))` crooks an instance (or a run's
+  pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
+  hides are cut with a warning. In the editor: Arrange > Loosen.
 
 Planning a kit (issue #364): pick the footprint from the smallest room the game needs, make
 `snap` half of it, and list walls, corners (in and out), openings, a foundation and a roof edge

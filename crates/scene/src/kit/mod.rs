@@ -29,6 +29,7 @@ pub mod geom;
 pub mod ground;
 pub mod loosen;
 pub mod place;
+pub mod scene;
 pub mod snap;
 pub mod stress;
 

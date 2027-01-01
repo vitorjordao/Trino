@@ -1,0 +1,284 @@
+//! A kit in a scene (issue #370): what the resolve needs to expand a run and
+//! to loosen a part, read from the library alone, without a mesh.
+
+use trino_core::path::PathShape;
+use trino_core::physics::{Aabb, Solid, raycast_solids};
+use trino_core::{Mat34, Vec3};
+
+use crate::art::{LoosenDef, RunDef, RunGround};
+use crate::kit::Kit;
+use crate::kit::loosen::{Limits, held, seed_for};
+use crate::run::{Expanded, Follow, RunInput, expand};
+use crate::{DrawItem, Entity, Library, PrefabInstance, PropValue, v3};
+
+/// The tag and the collision layer that say what a run stands on and a
+/// foundation must reach.
+pub const GROUND: &str = "ground";
+
+/// Is this a piece of the ground: tagged [`GROUND`], or on the layer of that
+/// name?
+pub fn is_ground(lib: &Library, tags: &[String], layer: Option<u16>) -> bool {
+    tags.iter().any(|t| t == GROUND) || (layer.is_some() && layer == lib.physics.bit(GROUND))
+}
+
+/// The solids of the items that are the ground (not a run's own pieces). A
+/// mesh collider is none: nothing here has its triangles.
+pub fn ground_solids(lib: &Library, items: &[DrawItem]) -> Vec<Solid> {
+    items
+        .iter()
+        .filter(|i| i.art.as_ref().is_none_or(|a| a.run.is_none()))
+        .filter(|i| is_ground(lib, &i.tags, i.collider.map(|c| c.layer)))
+        .filter_map(|i| i.collider?.world_solid(&i.matrix))
+        .collect()
+}
+
+/// The seed and limits `entity`, whose name path is `name`, is loosened with:
+/// the limits cut so that two parts of its kit (or of the run it is a piece
+/// of, `hide`) never come apart by more than they hide.
+pub fn loosening(
+    lib: &Library,
+    entity: &Entity,
+    name: &str,
+    def: &LoosenDef,
+    hide: Option<f32>,
+) -> (u32, Limits) {
+    let asked = asked(def);
+    let own = entity.kit.as_ref().and_then(|k| lib.kits.get(&k.kit));
+    let limits = match own.map(Kit::hide).or(hide) {
+        Some(hide) if asked.is_valid() => held(&asked, &corners(lib, entity), hide),
+        _ => asked,
+    };
+    (seed_for(def.seed, name), limits)
+}
+
+fn asked(def: &LoosenDef) -> Limits {
+    Limits {
+        turn: def.turn,
+        offset: def.offset,
+        scale: def.scale,
+    }
+}
+
+/// The limits `entity`'s `loosen` is cut to, `None` while it is applied as
+/// written. A run's are those its first segment holds.
+pub fn loosen_cut(lib: &Library, entity: &Entity) -> Option<Limits> {
+    let def = entity.loosen.as_ref()?;
+    let cut = match &entity.run {
+        Some(run) => {
+            let kit = lib.kits.get(&run.kit)?;
+            let segment = kit.run(&run.name)?.segments.first()?;
+            let mut piece = Entity::new("segment");
+            piece.prefab = Some(PrefabInstance::new(segment.clone()));
+            loosening(lib, &piece, "", def, Some(kit.hide())).1
+        }
+        None => loosening(lib, entity, "", def, None).1,
+    };
+    (cut != asked(def)).then_some(cut)
+}
+
+/// The top of the ground under `p`, if any is there.
+pub fn height(ground: &[Solid], p: Vec3) -> Option<f32> {
+    let top = ground.iter().map(|s| s.aabb.max.y).reduce(f32::max)? + 1.0;
+    let from = Vec3::new(p.x, top, p.z);
+    let down = Vec3::new(0.0, -1.0, 0.0);
+    raycast_solids(from, down, 1.0e5, u16::MAX, ground).map(|hit| top - hit.t)
+}
+
+/// The box of the models `entity` draws, in the space `parent` takes it to.
+fn bounds_under(lib: &Library, entity: &Entity, parent: &Mat34, depth: u8, out: &mut Option<Aabb>) {
+    let at = parent.mul(&entity.transform.matrix());
+    if let Some((min, max)) = entity
+        .model
+        .as_ref()
+        .and_then(|m| lib.model_bounds.get(&m.path))
+    {
+        let b = Aabb {
+            min: v3(*min),
+            max: v3(*max),
+        }
+        .transformed(&at);
+        *out = Some(match out {
+            Some(a) => Aabb {
+                min: Vec3::new(
+                    a.min.x.min(b.min.x),
+                    a.min.y.min(b.min.y),
+                    a.min.z.min(b.min.z),
+                ),
+                max: Vec3::new(
+                    a.max.x.max(b.max.x),
+                    a.max.y.max(b.max.y),
+                    a.max.z.max(b.max.z),
+                ),
+            },
+            None => b,
+        });
+    }
+    if depth < 8 {
+        if let Some(inst) = &entity.prefab {
+            prefab_under(lib, inst, &at, depth + 1, out);
+        }
+        for child in &entity.children {
+            bounds_under(lib, child, &at, depth + 1, out);
+        }
+    }
+}
+
+fn prefab_under(
+    lib: &Library,
+    inst: &PrefabInstance,
+    parent: &Mat34,
+    depth: u8,
+    out: &mut Option<Aabb>,
+) {
+    if let Ok((root, _)) = lib.expand(inst) {
+        bounds_under(lib, &root, parent, depth, out);
+    }
+}
+
+/// The lowest point, in the world, of what the item `at` draws: itself and
+/// the parts of the prefab under it, which follow it in the list with its
+/// owner. None when no model's bounds are known. The items say it, so a part
+/// placed inside another prefab is measured like one placed in the scene.
+pub fn lowest_drawn(lib: &Library, items: &[DrawItem], at: usize) -> Option<f32> {
+    let item = items.get(at)?;
+    let below = format!("{}/", item.name);
+    let under = items[at + 1..]
+        .iter()
+        .take_while(|u| u.owner == item.owner && u.name.starts_with(&below));
+    std::iter::once(item)
+        .chain(under)
+        .filter_map(|u| {
+            let (min, max) = lib.model_bounds.get(&u.model.as_ref()?.1)?;
+            let b = Aabb {
+                min: v3(*min),
+                max: v3(*max),
+            };
+            Some(b.transformed(&u.matrix).min.y)
+        })
+        .reduce(f32::min)
+}
+
+/// The eight corners of what `entity` draws, from its own origin, its scale
+/// and turn applied: none when no model's bounds are known.
+pub fn corners(lib: &Library, entity: &Entity) -> Vec<Vec3> {
+    let mut own = entity.clone();
+    own.transform.pos = [0.0; 3];
+    let mut out = None;
+    bounds_under(lib, &own, &Mat34::IDENTITY, 0, &mut out);
+    let Some(b) = out else {
+        return Vec::new();
+    };
+    (0..8)
+        .map(|i| {
+            let pick = |bit: usize, lo: f32, hi: f32| if i & bit != 0 { hi } else { lo };
+            Vec3::new(
+                pick(1, b.min.x, b.max.x),
+                pick(2, b.min.y, b.max.y),
+                pick(4, b.min.z, b.max.z),
+            )
+        })
+        .collect()
+}
+
+/// The path the `Vec3s` prop `key` of `entity` draws in the world, as the
+/// editor places it (ADR 0108): the schema's gizmo says whether it is closed,
+/// smooth and scaled, and where it starts.
+fn path(
+    lib: &Library,
+    entity: &Entity,
+    key: &str,
+    world: &Mat34,
+) -> Option<(Vec<Vec3>, PathShape, bool)> {
+    let (block, points) = entity.blocks().find_map(|b| {
+        b.fields.iter().find_map(|f| match &f.value {
+            PropValue::Vec3s(v) if f.key == key => Some((b, v)),
+            _ => None,
+        })
+    })?;
+    let gizmo = lib
+        .props_schema
+        .as_ref()
+        .and_then(|s| s.kind(&block.kind))
+        .and_then(|k| k.field(key))
+        .and_then(|f| f.gizmo.as_ref());
+    let mut frame = *world;
+    if !gizmo.is_some_and(|g| g.scaled) {
+        for k in 0..3 {
+            let len = Vec3::new(frame.m[0][k], frame.m[1][k], frame.m[2][k]);
+            let len = trino_core::math3d::sqrt(len.dot(len));
+            if len > 0.0 {
+                for row in &mut frame.m {
+                    row[k] /= len;
+                }
+            }
+        }
+    }
+    let offset = gizmo
+        .and_then(|g| g.offset.as_ref())
+        .and_then(|key| block.fields.iter().find(|f| f.key == *key))
+        .and_then(|f| match f.value {
+            PropValue::Vec3(p) => Some(v3(p)),
+            _ => None,
+        })
+        .unwrap_or(Vec3::ZERO);
+    let points = points
+        .iter()
+        .map(|&p| frame.transform_point(v3(p) + offset))
+        .collect();
+    let shape = match gizmo {
+        Some(g) if g.smooth.of(&block.fields) => PathShape::Smooth,
+        _ => PathShape::Straight,
+    };
+    let closed = gizmo.is_some_and(|g| g.closed.of(&block.fields));
+    Some((points, shape, closed))
+}
+
+/// The pieces of `entity`'s run, in the world. `world` is the entity's own
+/// matrix and `ground` what it may stand on. Err names what is missing.
+pub fn run_pieces(
+    lib: &Library,
+    entity: &Entity,
+    run: &RunDef,
+    world: &Mat34,
+    ground: &[Solid],
+) -> Result<Expanded, String> {
+    let kit = lib
+        .kits
+        .get(&run.kit)
+        .ok_or_else(|| format!("unknown kit `{}`", run.kit))?;
+    let def = kit
+        .run(&run.name)
+        .ok_or_else(|| format!("kit `{}` has no run `{}`", run.kit, run.name))?;
+    // (A prop that is not there is `art::problems`' to say.)
+    let Some((points, shape, closed)) = path(lib, entity, &run.points, world) else {
+        return Ok(Expanded::default());
+    };
+    // How thick a segment is, for the joints at a turn.
+    let depth = def
+        .segments
+        .first()
+        .map(|p| {
+            let mut b = None;
+            prefab_under(lib, &PrefabInstance::new(p), &Mat34::IDENTITY, 0, &mut b);
+            b
+        })
+        .and_then(|b| b.map(|b| b.max.z - b.min.z))
+        .unwrap_or(kit.footprint[2]);
+    let under = |p: Vec3| height(ground, p);
+    let follow = match run.ground {
+        RunGround::None => Follow::Path,
+        RunGround::Step => Follow::Step,
+        RunGround::Slope => Follow::Slope,
+    };
+    Ok(expand(&RunInput {
+        points: &points,
+        shape,
+        closed,
+        run: def,
+        length: def.length.unwrap_or(kit.footprint[0]),
+        depth,
+        seed: run.seed,
+        follow,
+        ground: Some(&under),
+    }))
+}

@@ -62,16 +62,22 @@ straight path sharper than `max_turn` splits the path into spans and is reported
 corner part. Variants come from the seed and never repeat beside themselves. The resolve turns
 the pieces into ordinary items, so later stages cannot tell a run from a row placed by hand.
 
+The ground a run follows is the scene's own: the solids of the entities tagged `ground`, or on
+the `ground` layer of `assets/physics.ron`. The resolve walks the scene once, collects them, and
+walks it again when a run asks for the ground. Mesh colliders give no solid, so a run does not
+follow a mesh terrain yet: that needs the ground service of #375.
+
 Rejected: writing the pieces into the scene file. A path moved would leave them behind, and a
 40 m wall is dozens of entities to diff.
 
 ### 6. Loosen is kept as seed and limits, and applied by the resolve
 
 `loosen: (seed, turn, offset, scale)` on an entity; the authored transform stays. The resolve
-turns each instance's matrix (seed mixed with its place in the scene) so the drawn model, the
-collider and the children move together, or physics and picture part ways. The limits are cut so
-no socket drifts more than half of what the parts hide (`hide`, 5 cm by default): two neighbors
-moving apart stay within it. `scene check` says when the asked limits were cut.
+turns each instance's matrix (seed mixed with its name path) so the drawn model, the
+collider and the children move together, or physics and picture part ways. Where a kit is known
+(the entity's `kit`, or its run's), the limits are cut so no point of the part's bounds, and so no
+socket, drifts more than half of what the parts hide (`hide`, 5 cm by default): two neighbors
+moving apart stay within it. `scene check` warns when the asked limits are cut.
 
 Rejected: writing loosened transforms into the file. It loses the authored grid, so doing it
 twice drifts and undoing it needs the old values.
@@ -79,7 +85,8 @@ twice drifts and undoing it needs the old values.
 ### 7. Floating foundations are found against the scene's ground
 
 `scene check` casts down from the four corners of each `foundation` part's footprint at the
-model's lowest point (`kit::ground`) and names the parts that float and by how much.
+model's lowest point and names the parts that float and by how much. The part is the entity's
+`kit` field; the ground is the one of section 5. A scene with no ground says nothing.
 
 ### 8. The editor: a Kit tab opened on demand
 
@@ -87,7 +94,9 @@ The tab strip is full at 960 px, so Kit opens from the Window menu, beside the I
 picked there follows the pointer in the Scene view and clicks into the nearest free socket it may
 join (`kit::snap`, tested without a window; a way that closes onto a second socket wins), else the
 grid. `[` and `]` turn, `B` changes the variant, `N` replaces the selected parts of the same kind
-keeping their overrides. Each placing or replacing is one undo step.
+keeping their overrides. A placed part records its `kit` field. Each placing or replacing is one
+undo step. Arrange > Loosen writes `loosen` on the selection (again gives the next seed) with
+limits cut to what the part's kit hides, and "Take loosening off" removes it.
 
 ## Consequences
 

@@ -2,6 +2,8 @@
 //! with clicks in the Scene view, one replaced by another of its kind, a
 //! variant changed by its key, and all of it undone a step at a time.
 
+// (The editor places the sound kit: the mutations are `kit check`'s.)
+#[allow(dead_code)]
 #[path = "../../../xtask/tests/kit_fixture/mod.rs"]
 mod kit_fixture;
 
@@ -43,7 +45,7 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
     cam.look_from(Vec3::new(0.0, 30.0, -4.0), Vec3::new(0.0, 0.0, 3.0));
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Kit));
     h.run_steps(6);
-    assert_eq!(h.state().kit.names, ["grey"]);
+    assert_eq!(crate::kit::names(h.state()), ["grey"]);
 
     // Where the pointer goes, what is picked, where it lands.
     let room: [(&str, [f32; 3], [f32; 3]); 8] = [
@@ -88,6 +90,11 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
         "{with_door:?}"
     );
     assert!(h.state().kit.armed.is_none());
+    let part = |h: &egui_kittest::Harness<'static, crate::app::App>| {
+        let e = &h.state().doc.scene.entities[4];
+        e.kit.as_ref().map(|k| (k.kit.clone(), k.part.clone()))
+    };
+    assert_eq!(part(&h), Some(("kits/grey".into(), "wall_door".into())));
 
     // Another variant of the first wall, by its key.
     h.state_mut().cmds.push(Cmd::Select(Some(vec![0])));
@@ -102,6 +109,19 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
             .path,
         "prefabs/grey/wall_b"
     );
+
+    // Arrange › Loosen writes a seed and limits on it, one step of undo.
+    let loose = |h: &egui_kittest::Harness<'static, crate::app::App>| {
+        h.state().doc.scene.entities[0].loosen
+    };
+    h.state_mut()
+        .cmds
+        .push(Cmd::Kit(crate::kit::KitCmd::Loosen));
+    h.run_steps(3);
+    assert!(loose(&h).is_some_and(|l| l.turn > 0.0 && l.offset > 0.0));
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert!(loose(&h).is_none());
 
     // One step each: the variant, the door, then a part at a time.
     let undo = |h: &mut egui_kittest::Harness<'static, crate::app::App>| {

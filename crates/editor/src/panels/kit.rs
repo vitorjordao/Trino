@@ -7,52 +7,40 @@ use eframe::egui::{self, RichText};
 use crate::app::{App, Cmd};
 use crate::kit::{self, KitCmd};
 use crate::pictures::Picture;
-use crate::theme::{self, c, icon};
+use crate::theme::{self, c};
 
 const THUMB: f32 = 56.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
-    kit::follow(app, ui.input(|i| i.time));
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| body(app, ui));
 }
 
 fn body(app: &mut App, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        let chosen = app.kit.chosen.clone().unwrap_or_default();
-        let mut pick = chosen.clone();
-        egui::ComboBox::from_id_salt("kit")
-            .selected_text(if chosen.is_empty() { "no kit" } else { &chosen })
-            .truncate()
-            .show_ui(ui, |ui| {
-                for name in &app.kit.names {
-                    ui.selectable_value(&mut pick, name.clone(), name);
-                }
-            });
-        if pick != chosen {
-            app.kit.chosen = Some(pick);
-            app.kit.disarm();
-            kit::reload(app);
-        }
-        if ui
-            .button(format!("{}  Refresh", icon::ARROWS_CLOCKWISE))
-            .clicked()
-        {
-            kit::reload(app);
-        }
-    });
-    let kit = match &app.kit.loaded {
-        Some(Ok(k)) => k.clone(),
-        Some(Err(e)) => {
-            ui.label(RichText::new(e).color(c::WARN));
-            return;
-        }
-        None => {
-            ui.label(RichText::new("No kits under kits/.").color(c::TEXT_WEAK));
-            return;
-        }
+    let Some(kit) = kit::chosen(app).cloned() else {
+        ui.label(
+            RichText::new("No kits under kits/. A file that does not load is in Problems.")
+                .color(c::TEXT_WEAK),
+        );
+        return;
     };
+    let chosen = kit::chosen_key(app).unwrap_or_default();
+    let chosen = chosen.strip_prefix("kits/").unwrap_or(&chosen).to_string();
+    let mut pick = chosen.clone();
+    egui::ComboBox::from_id_salt("kit")
+        .selected_text(&chosen)
+        .truncate()
+        .show_ui(ui, |ui| {
+            for name in kit::names(app) {
+                ui.selectable_value(&mut pick, name.clone(), name);
+            }
+        });
+    if pick != chosen {
+        app.kit.chosen = Some(pick);
+        app.kit.disarm();
+        kit::changed(app);
+    }
     toolbar(app, ui);
     for part in &kit.parts {
         ui.add_space(6.0);

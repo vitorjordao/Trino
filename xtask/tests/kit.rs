@@ -169,3 +169,80 @@ fn list_names_the_kits_and_their_parts() {
     assert_eq!(v["kits"][0]["variants"], 7);
     assert_eq!(v["kits"][0]["runs"][0], "retaining_wall");
 }
+
+/// A house's footing and walls on a 20 degree slope.
+const ON_A_SLOPE: &str = r#"(version: 18, name: "slope", entities: [
+    (name: "hill", tags: ["ground"],
+     transform: (pos: (0.0, 2.185, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     collider: Some((shape: Ramp(size: (12.0, 4.37, 12.0), dir: PosX)))),
+    (name: "base",
+     transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/footing")),
+     kit: Some((kit: "kits/grey", part: "footing"))),
+    (name: "wall",
+     transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/wall_a")),
+     kit: Some((kit: "kits/grey", part: "wall")),
+     loosen: Some((seed: 1, turn: 20.0, offset: 0.5, scale: 0.2))),
+])"#;
+
+#[test]
+fn a_house_on_a_slope_floats_nowhere_until_its_foundation_is_cut_short() {
+    let on = |mutation| {
+        let p = project(mutation);
+        std::fs::create_dir_all(p.path().join("scenes")).unwrap();
+        std::fs::write(p.path().join("scenes/slope.scene.ron"), ON_A_SLOPE).unwrap();
+        let o = xtask(p.path(), &["scene", "check", "scenes/slope.scene.ron"]);
+        (o.status.success(), text(&o.stdout) + &text(&o.stderr))
+    };
+    let (ok, said) = on(Mutation::None);
+    assert!(ok, "{said}");
+    assert!(said.contains("wall: `loosen` cut to"), "{said}");
+    let (ok, said) = on(Mutation::Foundation);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("base: the foundation floats") && said.contains("above the ground"),
+        "{said}"
+    );
+}
+
+/// The same footing as a part of a house prefab, the house placed twice on
+/// the slope: once where it stands and once where it was lifted off.
+#[test]
+fn a_foundation_inside_a_prefab_is_checked_where_each_instance_stands() {
+    let p = project(Mutation::None);
+    std::fs::create_dir_all(p.path().join("scenes")).unwrap();
+    std::fs::write(
+        p.path().join("prefabs/grey/house.prefab.ron"),
+        r#"(version: 15, root: (name: "house", children: [
+            (name: "base", prefab: Some((path: "prefabs/grey/footing")),
+             kit: Some((kit: "kits/grey", part: "footing")))]))"#,
+    )
+    .unwrap();
+    let house = |name: &str, y: f32| {
+        format!(
+            "(name: \"{name}\", transform: (pos: (0.0, {y:.1}, 0.0), rot: (0.0, 0.0, 0.0), \
+             scale: (1.0, 1.0, 1.0)), prefab: Some((path: \"prefabs/grey/house\"))),"
+        )
+    };
+    let ground = "(name: \"floor\", tags: [\"ground\"], \
+                  transform: (pos: (0.0, -0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+                  collider: Some((shape: Box(size: (12.0, 1.0, 12.0))))),";
+    let scene = format!(
+        "(version: 18, name: \"s\", entities: [{ground}{}{}])",
+        house("down", 0.0),
+        house("lifted", 6.0),
+    );
+    std::fs::write(p.path().join("scenes/s.scene.ron"), scene).unwrap();
+    let o = xtask(p.path(), &["scene", "check", "scenes/s.scene.ron"]);
+    let said = text(&o.stdout) + &text(&o.stderr);
+    assert!(!o.status.success(), "{said}");
+    assert!(
+        said.contains("lifted/house/base: the foundation floats"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("down/house/base: the foundation floats"),
+        "{said}"
+    );
+}

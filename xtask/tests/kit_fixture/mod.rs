@@ -183,6 +183,7 @@ pub fn grey_kit(dir: &Path, mutation: Mutation) {
             "trino.toml",
             "[project]\nname = \"grey\"\ntitle = \"Grey\"\ndescription = \"A grey kit\"\nauthor = \"\"\nplatforms = [\"pc\"]\n".into(),
         );
+        manifest.push_str("version = 1\n\n");
     } else {
         manifest.push('\n');
     }
@@ -209,7 +210,8 @@ pub fn grey_kit(dir: &Path, mutation: Mutation) {
             _ => {}
         }
         let name = m.name;
-        write(&format!("assets/models/{name}.gltf"), gltf(&m, moved));
+        // (Where a `file = "models/..."` of the manifest is looked for.)
+        write(&format!("assets/shared/models/{name}.gltf"), gltf(&m, moved));
         write(
             &format!("prefabs/grey/{name}.prefab.ron"),
             format!(

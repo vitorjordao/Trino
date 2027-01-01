@@ -46,6 +46,7 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Kit));
     h.run_steps(6);
     assert_eq!(crate::kit::names(h.state()), ["grey"]);
+    wait_for(&mut h, "the kit's parts", |app| app.kit.ready());
 
     // Where the pointer goes, what is picked, where it lands.
     let room: [(&str, [f32; 3], [f32; 3]); 8] = [
@@ -189,6 +190,7 @@ fn the_pointer_moves_over_ten_thousand_parts() {
         .cmds
         .push(Cmd::Kit(crate::kit::KitCmd::Arm("wall".into(), 0)));
     h.run_steps(3);
+    wait_for(&mut h, "the kit's parts", |app| app.kit.ready());
     let mut moves = Vec::new();
     let mut first = 0.0;
     for i in 0..101 {
@@ -210,5 +212,42 @@ fn the_pointer_moves_over_ten_thousand_parts() {
     println!("KIT_POINTER: first {first:.2} ms, then median {median:.2} ms, worst {worst:.2} ms");
     assert!(median < 16.6, "{median}");
     drop(h);
+    leave_temp_project(&repo);
+}
+
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn replacing_a_part_leaves_the_one_under_it_what_it_was() {
+    let wall = "prefab: Some((path: \"prefabs/grey/wall_a\")), \
+                kit: Some((kit: \"kits/grey\", part: \"wall\"))";
+    let text = format!(
+        "(version: 18, name: \"two\", entities: [(name: \"outer\", {wall}, \
+         children: [(name: \"inner\", {wall})])])"
+    );
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, move |_, project| {
+        kit_fixture::grey_kit(project, kit_fixture::Mutation::None);
+        std::fs::write(project.join("scenes/showcase.scene.ron"), text).unwrap();
+    }) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Kit));
+    h.run_steps(6);
+    h.state_mut()
+        .cmds
+        .push(Cmd::SelectMany(vec![vec![0], vec![0, 0]]));
+    h.run_steps(3);
+    click(&mut h, "wall_door 1");
+    h.run_steps(3);
+    click(&mut h, "Replace selected");
+    h.run_steps(3);
+    let outer = &h.state().doc.scene.entities[0];
+    let what = |e: &trino_scene::Entity| {
+        let prefab = e.prefab.as_ref().map(|p| p.path.clone());
+        (prefab, e.kit.as_ref().map(|k| k.part.clone()))
+    };
+    let of = |prefab: &str, part: &str| (Some(format!("prefabs/grey/{prefab}")), Some(part.into()));
+    assert_eq!(what(outer), of("wall_door", "wall_door"));
+    assert_eq!(what(&outer.children[0]), of("wall_a", "wall"));
     leave_temp_project(&repo);
 }

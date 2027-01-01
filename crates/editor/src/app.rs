@@ -7445,6 +7445,7 @@ impl eframe::App for App {
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
         self.keep_budgets(&ctx, content);
+        crate::kit::read(self, &ctx);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
             && self.ripples.is_empty()

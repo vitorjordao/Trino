@@ -602,6 +602,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cap_much_wider_than_its_segment_stays_closed_at_a_bend() {
+        // Reaching past the joint by the segment's depth, a 1.4 m cap over
+        // 0.4 m would open 10 cm on the outside of an 11.8 degree bend.
+        let r = run(&["a", "b"]);
+        let a = 11.8f32.to_radians();
+        let (s, c) = (trino_core::math3d::sin(a), trino_core::math3d::cos(a));
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(6.0, 0.0, 0.0),
+            Vec3::new(6.0 + 6.0 * c, 0.0, 6.0 * s),
+        ];
+        let mut i = input(&points, &r, 1);
+        i.shape = PathShape::Straight;
+        (i.depth, i.cap_depth) = (0.4, 1.4);
+        let e = expand(&i);
+        let caps: Vec<&Piece> = (e.pieces.iter())
+            .filter(|p| p.kind == PieceKind::Cap)
+            .collect();
+        assert_eq!(caps.len(), 4);
+        for w in caps.windows(2) {
+            let along = |p: &Piece| flat(Vec3::new(p.matrix.m[0][0], 0.0, p.matrix.m[2][0]));
+            let bisector = (along(w[0]).normalized() + along(w[1]).normalized()).normalized();
+            for side in [0.7, -0.7] {
+                let end = w[0].matrix.transform_point(Vec3::new(1.5, 0.0, side));
+                let start = w[1].matrix.transform_point(Vec3::new(-1.5, 0.0, side));
+                let open = flat(start - end).dot(bisector);
+                assert!(open < 0.005, "{open} at side {side}");
+            }
+        }
+    }
+
+    #[test]
     fn steps_are_level_and_follow_the_ground() {
         let r = run(&["a"]);
         let points = [Vec3::ZERO, Vec3::new(12.0, 0.0, 0.0)];

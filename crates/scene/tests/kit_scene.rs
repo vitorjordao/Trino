@@ -2,11 +2,14 @@
 //! follows the ground it is told to, and loosen turns a part, its collider
 //! and what it holds alike.
 
-use trino_core::physics::{Aabb, ColliderPath, Shape, Solid};
+use trino_core::physics::{
+    Aabb, CharacterController, ColliderPath, ControllerConfig, Shape, Solid, Surface, V3,
+};
 use trino_core::{Mat34, Vec3};
 use trino_scene::kit::Kit;
 use trino_scene::{
     DrawItem, Library, ModelBounds, Prefab, Resolved, Scene, Target, resolve, resolve_part,
+    resolve_without_into,
 };
 
 const KIT: &str = r#"(
@@ -176,7 +179,7 @@ fn a_run_on_a_curve_up_a_slope_is_ordinary_instances_with_no_gap() {
     // The same path and seed give the same pieces: on every run, host and
     // build, not only twice in this one.
     assert_eq!(resolve(&scene, &lib, 0.0).items, r.items);
-    assert_eq!(digest(&r.items), 0x7f7b604c8645ab06);
+    assert_eq!(digest(&r.items), 0xfc82c4bb3ddf3809);
 }
 
 /// The boxes of the run: every solid of it, as physics takes them.
@@ -205,23 +208,40 @@ fn a_run_on_a_slope_collides_as_the_boxes_it_draws() {
         yawed += usize::from(matches!(path, ColliderPath::Yawed(_)));
     }
     assert!(yawed > 20, "{yawed} of {}", solids.len());
-    // Each box holds the sheared segment drawn over it.
+    // Each sheared segment drawn is held by its boxes, all of it.
     let mut held = 0;
     for piece in segments(&r).iter().filter(|p| p.collider.is_none()) {
         let name = format!("{}#collider", piece.name);
-        let (of, _) = solids.iter().find(|(i, _)| i.name == name).expect("a box");
-        let half = match of.collider.unwrap().shape {
-            Shape::Box { half } => half,
-            other => panic!("{other:?}"),
-        };
-        let axis = |c: usize| Vec3::new(of.matrix.m[0][c], of.matrix.m[1][c], of.matrix.m[2][c]);
-        for k in 0..8 {
-            let pick = |bit: usize, lo: f32, hi: f32| if k & bit != 0 { hi } else { lo };
-            let corner = Vec3::new(pick(1, -1.5, 1.5), pick(2, 0.0, 1.0), pick(4, -0.25, 0.25));
-            let d = piece.matrix.transform_point(corner) - of.matrix.transform_point(Vec3::ZERO);
-            assert!(d.dot(axis(0)).abs() <= half.x + 1e-3, "{name} {d:?}");
-            assert!(d.dot(axis(1)).abs() <= half.y + 1e-3, "{name} {d:?}");
-            assert!(d.dot(axis(2)).abs() <= half.z + 1e-3, "{name} {d:?}");
+        let boxes: Vec<_> = solids
+            .iter()
+            .filter(|(i, _)| i.name == name || i.name.starts_with(&format!("{name}-")))
+            .map(|(i, _)| {
+                let half = match i.collider.unwrap().shape {
+                    Shape::Box { half } => half,
+                    other => panic!("{other:?}"),
+                };
+                (i.matrix, half)
+            })
+            .collect();
+        for k in 0..=24 * 4 {
+            let (x, corner) = (k / 4, k % 4);
+            let pick = |bit: usize, lo: f32, hi: f32| if corner & bit != 0 { hi } else { lo };
+            let local = Vec3::new(
+                x as f32 / 8.0 - 1.5,
+                pick(1, 0.0, 1.0),
+                pick(2, -0.25, 0.25),
+            );
+            let p = piece.matrix.transform_point(local);
+            let inside = boxes.iter().any(|(m, half)| {
+                let d = p - m.transform_point(Vec3::ZERO);
+                let on = |c: usize| d.dot(Vec3::new(m.m[0][c], m.m[1][c], m.m[2][c])).abs();
+                on(0) <= half.x + 1e-3 && on(1) <= half.y + 1e-3 && on(2) <= half.z + 1e-3
+            });
+            assert!(
+                inside,
+                "{name} leaves {local:?} out of its {} boxes",
+                boxes.len()
+            );
         }
         held += 1;
     }
@@ -258,6 +278,75 @@ fn a_body_beside_a_run_up_a_slope_clears_its_boxes_and_meets_them_on_the_path() 
         }
         assert!(touched(0.0, a).is_some(), "a hole in the wall at {a}");
     }
+}
+
+#[test]
+fn a_body_walks_along_both_sides_of_a_diagonal_run_up_a_slope() {
+    let lib = lib();
+    // Straight at 45 degrees: where the bounds of a whole segment's box stand
+    // 1.5 m past its face.
+    let diagonal = wall("Slope").replace(&curve(), "(1.0, 0.0, 1.0), (20.0, 0.0, 20.0)");
+    let r = resolve(&scene(&format!("{diagonal}, {SLOPE}")), &lib, 0.0);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // Nine segments and their nine caps, six boxes each, and the two ends.
+    assert_eq!(run_solids(&r).len(), 9 * 2 * 6 + 2);
+    let mut surfaces: Vec<Surface<f32>> = run_solids(&r).iter().map(|(_, s)| s.into()).collect();
+    let hill = r.items.iter().find(|i| i.name == "hill").unwrap();
+    let hill = hill.collider.unwrap().world_solid(&hill.matrix).unwrap();
+    surfaces.push((&hill).into());
+    // A 0.6 m box reaches 0.42 m toward a wall at 45 degrees, the cap is
+    // 0.3 m from the path and a box's bounds 0.25 m past its face at most.
+    let (along, across) = (
+        std::f32::consts::FRAC_1_SQRT_2,
+        Vec3::new(
+            -std::f32::consts::FRAC_1_SQRT_2,
+            0.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ),
+    );
+    for side in [1.05f32, -1.05] {
+        let start = Vec3::new(1.0 + along, 0.0, 1.0 + along) + across * side;
+        let y = 4.0 * (start.x + 3.0) / 36.0 + 0.6;
+        let config = ControllerConfig {
+            snap_down: 0.2,
+            step_height: 0.2,
+            ..ControllerConfig::new(V3::new(0.3, 0.55, 0.3), 25.0, 20.0).with_max_slope_deg(45.0)
+        };
+        let mut body = CharacterController::new(config, V3::new(start.x, y, start.z));
+        let mut frames = 0;
+        while body.pos.x + body.pos.z < 38.0 {
+            body.vel.x = along * 3.0;
+            body.vel.z = along * 3.0;
+            let step = body.step(1.0 / 60.0, &surfaces, &[]);
+            assert!(!step.hit_wall, "side {side}: blocked at {:?}", body.pos);
+            let off = (body.pos.z - body.pos.x) * along;
+            assert!((off - side).abs() < 0.02, "side {side}: pushed to {off}");
+            frames += 1;
+            assert!(frames < 2000, "side {side}: stuck at {:?}", body.pos);
+        }
+        let top = 4.0 * (body.pos.x + 3.0) / 36.0;
+        assert!((body.pos.y - 0.55 - top).abs() < 0.1, "{:?}", body.pos);
+    }
+}
+
+#[test]
+fn putting_the_grounds_file_away_moves_no_run() {
+    let lib = lib();
+    let mut scene = scene(&format!("{}, {SLOPE}", wall("Slope")));
+    // The hill is another file's of the level.
+    scene.entities[1].part = 1;
+    let pieces = |away: &[u16]| {
+        let mut out = Resolved::default();
+        resolve_without_into(&mut out, &scene, &lib, 0.0, Target::Pc, away);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let runs = out.items.into_iter();
+        runs.filter(|i| i.name.starts_with("rw/"))
+            .map(|i| (i.name, i.matrix))
+            .collect::<Vec<_>>()
+    };
+    let all = pieces(&[]);
+    assert!(all.iter().any(|(_, m)| m.m[1][3] > 1.0), "up the hill");
+    assert_eq!(pieces(&[1]), all);
 }
 
 #[test]

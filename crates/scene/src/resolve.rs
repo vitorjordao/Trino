@@ -687,7 +687,7 @@ pub fn resolve_without_into(
     target: Target,
     away: &[u16],
 ) {
-    let walk = |ctx: &mut Ctx, items: Vec<DrawItem>| {
+    let walk = |ctx: &mut Ctx, items: Vec<DrawItem>, away: &[u16]| {
         ctx.out = settings(scene);
         ctx.out.items = items;
         ctx.out.items.clear();
@@ -701,15 +701,22 @@ pub fn resolve_without_into(
         }
     };
     let mut ctx = Ctx::new(lib, time, target);
-    walk(&mut ctx, std::mem::take(&mut out.items));
+    walk(&mut ctx, std::mem::take(&mut out.items), away);
     // A run that follows the ground needs the ground, which is whatever the
     // items say it is: walk again with it.
     if ctx.wants_ground {
-        let items = std::mem::take(&mut ctx.out.items);
+        let mut items = std::mem::take(&mut ctx.out.items);
+        // The ground is the whole scene's, the parts put away too: putting a
+        // file away moves no run of another.
+        if !away.is_empty() {
+            let mut all = Ctx::new(lib, time, target);
+            walk(&mut all, items, &[]);
+            items = std::mem::take(&mut all.out.items);
+        }
         let ground = crate::kit::scene::ground_solids(lib, &items);
         ctx = Ctx::new(lib, time, target);
         ctx.ground = Some(ground);
-        walk(&mut ctx, items);
+        walk(&mut ctx, items, away);
         ctx.out.follows_ground = true;
     }
     let alone = ctx.out.warnings.len();
@@ -1863,10 +1870,10 @@ fn place_run(
 }
 
 /// Give the run piece resolved from item `from` on boxes that collide as
-/// they are drawn ([`crate::kit::scene::upright_box`]). An item that draws
-/// nothing takes the upright matrix itself; one that draws keeps its sheared
-/// matrix and hands its collider to an item of its own, `<name>#collider`,
-/// after the piece's, so no index into the list moves.
+/// they are drawn ([`crate::kit::scene::run_boxes`]). An item that draws
+/// nothing takes the first box itself; one that draws keeps its sheared
+/// matrix and hands its collider to items of their own, `<name>#collider`
+/// (then `-2`, `-3`, ...), after the piece's, so no index into the list moves.
 fn upright_colliders(ctx: &mut Ctx, from: usize) {
     let mut boxes = Vec::new();
     for item in &mut ctx.out.items[from..] {
@@ -1876,23 +1883,30 @@ fn upright_colliders(ctx: &mut Ctx, from: usize) {
         let Shape::Box { half } = collider.shape else {
             continue;
         };
-        let Some((matrix, half)) =
-            crate::kit::scene::upright_box(&item.matrix, collider.offset, half)
-        else {
+        let Some(cut) = crate::kit::scene::run_boxes(&item.matrix, collider.offset, half) else {
             continue;
         };
-        let collider = Collider {
-            shape: Shape::Box { half },
-            offset: Vec3::ZERO,
-            ..collider
-        };
-        if item.model.is_none() && item.sprite.is_none() {
-            item.matrix = matrix;
-            item.collider = Some(collider);
-            continue;
+        let bare = item.model.is_none() && item.sprite.is_none();
+        for (k, (matrix, half)) in cut.into_iter().enumerate() {
+            let collider = Collider {
+                shape: Shape::Box { half },
+                offset: Vec3::ZERO,
+                ..collider
+            };
+            if k == 0 && bare {
+                item.matrix = matrix;
+                item.collider = Some(collider);
+                continue;
+            }
+            let mut of = collider_item(item, matrix, collider);
+            if k > 0 {
+                of.name = format!("{}-{}", of.name, k + 1);
+            }
+            boxes.push(of);
         }
-        item.collider = None;
-        boxes.push(collider_item(item, matrix, collider));
+        if !bare {
+            item.collider = None;
+        }
     }
     ctx.out.items.extend(boxes);
 }

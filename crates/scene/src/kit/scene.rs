@@ -158,17 +158,25 @@ pub fn lowest_drawn(lib: &Library, items: &[DrawItem], at: usize) -> Option<f32>
         .reduce(f32::min)
 }
 
-/// The box a run piece's collider becomes when its matrix cannot carry it
-/// exactly. A segment on a slope is sheared, and a sheared (or sheared and
-/// stretched) box would collide as its world bounds: a wall heading at 45
-/// degrees would be as thick as it is long. This is the box turned about Y
-/// that holds the drawn one: the same footprint along the segment, and as
-/// tall as the segment plus its rise. Returns its matrix and half extents,
-/// or None when `world` already gives an aligned or turned box.
-pub fn upright_box(world: &Mat34, offset: Vec3, half: Vec3) -> Option<(Mat34, Vec3)> {
-    if !matches!(box_turn(world, half), BoxTurn::Tilted | BoxTurn::Sheared) {
-        return None;
-    }
+/// How far past a run piece's face the world bounds of one of its boxes may
+/// stand, meters. The character controller meets a turned box as its bounds
+/// (ADR 0035 §17), so a piece heading diagonally is cut into shorter boxes.
+const BOUNDS_EXCESS: f32 = 0.25;
+
+/// The most boxes one run piece is cut into.
+const MAX_BOXES: u32 = 8;
+
+/// The boxes a run piece's collider becomes, each its matrix and half extents,
+/// or None when `world`'s own is exact and near enough to its bounds.
+///
+/// A segment on a slope is sheared, and a sheared (or sheared and stretched)
+/// box would collide as its world bounds: a wall heading at 45 degrees would be
+/// as thick as it is long. So it becomes the box turned about Y that holds the
+/// drawn one: the same footprint along the segment, and as tall as the segment
+/// plus its rise. A turned box longer than [`BOUNDS_EXCESS`] allows is cut
+/// along its length into equal ones, each with its own share of the rise.
+pub fn run_boxes(world: &Mat34, offset: Vec3, half: Vec3) -> Option<Vec<(Mat34, Vec3)>> {
+    let sheared = matches!(box_turn(world, half), BoxTurn::Tilted | BoxTurn::Sheared);
     let m = &world.m;
     let column = |c: usize| Vec3::new(m[0][c], m[1][c], m[2][c]);
     let flat = Vec3::new(m[0][0], 0.0, m[2][0]);
@@ -183,15 +191,34 @@ pub fn upright_box(world: &Mat34, offset: Vec3, half: Vec3) -> Option<(Mat34, Ve
             + column(1).dot(axis).abs() * half.y
             + column(2).dot(axis).abs() * half.z
     };
+    let whole = Vec3::new(reach(u), reach(up), reach(v));
+    // The bounds of a box of half length `l` turned by `a` stand `l sin 2a`
+    // past its faces.
+    let excess = whole.x * 2.0 * (u.x * u.z).abs();
+    let cuts = ((excess / BOUNDS_EXCESS).ceil() as u32).clamp(1, MAX_BOXES);
+    if cuts == 1 && !sheared {
+        return None;
+    }
+    let along = column(0) * half.x;
+    let shorter = 1.0 - 1.0 / cuts as f32;
+    let each = Vec3::new(
+        whole.x - along.dot(u).abs() * shorter,
+        whole.y - along.y.abs() * shorter,
+        whole.z,
+    );
     let c = world.transform_point(offset);
-    let upright = Mat34 {
-        m: [
-            [u.x, 0.0, v.x, c.x],
-            [u.y, 1.0, v.y, c.y],
-            [u.z, 0.0, v.z, c.z],
-        ],
-    };
-    Some((upright, Vec3::new(reach(u), reach(up), reach(v))))
+    let boxes = (0..cuts).map(|k| {
+        let at = c + along * ((2 * k + 1) as f32 / cuts as f32 - 1.0);
+        let upright = Mat34 {
+            m: [
+                [u.x, 0.0, v.x, at.x],
+                [u.y, 1.0, v.y, at.y],
+                [u.z, 0.0, v.z, at.z],
+            ],
+        };
+        (upright, each)
+    });
+    Some(boxes.collect())
 }
 
 /// The eight corners of what `entity` draws, from its own origin, its scale

@@ -5,10 +5,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::memory;
 use trino_asset_pipeline::model::{MeshData, SubmeshData};
 use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
+use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::BakedScene;
+use trino_core::HwTier;
 use trino_core::scene::{lod_start, lod_view};
 use trino_scene::bake::to_tscn_of;
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
@@ -1284,4 +1286,39 @@ fn an_authored_proxy_is_an_asset_of_the_scene() {
         assets.iter().any(|(path, _)| path == "models/far_house"),
         "{assets:?}"
     );
+}
+
+#[test]
+fn the_memory_report_counts_the_generated_meshes() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |file: &str, bytes: &[u8]| {
+        let at = dir.path().join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, bytes).unwrap();
+    };
+    let prim = std::fs::read(repo().join("assets/shared/models/proxies/crate.prim.ron"));
+    put("assets/shared/crate.prim.ron", &prim.unwrap());
+    put(
+        "assets/manifest.toml",
+        b"[models.crate]\nfile = \"crate.prim.ron\"\n\n[scenes.s]\nfile = \"scenes/s.scene.ron\"\n",
+    );
+    let piece = |name: &str, x: f32| {
+        format!(
+            r#"(name: "{name}", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/crate"))),"#
+        )
+    };
+    let scene = format!(
+        r#"(version: 18, name: "s", entities: [(name: "house", static: true, children: [{}{}])])"#,
+        piece("one", 0.0),
+        piece("two", 1.5)
+    );
+    put("scenes/s.scene.ron", scene.as_bytes());
+
+    let assets = dir.path().join("assets");
+    let plan = memory::plan(&assets, Platform::N64, HwTier::Base).unwrap();
+    let merged: u64 = (plan.assets.iter())
+        .filter(|a| a.logical.starts_with("gen/"))
+        .map(|a| a.bytes)
+        .sum();
+    assert!(merged > 0, "{:?}", plan.assets);
 }

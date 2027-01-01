@@ -380,12 +380,15 @@ fn pair(
                     }
                     (true, false) => no_border = Some(who(a)),
                     (false, true) => no_border = Some(who(b)),
-                    // Neither has an edge there: fine for two that reach the
-                    // plane (a face against a face), a hole for one that
-                    // stops short of it.
-                    (true, true) if !touches(&a.geom, sa) => no_border = Some(who(a)),
-                    (true, true) if !touches(&other, &sb_world) => no_border = Some(who(b)),
-                    (true, true) => {}
+                    // Neither has an edge there: fine while the two still
+                    // meet (face against face, or a mount on a face, its
+                    // socket inside the wall), a hole when there is room
+                    // between them.
+                    (true, true) => {
+                        if let Some(short) = apart(&a.geom, &other, sa) {
+                            no_border = Some(who(if short == 0 { a } else { b }));
+                        }
+                    }
                 }
             }
             if let Some((at, n)) = first_zfight(&a.geom.tris, &other.tris, false)
@@ -570,10 +573,16 @@ fn runs<'m>(
     }
 }
 
-/// Does `geom` come to the plane of `socket`?
-fn touches(geom: &PartGeom, socket: &Socket) -> bool {
-    let on = |v: &Vec3| (*v - socket.pos).dot(socket.facing).abs() <= TOL;
-    geom.tris.iter().any(|t| t.0.iter().any(on))
+/// Is there room between `a` and `b` (placed on `a`) across `socket`, a
+/// socket of `a`? Then which of the two stops farther from its plane.
+fn apart(a: &PartGeom, b: &PartGeom, socket: &Socket) -> Option<usize> {
+    let along = |geom: &PartGeom, sign: f32| {
+        (geom.tris.iter().flat_map(|t| t.0))
+            .map(|v| (v - socket.pos).dot(socket.facing) * sign)
+            .fold(f32::MIN, f32::max)
+    };
+    let (reach_a, start_b) = (along(a, 1.0), -along(b, -1.0));
+    (start_b - reach_a > TOL).then(|| usize::from(-reach_a < start_b))
 }
 
 /// A border edge of a part in the plane of a socket, in that plane: `u` along
@@ -994,6 +1003,67 @@ mod tests {
         assert!(
             short.iter().any(|p| p.message.contains("stops short")),
             "{short:?}"
+        );
+    }
+
+    #[test]
+    fn a_mount_on_a_face_is_no_seam_but_must_not_float() {
+        let kit = Kit::from_ron(
+            "(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0, parts: [\
+             (name: \"wall\", kind: \"wall\", prefabs: [\"p\"]), \
+             (name: \"balcony\", kind: \"balcony\", prefabs: [\"q\"])], \
+             joins: [(\"wall.face\", \"balcony.back\")])",
+        )
+        .unwrap();
+        // Both sockets at the middle of the wall, 0.2 m inside its face; the
+        // balcony starts `from` out of it.
+        let check = |from: f32| {
+            // A square at `z` that looks toward `facing`.
+            let quad = |z: f32, facing: f32| {
+                let v = |x: f32, y: f32| Vec3::new(x, y, z);
+                let (w, e) = (-1.5 * facing, 1.5 * facing);
+                [
+                    Tri([v(w, 0.0), v(e, 0.0), v(e, 3.0)]),
+                    Tri([v(w, 0.0), v(e, 3.0), v(w, 3.0)]),
+                ]
+            };
+            let made = |part: usize, kind: &str, facing: f32, tris: Vec<Tri>| Made {
+                part: &kit.parts[part],
+                prefab: "p",
+                geom: PartGeom {
+                    tris,
+                    sockets: vec![Socket {
+                        kind: kind.into(),
+                        name: format!("snap.{kind}"),
+                        pos: Vec3::ZERO,
+                        facing: Vec3::new(0.0, 0.0, facing),
+                    }],
+                    min: Vec3::ZERO,
+                    max: Vec3::ZERO,
+                    draws: 1,
+                    materials: BTreeSet::new(),
+                    textures: BTreeSet::new(),
+                },
+            };
+            let mut report = Report::default();
+            pair(
+                &kit,
+                &made(0, "face", 1.0, quad(0.2, 1.0).to_vec()),
+                "face",
+                &made(1, "back", -1.0, quad(from, -1.0).to_vec()),
+                "back",
+                "",
+                "wall.face",
+                "balcony.back",
+                &mut report,
+            );
+            report.problems
+        };
+        assert!(check(0.2).is_empty(), "{:?}", check(0.2));
+        let floating = check(0.3);
+        assert!(
+            (floating.iter()).any(|p| p.message.contains("balcony") && p.message.contains("short")),
+            "{floating:?}"
         );
     }
 

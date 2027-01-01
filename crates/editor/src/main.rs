@@ -34,7 +34,9 @@
 //! `TRINO_EDITOR_STEREO=anaglyph[:0.8]` turns the Game view's 3DS stereo
 //! preview on (`side-by-side`, `left`, `right`, `flip`), with
 //! `TRINO_EDITOR_GAME=3ds`; `TRINO_EDITOR_SCENE_EYE=x,y,z` puts the Scene
-//! view's eye there, looking at the game camera's target.
+//! view's eye there, looking at the game camera's target;
+//! `TRINO_EDITOR_VIEW=<view>[:near,far]` shows one thing the surfaces are
+//! made of in the Scene and Game views (`normals`, `depth:0,50`, ...).
 
 mod access;
 mod after_save;
@@ -60,6 +62,7 @@ mod gizmo;
 mod groups;
 mod index;
 mod kept;
+mod kit;
 #[cfg(test)]
 mod large_project;
 #[cfg(test)]
@@ -74,6 +77,7 @@ mod level_editor;
 mod level_files;
 mod localization;
 mod log;
+mod material_preview;
 mod multi;
 mod net;
 mod ops;
@@ -98,6 +102,7 @@ mod texel;
 mod textures;
 mod theme;
 mod tools;
+mod trim_swap;
 mod ui_screens;
 #[cfg(test)]
 mod ui_tests;
@@ -119,6 +124,8 @@ mod ui_tests_hierarchy;
 mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_kept;
+#[cfg(test)]
+mod ui_tests_kit;
 #[cfg(test)]
 mod ui_tests_large;
 #[cfg(test)]
@@ -145,6 +152,8 @@ mod ui_tests_problems;
 mod ui_tests_props;
 #[cfg(test)]
 mod ui_tests_shell;
+#[cfg(test)]
+mod ui_tests_surface;
 #[cfg(test)]
 mod ui_tests_tools;
 #[cfg(test)]
@@ -186,6 +195,7 @@ pub const EDITOR_HOOKS: &[&str] = &[
     "TRINO_EDITOR_LOD_PREVIEW",
     "TRINO_EDITOR_AO",
     "TRINO_EDITOR_SHADOWS",
+    "TRINO_EDITOR_VIEW",
     "TRINO_EDITOR_QUALITY",
     "TRINO_EDITOR_ASSET_GROUP",
     "TRINO_EDITOR_UI",

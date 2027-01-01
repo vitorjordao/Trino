@@ -34,6 +34,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [TESTING.md](TESTING.md) | The kinds of tests, coverage, and the feature-to-test matrix that a guard test keeps current |
 | [BACKLOG.md](BACKLOG.md) | The ranked roadmap and the record of what each pass delivered |
 | [SOLID_ELEVEN.md](SOLID_ELEVEN.md) | Solid Eleven, the football demo and `football` project template: playing it, its rules, AI and career, its art pipeline, performance on each console, tests, and customizing it |
+| [OLD_STREET.md](OLD_STREET.md) | The reference place of the environment art work (issue #361): a crooked street from one kit of parts, six fixed cameras on each target, its budgets against its measures, and what hurt, issue by issue |
 | [art/lamplighter](art/lamplighter/README.md) | The reference character of the model art work (issue #405): the same person built again as the tools change, with numbers, pictures on each platform and the list of what is wrong |
 
 ## Skills (step-by-step workflows)
@@ -182,9 +183,17 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0115](adr/0115-toon-ramp-and-hull-outline.md) | Toon look: bands of light and hull outlines along smooth normals on PC and Web (TMDL `TOON`, TSCN v21), a baked shell on the consoles |
 | [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 | [0117](adr/0117-faces.md) | Faces: joints on PC and Web, eye and mouth cells on the consoles, one `Face` API (`TFAC`) |
+| [0118](adr/0118-old-street.md) | The old street: one reference place for the environment art (#381), one scene for every target, six cameras that never move, budgets and when its goldens are blessed |
+| [0119](adr/0119-debug-views.md) | Debug views: what a surface is made of, drawn in a second pass of values and read at a pixel; a material's preview at its real size |
+| [0120](adr/0120-texel-density.md) | Texel density (texels over surface) in `texel_density::triangle`, targets per project, a texture budget for the PC and the Web counted with its mips |
 | [0121](adr/0121-surface-maps.md) | Surface maps on the PC and the Web: normal, occlusion / roughness / metalness and height textures as data (`kind`, BC4/BC5/BC7, linear KTX2), one interned `Surface` per draw or submesh with the layers in it, `maps` and `layers` in material files, TSCN v23, `bake_light` for the consoles |
+| [0125](adr/0125-trim-sheets.md) | Trim sheets: one layout of strips in text (`*.trim.ron`) read by the check, `model inspect`, the editor and Blender; a sheet swaps for another of its layout |
+| [0126](adr/0126-modular-kits.md) | Modular kits: `*.kit.ron` over prefabs, sockets as `snap.*` markers, checks of the baked parts, runs along a path, seeded loosening; nothing new on a console |
+| [0127](adr/0127-building-helpers.md) | Building helpers in Blender: foundations, crooked beams, worn edges, roof edges, masks as `_ENTRY`, `_DIRT`, `_OCCL`, `_WET`; the same bytes twice |
 | [0128](adr/0128-painted-masks-per-instance.md) | Painted masks per placed instance: `.tpnt` files (entry, dirt, occlusion, wet), automatic masks from the placed scene, one mesh and a `TPNM` mask per painted copy on the PC and the Web (TSCN v25), recolored model copies on the consoles, a brush in the Scene view and `cargo xtask paint` |
+| [0131](adr/0131-ground-in-blender.md) | Proposed: the ground stays a mesh made in Blender, with `conform` and `road`; a terrain of the engine's own is the owner's decision |
 | [0132](adr/0132-levels-of-detail-made-by-the-bake.md) | Levels of detail made by the bake: our own simplifier, `lod: Auto` from an error in pixels, 10 % to come back, a dissolve on the PC and the Web |
+| [0137](adr/0137-ambient-occlusion-under-msaa.md) | Under MSAA the ambient occlusion reads one single-sampled copy of the depth (its first sample) and leaves open pixels alone; a switch of MSAA forgets the old depth |
 
 ## Plans and history
 

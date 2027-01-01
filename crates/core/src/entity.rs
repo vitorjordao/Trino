@@ -55,11 +55,11 @@ pub struct Entity {
     /// The light it carries, as its node's ([`SceneNode::light`]; 0 = none):
     /// it follows `matrix` ([`EntityStore::light_sources`]).
     pub light: u16,
+    /// Game-defined payload.
+    pub user: u32,
     /// Its node's painted mask ([`SceneNode::mask`], issue #372): PC and Web.
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     pub mask: Option<core::num::NonZeroU32>,
-    /// Game-defined payload.
-    pub user: u32,
 }
 
 impl Entity {
@@ -556,7 +556,11 @@ impl<const N: usize> EntityStore<N> {
             if let Some(state) = &mut state {
                 state.claim(self.generations[i]);
             }
-            let (pick, _, from) =
+            #[cfg_attr(
+                any(target_os = "none", target_os = "horizon"),
+                allow(unused_variables)
+            )]
+            let (pick, level, from) =
                 e.lod
                     .step_at::<REMEMBER>(e.model, e.position() - eye, scales, state, fade);
             // Culled by distance; a marker without a model may still glow.
@@ -575,13 +579,19 @@ impl<const N: usize> EntityStore<N> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             if let Some(f) = from {
                 renderer.set_lod_fade(Some(f.fade(true)));
+                renderer.set_draw_lod(crate::LodTag::level(f.level));
                 f.pick.draw(renderer, &matrix, &params, eye);
                 renderer.set_lod_fade(Some(f.fade(false)));
             }
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            renderer.set_draw_lod(crate::LodTag::level(level));
             pick.draw(renderer, &matrix, &params, eye);
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-            if from.is_some() {
-                renderer.set_lod_fade(None);
+            {
+                renderer.set_draw_lod(crate::LodTag::BASE);
+                if from.is_some() {
+                    renderer.set_lod_fade(None);
+                }
             }
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             if e.mask.is_some() {

@@ -213,7 +213,9 @@ fn an_item_has_what_it_inherits_and_what_its_platform_says() {
     let (scene, lib) = (street(), library());
     let on = |t| resolve_for(&scene, &lib, 0.0, t);
     let pc = on(Target::Pc);
-    assert_eq!(pc.warnings, Vec::<String>::new());
+    // The run names a kit this library has not: said, and nothing is drawn
+    // for it (issue #370).
+    assert_eq!(pc.warnings, ["wall_run: unknown kit `kits/old_town`"]);
 
     let root = pc.items.iter().position(|i| i.name == "house").unwrap() as u32;
     let house = art(&pc, "house").unwrap();

@@ -96,12 +96,48 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
+  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
+  reaches are left out of the ROM; no golden or ceiling moved.
+- **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
+  drew the change at its next input. The file watchers ask for the frame; an idle editor still
+  draws none.
+- **The scene player (`TRINO_SCENE`) loads the scene's asset groups** (GitHub #381): what it
+  `requires`, and its cells' as they come into view. A grouped model drew nothing there.
+- **`cargo xtask scene budget` counts the blob and planar shadows the frame draws** (GitHub
+  #381). A caster with no receiver under it (a slope) or whose shadow is out of sight was
+  counted, and on the N64 charged, though the consoles draw nothing for it. `--json` has
+  `shadows.undrawn`.
+- **A variant's `visible: Some(false)` takes an entity's look, not its collider** (GitHub #381,
+  [ADR 0009](docs/adr/0009-platform-aware-authoring.md) §1: only `disabled` removes gameplay).
+  Until now the platform lost the collider and the character too, and a floor hidden on the N64
+  let the player fall. A hidden entity with one now stays there as a node without a model, which
+  references still name; its cells, portals, props, lights and sounds leave as before. To take
+  the collider away too, use `disabled: true`. An entity's own `visible: false` is unchanged: it
+  is out everywhere.
+- **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
+  `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
+  the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no
+  `disabled` on the others. The editor's Problems tab follows. A folder without a `trino.toml`
+  (the engine's own) is checked for all.
+- **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
+  measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
+  `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.
 - **An entity's level of detail holds on for 10 % of its distance** (every target,
   [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
   until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
   `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
-
+- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
+  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
+  reaches are left out of the ROM; no golden or ceiling moved.
+- **Ambient occlusion under MSAA costs about 1 ms more than without, not about 5** (PC,
+  [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
+  one single-sampled copy of the depth instead of the multisampled one. Above 540 lines some open
+  pixels are up to 3/255 brighter (the old upsample rounded them down); below, the picture is the
+  same. `SceneMemory` has a new field,
+  `ao_depth`. Switching MSAA off and on no longer leaves the post stack's occlusion and shadow
+  composite on the old depth.
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
@@ -287,6 +323,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   They drew the first material on all of it. An asset dragged over the Scene view shows where it will land,
   and one dropped on a row of the Hierarchy is no longer lost.
 
+- **`scene shot` and `access shot` draw a model's `materials`, one for each submesh**, and its liquid, as the
+  scene player does. They drew the first material on all of it. `access shot` also gives a scene the
+  semantic colors of `--cvd` and the outlines of `--contrast`.
+
 ### New
 
 - **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
@@ -296,6 +336,40 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
   with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
   with nothing painted bakes the same bytes.
+- **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
+  ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
+  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the
+  editor's Kit tab snaps parts by socket. In a scene, `run` lays a wall along a path and `loosen` takes parts
+  off the ruler by a seed. `kits/old_town.kit.ron` is an original kit of 18 parts (CC0).
+- **Trim sheets** ([ADR 0125](docs/adr/0125-trim-sheets.md), GitHub #369): `assets/trims/<layout>.trim.ron`
+  says where a sheet's strips are. `cargo xtask trim check` checks the sheets and the models on them,
+  `tools/blender/trim_tools.py` maps faces to a strip, and the Inspector swaps a sheet for another of its
+  layout, maps included.
+- **Texel density and a texture budget** ([ADR 0120](docs/adr/0120-texel-density.md), GitHub #363): `[art]` in
+  the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
+  `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
+  texture with its mip levels.
+- **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
+  [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
+  and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`
+  lays one on a scene's path, which `cargo xtask scene path` prints).
+- **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
+  `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
+  with no display, and View › Surface view in the editor with the value under the pointer. A game that
+  picks LOD levels by itself says each draw's with `Renderer::set_draw_lod` to have them in the `lod` view;
+  scenes, `EntityStore` and impostors do. A surface with maps shows what its maps say (the bent normal, the
+  gloss, the metal, the occlusion). Nothing changes while none is on.
+- **A material at its real size in the editor** (ADR 0119 §6): on a plane, a cylinder, a sphere and an
+  outside corner, beside a figure of 1.8 m and a rule, in the scene's light and in the consoles' looks.
+- **`scene shot` draws impostors** at the distances where a scene shows them; it left them out before.
+- **`cargo xtask scene check` says when a camera sees nothing of what it is under or in**
+  (GitHub #381): a warning names the entity whose surface the camera is below (a terrain from
+  underneath, the inside of a model) or whose solid collider it is inside. A camera over a
+  floor is taken to be in a room. `scene check --json` prints the scenes, errors and warnings
+  as JSON; the editor's Problems tab lists the warnings too.
+- **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
+  #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
+  collider is on the PC and not on a console the project builds.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

@@ -22,7 +22,7 @@ use eframe::egui_wgpu::RenderState;
 use trino_asset_pipeline::MeshData;
 use trino_asset_pipeline::particles::ParticlesDef;
 use trino_core::{
-    Color, Fog, HwTier, Light, LodPick, Material, ModelId, ModelParams, QualityPreset,
+    Color, DebugView, Fog, HwTier, Light, LodPick, Material, ModelId, ModelParams, QualityPreset,
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
 };
 use trino_platform_pc::renderer::{MemoryPolicy, MeshUpload};
@@ -45,8 +45,11 @@ use crate::tools::{Look, Tools};
 
 mod choice;
 mod picking;
+mod surface_view;
 
 pub use choice::ViewChoice;
+use surface_view::surface_menu;
+pub use surface_view::{Reading, Space, SurfaceView, show_legend, surface_button};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ViewKind {
@@ -200,6 +203,9 @@ pub struct ViewInput<'a> {
         &'a trino_scene::access::PalettesDef,
         trino_core::access::AccessSettings,
     ),
+    /// The Kit tab's picked part (issue #370): the box it would go in, as
+    /// line segments. A click places it instead of selecting.
+    pub kit: Option<&'a [[Vec3; 2]]>,
     /// The audio inspector's caption preview (issue #96): the queue, the
     /// string tables and the language the editor previews in.
     pub captions: Option<(
@@ -267,6 +273,10 @@ pub enum ViewAction {
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
     OpenBudget,
+    /// The pointer's ray while a kit's part is picked.
+    KitPointer(Vec3, Vec3),
+    /// A click there: put the part.
+    KitPlace(Vec3, Vec3),
 }
 
 pub struct Stats {
@@ -334,6 +344,13 @@ pub struct Viewport {
     /// debug color (every caster's, even with the scene's off).
     pub shadow_view: ShadowView,
     shadow_rendered: ShadowView,
+    /// One thing the surfaces are made of in the lit picture's place (issue
+    /// #362; `TRINO_EDITOR_VIEW`), what the last frame drew of it, and the
+    /// value under the pointer.
+    pub surface: SurfaceView,
+    surface_rendered: SurfaceView,
+    pub surface_drawn: DebugView,
+    pub reading: Reading,
     /// Scene and Game views: the picture as a viewer with this color
     /// vision sees it (the Accessibility tab's simulation, issue #60).
     pub cvd_view: trino_core::CvdMode,
@@ -628,6 +645,10 @@ impl Viewport {
             ao_rendered: AoView::Game,
             shadow_view: ShadowView::Game,
             shadow_rendered: ShadowView::Game,
+            surface: SurfaceView::default(),
+            surface_rendered: SurfaceView::default(),
+            surface_drawn: DebugView::Off,
+            reading: Reading::default(),
             cvd_view: trino_core::CvdMode::Off,
             cvd_rendered: trino_core::CvdMode::Off,
             cvd_filter: trino_core::CvdMode::Off,
@@ -1056,6 +1077,43 @@ impl Viewport {
         }
     }
 
+    /// How this view draws the world.
+    fn space(&self) -> Space {
+        match (self.kind, &self.through) {
+            (ViewKind::Scene, None) => {
+                let RenderCam { scale, pull, .. } = self.cam.render_cam();
+                Space { scale, pull }
+            }
+            _ => Space::WORLD,
+        }
+    }
+
+    /// Have the next frame drawn as its surface view asks (the wireframe and
+    /// the colliders-only looks draw no surface).
+    fn ask_surface(&mut self) {
+        let shown = match self.look() {
+            Look::Shaded => self.surface,
+            _ => SurfaceView::default(),
+        };
+        let space = self.space();
+        self.surface_drawn = shown.ask(&mut self.renderer, space);
+    }
+
+    /// The surface views this look has, and the depth's range.
+    pub fn surface_menu(&mut self, ui: &mut egui::Ui) {
+        let r = &self.renderer;
+        if surface_menu(ui, &mut self.surface, |v| r.offers_view(v)) {
+            self.tools.look = Look::Shaded;
+        }
+    }
+
+    fn surface_button(&mut self, ui: &mut egui::Ui) {
+        let r = &self.renderer;
+        if surface_button(ui, &mut self.surface, |v| r.offers_view(v)) {
+            self.tools.look = Look::Shaded;
+        }
+    }
+
     // ------------------------------------------------------------ render --
 
     fn render(&mut self, input: &ViewInput, size: (u32, u32)) {
@@ -1072,6 +1130,7 @@ impl Viewport {
             ViewKind::Game => self.stereo_for(input.scene),
             ViewKind::Scene => None,
         };
+        self.ask_surface();
         let r = &mut *self.renderer;
         r.begin_frame(Color::rgb(clear[0], clear[1], clear[2]));
         // Water surfaces flow with the preview clock; ripples dropped from
@@ -1117,7 +1176,8 @@ impl Viewport {
             },
         };
 
-        if own && self.show_grid {
+        // (A surface view has the scene's own surfaces and draw calls.)
+        if own && self.show_grid && !self.surface_drawn.is_active() {
             // The grid fades into the background with distance.
             let d = self.cam.dist;
             r.set_light(&Light {
@@ -1716,6 +1776,8 @@ impl Viewport {
             // recording takes it.
             session.particle_scale = scale;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
+            self.surface_drawn = self.surface.ask(&mut self.renderer, Space::WORLD);
+            self.surface_rendered = self.surface;
             session.render(&mut *self.renderer);
             self.stats = Stats {
                 items: input.resolved.items.len(),
@@ -1740,6 +1802,7 @@ impl Viewport {
             || cam_moving
             || self.ao_rendered != self.ao_view
             || self.shadow_rendered != self.shadow_view
+            || self.surface_rendered != self.surface
             || self.cvd_rendered != self.cvd_view
             || self.cvd_filter_rendered != self.cvd_filter
             || self.post_rendered != self.post_view
@@ -1760,6 +1823,7 @@ impl Viewport {
             }
             self.ao_rendered = self.ao_view;
             self.shadow_rendered = self.shadow_view;
+            self.surface_rendered = self.surface;
             self.cvd_rendered = self.cvd_view;
             self.cvd_filter_rendered = self.cvd_filter;
             self.post_rendered = self.post_view;
@@ -1803,6 +1867,13 @@ impl Viewport {
         let proj = Proj::new(&camera, internal, image_rect);
         let painter = ui.painter_at(image_rect.intersect(avail));
         let mouse = response.hover_pos();
+
+        if self.surface_drawn.is_active() {
+            let pixel = mouse.and_then(|m| Reading::pixel(m, image_rect, internal));
+            let space = self.space();
+            self.reading
+                .read(&self.renderer, pixel, self.stats.renders, space);
+        }
 
         // Through a camera, a model it does not show is not there to pick.
         let look = self.tools.look;
@@ -1857,7 +1928,23 @@ impl Viewport {
         // The brush has the left button while it is on (issue #372).
         let brushing = self.brush.on && editing && !input.prefab && self.play.is_none() && !hand;
         let shaping = mode == GizmoMode::Shape && !brushing;
-        let gizmo = if hand || sel_item.is_none() || !editing || shaping || brushing {
+        // A part picked in the Kit tab takes the pointer: no handles to hit.
+        let placing =
+            input.kit.is_some() && editing && !hand && !brushing && self.play.is_none();
+        if placing {
+            if let Some(m) = mouse {
+                let (from, dir) = proj.ray(m);
+                actions.push(ViewAction::KitPointer(from, dir));
+            }
+            if response.clicked_by(egui::PointerButton::Primary)
+                && !ui.input(|i| i.modifiers.alt)
+                && let Some(at) = response.interact_pointer_pos()
+            {
+                let (from, dir) = proj.ray(at);
+                actions.push(ViewAction::KitPlace(from, dir));
+            }
+        }
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping || brushing || placing {
             None
         } else {
             self.tools.gizmo(mode, &proj, input)
@@ -2152,6 +2239,7 @@ impl Viewport {
         if response.clicked_by(egui::PointerButton::Primary)
             && !painting
             && !on_dot
+            && !placing
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
             && let Some(at) = response.interact_pointer_pos()
@@ -2358,6 +2446,14 @@ impl Viewport {
             self.brush.panel(ui, image_rect);
         }
 
+        if placing && let Some(lines) = input.kit {
+            for [a, b] in lines {
+                if let (Some(p), Some(q)) = (proj.project(*a), proj.project(*b)) {
+                    painter.line_segment([p, q], Stroke::new(1.5, c::ACCENT));
+                }
+            }
+        }
+
         // ---- drag & drop from the Assets panel ------------------------------
         // (Not `mouse`: while a tile is dragged, no other widget is hovered.)
         if let Some(payload) = response.dnd_hover_payload::<AssetPayload>()
@@ -2471,6 +2567,15 @@ impl Viewport {
             egui::FontId::monospace(11.0),
             Color32::from_white_alpha(120),
         );
+        if self.surface.view.is_active() {
+            // (Over the line above, or the bar of what plays.)
+            let bar = match &self.play {
+                None => 26.0,
+                Some(s) => 46.0 + if s.replay.is_some() { 28.0 } else { 0.0 },
+            };
+            let area = Rect::from_min_max(avail.min, avail.max - Vec2::new(0.0, bar));
+            show_legend(ui, area, self.surface, self.surface_drawn, &self.reading);
+        }
         // The fly speed, for a moment after the wheel changed it (Unity
         // shows its camera speed the same way).
         if let Some(at) = self.speed_note {
@@ -3310,6 +3415,11 @@ impl Viewport {
                                 menu.response
                                     .on_hover_text(shadow_hover(self.shadow_view, &self.stats));
                             }
+                            // What the picture is made of (else View ›
+                            // Surface view).
+                            if ui.available_width() >= 3.0 * 33.0 + 12.0 {
+                                self.surface_button(ui);
+                            }
                             // The two view buttons, each while the bar has
                             // room for it before the axis widget (a narrow
                             // view: F, and GameObject › Game Camera › Look
@@ -3453,6 +3563,11 @@ impl Viewport {
                             .clicked()
                             {
                                 self.show_budget = !self.show_budget;
+                            }
+                            // (No room for it in a narrow window: View ›
+                            // Surface view in the Game view.)
+                            if ui.available_width() >= 3.0 * 33.0 {
+                                self.surface_button(ui);
                             }
                             if self.profile == SimProfile::N64 {
                                 let mut look = self.renderer.n64_look();

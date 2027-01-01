@@ -12,6 +12,10 @@ use std::path::PathBuf;
 use trino_core::{Game, Vec2};
 use trino_platform_pc::{PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct NullAudio;
 impl trino_core::Audio for NullAudio {
     fn play_sound(&mut self, _: trino_core::SoundId) {}
@@ -41,14 +45,8 @@ fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) {
 #[test]
 fn the_river_matches_its_golden_on_the_native_profile() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = root.join("target/assets/pc");
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        &baked,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(&baked, None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(r) => r,
         Err(e) => {

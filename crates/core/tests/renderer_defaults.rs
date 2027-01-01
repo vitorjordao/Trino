@@ -97,6 +97,9 @@ fn provided_renderer_methods_are_harmless_defaults() {
     // model as it is.
     dyn_r.set_draw_mask(Some(1));
     dyn_r.set_draw_mask(None);
+    // The level a draw is, for the `lod` view (ADR 0119).
+    dyn_r.set_draw_lod(trino_core::LodTag::impostor(1));
+    dyn_r.set_draw_lod(trino_core::LodTag::BASE);
     // Textures written at run time (ADR 0086): refused, with the reason.
     let canvas = SpriteId::from_path("runtime/canvas");
     let image = trino_core::TextureImage {

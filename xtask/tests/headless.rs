@@ -7,13 +7,16 @@
 //! `TRINO_BLESS=1` rewrites the golden.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use trino_platform_pc::SimProfile;
 use trino_runner_pc::golden::{Goldens, headless_or_skip};
 use trino_runner_pc::headless::{
     AssetSource, Headless, HeadlessConfig, Recorder, audio_frames_after, frame_hash, rms,
 };
+
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
 
 const FIXTURE: &str = "assets/shared/replays/castle64_green.trec";
 /// The fixture's frames and its last state hash (the `replay` gate's).
@@ -27,25 +30,12 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// The engine's assets baked once for this test binary.
-fn baked() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("headless-baked");
-        trino_asset_pipeline::bake_all(
-            &repo().join("assets"),
-            trino_asset_pipeline::Platform::Pc,
-            &out,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        out
-    })
-}
-
 /// castle64 on the N64 profile, headless; `None` (skip) without a GPU.
 fn castle64() -> Option<Headless<castle64::Castle64Game>> {
     let cfg = HeadlessConfig::new("castle64", SimProfile::N64)
-        .assets(AssetSource::Baked(baked().to_path_buf()))
+        .assets(AssetSource::Baked(
+            engine_assets(&repo(), trino_asset_pipeline::Platform::Pc).to_path_buf(),
+        ))
         .strict(true);
     headless_or_skip(cfg, castle64::Castle64Game::new)
 }

@@ -16,7 +16,8 @@ use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages}
 use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
 use trino_core::{
-    Button, Camera3, Color, InputState, ModelId, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
+    Button, Camera3, CellGroups, Color, GroupId, InputState, ModelId, Renderer, SpriteId,
+    SpriteParams, Vec2, Vec3,
 };
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -72,6 +73,36 @@ pub struct ScenePlayer {
     select: bool,
     /// The quality's, over each effect's cap.
     particle_scale: f32,
+    groups: SceneGroups,
+}
+
+/// The asset groups the scene has loaded (issue #56): what it `requires` as
+/// a whole, and what its cells name, streamed as they come into view.
+struct SceneGroups {
+    /// The scene's `requires` without `boot`, asked for once.
+    required: Vec<GroupId>,
+    cells: CellGroups<64>,
+    /// Per cell, the groups `cells` was made from.
+    named: Vec<Vec<String>>,
+    /// The last frame's cells, the visible ones and the eye.
+    view: Option<(Box<trino_core::Cells<256>>, u64, Vec3)>,
+    /// The scene was read again: the streamer and `required` are old.
+    stale: bool,
+}
+
+/// How long a cell's groups stay once nothing near wants them, in frames.
+const LINGER: u16 = CellGroups::<64>::linger_for(2.0, 60.0);
+
+impl Default for SceneGroups {
+    fn default() -> Self {
+        SceneGroups {
+            required: Vec::new(),
+            cells: CellGroups::new(LINGER),
+            named: Vec::new(),
+            view: None,
+            stale: true,
+        }
+    }
 }
 
 /// Sum of modification times of everything a scene of the project at `root`
@@ -249,6 +280,7 @@ impl ScenePlayer {
             through: None,
             select: false,
             particle_scale: 1.0,
+            groups: SceneGroups::default(),
         };
         player.report();
         player.make_products();
@@ -340,6 +372,8 @@ impl ScenePlayer {
                 self.graphs.clear();
                 self.reported.clear();
                 self.effects.clear();
+                self.groups.stale = true;
+                self.groups.view = None;
                 self.defs = particles::load_all(&self.root.join("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
@@ -395,6 +429,54 @@ impl ScenePlayer {
             _ => platform.quality().particle_scale,
         };
         self.access_data.get(platform);
+    }
+
+    /// Ask `platform` for the scene's asset groups: before the host's group
+    /// loader runs, once a frame.
+    pub fn stream_groups(&mut self, platform: &mut dyn trino_core::Platform) {
+        if std::mem::take(&mut self.groups.stale) {
+            self.read_groups(platform);
+        }
+        if let Some((cells, visible, eye)) = &self.groups.view {
+            self.groups.cells.stream_at(platform, cells, *visible, *eye);
+        }
+    }
+
+    /// Take the scene's groups as it is now: load what it requires, and let
+    /// go of what only the scene before named.
+    fn read_groups(&mut self, platform: &mut dyn trino_core::Platform) {
+        let required: Vec<GroupId> = self
+            .scene
+            .requires
+            .iter()
+            .filter(|g| g.as_str() != "boot")
+            .map(|g| GroupId::from_name(g))
+            .collect();
+        let named = resolve_for(&self.scene, &self.lib, 0.0, self.platform).cell_groups;
+        let old = std::mem::replace(&mut self.groups.required, required);
+        if named != self.groups.named || old != self.groups.required {
+            self.groups.cells.release(platform);
+            self.groups.cells = CellGroups::new(LINGER);
+            for (cell, groups) in named.iter().enumerate() {
+                for g in groups {
+                    let id = GroupId::from_name(g);
+                    // (A required group is no cell's to unload.)
+                    if !self.groups.required.contains(&id) && !self.groups.cells.add(cell as u8, id)
+                    {
+                        eprintln!("scene: cell {cell}: group `{g}` past 64 groups, not loaded");
+                    }
+                }
+            }
+            self.groups.named = named;
+        }
+        for g in old {
+            if !self.groups.required.contains(&g) {
+                platform.unload_group(g);
+            }
+        }
+        for &g in &self.groups.required {
+            platform.load_group(g);
+        }
     }
 
     pub fn render(&mut self, r: &mut dyn Renderer) {
@@ -459,6 +541,9 @@ impl ScenePlayer {
         let caps = r.caps();
         let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
         let visible = resolved.visible_cells(&camera, screen);
+        if !self.groups.cells.groups().is_empty() {
+            self.groups.view = Some((Box::new(resolved.cells()), visible, camera.eye));
+        }
         let view = trino_core::LightView::new(&camera, screen);
         let sources = resolved.light_sources(visible);
         self.lamps.pick(&view, caps, dt, sources);
@@ -1141,5 +1226,89 @@ mod tests {
             std::fs::write(path, "x").unwrap();
             assert_ne!(stamp(), before, "{file}");
         }
+    }
+
+    /// Issue #381: the player never loaded a scene's asset groups, so a
+    /// grouped model drew nothing in it. What the scene requires is loaded,
+    /// and its cells' groups as they come into view.
+    #[test]
+    fn a_grouped_model_draws_in_the_player() {
+        use trino_core::{GroupId, LoadState, Platform as _};
+        use trino_platform_pc::{PcAudio, PcPlatform};
+
+        let Ok(mut r) = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) else {
+            return; // no GPU here
+        };
+        let root = project("groups");
+        write(
+            &root,
+            "assets/manifest.toml",
+            "version = 1\n[groups.level]\n[groups.room]\n\
+             [models.box]\nfile = \"models/box.prim.ron\"\ngroups = [\"level\"]\n\
+             [models.ball]\nfile = \"models/ball.prim.ron\"\ngroups = [\"room\"]\n",
+        );
+        write(
+            &root,
+            "assets/shared/models/box.prim.ron",
+            "(shape: Box(size: (1.0, 1.0, 1.0)))",
+        );
+        write(
+            &root,
+            "assets/shared/models/ball.prim.ron",
+            "(shape: Sphere(radius: 0.5))",
+        );
+        let scene = |requires: &str| {
+            format!(
+                r#"(version: 11, name: "rooms", requires: {requires},
+                environment: (camera: (eye: (0.0, 1.0, -6.0), target: (0.0, 0.0, 0.0), fov: 60.0)),
+                entities: [
+                    (name: "crate", transform: (pos: (-1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        model: Some((path: "models/box"))),
+                    (name: "room", vis: Some(Cell(size: (20.0, 20.0, 20.0), groups: ["room"])),
+                        children: [(name: "ball", transform: (pos: (1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                            model: Some((path: "models/ball")))]),
+                ])"#
+            )
+        };
+        write(
+            &root,
+            "scenes/rooms.scene.ron",
+            &scene(r#"["boot", "level"]"#),
+        );
+        let baked = root.join("target/assets/pc");
+        trino_asset_pipeline::bake_all(
+            &root.join("assets"),
+            trino_asset_pipeline::Platform::Pc,
+            &baked,
+        )
+        .unwrap();
+        let mut audio = PcAudio::new_offline(48_000);
+        let mut platform = PcPlatform::new(&Caps::PC);
+        trino_runner_pc::upload_assets(&baked, &mut r, &mut audio, &mut platform, None).unwrap();
+        let mut groups = trino_runner_pc::GroupLoader::new(&baked, &r, &mut platform);
+        let mut p = ScenePlayer::load_in(&root, root.join("scenes/rooms.scene.ron")).unwrap();
+
+        let (level, room) = (GroupId::from_name("level"), GroupId::from_name("room"));
+        // As the host's loop: the groups, the update, the frame.
+        let mut run = |p: &mut ScenePlayer, r: &mut PcRenderer, platform: &mut PcPlatform| {
+            for _ in 0..4 {
+                p.stream_groups(platform);
+                groups.pump(r, &mut audio, platform);
+                p.update(&InputState::default(), DT);
+                p.render(r);
+            }
+        };
+        run(&mut p, &mut r, &mut platform);
+        assert_eq!(platform.group_state(level), LoadState::Ready);
+        assert_eq!(platform.group_state(room), LoadState::Ready);
+        assert_eq!(r.stats().not_loaded, 0);
+
+        // Saved without the requirement: what it no longer names is let go.
+        write(&root, "scenes/rooms.scene.ron", &scene(r#"["boot"]"#));
+        p.look(&read);
+        run(&mut p, &mut r, &mut platform);
+        assert_eq!(platform.group_state(level), LoadState::Unloaded);
+        assert_eq!(platform.group_state(room), LoadState::Ready);
+        assert_eq!(r.stats().not_loaded, 1, "the crate's group is gone");
     }
 }

@@ -9,9 +9,9 @@ use trino_core::scene::{
     Lods, NodeOpts, lod_view,
 };
 use trino_core::{
-    Camera3, Caps, Color, Entity, EntityStore, FrameStats, LodFade, Mat34, Material, ModelId,
-    ModelParams, NO_CELL, Renderer, SceneNode, SpriteId, SpriteParams, SubmeshSurface, Tags,
-    Transform3, Vec3,
+    Camera3, Caps, Color, Entity, EntityStore, FrameStats, LodFade, LodTag, Mat34, Material,
+    ModelId, ModelParams, NO_CELL, Renderer, SceneNode, SpriteId, SpriteParams, SubmeshSurface,
+    Tags, Transform3, Vec3,
 };
 
 const FULL: ModelId = ModelId(1);
@@ -54,6 +54,9 @@ struct Log {
     fades: bool,
     fade: Option<LodFade>,
     drawn: Vec<(ModelId, Option<LodFade>, bool)>,
+    /// What the `lod` view is told of the next draw, and was of each.
+    tag: LodTag,
+    tags: Vec<LodTag>,
 }
 
 impl Log {
@@ -64,6 +67,8 @@ impl Log {
             fades,
             fade: None,
             drawn: Vec::new(),
+            tag: LodTag::BASE,
+            tags: Vec::new(),
         }
     }
 }
@@ -79,6 +84,9 @@ impl Renderer for Log {
         self.fade = fade;
         self.fades
     }
+    fn set_draw_lod(&mut self, lod: LodTag) {
+        self.tag = lod;
+    }
     fn begin_frame(&mut self, _: Color) {}
     fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
     fn set_camera(&mut self, _: &Camera3) {}
@@ -88,6 +96,7 @@ impl Renderer for Log {
     }
     fn draw_model_matrix(&mut self, m: ModelId, _: &Mat34, _: Material, _: &ModelParams) {
         self.drawn.push((m, self.fade, false));
+        self.tags.push(self.tag);
     }
     fn draw_model_submeshes(
         &mut self,
@@ -98,6 +107,7 @@ impl Renderer for Log {
         _: &[SubmeshSurface],
     ) {
         self.drawn.push((m, self.fade, true));
+        self.tags.push(self.tag);
     }
     fn end_frame(&mut self) {}
     fn stats(&self) -> FrameStats {
@@ -399,5 +409,46 @@ fn the_two_levels_share_the_pixels_out() {
         }
         // As many of the sixteen as the amount says.
         assert_eq!(new, (u32::from(amount) + 7) / 16, "{amount}");
+    }
+}
+
+/// Each of the two draws of a change says its own level to the `lod` view
+/// (ADR 0119), by its place in the chain: a mesh that comes twice is the one
+/// that was picked.
+#[test]
+fn every_draw_says_its_own_level() {
+    const TWICE: &[(LodLevel, f32)] = &[
+        (LodLevel::model(10.0, Some(NEAR)), 2.0),
+        (LodLevel::model(20.0, Some(FAR)), 2.0),
+        (LodLevel::model(40.0, Some(NEAR)), 2.0),
+    ];
+    let levels = |l: &[u8]| l.iter().map(|&l| LodTag::level(l)).collect::<Vec<_>>();
+    let steps: [(f32, f32, &[u8]); 7] = [
+        (5.0, 0.1, &[0]),
+        (13.0, 0.1, &[0, 1]),
+        (13.0, 1.0, &[1]),
+        (25.0, 0.1, &[1, 2]),
+        (25.0, 1.0, &[2]),
+        (45.0, 0.1, &[2, 3]),
+        (45.0, 1.0, &[3]),
+    ];
+    let mut r = Log::new(true);
+    let nodes = [node(Lods::Auto(TWICE))];
+    let mut store: EntityStore<1> = EntityStore::new();
+    store.spawn(Entity::from_node(&nodes[0])).unwrap();
+    let (mut of_node, mut of_slot) = ([LodState::NEW], [LodState::NEW]);
+    for (z, dt, want) in steps {
+        r.tags.clear();
+        frame(&mut r, &nodes, z, &mut of_node, dt);
+        assert_eq!(r.tags, levels(want), "a node at {z}");
+        r.tags.clear();
+        let lod = LodStates {
+            levels: &mut of_slot,
+            dt,
+        };
+        let eye = Vec3::new(0.0, 0.0, z);
+        store.draw_in_opts(&mut r, &Mat34::IDENTITY, 0.0, eye, u64::MAX, lod);
+        assert_eq!(r.tags, levels(want), "an entity at {z}");
+        assert_eq!(r.tag, LodTag::BASE, "a level is over with its draw");
     }
 }

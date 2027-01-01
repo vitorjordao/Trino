@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
-use trino_asset_pipeline::{Manifest, MeshData};
+use trino_asset_pipeline::{Manifest, MeshData, SubmeshData};
 use trino_core::foliage::{FOLI_TAG, Foliage, foli_ids};
 use trino_core::scene::{TSCN_FOLIAGE_VERSION, TscnView};
 use trino_core::{Mesh, Vec3};
@@ -569,6 +569,40 @@ fn a_textured_species_is_refused_on_a_console() {
     assert!(!plants(&made).is_empty());
 }
 
+/// A model textured submesh by submesh has no default texture.
+#[test]
+fn a_species_textured_by_submesh_is_refused_on_a_console() {
+    let mut yard = Yard::new();
+    let mut textured = MeshData::from_tmdl(&tuft()).expect("tuft");
+    textured.uvs = vec![[0.0, 0.0]; textured.positions.len()];
+    textured.submeshes = vec![
+        SubmeshData {
+            first_index: 0,
+            index_count: 6,
+            texture: None,
+            material: 0,
+            name: None,
+        },
+        SubmeshData {
+            first_index: 6,
+            index_count: 6,
+            texture: Some(7),
+            material: 1,
+            name: None,
+        },
+    ];
+    yard.models
+        .insert("models/tuft".to_string(), textured.encode().expect("tuft"));
+    let (_, made) = yard.make(SCENE, Target::N3ds);
+    assert!(
+        made.problems
+            .iter()
+            .any(|p| p.message.contains("is textured")),
+        "{:?}",
+        made.problems
+    );
+}
+
 /// A `keep_off` name nothing in the scene has is said, not ignored.
 #[test]
 fn a_keep_off_name_that_matches_nothing_is_reported() {
@@ -584,4 +618,77 @@ fn a_keep_off_name_that_matches_nothing_is_reported() {
         .filter(|d| d.contains("keep_off"))
         .collect();
     assert!(said.len() == 1 && said[0].contains("`wall`"), "{said:?}");
+}
+
+/// A lawn under the street's own cell grows (#377: the exterior is outdoors),
+/// one under a room is refused; the consoles' patches are the exterior's.
+#[test]
+fn a_lawn_of_the_exterior_cell_grows_and_its_patches_are_in_it() {
+    let yard = Yard::new();
+    let scene = r#"(version: 18, name: "yard", entities: [
+        (name: "room", transform: (pos: (-6.0, 1.5, -6.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+        (name: "street", vis: Some(Cell(size: (40.0, 20.0, 40.0), exterior: true)), children: [
+            (name: "ground", model: Some((path: "models/ground"))),
+            (name: "road", tags: ["road"], model: Some((path: "models/road"))),
+            (name: "lawn", transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                foliage: Some((rules: "foliage/lawn", area: Box((10.0, 4.0, 10.0))))),
+        ]),
+    ])"#;
+    let (resolved, made) = yard.make(scene, Target::N3ds);
+    assert_eq!(resolved.warnings, Vec::<String>::new());
+    assert_eq!(made.problems, []);
+    let exterior = resolved.exterior_cell().expect("an exterior");
+    assert!(!made.nodes.is_empty());
+    assert!(made.nodes.iter().all(|n| n.cell == exterior));
+    assert!(resolved.plants_seen(1 << exterior));
+    assert!(!resolved.plants_seen(!(1 << exterior)));
+    let inside = scene.replace(
+        "vis: Some(Cell(size: (4.0, 3.0, 4.0)))",
+        r#"vis: Some(Cell(size: (4.0, 3.0, 4.0))), children: [(name: "pot", foliage: Some((rules: "foliage/lawn", area: Box((1.0, 1.0, 1.0)))))]"#,
+    );
+    let (resolved, _) = yard.make(&inside, Target::Pc);
+    assert!(
+        resolved
+            .warnings
+            .iter()
+            .any(|w| w.contains("interior cell")),
+        "{:?}",
+        resolved.warnings
+    );
+}
+
+/// `keep_off` tags reach what is inside the tagged entity, and a door's leaf
+/// is never ground.
+#[test]
+fn plants_keep_off_a_tagged_entitys_children_and_never_stand_on_a_leaf() {
+    let mut yard = Yard::new();
+    yard.models
+        .insert("models/top".to_string(), quad(4.0, 4.0, 0.0));
+    let scene = r#"(version: 18, name: "yard", entities: [
+        (name: "ground", model: Some((path: "models/ground"))),
+        (name: "wall", tags: ["road"], children: [
+            (name: "stone", transform: (pos: (5.0, 0.01, 5.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/top"))),
+        ]),
+        (name: "gate", tags: ["leaf:front"], transform: (pos: (-5.0, 1.0, 5.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/top"))),
+        (name: "lawn", transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            foliage: Some((rules: "foliage/lawn", area: Box((18.0, 4.0, 18.0))))),
+    ])"#;
+    let (_, made) = yard.make(scene, Target::Pc);
+    assert_eq!(made.problems, []);
+    let all = plants(&made);
+    let over = |x: f32, z: f32| {
+        all.iter()
+            .filter(|p| (p.x - x).abs() < 1.9 && (p.z - z).abs() < 1.9)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        over(5.0, 5.0).is_empty(),
+        "{} on the wall",
+        over(5.0, 5.0).len()
+    );
+    let under_gate = over(-5.0, 5.0);
+    assert!(
+        !under_gate.is_empty() && under_gate.iter().all(|p| p.y < 0.5),
+        "the ground under the gate, not its top: {under_gate:?}"
+    );
 }

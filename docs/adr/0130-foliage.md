@@ -92,7 +92,10 @@ density, seed)` on an entity, with `platforms.<p>.foliage` multiplying the densi
 (`trino_asset_pipeline::products`, ADR 0129) answers `ScatterWorld` from the scene: the ground
 is the highest solid item's triangle under the point within the area's height, `keep_off`
 matches tags and collider layers (colliders as their world boxes), a room is an interior cell
-(not an exterior one). A kept-off model's triangles block over the whole model's height, so
+(not an exterior one: a lawn may be a child of the street's cell). A `keep_off` tag reaches
+what is inside the tagged entity (children, a prefab's parts, a run's pieces); a door's or
+gate's leaf (`leaf:<portal>`) is never ground and counts as `door`. A name that nothing
+answers to is a `scene check` warning. A kept-off model's triangles block over the whole model's height, so
 nothing grows inside a house with no floor; the same rule keeps plants from under the deck of
 a kept-off bridge. A `Mesh` area takes its own surface, so it also asks what is over it: with
 another surface within a metre above a floor-like triangle, nothing grows there (a house's
@@ -104,6 +107,10 @@ A density map is the red channel of a PNG in `assets/foliage/`.
   `trino_core::foliage::Foliage::draw`.
 - **Consoles:** one merged mesh per 8 m patch (split at 65 535 vertices), vertex colors
   multiplied by each plant's tint, double sided, hidden past 60 m.
+
+Plants grow outdoors alone, so they belong to the exterior cell (ADR 0133): the scene
+player, the editor and `scene shot` draw them only when it is seen, and the consoles' merged
+patches are in it. Without an exterior they are in no cell.
 
 ### 7. A console's plants are counted in triangles
 
@@ -149,6 +156,17 @@ code (`scene export`) has no chunks, so no plants on the PC.
 
 A game sets the wind. The scene player and the editor draw the plants still: a scene has no
 `environment.wind` yet.
+
+## Limits
+
+- A turned house blocks the box that encloses its room: a house at 45 degrees leaves four
+  bare corners.
+- Only a surface 2 cm to 1 m above a mesh area counts as cover: a lawn grows through a rug or
+  a road laid 1 cm over it unless that is tagged.
+- A casting species (`shadow: true`) out of view is drawn plant by plant up to `far`.
+- A patch is culled whole: a patch partly in view sends all its plants.
+- A game host draws no baked scene's plants yet (the `FOLI` chunk names the blobs).
+- The PC and Web rows of `scene budget` do not count the plants' triangles.
 
 ## Rejected
 

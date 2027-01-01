@@ -840,8 +840,7 @@ pub fn encode(rules: &FoliageRules, plants: &[Plant], radius: &[f32]) -> Vec<u8>
 }
 
 /// The payload of the TSCN chunk [`foliage::FOLI_TAG`]: the blobs a scene's
-/// plants are in, read back by [`foliage::foli_ids`]. Not written until TSCN
-/// has its chunk directory.
+/// plants are in, read back by [`foliage::foli_ids`] (TSCN v26).
 pub fn foli_chunk(blobs: &[u32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + blobs.len() * 4);
     out.extend_from_slice(&(blobs.len() as u32).to_le_bytes());

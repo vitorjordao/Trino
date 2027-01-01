@@ -18,7 +18,7 @@ use trino_scene::foliage::{
     Area, DensityMap, FoliageRules, Hit, MAP_REACH, Plant, ScatterWorld, encode, foli_chunk,
     rules_path, scatter,
 };
-use trino_scene::{DrawItem, Target};
+use trino_scene::{DrawItem, Library, Resolved, Target};
 
 use super::{GenBlob, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, World};
 use crate::model::MeshData;
@@ -111,19 +111,8 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             })
             .collect();
         // (A name nothing has keeps plants off nothing: say so.)
-        for name in &rules.keep_off {
-            let layer = input.req.lib.physics.bit(name).unwrap_or(0);
-            let matched = input.resolved.items.iter().any(|it| {
-                it.tags.iter().any(|t| t == name)
-                    || it.collider.as_ref().is_some_and(|c| c.layer & layer != 0)
-            });
-            if !matched {
-                let said = format!(
-                    "{}: `keep_off` `{name}` is no tag or collider layer of anything in the scene",
-                    item.name
-                );
-                report.decisions.push(said);
-            }
+        for said in unmatched_keep_off(rules, input.resolved, input.req.lib) {
+            report.decisions.push(format!("{}: {said}", item.name));
         }
         let mut missing = false;
         for (s, &absent) in rules.species.iter().zip(&absent) {
@@ -138,7 +127,9 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 }
             } else if let Some(mesh) = meshes.get(input, &s.model) {
                 // (A console's merged patch holds vertex colors alone.)
-                if most != u32::MAX && mesh.texture.is_some() {
+                let textured =
+                    mesh.texture.is_some() || mesh.submeshes.iter().any(|m| m.texture.is_some());
+                if most != u32::MAX && textured {
                     problem(format!(
                         "`{}` is textured, and {}'s merged patches carry vertex colors only: \
                          paint it with vertex colors, or keep it off that console (`platforms` \
@@ -261,6 +252,50 @@ fn read_rules(input: &Input<'_, '_>, logical: &str) -> Result<FoliageRules, Stri
         let all: Vec<String> = problems.iter().map(ToString::to_string).collect();
         format!("{path}: {}", all.join("; "))
     })
+}
+
+/// What is said of each `keep_off` name of `rules` that nothing in the scene
+/// answers to.
+pub(crate) fn unmatched_keep_off(
+    rules: &FoliageRules,
+    resolved: &Resolved,
+    lib: &Library,
+) -> Vec<String> {
+    let leaves = resolved.items.iter().any(is_leaf);
+    let mut said = Vec::new();
+    for name in &rules.keep_off {
+        let layer = lib.physics.bit(name).unwrap_or(0);
+        let matched = (name == "door" && leaves)
+            || resolved.items.iter().any(|it| {
+                it.tags.iter().any(|t| t == name)
+                    || it.collider.as_ref().is_some_and(|c| c.layer & layer != 0)
+            });
+        if !matched {
+            said.push(format!(
+                "`keep_off` `{name}` is no tag or collider layer of anything in the scene"
+            ));
+        }
+    }
+    said
+}
+
+/// A door's or gate's leaf (issue #377): it swings.
+fn is_leaf(item: &DrawItem) -> bool {
+    item.tags.iter().any(|t| t.starts_with("leaf:"))
+}
+
+/// Per item: whether `is` holds of it or of an entity it is inside (a child, a
+/// part of a prefab, a piece of a run).
+fn within(items: &[DrawItem], is: impl Fn(&DrawItem) -> bool) -> Vec<bool> {
+    let heads: Vec<&DrawItem> = items.iter().filter(|i| is(i)).collect();
+    let inside = |item: &DrawItem, head: &DrawItem| {
+        let rest = item.name.strip_prefix(head.name.as_str());
+        item.owner.starts_with(&head.owner) && rest.is_some_and(|r| r.starts_with('/'))
+    };
+    items
+        .iter()
+        .map(|i| is(i) || heads.iter().any(|h| inside(i, h)))
+        .collect()
 }
 
 /// The plants of one area.
@@ -537,7 +572,10 @@ impl<'a> Under<'a> {
         let mut with_cover = *area;
         with_cover.max.y += trino_scene::foliage::COVER_REACH;
         world.in_box(&with_cover, &mut near);
-        for &i in near.iter().filter(|&&i| world.solid(i)) {
+        // (Nothing grows on a leaf: it swings away from under the plant.)
+        let leaf = within(&input.resolved.items, is_leaf);
+        let stands = |i: u32| world.solid(i) && !leaf.get(i as usize).is_some_and(|l| *l);
+        for &i in near.iter().filter(|&&i| stands(i)) {
             world.triangles(i, &mut |p, _, _, _| {
                 let (min, max) = around(&p);
                 if touches(min, max) {
@@ -554,8 +592,13 @@ impl<'a> Under<'a> {
             .filter_map(|n| input.req.lib.physics.bit(n))
             .fold(0u16, |bits, b| bits | b);
         let margin = rules.margin;
+        let tagged = within(&input.resolved.items, |i| {
+            i.tags.iter().any(|t| rules.keep_off.contains(t))
+        });
+        let doors = rules.keep_off.iter().any(|n| n == "door");
         for (i, item) in input.resolved.items.iter().enumerate() {
-            let named = item.tags.iter().any(|t| rules.keep_off.contains(t))
+            let named = tagged[i]
+                || (doors && leaf[i])
                 || item
                     .collider
                     .as_ref()
@@ -760,7 +803,7 @@ fn merged(
                 name: format!("{} plants {px},{pz}", item.name),
                 matrix: Mat34::from_trs(centre, Quat::IDENTITY, Vec3::new(1.0, 1.0, 1.0)),
                 model,
-                cell: NO_CELL,
+                cell: input.resolved.exterior_cell().unwrap_or(NO_CELL),
                 material: None,
                 params: ModelParams {
                     double_sided: true,

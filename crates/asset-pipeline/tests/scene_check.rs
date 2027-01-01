@@ -2127,3 +2127,38 @@ fn a_room_that_stops_short_of_its_doorway_is_said() {
         );
     }
 }
+
+/// A `keep_off` name that nothing in the scene answers to keeps plants off
+/// nothing (#374): `scene check` warns.
+#[test]
+fn a_keep_off_name_that_matches_nothing_is_warned_of() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/foliage/lawn.foliage.ron",
+        r#"(species: [(model: "models/tuft", per_m2: 1.0)], keep_off: ["wall", "road"])"#,
+    );
+    write(
+        root,
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "kerb", tags: ["road"]),
+            (name: "lawn", foliage: Some((rules: "foliage/lawn", area: Box((4.0, 2.0, 4.0))))),
+        ])"#,
+    );
+    let r = check(root);
+    let said: Vec<_> = r
+        .problems
+        .iter()
+        .filter(|p| p.message.contains("keep_off"))
+        .collect();
+    assert!(
+        said.len() == 1
+            && said[0].level == Level::Warning
+            && said[0].entity == Some(vec![1])
+            && said[0].message.contains("`wall`"),
+        "{:#?}",
+        r.problems
+    );
+}

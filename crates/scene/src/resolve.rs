@@ -90,6 +90,13 @@ pub struct DrawItem {
     /// The stylized toon surface its model carries (a material's `ramp` and/or
     /// `outline`, ADR 0115), on PC and Web; `None` on consoles.
     pub toon: Option<trino_core::ToonSurface>,
+    /// The maps and layers its whole model is drawn with (a material's `maps`
+    /// and `layers`, ADR 0121), on the PC and the Web. With one material per
+    /// submesh they are in [`sets`](Self::sets).
+    pub surface: Option<trino_core::Surface>,
+    /// The same of each of [`surfaces`](Self::surfaces), by place; empty when
+    /// none has any. The detail layer stays in `surfaces`.
+    pub sets: Vec<Option<trino_core::Surface>>,
     /// Whole-model alpha cutoff (`0..=255`, ADR 0085 §6), on the PC and the
     /// Web (`Caps::draw_modes`); `None` on the consoles and when unset.
     pub alpha_cutoff: Option<u8>,
@@ -133,9 +140,10 @@ impl DrawItem {
         r: &mut dyn trino_core::Renderer,
         model: ModelId,
         matrix: &Mat34,
-        params: &ModelParams,
+        given: &ModelParams,
         access: &trino_core::scene::NodeAccess,
     ) {
+        let params = given;
         if access.high_contrast
             && let (Some(camera), Some(o)) = (access.camera, &self.outline)
         {
@@ -149,23 +157,42 @@ impl DrawItem {
         } else {
             None
         };
-        let params = liquid.as_ref().or(toon.as_ref()).unwrap_or(params);
+        let maps = self.surface.map(|s| s.over(r, params));
+        let params = liquid.as_ref().or(toon.as_ref()).or(maps.as_ref());
+        let params = params.unwrap_or(given);
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
         match &self.model {
-            Some(_) if self.is_own(model) && !self.surfaces.is_empty() => r.draw_model_submeshes(
-                model,
-                matrix,
-                trino_core::Material::VertexLit,
-                params,
-                &self.surfaces,
-            ),
+            Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
+                let material = trino_core::Material::VertexLit;
+                let named = self.named_surfaces(r);
+                let surfaces = named.as_ref().unwrap_or(&self.surfaces);
+                r.draw_model_submeshes(model, matrix, material, params, surfaces);
+            }
             _ => r.draw_model_matrix(model, matrix, trino_core::Material::VertexLit, params),
         }
         if self.alpha_cutoff.is_some() {
             r.set_alpha_cutoff(None);
         }
+    }
+
+    /// [`surfaces`](Self::surfaces) with the ids `r` gives their maps and
+    /// layers, `None` when none has any.
+    fn named_surfaces(
+        &self,
+        r: &mut dyn trino_core::Renderer,
+    ) -> Option<Vec<trino_core::SubmeshSurface>> {
+        if self.sets.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut out = self.surfaces.clone();
+        for (s, set) in out.iter_mut().zip(&self.sets) {
+            if let Some(set) = set {
+                s.layers = r.surface(set);
+            }
+        }
+        Some(out)
     }
 
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
@@ -757,6 +784,8 @@ impl DrawItem {
             surfaces: _,
             liquid: _,
             toon: _,
+            surface: _,
+            sets: _,
             alpha_cutoff: _,
         } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
@@ -1069,17 +1098,18 @@ fn visit(
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let mut liquid = None;
     let mut toon = None;
+    let mut surface = None;
+    let mut sets: Vec<Option<trino_core::Surface>> = Vec::new();
     let mut own_liquid = false;
     let mut alpha_cutoff = None;
+    // The consoles' is `params` alone: their scenes store no liquid, toon
+    // surface, maps or alpha cutoff (`Caps::draw_modes` is false).
+    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
                 Some(def) => {
                     own_liquid = def.liquid.is_some();
-                    // The consoles' is `params` alone: their scenes store no
-                    // liquid, toon surface or alpha cutoff (`Caps::draw_modes`
-                    // is false).
-                    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
                     if draws {
                         if m.materials.is_empty() {
                             liquid = def.liquid_surface(m.tint);
@@ -1087,6 +1117,7 @@ fn visit(
                                 toon = def.toon_surface();
                             }
                         }
+                        surface = def.surface();
                         alpha_cutoff = def.alpha_cutoff_byte();
                     }
                     def.params(m.tint)
@@ -1101,6 +1132,21 @@ fn visit(
             None => crate::MaterialDef::default().params(m.tint),
         };
         material = m.material.clone();
+        // No material: the model's own maps, a submesh each.
+        let own: &[Option<trino_core::Surface>] = match ctx.lib.model_maps.get(&m.path) {
+            Some(own) if draws && m.material.is_none() => own,
+            _ => &[],
+        };
+        if m.materials.is_empty() {
+            match own {
+                [] => {}
+                [one] => surface = *one,
+                all => {
+                    surfaces.resize(all.len(), trino_core::SubmeshSurface::of(&params));
+                    sets.extend_from_slice(all);
+                }
+            }
+        }
         // One surface per submesh: entry `i`'s material, or the model's own.
         if m.materials.len() > trino_core::MAX_SUBMESHES {
             ctx.out.warnings.push(format!(
@@ -1109,9 +1155,15 @@ fn visit(
                 trino_core::MAX_SUBMESHES
             ));
         }
-        for path in m.materials.iter().take(trino_core::MAX_SUBMESHES) {
+        for (i, path) in m
+            .materials
+            .iter()
+            .take(trino_core::MAX_SUBMESHES)
+            .enumerate()
+        {
             if path.is_empty() {
                 surfaces.push(trino_core::SubmeshSurface::of(&params));
+                sets.push(surface.or_else(|| own.get(i).copied().flatten()));
                 continue;
             }
             let def = match ctx.lib.materials.get(path) {
@@ -1121,6 +1173,7 @@ fn visit(
                         .warnings
                         .push(format!("{name}: unknown material `{path}`"));
                     surfaces.push(trino_core::SubmeshSurface::of(&params));
+                    sets.push(surface);
                     continue;
                 }
             };
@@ -1155,6 +1208,13 @@ fn visit(
                 ));
             }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
+            sets.push(def.surface().filter(|_| draws));
+        }
+        if !m.materials.is_empty() {
+            surface = None;
+        }
+        if sets.iter().all(Option::is_none) {
+            sets.clear();
         }
         // (A liquid in the list has said so itself.)
         let listed = m.materials.iter().take(trino_core::MAX_SUBMESHES);
@@ -1456,6 +1516,8 @@ fn visit(
         surfaces,
         liquid,
         toon,
+        surface,
+        sets,
         alpha_cutoff,
         art,
     });

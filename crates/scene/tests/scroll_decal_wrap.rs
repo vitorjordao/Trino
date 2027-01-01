@@ -212,6 +212,6 @@ fn the_exported_code_writes_them() {
     assert!(code.contains(
         "            flags: DrawFlags(3),\n            uv_scroll: UvScroll([512, -1280]),\n"
     ));
-    assert!(code.contains("metal: 0, flags: DrawFlags(3) }"));
-    assert!(code.contains("metal: 0, flags: DrawFlags(0) }"));
+    assert!(code.contains("metal: 0, flags: DrawFlags(3), layers: "));
+    assert!(code.contains("metal: 0, flags: DrawFlags(0), layers: "));
 }

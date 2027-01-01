@@ -90,6 +90,7 @@ pub mod snapshot;
 pub mod sprite_alpha;
 pub mod stereo;
 pub mod surface;
+pub mod surface_set;
 pub mod target;
 pub mod texel_density;
 pub mod text;
@@ -179,7 +180,7 @@ pub use props::{
 };
 pub use quality::{
     AoSetting, DynRes, FrameLimit, GpuClass, PostSetting, PresetTable, QualityInfo, QualityPreset,
-    QualitySettings, QualitySource, ShadowSetting,
+    QualitySettings, QualitySource, ShadowSetting, SurfaceSetting,
 };
 pub use render::{
     AnimBlend, AnimRef, BillboardParams, Blend, ClipId, DetailTexture, FontId, FrameStats,
@@ -203,7 +204,7 @@ pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
 pub use runtime_texture::{TextureImage, TextureRefused, TextureWrite};
 pub use scene::{
     BakedScene, LodLevel, LodPick, LodState, LodStates, Lods, NODE_SURFACES_BYTES, NodeAccess,
-    NodeOpts, NodeOutline, SceneNode, SubmeshSurfaces, Tags, node_access, node_surfaces,
+    NodeOpts, NodeOutline, NodeView, SceneNode, SubmeshSurfaces, Tags, node_access, node_surfaces,
 };
 pub use scene_light::{
     LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
@@ -226,6 +227,7 @@ pub use stereo::{
     StereoStats,
 };
 pub use surface::{DrawFlags, EmissiveStrength, UvScroll};
+pub use surface_set::{NO_MAP, PaletteId, PaletteRef, Parallax, Surface, SurfaceMaps, SurfaceSets};
 pub use target::RenderTarget;
 pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;

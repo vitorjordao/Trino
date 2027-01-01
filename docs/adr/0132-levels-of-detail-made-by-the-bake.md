@@ -111,7 +111,7 @@ camera oscillating by 1 % changes level at most once. Inside that band the error
 pixels. `SceneNode::lod_from` and the other pickers that ask nothing of the past stay as they were,
 for a game that wants them. What a picker remembers is a `LodState` (four bytes: two of them say
 whose it is, so an entity born in a dead one's slot starts anew): `NodeOpts::lod` for
-`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. `LodStates::NONE` is
+`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. `LodStates::none()` is
 none at all, and not an `Option`, whose float the N64 may read before the test. It is presentation: never hashed, never
 in a snapshot's decisions. One set serves one view: a mirror drawn with the screen's would take it
 for a camera that jumps.

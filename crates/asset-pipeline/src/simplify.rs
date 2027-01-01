@@ -1445,6 +1445,7 @@ impl<'a> Work<'a> {
             texture: src.texture,
             budget: src.budget.clone(),
             markers: src.markers.clone(),
+            keep_uvs: src.keep_uvs,
             joint_bounds: src.joint_bounds,
         }
     }

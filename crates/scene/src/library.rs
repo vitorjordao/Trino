@@ -60,6 +60,11 @@ pub struct Library {
     /// first (issue #376). Filled with `model_bounds`; with no bounds known an
     /// `Auto` chain is not checked and has no level.
     pub model_lods: BTreeMap<String, Vec<ModelLod>>,
+    /// `models/<name>` -> what each of its submeshes is shaded by when the
+    /// entity gives the model no material (the manifest's `[models.x] maps`,
+    /// issue #365), one entry for a model without submeshes. Filled like
+    /// `model_submeshes`; only models that have maps are in it.
+    pub model_maps: BTreeMap<String, Vec<Option<trino_core::Surface>>>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the

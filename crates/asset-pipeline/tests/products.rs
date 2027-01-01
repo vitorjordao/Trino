@@ -197,8 +197,21 @@ fn the_key_changes_with_each_input() {
     assert_ne!(key(SCENE, Target::Pc, &other), base);
     let mut stages = request(&manifest, &lib, &meshes, Target::Pc);
     stages.stages = Stages::DECALS;
-    let resolved = resolve_for(&Scene::from_ron(SCENE).unwrap(), &lib, 0.0, Target::Pc);
+    let mut resolved = resolve_for(&Scene::from_ron(SCENE).unwrap(), &lib, 0.0, Target::Pc);
     assert_ne!(products::key(&resolved, &stages), base);
+    // The maps a model is shaded by (issue #365), of the whole and by submesh.
+    let request = request(&manifest, &lib, &meshes, Target::Pc);
+    let map = trino_core::SpriteId::from_path("sprites/wall_n");
+    let maps = trino_core::SurfaceMaps::new(map, trino_core::surface_set::NO_MAP);
+    let set = Some(trino_core::Surface::of(maps));
+    resolved.items[1].surface = set;
+    let whole = products::key(&resolved, &request);
+    resolved.items[1].surface = None;
+    resolved.items[1].sets = vec![None, set];
+    let by_submesh = products::key(&resolved, &request);
+    assert_ne!(whole, base);
+    assert_ne!(by_submesh, base);
+    assert_ne!(whole, by_submesh);
 }
 
 #[test]

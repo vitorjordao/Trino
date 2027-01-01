@@ -16,6 +16,8 @@
 //! | an enumeration, flags, a structure, a block reference or a curve in some props | v18: v16's layout |
 //! | a particle effect or a camera on some node, with or without the rest | v19: v16's layout plus two pointers |
 //! | a stylized toon surface (ramp/outline) on some node | v21: v19's layout |
+//! | a surface with maps on some node (`surface_sets.rs`) | v23: v19's layout plus two pointers |
+//! | a level of `lod: Auto` on some node, with or without the rest | v27: v23's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -406,6 +408,7 @@ fn each_version_loads_and_the_next_is_refused() {
         baked.validate_surfaces().unwrap();
         baked.validate_lights().unwrap();
         baked.validate_tables().unwrap();
+        baked.validate_surface_sets().unwrap();
     }
 }
 

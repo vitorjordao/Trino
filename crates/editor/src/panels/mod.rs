@@ -24,5 +24,6 @@ pub mod props;
 pub mod quality;
 pub mod saves;
 pub mod shipping;
+pub mod surface;
 pub mod texture;
 pub mod ui_screens;

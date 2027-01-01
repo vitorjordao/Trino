@@ -313,6 +313,7 @@ pub fn to_rust_of(
     let _ = writeln!(out, "pub static NODES: &[SceneNode] = &[");
     let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
     let lights = crate::bake::scene_lights(&items);
+    let sets = crate::bake::surface_table(&items);
     for (index, item) in items.into_iter().enumerate() {
         let m = &item.matrix.m;
         let rows: Vec<String> = m
@@ -519,7 +520,7 @@ pub fn to_rust_of(
                 None => "None".into(),
             },
             node_access(item, &v3),
-            node_surfaces(item),
+            node_surfaces(item, &sets),
             // 1 + its index in `LIGHTS`.
             lights
                 .iter()
@@ -557,9 +558,48 @@ pub fn to_rust_of(
             );
         }
     }
+    sets_table(&mut out, scene, lib, &sets);
     lights_table(&mut out, &lights);
     carried_tables(&mut out, scene, lib, resolved);
     (out, warnings)
+}
+
+/// The surfaces with maps the nodes' materials are (issue #365, ADR 0121),
+/// and `surface_sets()`, what `draw_nodes_surfaced` takes. Only in the module
+/// of a scene that has any; a console's has none of them and the function
+/// says so, for a game to name it whatever the platform.
+fn sets_table(out: &mut String, scene: &Scene, lib: &Library, sets: &[trino_core::Surface]) {
+    let doc = "\n// The maps and layers of the nodes' materials: what \
+               `trino_core::scene::draw_nodes_surfaced` takes.";
+    if sets.is_empty() {
+        let written = lib.materials.values().any(|m| m.surface().is_some());
+        let elsewhere = written
+            && [Target::Pc, Target::Web].iter().any(|t| {
+                let r = resolve_for(scene, lib, 0.0, *t);
+                r.items
+                    .iter()
+                    .any(|i| i.surface.is_some() || !i.sets.is_empty())
+            });
+        if elsewhere {
+            let _ = writeln!(
+                out,
+                "{doc}\npub const fn surface_sets() -> trino_core::SurfaceSets<'static> {{\n    \
+                 trino_core::SurfaceSets::NONE\n}}"
+            );
+        }
+        return;
+    }
+    let bytes = sets.len() * trino_core::surface_set::SURFACE_SET_BYTES;
+    let _ = writeln!(out, "{doc}\npub static SURFACE_SETS: [u8; {bytes}] = [");
+    for s in sets {
+        let row: Vec<String> = s.pack().iter().map(u8::to_string).collect();
+        let _ = writeln!(out, "    {},", row.join(", "));
+    }
+    let _ = writeln!(
+        out,
+        "];\npub const fn surface_sets() -> trino_core::SurfaceSets<'static> {{\n    \
+         trino_core::SurfaceSets::new(&SURFACE_SETS)\n}}"
+    );
 }
 
 /// The nodes' particle effects and cameras (issue #339, ADR 0107): a table
@@ -788,8 +828,9 @@ fn node_access(item: &crate::DrawItem, v3: &dyn Fn(trino_core::Vec3) -> String) 
 
 /// A node's `surfaces` field (issue #177): `None`, or its block built by
 /// `node_surfaces` from one surface per submesh, `node_liquid`, or
-/// `node_cutoff` (ADR 0085 §6).
-fn node_surfaces(item: &crate::DrawItem) -> String {
+/// `node_cutoff` (ADR 0085 §6). A surface with maps is named by its place in
+/// `table`, the scene's `SURFACE_SETS`.
+fn node_surfaces(item: &crate::DrawItem, table: &[trino_core::Surface]) -> String {
     if item.model.is_none() {
         return "None".into();
     }
@@ -805,6 +846,15 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
         let block = trino_core::scene::node_toon(t, item.alpha_cutoff);
         return format!("Some(&{block:?}) /* a toon surface: SceneNode::toon */");
     }
+    if let Some(name) = crate::bake::whole_name(item, table) {
+        let cutoff = item.alpha_cutoff;
+        return format!("Some(&trino_core::scene::node_surface({name}, {cutoff:?}))");
+    }
+    let names = crate::bake::submesh_names(item, table);
+    if names.is_some() && item.alpha_cutoff.is_some() {
+        let block = crate::bake::node_block(item, table);
+        return format!("Some(&{block:?}) /* surfaces with maps and a cutoff */");
+    }
     if item.surfaces.is_empty() {
         return match item.alpha_cutoff {
             Some(c) => format!("Some(&trino_core::scene::node_cutoff({c}))"),
@@ -818,7 +868,8 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
             format!(
                 "SubmeshSurface {{ tint: {}, emissive: {}, shading: Shading::{:?}, double_sided: {}, \
                  texture: {}, gloss: {}, filter: TexFilter::{:?}, detail: {}, blend: Blend::{:?}, \
-                 emissive_strength: EmissiveStrength({}), metal: {}, flags: DrawFlags({}) }}",
+                 emissive_strength: EmissiveStrength({}), metal: {}, flags: DrawFlags({}), \
+                 layers: trino_core::LayersId::NONE }}",
                 color(s.tint),
                 color(s.emissive),
                 s.shading,
@@ -846,6 +897,10 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
     match item.alpha_cutoff {
         Some(c) => format!(
             "Some(&trino_core::scene::node_surfaces_with_cutoff(&[{}], {c}))",
+            list.join(", ")
+        ),
+        None if let Some(names) = names => format!(
+            "Some(&trino_core::scene::node_surfaces_with_sets(&[{}], &{names:?}))",
             list.join(", ")
         ),
         None => format!("Some(&node_surfaces(&[{}]))", list.join(", ")),

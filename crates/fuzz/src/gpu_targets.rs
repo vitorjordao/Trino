@@ -138,14 +138,16 @@ fn run(r: &mut PcRenderer, data: &[u8]) {
                 r.upload_sprite(SPRITE, w, h, &rgba);
                 up.sprite = Some((w, h));
             }
-            // BC1/BC3/BC7 blocks (any 16 bytes decode): whole blocks, or an
+            // BC1/BC3/BC7/BC4/BC5 blocks (any 16 bytes decode): whole blocks, or an
             // edge that isn't, or the payload's own length.
             1 => {
                 let format = [
                     CompressedFormat::Bc1,
                     CompressedFormat::Bc3,
                     CompressedFormat::Bc7,
-                ][usize::from(byte(p, 0) % 3)];
+                    CompressedFormat::Bc4,
+                    CompressedFormat::Bc5,
+                ][usize::from(byte(p, 0) % 5)];
                 let flags = byte(p, 3);
                 let w = u32::from(byte(p, 1) % 9) * 4 + u32::from(flags & 4 != 0);
                 let h = u32::from(byte(p, 2) % 9) * 4;

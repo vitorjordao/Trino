@@ -49,6 +49,7 @@ use trino_core::mip::MipAlpha;
 use crate::manifest::{Manifest, Platform};
 use crate::record::{BakeMode, Session, UnitBake, chain, grading_lut, model_inputs};
 use crate::resolve::resolve_source;
+use crate::texture::TexKind;
 use crate::texture::bc::{BESIDE_MASTER, BlockSprite, Traits};
 
 #[derive(Debug)]
@@ -86,7 +87,8 @@ pub struct BakedEntry {
     /// A sprite's KTX2 file (Web bakes only, when its Web format is
     /// `KTX2-ETC1S` or `KTX2-UASTC`).
     pub ktx2: Option<String>,
-    /// A model's console-graded twin (PC bakes only, when it names a
+    /// A `bake_light` sprite's twin with the light of its maps painted in, as
+    /// the N64 draws it (PC bakes only), or a model's console-graded twin (when it names a
     /// `grading` LUT): what the PC's console profiles draw (issue #64).
     pub graded: Option<String>,
     /// True if this bake changed the output bytes on disk.
@@ -304,7 +306,10 @@ fn bake_in(
             errors.push(format!("hash collision between `{other}` and `{logical}`"));
             continue;
         }
-        sprites.push((logical, id, decl));
+        // A data map shades a surface, which no console does.
+        if decl.bakes_on(platform) {
+            sprites.push((logical, id, decl));
+        }
     }
     let baked = crate::par::map_ordered(threads, &sprites, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
@@ -314,15 +319,24 @@ fn bake_in(
             if platform == Platform::Pc && opts.n64_format {
                 files.extend(chain(assets_root, Platform::N64, &decl.file)?);
             }
+            // The light the consoles' color carries comes from other maps.
+            for map in manifest.light_maps(decl) {
+                files.extend(chain(assets_root, Platform::Pc, &map.file)?);
+            }
             Some(files)
         };
-        one_entry(session, &logical.clone(), decl, inputs, || {
+        let settings = (decl, manifest.light_maps(decl).collect::<Vec<_>>());
+        one_entry(session, &logical.clone(), &settings, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
-            let (w, h, rgba) = decode_png(&source)?;
-            if decl.mipmaps && !trino_core::mip::chainable(w, h) {
+            let (w, h, rgba) = decl.decode(&source)?;
+            if decl.chain().is_some() && !trino_core::mip::chainable(w, h) {
                 return Err(format!(
-                    "sprite `{logical}`: mipmaps = true needs power-of-two sides of at least \
-                     {} texels ({w}x{h})",
+                    "sprite `{logical}`: {} needs power-of-two sides of at least {} texels \
+                     ({w}x{h})",
+                    match decl.tex_kind() {
+                        TexKind::Color => "mipmaps = true".to_string(),
+                        kind => format!("`kind = \"{}\"` has mipmaps, which", kind.name()),
+                    },
                     trino_core::mip::MIN_SIDE
                 ));
             }
@@ -333,16 +347,45 @@ fn bake_in(
             // convert: `xtask/src/{n64,n3ds}.rs`).
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
+            // (A data map has no format on a console, and no preview.)
+            let data = decl.tex_kind().is_data();
+            let opts = BakeOptions {
+                n64_format: opts.n64_format && !data,
+                preview_3ds: opts.preview_3ds && !data,
+                ..opts
+            };
             let n64 = match (platform, opts.n64_format) {
                 (Platform::Pc, true) => {
                     let n64 = resolve_source(assets_root, Platform::N64, &decl.file)?;
-                    if n64 == source {
+                    if n64 == source && decl.bake_light.is_none() {
                         None
                     } else {
-                        Some(decode_png(&n64)?)
+                        let (w, h, mut px) = decl.decode(&n64)?;
+                        manifest.paint_light(assets_root, decl, w, h, &mut px)?;
+                        Some((w, h, px))
                     }
                 }
                 _ => None,
+            };
+            // The 3DS's color, when the light of its maps is painted in.
+            let mut lit = None;
+            if platform == Platform::Pc && opts.preview_3ds && decl.bake_light.is_some() {
+                let mut px = rgba.clone();
+                manifest.paint_light(assets_root, decl, w, h, &mut px)?;
+                lit = Some(px);
+            }
+            // What the N64 draws, for the PC's N64 profile. (An N64 master of
+            // another size has no place in this one's.)
+            let painted = n64.as_ref().filter(|(nw, nh, _)| {
+                decl.bake_light.is_some() && opts.console_grading && (*nw, *nh) == (w, h)
+            });
+            let (graded, lit_changed) = match painted {
+                Some((w, h, px)) => {
+                    let file = format!("{id:08x}.graded.sprite");
+                    let changed = session.write(&file, &tspr_chain(*w, *h, px, None))?;
+                    (Some(file), changed)
+                }
+                None => (None, false),
             };
             let t = bake_texture(
                 session,
@@ -351,12 +394,11 @@ fn bake_in(
                 (platform, opts),
                 (crate::texture::Source::Sprite, decl.chain()),
                 &|p| decl.settings(p),
-                (
-                    w,
-                    h,
-                    &rgba,
-                    n64.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
-                ),
+                Masters {
+                    main: (w, h, &rgba),
+                    n64: n64.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
+                    n3ds: lit.as_deref(),
+                },
             )?;
             let (file, changed) = match t.blocks {
                 Some(blocks) => (blocks, false),
@@ -377,8 +419,8 @@ fn bake_in(
                 n64_format: t.n64_format,
                 compressed: t.compressed,
                 ktx2: t.ktx2,
-                graded: None,
-                changed: changed || t.changed,
+                graded,
+                changed: changed || lit_changed || t.changed,
                 groups: Vec::new(),
                 follows: None,
                 of: None,
@@ -791,7 +833,11 @@ fn bake_in(
                 (platform, opts),
                 (crate::texture::Source::FontAtlas, None),
                 &|p| decl.settings(p),
-                (font.width, font.height, &font.rgba, None),
+                Masters {
+                    main: (font.width, font.height, &font.rgba),
+                    n64: None,
+                    n3ds: None,
+                },
             )?;
             let (sprite_file, sprite_changed) = match t.blocks {
                 Some(blocks) => (blocks, false),
@@ -1019,6 +1065,14 @@ fn bake_in(
         .filter(|e| e.kind == "model")
         .map(|e| (e.logical.clone(), e.file.clone()))
         .collect();
+    facts.maps = match scenes.is_empty() {
+        true => Default::default(),
+        false => crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
+            let logical = format!("models/{name}");
+            let (_, file) = model_files.iter().find(|(l, _)| *l == logical)?;
+            std::fs::read(out_dir.join(file)).ok()
+        }),
+    };
     let scene_bake = crate::products::bake::SceneBake {
         assets_root,
         out_dir,
@@ -1278,6 +1332,15 @@ struct BakedTexture {
 /// A master's width, height and RGBA8 pixels.
 type Pixels<'a> = (u32, u32, &'a [u8]);
 
+/// A texture's master, and the consoles' own where theirs differ.
+struct Masters<'a> {
+    main: Pixels<'a>,
+    /// The N64's, when it overrides the master or carries a painted light.
+    n64: Option<Pixels<'a>>,
+    /// The master with the 3DS's painted light (the same size).
+    n3ds: Option<&'a [u8]>,
+}
+
 fn bake_texture(
     session: &Session,
     id: u32,
@@ -1287,11 +1350,13 @@ fn bake_texture(
     // BCn file and the KTX2 then carry the chain (the consoles ignore it).
     (source, chain): (crate::texture::Source, Option<MipAlpha>),
     settings: &dyn Fn(Platform) -> crate::texture::TextureSettings,
-    // The master, and the N64's own master when it overrides it.
-    (w, h, rgba, n64): (u32, u32, &[u8], Option<Pixels<'_>>),
+    masters: Masters<'_>,
 ) -> Result<BakedTexture, String> {
-    let choose = |p: Platform| crate::texture::choose(p, logical, source, &settings(p), w, h, rgba);
-    let choice = choose(platform)?;
+    let (w, h, rgba) = masters.main;
+    let choose = |p: Platform, rgba: &[u8]| {
+        crate::texture::choose(p, logical, source, &settings(p), w, h, rgba)
+    };
+    let choice = choose(platform, rgba)?;
     let mut t = BakedTexture {
         format: choice.format,
         preview_3ds: None,
@@ -1322,7 +1387,7 @@ fn bake_texture(
     // checks TMEM by it. A texture the N64 can't take has none (strict
     // mode then assumes 16-bit texels, as before).
     if opts.n64_format {
-        let (nw, nh, npx) = n64.unwrap_or((w, h, rgba));
+        let (nw, nh, npx) = masters.n64.unwrap_or((w, h, rgba));
         t.n64_format = crate::texture::choose(
             Platform::N64,
             logical,
@@ -1369,9 +1434,10 @@ fn bake_texture(
     // The 3DS format is decided on the PC too, so a bad one fails here
     // before a console build, and the 3DS profile draws its result.
     if opts.preview_3ds {
-        let n3ds = crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format)
+        let rgba = masters.n3ds.unwrap_or(rgba);
+        let n3ds = crate::texture::N3dsFormat::parse(&choose(Platform::N3ds, rgba)?.format)
             .expect("a 3DS format");
-        if n3ds != crate::texture::N3dsFormat::Rgba8 {
+        if n3ds != crate::texture::N3dsFormat::Rgba8 || masters.n3ds.is_some() {
             let file = format!("{id:08x}.3ds.sprite");
             t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
             t.preview_3ds = Some(file);

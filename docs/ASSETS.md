@@ -224,6 +224,29 @@ mipmaps = true               # +33 % of its memory on the PC and the Web
 - **A/B:** `TRINO_MIPS=0` (or `PcRenderer::set_mipmaps(false)`) samples level 0
   everywhere.
 
+### Data maps: normal, orm, height, mask (ADR 0121)
+
+```toml
+[sprites.wall_n]
+file = "sprites/wall_n.png"
+kind = "normal"              # directions, green up (glTF, Blender); flip_green = true for DirectX's
+
+[sprites.wall_orm]
+file = "sprites/wall_orm.png"
+kind = "orm"                 # occlusion, roughness, metal in red, green, blue
+```
+
+Without `kind` a texture is a color, and its bytes are what they were. A data map's numbers are
+read as they are (no sRGB anywhere), its levels are made by its kind (a normal map's stay
+directions), and it always has them: powers of two, no `mipmaps = false`. The PC gives a normal
+map BC5, a height BC4 and a packed map BC7 (a mask too, unless it has red alone: a gray control
+weighs three slots); the Web linear KTX2 (UASTC). `auto` judges
+a normal map by its angles (`quality` low 2, normal 1, high 0.5 degrees on average, twice that on the
+Web, or `max_angle`) and the others by their worst channel (low 25, normal 30, high 35 dB, or `min_psnr`). The N64 and the 3DS bake none of them: put the
+maps' shade in the color there with `bake_light` on the **color** sprite. A surface is shaded by
+them through `maps:` in a material file, `[models.x] maps` for a glTF's materials, or
+`Renderer::surface` in code. `cargo xtask texture normal-from-height` and `pack-orm` make them.
+
 ### Checking textures
 
 - `cargo xtask texture inspect sprites/x [--platform 3ds|web] [--json]`: per platform the
@@ -488,7 +511,11 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   ranges ascend by glTF material index, the default material last, and one material's
   primitives merge). `textures = { wall = "sprites/brick", "#1" = "sprites/tile" }` bakes a
   texture per material, keyed by the material's name, `#<index>`, or `#default` (a primitive
-  with no material); a material left out takes `texture`, else its vertex colors. A model
+  with no material); a material left out takes `texture`, else its vertex colors.
+  `maps = { wall = { normal = "sprites/wall_n", orm = "sprites/wall_orm" } }`, by the same
+  keys, is what an entity without a material shades that submesh by on the PC and the Web
+  ([ADR 0121](adr/0121-surface-maps.md)); `model inspect` lists the maps the glTF's materials
+  name. A model
   baked without the key is the blob it always was, byte for byte; with one material used no
   section is written. `cargo xtask model inspect` lists the ranges (triangles, material,
   texture, opacity). Drawing: `ModelParams::submesh` (0 = every range, `n` = range `n - 1`

@@ -244,16 +244,9 @@ shipping a 3D game first**, then by cost:
   - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
   - Silhouettes stay flat: displacement is #368's comparison.
   - The base tier's sun map follows the flat face without `write_depth`.
-  - The march at the High preset costs 2.7 ms at 1080p on a Renoir iGPU with 57 % of the frame
-    marched, over the issue's proposed 2 ms (ADR 0122 › Measurements); WebGL2's cost is not
-    measured.
-  - A steps view for people, as a `DebugView` of #362.
+  - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
+    1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
-- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
-  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
-  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
-  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
   cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`

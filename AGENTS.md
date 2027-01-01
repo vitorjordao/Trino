@@ -2317,8 +2317,9 @@ since #122.
     the height sampler the layers share); `write_depth` draws with `_depth` fragment entries
     built by `renderer/surface.rs::with_depth`, only for sets that ask.
   - **Quality:** `surface` Low = one shift, Medium = the march, High = with its own shadow.
-  - **Step count:** the test hook `PcRenderer::set_surface_view(SurfaceView::Steps)`; a
-    debug view for people is to come with #362.
+  - **Views and shadows:** the `steps` debug view counts the march; every view reads the
+    point the parallax shows (`debug_view_maps.wgsl`). A caster is asked about where the
+    light's ray through that point crosses its face (`surf_lit_at`), or it shadows itself.
   - Tests: `crates/platform-pc/tests/parallax.rs`, `crates/core/tests/parallax.rs`, the
     `parallax` self-test step (PC and the browsers; goldens `parallax_*`).
 
@@ -4363,7 +4364,12 @@ cargo test --workspace
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
 - **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
-  `textureSampleGrad` inside the parallax loop cost 0.3 to 0.7 ms more at 1080p on a Renoir
-  iGPU than `textureSampleLevel` with the level worked out from the same derivatives. Judge
-  such a change with the two binaries run alternately: runs whose untouched frame reads
-  10 ms instead of 7.5 ran at a lower clock.
+  `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
+  on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same
+  derivatives, and the pictures were all but the same. A level read is wrong in silence:
+  test it minified, against levels that each hold another value (`surf_lod` was once untested:
+  every test texture had one level).
+- **Bench a texture-heavy shader with textures as the bake makes them** (block compressed,
+  with mip chains): uploading 512² RGBA8 without mips made the march cost three times as much
+  and hid where the time went (#366). Alternate the two binaries run by run, and drop runs
+  taken while the clock was climbing (`pp_dpm_sclk`).

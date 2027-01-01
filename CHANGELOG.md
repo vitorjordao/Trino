@@ -324,6 +324,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
+  GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
+  the layers: joints hide behind stones, and at the Ultra preset the stones shade them. It fades with the
+  distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
+  `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
+  preset: one shift; High: the march; consoles draw the surface flat.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

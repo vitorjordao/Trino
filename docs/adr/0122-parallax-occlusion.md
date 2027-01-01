@@ -28,20 +28,31 @@ a quarter facing, fewer as the depth shrinks. At `t = 1` there is no march at al
 returns), not a march of depth zero. Texels per pixel would have tied the depth to the resolution
 and to the render scale, so a wall's depth would change with the quality preset.
 
-Nothing changes at the end: the surface's normal keeps coming from three reads of its height, as
-it does while marching (those reads are the one cost left past the fade). Walking a 60 mm relief
-from full depth to past the end in 30 steps changed no pixel by more than 3 of 255 from one step
-to the next (the test holds it to 8).
+Past the end nothing of the parallax is read: no layer heights, no march, and the normal comes
+from the height's differences over the block, as on a flat surface. Across the fade the march's
+own three reads give way to those differences with `t`, so the normal does not jump. Walking a
+60 mm relief of smooth hills from full depth to past the end in 30 steps changed no channel by
+more than 2 of 255 from one step to the next (the test holds it to 8). On cliffs and
+brick joints an edge moves a whole pixel: up to 86 of 255 at that pixel, and at most 1.3 % of
+the channels change by more than 4 in a step.
 
 ### 3. Linear search and a secant
 
 The search walks down the depth in equal steps until the height is above the ray, then takes the
 secant between the last two samples. The derivatives are taken before the loop, at the pixel's
 own coordinates; every height along the ray is then read at the mip level they give (the longer
-axis, `textureSampleLevel`), not with the gradients themselves: on the reference GPU that was
-0.3 to 0.7 ms cheaper at 1080p. A height read is so not anisotropic. The view vector's z is floored at 0.1 (the silhouette's clip): the shift never
-passes ten depths, and there is no `discard` at a face's edge. Silhouettes stay the polygon's:
-parallax does not move them.
+axis, `textureSampleLevel`), not with the gradients themselves. A height read is so not
+anisotropic: at a grazing angle it is blurred along the ray. Measured at 1080p (below), gradient
+reads cost 0.4 ms more at High with a normal map and 0.7 to 1.0 ms more on a height alone, which
+takes High past the budget; on the bench's grazing walls and floor the two pictures differ by at
+most 14 of 255 in a channel, under 8 in luminance everywhere. So the level reads stay. The view
+vector's z is floored at 0.1 (the silhouette's clip): the shift never passes ten depths, and
+there is no `discard` at a face's edge. Silhouettes stay the polygon's: parallax does not move
+them. The shift is split over the surface's two texture directions by their dual basis, so a
+sheared picture reads the right place.
+
+On smooth hills at 75 degrees, 48 steps are within 2 % of the pixels of a 1024-sample march; on
+cliffs 1.7 to 2.5 % of the pixels differ (a march can step over a thin top).
 
 ### 4. Offset limiting is the cheap level
 
@@ -89,13 +100,16 @@ Ultra: the march with its own shadow. Consoles draw the surface flat; `scene che
 project that ships one. The march runs inside the scene pass, so the dynamic resolution's GPU
 timer sees it. The default preset is High.
 
-### 9. The step count
+### 9. The views
 
-`PcRenderer::set_surface_view(SurfaceView::Steps)` paints each surface pixel by its samples:
-red = count / 64, black where none. It is a test hook, how the tests count that nothing marches
-past the fade. The switch for people is to be a debug view of #362 (not on this branch): one
-`DebugView` entry, the count in its `ViewSurface` and `surf_heat`'s colors, so there is no
-second switch.
+`steps` is a debug view (ADR 0119): the march's samples per pixel in the core's heat colors,
+full at 32, none past the fade. It counts the march alone, not the shadow's samples or the
+normal's reads. There is no second switch.
+
+The other views read the point the parallax shows, as the light does: the textures, normals,
+occlusion, masks, gloss and metal at the shown coordinate, and `depth` the distance to the shown
+point. A surface that writes depth writes it under a view too, so what stands in it is drawn and
+counted as in the lit frame.
 
 ### 10. Relaxed cone maps: not built
 
@@ -121,24 +135,26 @@ at grazing angles is what ships. `docs/BACKLOG.md` keeps it for a picture that s
 ## Measurements
 
 AMD Radeon Graphics (RADV Renoir), release build, 1920 x 1080, 4x MSAA, dynamic resolution
-pinned at 1, GPU clock 1.4 to 1.55 GHz. A street where parallax covers 57 % of the frame, material
-`steps: 24`, depth 40 mm; 9.6 samples per marched pixel on average. The number is the frame's GPU
-time with parallax minus the same frame with the maps alone (`cost_of_parallax_at_1080p`).
-Variants were run alternated in both orders; only frames whose maps-only time was under 8.2 ms
-count (the others, 9 to 14 ms, ran at a lower clock or beside other load).
+pinned at 1, GPU clock 1.5 to 1.7 GHz. A street where parallax covers 57 % of the frame,
+material `steps: 24`, depth 40 mm; 9.6 samples per marched pixel on average. Textures as the PC
+bake makes them: BC7 color and ORM, BC5 normal, BC4 height, with their mipmap chains. The number
+is the frame's GPU time with parallax minus the same frame without it
+(`cost_of_parallax_at_1080p`), the two alternated. The runs of level and gradient reads were
+alternated too (level, gradient, gradient, level); rows taken while the clock was still climbing
+are left out.
 
-| Preset (level) | Gradient reads | Level reads (shipped) |
-|---|---|---|
-| Medium (offset limiting) | 2.15 to 2.17 ms | 1.47 to 1.48 ms |
-| High (march) | 2.95 to 3.13 ms | 2.68 to 2.77 ms |
-| Ultra (march and own shadow) | 3.74 to 3.92 ms | 3.25 to 3.47 ms |
-| Ultra, `write_depth` | 4.31 to 4.46 ms | 3.67 to 3.94 ms |
+| Preset (level) | Normal map: level reads (shipped) | gradient reads | Height alone: level reads (shipped) | gradient reads |
+|---|---|---|---|---|
+| Medium (offset limiting) | 0.22 ms | 0.23 to 0.25 ms | 0.51 ms | 0.61 to 0.64 ms |
+| High (march) | 1.23 ms | 1.65 to 1.67 ms | 1.49 to 1.54 ms | 2.04 to 2.10 ms |
+| Ultra (march and own shadow) | 1.57 ms | 2.33 to 2.34 ms | 1.81 to 1.85 ms | 2.69 to 2.82 ms |
+| Ultra, `write_depth` | 1.56 ms | 2.31 to 2.38 ms | 1.82 to 1.86 ms | 2.67 to 2.85 ms |
 
-The issue's proposed budget, 2 ms at the High preset, is **not met**: 2.7 ms. Offset limiting
-alone is 1.5 ms of it: beside the march, a marched surface reads its height three more times for
-its normal. A material with fewer `steps`, a nearer `fade` or a smaller share of the frame costs
-less; neither was measured. The march is inside the scene pass, so `TRINO_FRAME gpu_us` and the
-dynamic resolution see it; it has no zone of its own.
+The issue's budget, 2 ms at the High preset, is met: 1.2 ms with a normal map, 1.5 ms on a height
+alone, which reads its height three more times for its normal (a surface with a normal map takes
+the normal from the map). A material with fewer `steps`, a nearer `fade` or a smaller share of
+the frame costs less; neither was measured. The march is inside the scene pass, so
+`TRINO_FRAME gpu_us` and the dynamic resolution see it; it has no zone of its own.
 
 WebGL2: the shaders translate and the browser self-test runs them; their cost in a browser was
 not measured.

@@ -122,8 +122,10 @@ fn golden(r: &PcRenderer, img: &[u8], name: &str) {
     let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!((info.width, info.height), (w, h), "{name}");
     let far = img
-        .chunks_exact(4)
-        .zip(buf.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(buf.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
         .count();
     let limit = (w * h) as usize / 200;

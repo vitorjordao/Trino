@@ -649,7 +649,7 @@ mod tests {
         let count = far.iter().filter(|r| **r != 0).count();
         // Kept for many frames: far under one a frame.
         assert!((3..200).contains(&count), "{count} far maps in 1800 frames");
-        assert!(far.iter().any(|r| *r == 0b100), "the farthest one too");
+        assert!(far.contains(&0b100), "the farthest one too");
     }
 
     #[test]

@@ -276,13 +276,18 @@ fn golden(r: &PcRenderer, img: &[u8], name: &str) {
     assert_eq!((info.width, info.height), (w, h), "{name}");
     // (A GPU's edges differ a little; a shadow that moved does not.)
     let far = img
-        .chunks_exact(4)
-        .zip(buf.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(buf.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
         .count();
     let limit = (w * h) as usize / 200;
     assert!(far <= limit, "{name}: {far} pixels differ (limit {limit})");
 }
+
+/// A ground cell's answer by (cascade, x, z): its value and whether it counts.
+type Cells = HashMap<(usize, i32, i32), (f32, bool)>;
 
 // --- geometry -----------------------------------------------------------------
 
@@ -406,7 +411,7 @@ fn reference(
         }),
     };
     let casters: Vec<Block> = blocks.iter().copied().filter(|b| b.casts).collect();
-    let cache: RefCell<HashMap<(usize, i32, i32), (f32, bool)>> = RefCell::default();
+    let cache: RefCell<Cells> = RefCell::default();
     let tie = Cell::new(false);
     let depth = |c: usize, x: i32, y: i32| {
         let (d, tied) = *cache.borrow_mut().entry((c, x, y)).or_insert_with(|| {
@@ -535,8 +540,10 @@ fn the_street_is_the_core_s_cascades_on_both_tnl_paths() {
     }
     r.set_hw_tnl(true);
     let differ = frames[0]
-        .chunks_exact(4)
-        .zip(frames[1].chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(frames[1].as_chunks::<4>().0.iter())
         .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 2))
         .count();
     assert!(differ * 200 <= frames[0].len() / 4, "{differ} differ");
@@ -652,8 +659,10 @@ fn a_slow_pan_does_not_crawl() {
             shot_out(&r, &img, "cascades_pan");
         }
         masks.push(
-            img.chunks_exact(4)
-                .zip(lit.chunks_exact(4))
+            img.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(lit.as_chunks::<4>().0.iter())
                 .map(|(a, b)| (luma(b) - luma(a)).max(0.0) as u8)
                 .collect(),
         );
@@ -856,8 +865,10 @@ fn the_linear_tier_and_msaa_read_the_cascades() {
                 &img,
                 &format!("cascades_linear{}_msaa{}", linear as u8, msaa as u8),
             );
-            img.chunks_exact(4)
-                .zip(lit.chunks_exact(4))
+            img.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(lit.as_chunks::<4>().0.iter())
                 .map(|(a, b)| luma(b) - luma(a) > 12.0)
                 .collect::<Vec<bool>>()
         };
@@ -979,8 +990,10 @@ fn a_walk_at_1080p_shows_what_fresh_maps_show() {
             let b = frame(&mut fresh, &blocks, shot(Some(&s)));
             assert_eq!(fresh.frame_times().cascades_drawn, 3);
             let far = a
-                .chunks_exact(4)
-                .zip(b.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0.iter())
                 .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
                 .count();
             worst = worst.max(far);

@@ -46,7 +46,9 @@ pub(super) struct Key {
     /// Texels per side of one map.
     pub tile: u32,
     pub splits: Splits,
-    pub fov_y: f32,
+    /// The picture's, before any render scale: a scale's rounding must not
+    /// drop the maps. (The field of view is left to [`used`]: a wider one
+    /// grows the parts.)
     pub aspect: f32,
     /// [`ShadowSettings::normal_bias`]'s bits: it moves the casters'
     /// triangles.
@@ -233,6 +235,8 @@ impl Cache {
             }) {
                 redraw |= 1 << i;
             } else if (spent > 0.5
+                // (A narrower view: the box is coarser than it needs.)
+                || part.1 * splits.margin(i) < 0.75 * k.fit.radius
                 || turned > TURN_STALE
                 || casters_over(&k.fit, seen) != k.casters)
                 && waiting.is_none_or(|(at, _)| k.drawn < at)
@@ -299,7 +303,8 @@ impl PcRenderer {
         let (cols, rows) = trino_core::shadow_cascades::atlas(count);
         let max = self.device.limits().max_texture_dimension_2d;
         let tile = map_size.min(max / cols.max(rows));
-        let aspect = size.0 as f32 / size.1.max(1) as f32;
+        let (width, height) = self.internal_size;
+        let aspect = width as f32 / height.max(1) as f32;
         let casters = std::mem::take(&mut self.map_casters);
         // What each caster is, and where, for the plan.
         let mut states = Vec::new();
@@ -328,7 +333,6 @@ impl PcRenderer {
                 count as u32,
                 s.split_factor(),
             ),
-            fov_y: self.camera.fov_y,
             aspect,
             bias: s.normal_bias.to_bits(),
         };
@@ -657,7 +661,6 @@ mod tests {
             count,
             tile: 1024,
             splits: Splits::new(0.1, 200.0, count as u32, 0.75),
-            fov_y: Camera3::DEFAULT.fov_y,
             aspect: ASPECT,
             bias: 0,
         }
@@ -797,6 +800,23 @@ mod tests {
         assert_eq!(plan(&b, 3), 0b111, "most casters changed");
         assert_eq!(plan(&b, 4), 0b001);
         assert_eq!(plan(&b, 6), 0b111, "a frame planned nothing");
+    }
+
+    #[test]
+    fn a_field_of_view_that_moves_keeps_the_maps() {
+        let mut cache = Cache::default();
+        let seen = [caster(0.0, 8.0, 1)];
+        let mut plan = |degrees: f32, tick| {
+            let mut cam = camera(0.0, 0.0);
+            cam.fov_y = degrees.to_radians();
+            (cache.plan(key(3), &cam, LIGHT, &seen, tick))
+                .unwrap()
+                .redraw
+        };
+        assert_eq!(plan(55.0, 1), 0b111);
+        assert_eq!(plan(55.5, 2) & !1, 0, "half a degree wider");
+        assert_eq!(plan(85.0, 3), 0b111, "past the margin");
+        assert_eq!((plan(40.0, 4) & !1).count_ones(), 1, "coarser than needed");
     }
 
     #[test]

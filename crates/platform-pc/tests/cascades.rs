@@ -1095,6 +1095,24 @@ fn a_level_change_shows_no_old_shadows() {
     assert!(far <= 20, "{far} pixels of the old level");
 }
 
+/// A render scale rounds the scene's sides apart, as dynamic resolution does
+/// step by step: the kept maps stay.
+#[test]
+fn a_render_scale_step_keeps_the_maps() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    r.set_internal_size(1920, 1080);
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let s = settings(3);
+    draw(&mut r, &blocks, Shot::with(Some(&s)));
+    for scale in [0.99, 0.87, 0.73, 0.5] {
+        r.set_render_scale(scale);
+        draw(&mut r, &blocks, Shot::with(Some(&s)));
+        assert!(r.frame_times().cascades_drawn < 3, "scale {scale}");
+    }
+}
+
 /// A sheet of holes in a far map, and a see-through pane that takes shadows
 /// (the linear tier): the holes cast as holes, new holes reach a kept map,
 /// and the pane is shaded.

@@ -77,8 +77,11 @@ it).
 - Each caster goes into the maps whose box it may shade: its bounding sphere against the
   box along the light. The triangles are transformed once and shared.
 - With a normal bias the pull is in texels of each map, so the triangles are per map.
-- The key that drops every map holds the tile size, the count, the splits, the field of
-  view, the aspect and the normal bias. A caster's state holds its geometry, pose, matrix,
+- The key that drops every map holds the tile size, the count, the splits, the aspect of
+  the picture before any render scale, and the normal bias. The field of view is not in
+  it: a wider one loses the maps that no longer hold their slice, a much narrower one
+  marks them stale (an animated field of view and dynamic resolution keep the maps).
+- A caster's state holds its geometry, pose, matrix,
   cutout settings, the revision of each cutout texture and how textures are sampled; a
   cutout read from a render target counts as changed every frame.
 - A caster no drawn map needs is still counted as still (`SunCasters::see`), so the kept

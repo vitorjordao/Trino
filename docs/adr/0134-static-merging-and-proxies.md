@@ -44,10 +44,12 @@ looks up it moves or hides, as a door's leaf.
 A static item is cut into parts, one per submesh it draws, each with its own
 state: the whole `ModelParams` but the texture, the texture it samples, its
 surface maps and layers (ADR 0121; their frame comes from the screen, so a
-turned or mirrored piece needs nothing), the alpha cutoff and the shape of its
-levels of detail. Parts of one state join
-within one proxy, else one cell, else one square of the ground, in Morton order,
-up to the target's limits:
+turned or mirrored piece needs nothing), the alpha cutoff, its cell and the
+shape of its levels of detail (a level placed by hand keeps its start: pieces
+culled at 10 m and at 100 m share nothing). Parts of one state join within one
+proxy, else one cell, else one square of the ground, in Morton order, up to the
+target's limits. No cluster spans two cells, under a proxy either: a room's
+pieces hide with it.
 
 | Target | Square | Radius | Vertices |
 |---|---|---|---|
@@ -79,8 +81,13 @@ would differ from one.
 ### Levels of detail
 
 A cluster's level `k` is its members' level `k`. It starts where no member
-would switch earlier than alone: the farthest member's distance plus how far it
-stands from the cluster's origin (for `lod: Auto`, the reach carries that).
+would switch earlier than alone: the farthest member's distance, plus how far it
+stands from the cluster's origin over `LOD_RETURN` (the share of its start at
+which a level already taken comes back). An automatic level carries those metres
+in its reach, which nothing scales. A level placed by hand has no reach (a reach
+would make the picture's height scale its distance), so they go in its distance,
+over the lowest LOD bias a player can pick (0.6 on the PC and the Web, 1 on the
+consoles).
 
 ### The decision
 
@@ -89,25 +96,32 @@ stands from the cluster's origin (for `lod: Auto`, the reach carries that).
   `trino.toml` (64 KB N64, 256 KB with the Expansion Pak, 512 KB 3DS; a number
   or a table by target).
 - PC and Web: copies of one mesh already draw as one instanced call, so a
-  cluster is baked only with at least two meshes and none in it more than eight
-  times.
+  cluster is baked only with at least two meshes; a mesh in it more than eight
+  times leaves, and the rest is packed again.
 - `merge: Always` and `merge: Never` skip the test, not the limits.
+- The same rules hold under a proxy.
 
 `scene budget` prints each decision and the draws before and after;
 `assets report` counts the generated meshes.
 
 ### Proxies
 
-Under a `proxy` entity every static piece is baked about the entity's origin
-(one-piece clusters too), and everything under it leaves at one distance `D`:
-clusters get a cull level at `D`, what was not merged (or moves) a cull level at
-`D` plus its distance from that origin, and the proxy appears at `D`, measured
-from the same origin as the clusters: one frame, no hole.
+Under a `proxy` entity the clusters are measured from the entity's origin, and
+everything under it leaves from one distance `D`: clusters get a cull level at
+`D`, what was not merged (or moves) a cull level at `D` plus its distance from
+that origin (carried as a merged level's is, above), and the proxy appears at
+`D`: no hole at any picture height or quality. A piece that casts on a console
+joins no other, but is baked alone about that origin, in what the clusters left
+of the budget, so that it is not drawn beside the proxy: near-coplanar walls.
+What `merge: Never` or the budget keeps apart overlaps the proxy for its
+distance from the origin.
 
 The mesh is the static pieces' lightest levels, less triangles under the ground
-below the entity, inside an interior cell's box, or reached from none of sixteen
-fixed outside directions, then simplified (ADR 0132's simplifier). Colors are the
-vertex colors times the palette, tint and the texture's mean; no texture.
+below the entity, inside an interior cell (its own box, turned as it is), or
+reached from none of sixteen fixed outside directions, then simplified (ADR
+0132's simplifier). Colors are the vertex colors times the palette, tint and the
+mean of what each face shows of its texture (its coordinates, so a trim sheet's
+parts keep apart); no texture.
 
 - `proxy: Auto`: the error is the radius over 50 (5 cm to 50 cm), and `D` is
   where that error is one pixel of the nominal picture, plus the radius. The
@@ -116,8 +130,11 @@ vertex colors times the palette, tint and the texture's mean; no texture.
 - `proxy: At(d)`: the error that is one pixel at `d`.
 - `proxy: Model("models/x", d)`: an authored model in its place.
 
-A proxy of casters casts by `ShadowCast::Auto`: a blob on the consoles, its
-mesh in the PC's map.
+A proxy of casters casts by `ShadowCast::Auto`: a blob on the consoles, as wide
+as the building's footprint, its mesh in the PC's map.
+
+Products are named after the proxy's entity, with its place in the scene when
+two have one name.
 
 ## Consequences
 

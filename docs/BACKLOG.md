@@ -375,8 +375,10 @@ shipping a 3D game first**, then by cost:
 `static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
 building from its distance with one mesh of what can be seen of it.
 
-Follow-ups: the lane views' `batches` view (#362); mirrored meshes drawn inside out by the consoles' T&L
-(merging keeps it); a proxy's colors are per vertex, so a wall's windows blur into its mean.
+Follow-ups: the lane views' `batches` view (#362); the street (#361) marked `static` and `proxy`, with
+its times in ares and Azahar; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
+a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
+budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 

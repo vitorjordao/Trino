@@ -498,8 +498,8 @@ props: Some((
 
 ```
 (name: "house", static: true, proxy: Auto, children: [
-    (name: "wall", model: Some((asset: "models/wall"))),
-    (name: "door", static: false, model: Some((asset: "models/door"))),   // it opens
+    (name: "wall", model: Some((path: "models/wall"))),
+    (name: "door", static: false, model: Some((path: "models/door"))),   // it opens
 ]),
 ```
 
@@ -511,7 +511,10 @@ props: Some((
 - `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in
   `trino.toml` is the consoles' memory for merged meshes.
 - What does not merge: anything translucent, water, toon, outlines, layers, decals, impostors,
-  skeletons, markers, blob casters, and casters on a target with no shadow map.
+  skeletons, markers, blob casters, and casters on a target with no shadow map (under a proxy a
+  one-submesh caster is still moved to the proxy's origin, to leave on its frame).
+- No cluster spans two cells. Pieces culled by hand at other distances stay apart. A LOD chain is
+  the model's (`model: Some((.., lod: [..]))`): an entity's own `lod:` is ignored without a word.
 - `cargo xtask scene budget <scene> --platform n64` prints every decision with its reason;
   `--no-products` gives the numbers before.
 

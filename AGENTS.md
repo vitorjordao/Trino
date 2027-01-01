@@ -2265,6 +2265,10 @@ since #122.
     winding and normals).
   - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml`; the PC and the Web only
     different meshes with few copies (copies are instanced already). `merge: Always | Never` skips the test.
+    The same rules hold under a proxy, and no cluster spans two cells.
+  - A proxy starts at one distance; what is measured from its own origin leaves later by its offset
+    (`merge.rs::farther`: an automatic level in its reach, one placed by hand in its distance). A console
+    caster under a proxy is baked alone about the proxy's origin.
   - A piece with no collider, sound or other component leaves the export: what a game finds by name must
     not be `static`, or needs a tag. `scene budget` prints every decision; the editor draws the clusters'
     boxes (View › Merged clusters).

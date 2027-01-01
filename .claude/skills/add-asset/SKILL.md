@@ -458,17 +458,25 @@ texture); the consoles' mean colors are.
   file = "surfaces/<name>.palette.ron"`, logical `surfaces/<name>`:
 
       (version: 1, span_m: 2.0, entries: [
-          (name: "plaster", color: "sprites/plaster", tint: "walls",
+          (index: 0, name: "plaster", color: "sprites/plaster", tint: "walls",
            normal: "sprites/plaster_n", orm: "sprites/plaster_orm", height: "sprites/plaster_h"),
-          (name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh"),
+          (index: 1, name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh",
+           untile: true),
       ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt")
 
+- `index` (0..15, unique, gaps allowed) is what a vertex holds: never renumber one that a
+  model names. Reordering and renaming entries change nothing.
+- `untile: true` hides a surface's repeat; `project: true` reads it on the nearest axis
+  plane of the world (`span_m` a repeat) instead of the model's UVs (also `dirt_project`).
+- A palette model needs `TEXCOORD_0`, takes no `_SLOT` colors and no outline, and may name
+  one base texture for the consoles: keep it near white, since it multiplies the mean.
 - Every texture has the first color's size (a power of two); the dirt may have its own.
   Declare the palette's sprites with `palette_only = true`, or they are also baked as
   sprites (and staged on consoles).
 - A model names it: `[models.house] palette = "surfaces/town"`. Per vertex, from the scalar
   attributes `_ENTRY` (0..15), `_DIRT`, `_OCCL`, `_WET`, a four-component `_SURF`, or
-  `COLOR_1` with `surf = "color1"` (red occlusion, green entry × 16, blue dirt).
+  `COLOR_1` with `surf = "color1"` (red occlusion, green index × 16, blue dirt). A value
+  off a whole index fails the bake.
 - Consoles: the vertex color takes the entry's mean, dirt and occlusion, and the color
   slot its tint group, so `ModelParams::palette` recolors it. Pass the palette's tint
   colors there: they are not baked in.

@@ -2622,7 +2622,8 @@ cargo test --workspace
 - **A manifest option a console bake reads from another file must be in that unit's inputs**
   (ADR 0123): a palette's means are baked into the model's vertex colors, so the model's
   bake record lists the palette's RON and textures, or a changed texture leaves the console
-  colors old. And set `ModelOptions.palette` wherever `console_grading` is set (xtask's N64
+  colors old. Get a model's options from `Manifest::model_options` (one `PaletteMemo` per run), never
+  `ModelDecl::options_for` alone, wherever a model is baked (xtask's N64
   and 3DS stagers, `model inspect`, `face`): a miss bakes a console model with no colors.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the

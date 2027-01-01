@@ -21,6 +21,15 @@ architectural material (a texture array and vertex colors that choose from it) i
 groups; a tint group is one of the draw's four color slots, so an instance's colors are
 `ModelParams::palette`, which exists and keeps `ModelParams` at its size.
 
+Each entry states its `index` (0 to 15, unique, gaps allowed), which is what a vertex
+holds. Reordering or renaming entries changes no baked byte, and removing one a model still
+names fails the bake with the index, the vertex count and what the palette has. A position
+in the list would have made both silent.
+
+An entry may ask for `untile` (a second, turned read mixed in by the variation's noise) and
+`project` (read on the axis plane nearest the surface's normal, `span_m` a repeat, and not
+by the model's coordinates); `dirt_project` does the same for the dirt.
+
 Every texture of a palette has one size (a power of two, 4 to 4096): the first entry's
 color. A different one fails the bake with the entry's name. The maps are one texture per
 entry (normal x and y, roughness, height), named as `maps` or packed by the bake from
@@ -33,7 +42,7 @@ large masters are not stored twice and never reach a console.
 
 The bake writes the table (`trino_core::palette`: parameters, per entry the mean color and
 tint group, the layers' handles) and one blob per layer: `surfaces/<name>/color/<i>` and
-`.../maps/<i>` (and `surfaces/<name>/dirt`, of a size of its own), a `TBCS` file (BC7, or BC1 for color with `color_format: "BC1"`) on the PC,
+`.../maps/<i>`, `<i>` the entry's index (and `surfaces/<name>/dirt`, of a size of its own), a `TBCS` file (BC7, or BC1 for color with `color_format: "BC1"`) on the PC,
 a KTX2 file (UASTC, or ETC1S) on the Web, each with its mip chain. A layer is an ordinary
 blob, so loaders, bundles and the Web pack needed no change, and it is not uploaded as a
 sprite.
@@ -45,13 +54,20 @@ written for it.
 
 ### 3. The mask is its own TMDL section
 
-`SURF` holds four bytes per vertex: entry, dirt, occlusion (255: none) and one free value.
+`SURF` holds the palette's id (the model's own: a renderer needs no material to know which
+arrays to bind, and a material that names another palette is told) and four bytes per
+vertex: entry, dirt, occlusion (255: none) and one free value.
 `COLOR_0` keeps meaning color. The source, in order: the scalar attributes `_ENTRY`,
 `_DIRT`, `_OCCL`, `_WET` (Blender exports custom attributes as float scalars); a `_SURF`
 four-component attribute; with `surf = "color1"`, the second color set as the Witcher
 paints it (red occlusion, green entry in steps of 16, blue dirt; the stored values are read
-as they are, and a green between two entries is rounded and counted by `model inspect`);
-else entry 0. A vertex naming an entry the palette lacks fails the bake with the count.
+as they are); else entry 0. A value more than 0.01 from a whole entry fails the bake with
+the count, as does a vertex naming an index the palette lacks: a rounded entry is another
+surface.
+
+A palette model keeps its texture coordinates (a glTF without `TEXCOORD_0` is refused by
+name), takes no `_SLOT` colors and no toon outline: those use the vertex stream and the
+color slots the surfaces need.
 
 The values are read only when the model names a palette, so a model without one bakes byte
 for byte as before.

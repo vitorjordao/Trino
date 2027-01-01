@@ -6786,6 +6786,7 @@ fn animation_helpers_and_springs_controls_and_layout() {
             proxy: None,
             ao: None,
             grading: None,
+            texture: None,
             graded: None,
             root_motion: Vec::new(),
             events: Default::default(),

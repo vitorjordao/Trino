@@ -1419,6 +1419,7 @@ impl App {
             "assets/materials",
             "assets/impostors",
             "assets/shared/particles",
+            "assets/trims",
             "examples/platformer/src",
         ] {
             // (`scenes::folder_to_watch` reads `watched`: a folder inside
@@ -1426,7 +1427,7 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if dir.starts_with("examples/") && !Path::new(dir).is_dir() {
+            if (dir.starts_with("examples/") || dir == "assets/trims") && !Path::new(dir).is_dir() {
                 continue;
             }
             let _ = std::fs::create_dir_all(dir);
@@ -2447,7 +2448,16 @@ impl App {
             {
                 self.end_typing();
             }
-            if p == crate::audio::MixState::path(&self.project.assets_dir()) {
+            if s.starts_with("assets/trims/") && s.ends_with(".trim.ron") {
+                self.project.reload_trims();
+                match self.project.trim_errors.first() {
+                    Some(e) => self.log.toast(Level::Error, e.clone()),
+                    None => self.log.toast(
+                        Level::Ok,
+                        format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                    ),
+                }
+            } else if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
                     continue;

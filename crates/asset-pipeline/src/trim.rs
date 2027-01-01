@@ -527,7 +527,12 @@ pub fn check_model(
         };
         let Some(key) = found else { continue };
         let list = by_sheet.entry(key).or_default();
-        for (k, tri) in data.indices[first..end].chunks_exact(3).enumerate() {
+        for (k, tri) in data.indices[first..end]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+        {
             list.push(TrimTriangle {
                 face: first / 3 + k,
                 positions: std::array::from_fn(|c| data.positions[tri[c] as usize]),

@@ -96,6 +96,7 @@ mod shipping;
 mod textures;
 mod theme;
 mod tools;
+mod trim_swap;
 mod ui_screens;
 #[cfg(test)]
 mod ui_tests;

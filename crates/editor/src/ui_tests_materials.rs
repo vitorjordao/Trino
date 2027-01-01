@@ -1198,3 +1198,68 @@ fn a_new_material_goes_in_any_folder_there_is() {
     assert!(h.state().lib.materials.contains_key(made));
     leave_temp_project(&repo);
 }
+
+/// Issue #369: a model on a trim sheet offers its layout's other sheets and
+/// no other texture; picking one is a material change, and on a prefab
+/// instance the usual override.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_trim_sheet_is_swapped_for_another_of_its_layout() {
+    let setup = |repo: &std::path::Path, project: &std::path::Path| {
+        let scene = std::fs::read_to_string(repo.join("scenes/trim-doorway.scene.ron")).unwrap();
+        let bare = "(name: \"bare\", model: Some((path: \"models/trim_doorway\"))),";
+        let scene = scene.replacen(
+            "    entities: [\n",
+            &format!("    entities: [\n        {bare}\n"),
+            1,
+        );
+        std::fs::write(project.join("scenes/showcase.scene.ron"), scene).unwrap();
+    };
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let path_of = |h: &Harness<'static, App>, name: &str| {
+        let scene = &h.state().doc.scene;
+        vec![scene.entities.iter().position(|e| e.name == name).unwrap()]
+    };
+
+    // The entity: its material changes.
+    let bare = path_of(&h, "bare");
+    h.state_mut().cmds.push(Cmd::Select(Some(bare.clone())));
+    h.run_steps(4);
+    pick(&mut h, "Trim sheet", "trim_wood");
+    let material = |h: &Harness<'static, App>| {
+        let e = h.state().doc.scene.get(&bare).unwrap();
+        e.model.as_ref().unwrap().material.clone()
+    };
+    assert_eq!(material(&h).as_deref(), Some("materials/trim-wood"));
+    // No other texture of the project is offered.
+    click(&mut h, "Trim sheet");
+    assert!(h.query_by_label("trim_stone").is_some());
+    assert!(h.query_by_label("tex_planks").is_none());
+    egui::Popup::close_all(&h.ctx);
+    h.run_steps(3);
+    // Back to the model's own sheet: the shipped stone material.
+    pick(&mut h, "Trim sheet", "trim_stone");
+    assert_eq!(material(&h).as_deref(), Some("materials/trim-stone"));
+
+    // The prefab instance: an override, and none for the prefab's own.
+    let stone = path_of(&h, "stone");
+    h.state_mut().cmds.push(Cmd::Select(Some(stone.clone())));
+    h.run_steps(4);
+    let overrides = |h: &Harness<'static, App>| {
+        let e = h.state().doc.scene.get(&stone).unwrap();
+        e.prefab.as_ref().unwrap().overrides.clone()
+    };
+    pick(&mut h, "Trim sheet", "trim_wood");
+    assert_eq!(overrides(&h).len(), 1);
+    assert_eq!(
+        overrides(&h)[0].material.as_deref(),
+        Some("materials/trim-wood")
+    );
+    evidence(&mut h, "trim-sheet-swap.png");
+    pick(&mut h, "Trim sheet", "trim_stone");
+    assert!(overrides(&h).is_empty(), "{:?}", overrides(&h));
+    leave_temp_project(&repo);
+}

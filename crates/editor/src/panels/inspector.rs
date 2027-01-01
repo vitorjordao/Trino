@@ -23,6 +23,7 @@ use crate::panels::{overrides, pickers, props};
 use crate::parts::Whose;
 use crate::pictures::Picture;
 use crate::theme::{self, c, icon};
+use crate::trim_swap;
 use crate::viewport::AssetPayload;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -72,6 +73,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         })
         .collect();
     let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
+    // Trim sheets (issue #369): which textures are sheets of a layout.
+    let trims = app.project.trims.clone();
+    let sheets = trim_swap::Sheets { layouts: &trims };
     let sound_names: Vec<String> = app.project.sounds.clone();
     let material_names: Vec<String> = app.lib.materials.keys().cloned().collect();
     let prefab_names: Vec<String> = app.lib.prefabs.keys().cloned().collect();
@@ -457,6 +461,20 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             });
             let submeshes = asset.map_or(&[][..], |a| &a.submeshes);
             material_slots(ui, m, submeshes, &material_names, &thumb, &marks);
+            // A trim sheet: the layout's other sheets, and no other texture.
+            let own = asset.and_then(|a| a.texture.as_deref());
+            if let Some((layout, current, offered)) =
+                sheets.of(&lib.materials, own, m.material.as_deref())
+                && let Some(sheet) = trim_swap::row(ui, "entity", layout, current, &offered)
+            {
+                let material = m.material.as_deref();
+                match sheets.swap(&lib.materials, own, material, &sheet, true) {
+                    trim_swap::Pick::Material(name) => m.material = name,
+                    trim_swap::Pick::New(name, def) => {
+                        cmds.push(Cmd::NewMaterial(name, def, Some(path.to_vec())));
+                    }
+                }
+            }
             // A name the library doesn't have (a typo in a hand-written file,
             // a deleted material): the entity draws with its default.
             if let Some(name) = &m.material
@@ -487,7 +505,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 .size(11.5)
                                 .color(c::TEXT_FAINT),
                         );
-                        if material_editor(ui, &mut def, &sprite_names) {
+                        let textures = sheets.offered(def.texture.as_deref(), &sprite_names);
+                        if material_editor(ui, &mut def, &textures) {
                             lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
@@ -712,7 +731,16 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     if part.is_none() && overrides::ui(ui, (inst, path), list, None, cmds) {
                         ui.add_space(4.0);
                     }
-                    override_editor(ui, root, "", inst, &material_names, &parts);
+                    let mut trim = TrimOverride {
+                        sheets,
+                        models: &project.models,
+                        new: Vec::new(),
+                    };
+                    override_editor(ui, root, "", inst, &material_names, &parts, &mut trim);
+                    for (logical, def) in trim.new {
+                        lib.materials.insert(logical.clone(), def);
+                        cmds.push(Cmd::SaveMaterial(logical));
+                    }
                     // In-place prefab editing: the source, from the scene.
                     egui::CollapsingHeader::new(
                         RichText::new(format!(
@@ -1577,6 +1605,13 @@ fn part_source_editor(
     changed
 }
 
+/// A prefab instance's sheet swaps: the materials they had to make.
+struct TrimOverride<'a> {
+    sheets: trim_swap::Sheets<'a>,
+    models: &'a std::collections::BTreeMap<String, crate::project::ModelAsset>,
+    new: Vec<(String, MaterialDef)>,
+}
+
 /// Per-instance overrides: a row per prefab part, with the rest of what the
 /// instance may change in it folded below.
 fn override_editor(
@@ -1586,8 +1621,9 @@ fn override_editor(
     inst: &mut PrefabInstance,
     materials: &[String],
     parts: &props::Parts,
+    trim: &mut TrimOverride,
 ) {
-    let row = |ui: &mut egui::Ui, inst: &mut PrefabInstance| {
+    let mut row = |ui: &mut egui::Ui, inst: &mut PrefabInstance| {
         let idx = inst.overrides.iter().position(|o| o.target == target);
         let mut o = idx
             .map(|i| inst.overrides[i].clone())
@@ -1654,6 +1690,28 @@ fn override_editor(
                 }
             }
         });
+        if let Some(model) = &e.model {
+            let all = &parts.lib.materials;
+            let material = o.material.as_deref().or(model.material.as_deref());
+            let sheets = trim.sheets;
+            let asset = trim.models.get(&model.path);
+            let own = asset.and_then(|a| a.texture.as_deref());
+            if let Some((layout, current, offered)) = sheets.of(all, own, material)
+                && let Some(sheet) = trim_swap::row(ui, ("part", target), layout, current, &offered)
+            {
+                let none = model.material.is_none();
+                let name = match sheets.swap(all, own, material, &sheet, none) {
+                    trim_swap::Pick::Material(name) => name,
+                    trim_swap::Pick::New(name, def) => {
+                        let logical = format!("materials/{name}");
+                        trim.new.push((logical.clone(), def));
+                        Some(logical)
+                    }
+                };
+                // The prefab's own material is no override.
+                o.material = name.filter(|n| Some(n) != model.material.as_ref());
+            }
+        }
         let more = match props::count(&o) {
             0 => "More".to_string(),
             n => format!("More ({n} own)"),
@@ -1681,7 +1739,7 @@ fn override_editor(
         } else {
             format!("{target}/{}", child.name)
         };
-        override_editor(ui, child, &t, inst, materials, parts);
+        override_editor(ui, child, &t, inst, materials, parts, trim);
     }
 }
 
@@ -2760,7 +2818,11 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     big_thumb(ui, thumb.as_ref(), icon::PALETTE);
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
-        changed = material_editor(ui, &mut def, &sprite_names);
+        let sheets = trim_swap::Sheets {
+            layouts: &app.project.trims.clone(),
+        };
+        let textures = sheets.offered(def.texture.as_deref(), &sprite_names);
+        changed = material_editor(ui, &mut def, &textures);
     });
     card().show(ui, |ui| {
         ui.label(RichText::new(format!("Used by {users} entit{} in this scene", if users == 1 { "y" } else { "ies" })).color(c::TEXT_WEAK));

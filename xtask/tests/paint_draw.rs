@@ -10,7 +10,10 @@ use trino_asset_pipeline::model::{ModelOptions, bake_model};
 use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::products::{self, MapMeshes, Request, Stages};
 use trino_core::scene::{BakedScene, NodeAccess, NodeOpts, SceneNode, draw_nodes_opts};
-use trino_core::{Camera3, Color, DEFAULT_LIGHT, Mat34, ModelId, Renderer, Vec3, asset_id};
+use trino_core::{
+    Camera3, Color, DEFAULT_LIGHT, Eye, Mat34, Material, ModelId, Renderer, StereoSettings, Vec3,
+    asset_id,
+};
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -89,6 +92,8 @@ fn editor_player_and_bake_draw_the_same() {
     for blob in &made.blobs {
         assert!(r.upload_mask(blob.id, &blob.bytes));
     }
+    // One box in memory, and four bytes a vertex for each of its two masks.
+    assert_eq!(r.mask_bytes(), 2 * 4 * mesh.positions.len() as u64);
     let camera = Camera3 {
         eye: Vec3::new(0.0, 3.0, -5.0),
         target: Vec3::new(0.0, 0.5, 0.0),
@@ -143,6 +148,38 @@ fn editor_player_and_bake_draw_the_same() {
         differ(&player, &plain) > 1000,
         "{}",
         differ(&player, &plain)
+    );
+    // A stereo frame draws each eye from a recording: the masks are in it.
+    let mut stereo = pollster::block_on(PcRenderer::new_headless(SimProfile::N3ds)).unwrap();
+    for (name, tmdl) in &models {
+        stereo.upload_mesh(ModelId(asset_id(name)), tmdl.clone());
+    }
+    for blob in &made.blobs {
+        assert!(stereo.upload_mask(blob.id, &blob.bytes));
+    }
+    let eye = |r: &mut PcRenderer, painted: bool| {
+        r.begin_frame(Color::BLACK);
+        r.set_stereo(Some(&StereoSettings::new(0.35, 5.2)));
+        r.set_camera(&camera);
+        r.set_light(&DEFAULT_LIGHT);
+        for (item, mask) in resolved.items.iter().zip(&masks) {
+            let Some((model, _)) = &item.model else {
+                continue;
+            };
+            r.set_draw_mask(mask.filter(|_| painted));
+            r.draw_model_matrix(*model, &item.matrix, Material::VertexLit, &item.params);
+            r.set_draw_mask(None);
+        }
+        r.end_frame();
+        assert_eq!(r.stats().stereo.eyes, 2);
+        r.read_eye(Eye::Right).unwrap()
+    };
+    let painted_eye = eye(&mut stereo, true);
+    let plain_eye = eye(&mut stereo, false);
+    assert!(
+        differ(&painted_eye, &plain_eye) > 200,
+        "{}",
+        differ(&painted_eye, &plain_eye)
     );
     let (w, h) = r.internal_size();
     trino_golden::Goldens::new(&repo, "pc")

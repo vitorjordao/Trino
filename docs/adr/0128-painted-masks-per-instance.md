@@ -50,8 +50,10 @@ agrees. The report says how many vertices matched exactly, moved, and lost their
   the instance itself. It follows the ground when the ground moves.
 - `Occlusion(strength, distance)`: how many of eight fixed directions of the hemisphere
   around the normal are stopped by a neighbour.
-- `Wet(height, value)`: world height below a line.
-- `Moss(up, north, value)`: faces that look up and north (`-Z`), into the wet channel.
+- `Wet(below)`: world height below a line.
+- `Moss(up, north)`: faces that look up and north (`-Z`), into the wet channel.
+
+Each takes a `strength`, and a `channel` when it should write another one.
 
 The rays and directions are fixed and the math is the core's, so two machines bake the
 same bytes (`tests/paint.rs::a_painted_file_is_the_same_everywhere` holds a hash).
@@ -65,7 +67,8 @@ node, blob id, ascending). `Renderer::set_draw_mask` names the mask of the next 
 
 The GPU mesh pipelines use all sixteen vertex attributes, so until the palette's shader
 reads the values from a second stream, a masked draw takes the CPU T&L with the recolored
-vertex colors (`PcGpuReject::Painted`) and leaves instancing: **each painted instance is a
+vertex colors (`PcGpuReject::Painted`; the PC's console profiles recolor the mesh in their
+own T&L, and a stereo frame records the mask) and leaves instancing: **each painted instance is a
 draw of its own**. That shader's hook is `PcRenderer::mask_colors`: replace the recolor by
 the bound stream and drop the reject.
 
@@ -77,6 +80,9 @@ The masks are applied to the vertex colors of a copy, `paint-<hash>`, and the sc
 names the copy. Nothing runs on the console for it. Identical masks share a copy. The far
 LOD levels stay unpainted. `cargo xtask scene check` plans each console tier's memory with
 the copies and fails past the budget.
+
+The merge stage (#378) runs after this one and takes a painted static instance with its
+colors: the mask blob over the model's colors on the PC and the Web, the copy on a console.
 
 ### 7. One undo step a stroke
 

@@ -523,3 +523,26 @@ fn a_species_group_the_scene_does_not_load_is_a_problem() {
         Vec::<String>::new()
     );
 }
+
+/// Issue #374: a lawn that is a mesh runs under what stands on it. Under a
+/// porch floor (no tag, no room) nothing grows through; under a high roof it
+/// still does.
+#[test]
+fn a_mesh_lawn_does_not_grow_through_a_floor_over_it() {
+    let mut yard = Yard::new();
+    yard.models
+        .insert("models/porch".to_string(), quad(4.0, 4.0, 0.0));
+    let scene = r#"(version: 18, name: "yard", entities: [
+        (name: "porch", transform: (pos: (-4.0, 0.15, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/porch"))),
+        (name: "roof", transform: (pos: (4.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/porch"))),
+        (name: "lawn", foliage: Some((rules: "foliage/lawn", area: Mesh("models/ground")))),
+    ])"#;
+    let (_, made) = yard.make(scene, Target::Pc);
+    assert_eq!(made.problems, vec![]);
+    let all = plants(&made);
+    let within = |cx: f32, p: &&Vec3| (p.x - cx).abs() < 1.9 && p.z.abs() < 1.9;
+    let through = all.iter().filter(|p| p.y < 0.1 && within(-4.0, p)).count();
+    assert_eq!(through, 0, "through the porch's floor");
+    let under_roof = all.iter().filter(|p| p.y < 0.1 && within(4.0, p)).count();
+    assert!(under_roof > 20, "{under_roof} under the roof");
+}

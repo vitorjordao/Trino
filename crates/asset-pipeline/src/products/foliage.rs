@@ -506,7 +506,10 @@ impl<'a> Under<'a> {
             min.x <= area.max.x && max.x >= area.min.x && min.z <= area.max.z && max.z >= area.min.z
         };
         let mut near = Vec::new();
-        world.in_box(area, &mut near);
+        // (What covers a mesh area stands above it.)
+        let mut with_cover = *area;
+        with_cover.max.y += trino_scene::foliage::COVER_REACH;
+        world.in_box(&with_cover, &mut near);
         for &i in near.iter().filter(|&&i| world.solid(i)) {
             world.triangles(i, &mut |p, _, _, _| {
                 let (min, max) = around(&p);

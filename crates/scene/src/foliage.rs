@@ -45,6 +45,9 @@ pub const MAX_CANDIDATES: u64 = 2_000_000;
 /// How far above and below its entity a density-map area casts its ground
 /// rays, metres.
 pub const MAP_REACH: f32 = 32.0;
+/// A floor this near over a [`Area::Mesh`]'s surface would have the plants
+/// come through it: nothing grows there, metres.
+pub const COVER_REACH: f32 = 1.0;
 
 /// `rules: "foliage/lawn"` → `assets/foliage/lawn.foliage.ron`.
 pub fn rules_path(logical: &str) -> Option<String> {
@@ -595,7 +598,15 @@ pub fn scatter(
             Area::Mesh { triangles } => {
                 for tri in triangles.iter() {
                     on_triangle(&grid, tri, density, &mut tried, |pos, normal, dice| {
-                        plants.extend(place(rules, i, pos, normal, &dice, world));
+                        // Another surface just over this one (a house's
+                        // floor over the lawn it stands on).
+                        let covered = normal.normalized().y >= 0.5
+                            && world
+                                .ground(pos.x, pos.z, pos.y + COVER_REACH, pos.y + 0.02)
+                                .is_some();
+                        if !covered {
+                            plants.extend(place(rules, i, pos, normal, &dice, world));
+                        }
                     })?;
                 }
             }

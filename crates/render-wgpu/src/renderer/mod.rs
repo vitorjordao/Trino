@@ -663,6 +663,29 @@ impl Pull {
     }
 }
 
+/// Where a caster whose surface writes depth casts from under the composite,
+/// which works from the depth it wrote: the bottom of its relief, its faces
+/// moved along the light and so drawing the same outline from it. Cast from
+/// the faces, it would shadow the points it shows behind them. (A frame lit in
+/// linear light asks its maps about the face instead: `surf_lit_at`.)
+#[derive(Clone, Copy)]
+struct Sink {
+    to_light: trino_core::Vec3,
+    /// The relief's depth, world units.
+    depth: f32,
+}
+
+impl Sink {
+    fn moved(&self, [x, y, z]: [f32; 3], n: trino_core::Vec3) -> [f32; 3] {
+        let facing = n.dot(self.to_light);
+        if facing <= 0.0 {
+            return [x, y, z];
+        }
+        let d = self.to_light * (self.depth / facing.max(0.25));
+        [x - d.x, y - d.y, z - d.z]
+    }
+}
+
 impl OwnMeshes {
     fn clear(&mut self) {
         self.normals.clear();
@@ -1701,6 +1724,14 @@ struct SurfaceEntry {
 /// The surface slot `slot` names, when it names one.
 fn surface_of(surfaces: &[SurfaceEntry], slot: u16) -> Option<&SurfaceEntry> {
     surfaces.get(trino_core::LayersId(slot).surface()?)
+}
+
+/// Whether the surface slot `slot` names writes the depth its parallax
+/// shows (it takes the depth pipelines).
+fn writes_depth(surfaces: &[SurfaceEntry], slot: u16) -> bool {
+    surface_of(surfaces, slot)
+        .and_then(|s| s.set.parallax)
+        .is_some_and(|p| p.writes_depth() && p.depth_mm > 0)
 }
 
 /// A draw's surface, where it shades with one.
@@ -4064,7 +4095,8 @@ impl PcRenderer {
             let w = [w.x, w.y, w.z];
             sway.map_or(w, |s| s.moved(root, w))
         }));
-        if self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
+        let sunk = self.map_casters[sun..].iter().any(|c| c.sink > 0.0);
+        if sunk || self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
             let to_world = matrix.normal_map();
             own.normals.resize(point, trino_core::Vec3::ZERO);
             let normals = mesh.vertices.iter();
@@ -4179,12 +4211,36 @@ impl PcRenderer {
         if std::mem::replace(&mut self.data_maps, true) {
             return;
         }
+        self.ask_surfaces();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
+    }
+
+    /// Have every warm-up asked for cover the draws with maps, those asked
+    /// before too.
+    fn ask_surfaces(&mut self) {
         for w in &mut self.warm_waiting {
             w.request.surfaces = true;
         }
+        for a in &mut self.asked {
+            a.surfaces = true;
+        }
+        self.replay_asked();
+    }
+
+    /// Whether a surface seen so far writes the depth it shows.
+    fn any_writes_depth(&self) -> bool {
+        (0..self.surfaces.len())
+            .any(|i| writes_depth(&self.surfaces, trino_core::LayersId::of_surface(i).0))
+    }
+
+    /// Queue again everything that was asked, for what could not be planned
+    /// when it was: only what is not built yet becomes a job.
+    fn replay_asked(&mut self) {
         let float = self.asked.iter().rev().find_map(|a| self.named_float(a));
         for i in 0..self.asked.len() {
-            self.asked[i].surfaces = true;
             let asked = precompile::Asked {
                 request: self.asked[i],
                 float,
@@ -4195,10 +4251,6 @@ impl PcRenderer {
             }
         }
         self.warm_next();
-        let blocking = trino_core::PrecompileMode::Blocking;
-        if self.asked.iter().any(|a| a.mode == blocking) {
-            self.warm_finish();
-        }
     }
 
     /// The float scene's format `request` names, if it names one.
@@ -4215,7 +4267,7 @@ impl PcRenderer {
         behind: Option<Option<wgpu::TextureFormat>>,
     ) -> trino_core::PrecompileStatus {
         let request = &trino_core::PrecompileRequest {
-            surfaces: request.surfaces || self.data_maps,
+            surfaces: request.surfaces || self.data_maps || self.any_writes_depth(),
             ..*request
         };
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
@@ -4792,7 +4844,8 @@ impl PcRenderer {
             let terms = light.map(|l| linear::Terms::asked(&l));
             let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
             let blends = linear_blend.is_some_and(|b| b.scene);
-            for v in surface::Variant::all() {
+            let deep = self.any_writes_depth();
+            for v in surface::Variant::all().filter(|v| deep || !v.depth) {
                 // (A frame that draws no marked lamp is without them.)
                 let wanted = match v.linear {
                     None => true,
@@ -5218,38 +5271,75 @@ impl PcRenderer {
     /// The pipelines the draws with maps among `segments` take, in a pass of
     /// this format and sample count (`blend`: into linear light, `blend.rs`).
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
-        // The base tier's, the linear tier's.
-        let mut tiers = [false; 2];
+        // The base tier's and the linear tier's, without and with depth.
+        let mut needed = [[false; 2]; 2];
+        let deep = |slot| writes_depth(&self.surfaces, slot);
         for s in segments {
             match s {
-                Segment::Tris { kind, texture, .. } if texture.is_some_and(|t| t.has_maps()) => {
-                    if let Some(linear) = kind.per_pixel() {
-                        tiers[linear as usize] = true;
+                Segment::Tris { kind, texture, .. } => {
+                    if let Some(t) = texture.filter(|t| t.has_maps())
+                        && let Some(linear) = kind.per_pixel()
+                    {
+                        needed[linear as usize][deep(t.layers) as usize] = true;
                     }
                 }
                 Segment::Meshes { first, count, .. } => {
                     if let Some(g) = &self.gpu {
-                        let (base, linear) = g.any_surface(*first..first + count);
-                        tiers = [tiers[0] | base, tiers[1] | linear];
+                        g.any_surface(*first..first + count, &deep, &mut needed);
                     }
                 }
                 _ => {}
             }
         }
         let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.shadowed));
-        for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
-            let v = surface::Variant {
-                linear: rung.filter(|_| tier == 1),
-                blend,
-                hdr,
-                ms,
-            };
+        let variant = |tier: usize, depth| surface::Variant {
+            linear: rung.filter(|_| tier == 1),
+            blend,
+            hdr,
+            ms,
+            depth,
+        };
+        // A depth pipeline a warm-up is still bringing is not waited for (a
+        // scene shows its surfaces only as it draws them, after the warm-up
+        // was asked): those draws go without the written depth until it is
+        // there.
+        for (tier, needed) in needed.iter_mut().enumerate() {
+            if needed[1] && self.surface_coming(variant(tier, true)) {
+                *needed = [true, false];
+            }
+        }
+        for i in 0..4 {
+            let (tier, depth) = (i / 2, i % 2 == 1);
+            if !needed[tier][i % 2] {
+                continue;
+            }
+            let v = variant(tier, depth);
             self.warm_wait(precompile::JobKind::Surface(v));
             self.ensure_surface_gpu(tier == 1);
             let _pipes = pipes::scope(&self.pipe_entry);
             let gpu = self.surface_gpu.as_mut().expect("just made");
             gpu.ensure(&self.device, v, self.float);
         }
+    }
+
+    /// Whether a warm-up is still to build the pipelines of `v`, which are
+    /// not there.
+    fn surface_coming(&self, v: surface::Variant) -> bool {
+        let built = self
+            .surface_gpu
+            .as_ref()
+            .is_some_and(|g| g.pipes(v).is_some());
+        // (A job for the other precision is no help to this frame.)
+        if built || (v.hdr && self.warm_float != self.float) {
+            return false;
+        }
+        let job = precompile::JobKind::Surface(v);
+        self.warm.asked(job)
+            || self.warm_waiting.iter().any(|w| {
+                let float = w.float.unwrap_or(self.float);
+                (!v.hdr || float == self.float)
+                    && self.precompile_plan(&w.request, float).contains(&job)
+            })
     }
 
     /// The variant a frame that needs `v` draws with: `v`, or the one with the
@@ -8005,6 +8095,7 @@ impl PcRenderer {
                 own: None,
                 cuts,
                 both: params.double_sided,
+                sink: 0.0,
             });
         }
         // A target draws no shadows: its casters would join the screen's.
@@ -8107,6 +8198,7 @@ impl PcRenderer {
             ShadowPlan::Map => {
                 self.shadows.stats.mapped += 1;
                 let cuts = lamp_cuts.unwrap_or_else(|| self.caster_cuts(model, params));
+                let sink = self.sink_of(params);
                 // (A model of several surfaces has one double-sided or not.)
                 let both = params.double_sided || self.cast_surfaces.iter().any(|p| p.double_sided);
                 self.map_casters.push(MapCaster {
@@ -8118,9 +8210,26 @@ impl PcRenderer {
                     own: None,
                     cuts,
                     both,
+                    sink,
                 });
             }
         }
+    }
+
+    /// How far below its faces a draw with `params` writes depth, world
+    /// units: its surface's parallax, or the deepest of its parts'.
+    fn sink_of(&self, params: &ModelParams) -> f32 {
+        if self.surface_level() == trino_core::SurfaceSetting::Off
+            || self.caps.light_tier != LightTier::PerPixel
+        {
+            return 0.0;
+        }
+        let parts = self.cast_surfaces.iter().chain(core::iter::once(params));
+        parts
+            .filter(|p| p.water.is_none() && p.shading != trino_core::Shading::Unlit)
+            .filter_map(|p| surface_of(&self.surfaces, p.layers.0)?.set.parallax)
+            .filter(|p| p.writes_depth())
+            .fold(0.0, |deep, p| deep.max(p.depth()))
     }
 
     /// Note the parts of a caster of `model` drawn with `params` that their
@@ -8293,7 +8402,10 @@ impl PcRenderer {
             to_light: (self.light.dir * -1.0).normalized(),
             reach: s.normal_bias * fit.texel,
         });
-        if pull.is_some() {
+        // Lit in linear light, the scene reads the map itself: nothing sinks.
+        let composited = self.linear.is_none() && self.linear_sets.is_empty();
+        let to_light = (self.light.dir * -1.0).normalized();
+        if pull.is_some() || (composited && self.map_casters.iter().any(|c| c.sink > 0.0)) {
             // (Meshes drawn before the frame asked for a bias kept none:
             // they cast whole.)
             let own = &mut self.map_own;
@@ -8301,6 +8413,10 @@ impl PcRenderer {
         }
         for c in &self.map_casters {
             let pull = pull.map(|p| (p, c.both));
+            let sink = (composited && c.sink > 0.0).then_some(Sink {
+                to_light,
+                depth: c.sink,
+            });
             // Its shadow lands where it is across the box: none outside.
             let p = fit.matrix.transform_point(c.sphere.0);
             let k = c.sphere.1 / fit.radius;
@@ -8310,7 +8426,7 @@ impl PcRenderer {
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
                 // (Written by the game each frame: nothing says it is the same.)
-                own_triangles(&self.map_own, own, cuts, sun.loose(), pull);
+                own_triangles(&self.map_own, own, cuts, sun.loose(), pull, sink);
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -8337,9 +8453,14 @@ impl PcRenderer {
                 state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
                 state.push(both as u32);
             }
+            if let Some(s) = sink {
+                let l = s.to_light;
+                state.extend([u32::MAX, l.x.to_bits(), l.y.to_bits(), l.z.to_bits()]);
+                state.push(s.depth.to_bits());
+            }
             sun.add(&state, limit, |out| {
                 world_triangles(
-                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, pull,
+                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, pull, sink,
                 )
             });
         }
@@ -9193,14 +9314,14 @@ impl PcRenderer {
                 let c = &all[*at];
                 let cuts = &map_cuts[c.cuts.clone()];
                 if let Some(own) = &c.own {
-                    return own_triangles(owned, own, cuts, out, None);
+                    return own_triangles(owned, own, cuts, out, None, None);
                 }
                 let Some((tmdl, layout)) = meshes.get(&c.model) else {
                     return;
                 };
                 let mesh = Mesh::from_layout(tmdl, layout);
                 world_triangles(
-                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, None,
+                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, None, None,
                 );
             };
             let lamps = (!lamp_marks.is_empty()).then_some(linear::LampFrame {
@@ -10184,18 +10305,25 @@ impl PcRenderer {
         let toon_linear =
             (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.shadowed))?, &g.bg)));
         // The draws with maps, in the base tier and in the linear one.
-        let maps = |linear| {
+        let maps = |linear, depth| {
             self.surface_gpu.as_ref()?.pipes(surface::Variant {
                 linear,
                 blend: linear_target.is_some(),
                 hdr,
                 ms: ms.is_some(),
+                depth,
             })
         };
+        let rung = self
+            .linear_gpu
+            .as_ref()
+            .map(|g| Some((g.terms, g.shadowed)));
         let maps = [
-            maps(None),
-            (self.linear_gpu.as_ref()).and_then(|g| maps(Some((g.terms, g.shadowed)))),
+            [maps(None, false), maps(None, true)],
+            [false, true].map(|depth| rung.and_then(|r| maps(r, depth))),
         ];
+        // (A depth pipeline on its way: `ensure_surface`.)
+        let maps = maps.map(|[flat, deep]| [flat, deep.or(flat)]);
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -10350,7 +10478,9 @@ impl PcRenderer {
                         _ if let Some(linear) = (kind.per_pixel())
                             .filter(|_| texture.is_some_and(|t| t.has_maps())) =>
                         {
-                            let Some(p) = maps[linear as usize] else {
+                            let deep =
+                                texture.is_some_and(|t| writes_depth(&self.surfaces, t.layers));
+                            let Some(p) = maps[linear as usize][deep as usize] else {
                                 continue;
                             };
                             match (kind.linear_block(), &self.linear_gpu) {
@@ -10361,7 +10491,8 @@ impl PcRenderer {
                                 _ => pass.set_bind_group(2, &self.lights_bg, &[]),
                             }
                             let slot = kind.surface_slot();
-                            (p.tri.get(slot), 35 + 5 * linear as u8 + slot as u8)
+                            let kind = 2 * linear as u8 + deep as u8;
+                            (p.tri.get(slot), 200 + 5 * kind + slot as u8)
                         }
                         TriKind::Lit => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
@@ -10490,6 +10621,7 @@ impl PcRenderer {
                             toon_base,
                             toon_linear,
                             maps,
+                            &|slot| writes_depth(&self.surfaces, slot),
                         );
                     }
                 }
@@ -11235,6 +11367,9 @@ impl Renderer for PcRenderer {
         self.warm_poll();
         self.free_doomed_textures();
         self.clear = clear;
+        if let Some(line) = self.take_view_notice() {
+            eprintln!("TRINO_VIEW: {line}");
+        }
         self.view.begin_frame();
         self.stereo.begin();
         self.screen = 0;
@@ -11884,6 +12019,13 @@ impl Renderer for PcRenderer {
                     layers: layers.0,
                 });
                 self.surface_slots.insert(set, i as u16);
+                // The first surface that writes depth: its pipelines were in
+                // no warm-up asked before it was seen. (Of layers alone, it
+                // brought no texture of numbers to ask them either.)
+                let deep = |j| writes_depth(&self.surfaces, LayersId::of_surface(j).0);
+                if deep(i) && !(0..i).any(deep) {
+                    self.ask_surfaces();
+                }
                 i
             }
         };
@@ -12941,7 +13083,10 @@ impl Renderer for PcRenderer {
         // The trait's loop, the shadow the first draw casts for all of them
         // knowing each one's surface: its texture may cut it.
         let draws = (surfaces.iter().enumerate()).map(|(i, s)| s.over(params).only_submesh(i));
-        if self.alpha_cutoff.is_some() && params.shadow.casts() {
+        // (And each one's depth: a caster is cast from the deepest.)
+        if params.shadow.casts()
+            && (self.alpha_cutoff.is_some() || draws.clone().any(|p| self.sink_of(&p) > 0.0))
+        {
             self.cast_surfaces.extend(draws.clone());
         }
         for (i, mut p) in draws.enumerate() {
@@ -13797,6 +13942,9 @@ struct MapCaster {
     cuts: std::ops::Range<usize>,
     /// Drawn double-sided: the light sees the faces that turn away from it.
     both: bool,
+    /// How far below its faces its surface writes depth, world units (0:
+    /// it doesn't): where a composited frame casts it from ([`Sink`]).
+    sink: f32,
 }
 
 /// What the world triangles of a caster of `model` come from, but for its
@@ -13843,8 +13991,16 @@ fn own_triangles(
     cuts: &[shadow_map::CasterCut],
     out: &mut shadow_map::CasterTris,
     pull: Option<(Pull, bool)>,
+    sink: Option<Sink>,
 ) {
-    let world = &own.points[*point..];
+    let points = &own.points[*point..];
+    let world: std::borrow::Cow<'_, [[f32; 3]]> = match sink {
+        Some(s) => {
+            let normals = &own.normals[*point..];
+            (points.iter().zip(normals).map(|(p, n)| s.moved(*p, *n))).collect()
+        }
+        None => points.into(),
+    };
     let corners = own.indices[run.clone()].iter().map(|&i| i as usize);
     if let Some((pull, both)) = pull {
         let normals = &own.normals[*point..];
@@ -13883,6 +14039,7 @@ fn world_triangles(
     world: &mut Vec<[f32; 3]>,
     out: &mut shadow_map::CasterTris,
     pull: Option<(Pull, bool)>,
+    sink: Option<Sink>,
 ) {
     let n = joints.len();
     world.clear();
@@ -13901,11 +14058,20 @@ fn world_triangles(
             *p = s.moved(root, *p);
         }
     }
-    if let Some((pull, both)) = pull {
+    let normals: Vec<_> = if pull.is_some() || sink.is_some() {
         let to_world = matrix.normal_map();
-        let normals: Vec<_> = (0..mesh.vertex_count)
+        (0..mesh.vertex_count)
             .map(|i| to_world.apply(mesh.posed_normal(i, joints, n)).normalized())
-            .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(sink) = sink {
+        for (p, n) in world.iter_mut().zip(&normals) {
+            *p = sink.moved(*p, *n);
+        }
+    }
+    if let Some((pull, both)) = pull {
         for (p, n) in world.iter_mut().zip(&normals) {
             *p = pull.moved(*p, *n);
         }

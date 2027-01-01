@@ -11,7 +11,8 @@
 //!   same LUT (else the consoles' mood differs from the PC's). Non-zero
 //!   exit on errors (mismatches are warnings).
 //! - `scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom]
-//!   [--view <view> [--range near,far] [--probe x,y]..] [--size WxH]
+//!   [--view <view> [--range near,far] [--density px/m[,tolerance]]
+//!   [--probe x,y]..] [--size WxH]
 //!   [--out x.png] [--json]`: the scene rendered headless as
 //!   that target shows it, its post stack as the flag says (`game`: the
 //!   scene's), its glows drawn, the consoles' assets and environment
@@ -35,7 +36,8 @@ const LUT_USAGE: &str = "xtask: usage:\n  \
 const POST_USAGE: &str = "xtask: usage:\n  cargo xtask post check [dir] [--json]";
 pub const SHOT_USAGE: &str = "xtask: usage:\n  \
     cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] \
-    [--post game|on|off|bloom] [--view <view> [--range <near,far>] [--probe <x,y>]..] \
+    [--post game|on|off|bloom] [--view <view> [--range <near,far>] \
+    [--density <px/m>[,<tolerance>]] [--probe <x,y>]..] \
     [--camera <entity>] [--time <seconds>] [--size WxH] [--out <file.png>] [--json]";
 
 fn finish(result: Result<bool, String>, json: bool) -> ExitCode {
@@ -447,7 +449,11 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
             });
             if look.view.is_active() {
                 said["view"] = json!(look.view.key());
-                said["legend"] = look.legend();
+                said["legend"] = look.legend(stats.density);
+                if look.view == DebugView::Density {
+                    said["target"] = json!(stats.density.0);
+                    said["tolerance"] = json!(stats.density.1);
+                }
                 said["probes"] = look
                     .probes
                     .iter()
@@ -473,6 +479,10 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
             if look.view.is_active() {
                 println!("{}: {}", look.view.label(), look.view.description());
             }
+            if look.view == DebugView::Density {
+                let (target, tolerance) = stats.density;
+                println!("target {target} px/m, ±{:.0} %", tolerance * 100.0);
+            }
             for ((x, y), value) in look.probes.iter().zip(&stats.probes) {
                 println!("  {x},{y}: {value}");
             }
@@ -490,6 +500,9 @@ pub struct Look {
     pub view: DebugView,
     /// The meters the depth view spreads from white to black.
     pub range: Option<(f32, f32)>,
+    /// The density view's target in texels per meter and tolerance
+    /// (`--density`); the project's `[art]` without it.
+    pub density: Option<(f32, f32)>,
     /// Pixels to read of the view.
     pub probes: Vec<(u32, u32)>,
 }
@@ -505,8 +518,11 @@ impl From<PostView> for Look {
 
 impl Look {
     /// The view's colors with what each stands for.
-    fn legend(&self) -> serde_json::Value {
-        let range = self.range.unwrap_or(trino_core::debug_view::DEFAULT_RANGE);
+    fn legend(&self, spread: (f32, f32)) -> serde_json::Value {
+        let range = match self.view {
+            DebugView::Density => spread,
+            _ => self.range.unwrap_or(trino_core::debug_view::DEFAULT_RANGE),
+        };
         let mut rows = Vec::new();
         trino_core::debug_view::legend(self.view, range, &mut |label, color| {
             rows.push(json!({ "label": label.to_string(), "color": color }));
@@ -515,7 +531,8 @@ impl Look {
     }
 }
 
-/// `--view <view> [--range near,far] [--probe x,y]..`.
+/// `--view <view> [--range near,far] [--density px/m[,tolerance]]
+/// [--probe x,y]..`.
 fn take_debug_view(args: &mut Vec<String>) -> Result<Look, String> {
     let mut look = Look::default();
     if let Some(v) = crate::web::take_value(args, "--view")? {
@@ -527,6 +544,16 @@ fn take_debug_view(args: &mut Vec<String>) -> Result<Look, String> {
     if let Some(r) = crate::web::take_value(args, "--range")? {
         let range = trino_render_wgpu::parse_view_range(&r);
         look.range = Some(range.ok_or_else(|| format!("--range {r}: <near,far> in meters"))?);
+    }
+    if let Some(d) = crate::web::take_value(args, "--density")? {
+        let density = trino_render_wgpu::parse_view(&format!("density:{d}"));
+        let asked = density.and_then(|d| d.1);
+        look.density = Some(asked.ok_or_else(|| {
+            format!("--density {d}: <px/m>[,<tolerance>], more than 0 and a share under 1")
+        })?);
+        if look.view != DebugView::Density {
+            return Err("--density is the density view's target: say --view density".into());
+        }
     }
     while let Some(p) = crate::web::take_value(args, "--probe")? {
         let at = p.split_once(',');
@@ -548,7 +575,8 @@ fn probe_json((&(x, y), value): (&(u32, u32), &DebugProbe)) -> serde_json::Value
         DebugProbe::Color(c) | DebugProbe::Normal(c) | DebugProbe::Masks(c) => json!(c),
         DebugProbe::Meters(v) | DebugProbe::Scalar(v) | DebugProbe::Edge(v) => json!(v),
         DebugProbe::Lod(slot) => json!(LodTag::slot_label(slot)),
-        DebugProbe::Batch(n) | DebugProbe::Count(n) => json!(n),
+        DebugProbe::Batch(n) | DebugProbe::Count(n) | DebugProbe::Steps(n) => json!(n),
+        DebugProbe::Density(px) => json!(px),
     };
     json!({ "x": x, "y": y, "value": number, "text": value.to_string() })
 }
@@ -558,6 +586,8 @@ fn probe_json((&(x, y), value): (&(u32, u32), &DebugProbe)) -> serde_json::Value
 pub struct ShotStats {
     /// What the view says at each of [`Look::probes`].
     pub probes: Vec<DebugProbe>,
+    /// The density view's target and tolerance.
+    pub density: (f32, f32),
     pub post_passes: u32,
     pub bloom_levels: u32,
     pub glows: u32,
@@ -716,6 +746,15 @@ pub fn shot_scenes(
     r.set_post_view(look.post);
     if let Some((near, far)) = look.range {
         r.set_debug_view_range(near, far);
+    }
+    if root.join("assets/manifest.toml").is_file()
+        && let Some(art) = manifest(root)?.art
+        && let Some(target) = art.texel_density.as_ref().and_then(|t| t.get(platform))
+    {
+        r.set_project_density(target, art.tolerance());
+    }
+    if let Some((target, tolerance)) = look.density {
+        r.set_debug_view_density(target, tolerance);
     }
     if !r.set_debug_view(look.view) {
         let has: Vec<_> = DebugView::active()
@@ -877,6 +916,7 @@ pub fn shot_scenes(
         let t = r.frame_times();
         stats.post_passes = t.post_passes;
         stats.bloom_levels = t.bloom_levels;
+        stats.density = r.debug_view_spread(DebugView::Density);
         let (w, h) = r.internal_size();
         for &(x, y) in &look.probes {
             let outside = || format!("--probe {x},{y}: the picture is {w}x{h}");

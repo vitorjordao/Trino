@@ -891,6 +891,8 @@ pub(super) struct ViewCall {
     pub cutout: bool,
     /// Its surface has maps.
     pub maps: bool,
+    /// Its layers' id (a surface's, when it has maps).
+    pub layers: u16,
     pub faces: Faces,
 }
 
@@ -2091,17 +2093,20 @@ impl GpuTnl {
         (base, lin)
     }
 
-    /// Whether any draw call of `range` reads a surface's maps
-    /// (`surface.rs`), in the base tier and in the linear one.
-    pub fn any_surface(&self, range: Range<u32>) -> (bool, bool) {
-        let (mut base, mut lin) = (false, false);
+    /// Mark in `needed` the pipelines the draw calls of `range` with a
+    /// surface's maps (`surface.rs`) take: by tier (base, linear) and by
+    /// whether they write depth (`deep` of the surface's slot).
+    pub fn any_surface(
+        &self,
+        range: Range<u32>,
+        deep: &dyn Fn(u16) -> bool,
+        needed: &mut [[bool; 2]; 2],
+    ) {
         for b in self.batches(range) {
-            if b.texture.is_some_and(|t| t.has_maps()) {
-                lin |= b.linear.is_some();
-                base |= b.linear.is_none();
+            if let Some(t) = b.texture.filter(|t| t.has_maps()) {
+                needed[b.linear.is_some() as usize][deep(t.layers) as usize] = true;
             }
         }
-        (base, lin)
     }
 
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
@@ -2122,8 +2127,10 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
-        // A surface's, in the base tier and in the linear one.
-        maps: [Option<&super::surface::SurfacePipes>; 2],
+        // A surface's, in the base tier and in the linear one, each without
+        // and with depth; `deep` says which a surface's slot takes.
+        maps: [[Option<&super::surface::SurfacePipes>; 2]; 2],
+        deep: &dyn Fn(u16) -> bool,
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -2174,7 +2181,8 @@ impl GpuTnl {
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
             } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
-                let Some(pipes) = maps[0] else {
+                let depth = b.texture.is_some_and(|t| deep(t.layers));
+                let Some(pipes) = maps[0][depth as usize] else {
                     continue;
                 };
                 // (The lights are bound below, as any lit draw's.)
@@ -2184,7 +2192,7 @@ impl GpuTnl {
                     continue;
                 };
                 let pipes = match b.texture {
-                    Some(t) if t.has_maps() => match maps[1] {
+                    Some(t) if t.has_maps() => match maps[1][deep(t.layers) as usize] {
                         Some(p) => &p.mesh,
                         None => continue,
                     },
@@ -2264,6 +2272,7 @@ impl GpuTnl {
             opaque: pass == MeshPass::Opaque,
             cutout,
             maps: b.texture.is_some_and(|t| t.has_maps()),
+            layers: b.texture.map_or(0, |t| t.layers),
             faces,
         })
     }
@@ -2609,6 +2618,8 @@ pub(super) fn surface_pipelines(
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     (vs, fs): (&'static str, [&'static str; 3]),
+    // The entries the opaque passes take instead, writing depth.
+    deep: Option<[&'static str; 2]>,
     samples: u32,
     format: wgpu::TextureFormat,
 ) -> Family<LINEAR_MESH_PIPES> {
@@ -2616,12 +2627,16 @@ pub(super) fn surface_pipelines(
     Family::new(move |slot| {
         let i = LINEAR_PIPES[slot];
         let (pass, _, _, cut) = pipe_kind(i);
+        let opaque = match deep {
+            Some(deep) if pass == MeshPass::Opaque => deep,
+            _ => [fs[0], fs[1]],
+        };
         let fs = if pass == MeshPass::Multiply {
             fs[2]
         } else if cut {
-            fs[1]
+            opaque[1]
         } else {
-            fs[0]
+            opaque[0]
         };
         mesh_pipeline(&device, i, (&shader, &layout, vs, fs), samples, format)
     })

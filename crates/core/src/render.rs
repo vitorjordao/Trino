@@ -1285,6 +1285,10 @@ pub trait Renderer {
     /// alone gets those layers' id. Targets where [`Caps::surface_maps`] is
     /// false hand out its layers' id, or [`crate::LayersId::NONE`]: the draw
     /// shows its texture. [`crate::Surface::over`] asks and fills the draw.
+    /// Calling it when a level loads lets a warm-up
+    /// ([`precompile`](Self::precompile)) asked before build what the
+    /// surface alone needs (a parallax that writes depth) ahead of its first
+    /// frame.
     fn surface(&mut self, _surface: &crate::surface_set::Surface) -> crate::layers::LayersId {
         crate::layers::LayersId::NONE
     }

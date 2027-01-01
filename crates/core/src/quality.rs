@@ -206,7 +206,10 @@ level_enum!(
     /// (issue #365, ADR 0121): `Off` draws the texture and its layers alone,
     /// with the draw's own gloss and metal. `Low`, `Medium` and `High` all
     /// draw the normal, the packed map and the height; they differ in the
-    /// parallax (issue #366). Consoles load no map and ignore it.
+    /// parallax of the surfaces that have one (issue #366, ADR 0122): `Low`
+    /// shifts the textures once (offset limiting), `Medium` marches the
+    /// height, `High` also shades it from the sun. Consoles load no map and
+    /// ignore it.
     SurfaceSetting
 );
 

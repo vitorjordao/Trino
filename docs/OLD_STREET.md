@@ -41,8 +41,8 @@ magick row_3ds.png row_n64.png -append -strip -quality 88 $M/consoles.jpg
 The pictures and the goldens are blessed once per wave of the epic, by whoever merges it
 ([ADR 0118](adr/0118-old-street.md) §6).
 
-`TRINO_SCENE=scenes/old-street.scene.ron` does not show the street today: the scene player uploads the
-boot assets and never asks for the groups of the scene's `requires` (read in the code, 2027-01-01).
+`TRINO_SCENE=scenes/old-street.scene.ron` plays the scene: the scene player loads the groups of the
+scene's `requires`.
 
 ## Pictures
 
@@ -189,7 +189,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #377 doors | Cells do not turn with a prefab and a portal needs a cell on each side, so the room has a small `porch` cell outside its door. What stands in no cell is always drawn: `inside` costs more draw calls than the street view. The door does not open or close anything. |
 | #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
 | #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
-| Scene player | It does not load the asset groups a scene requires, so a scene with its own group is empty in `TRINO_SCENE`. Nobody can walk here on the PC before that (#361, #377). |
+| Scene player | When the street was built it did not load the asset groups a scene requires. It does now. |
 | #362 look development | `scene shot` has no MSAA, no mip chains, no cells and ignores a submesh's material, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |
 

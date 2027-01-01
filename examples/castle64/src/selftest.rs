@@ -263,6 +263,10 @@ pub fn engine_checks(
         if crate::surface_maps::surface_maps(renderer)? {
             platform.log("TRINO_STEP:surface maps probed 48 cells of three cards\n");
         }
+        platform.log("TRINO_STEP:parallax\n");
+        if crate::parallax::parallax(renderer)? {
+            platform.log("TRINO_STEP:parallax probed the march and past the fade\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {

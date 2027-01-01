@@ -5,6 +5,9 @@
 //!
 //! The panels are parallelograms seen close enough that every picture is
 //! magnified: what is read is level 0, bilinear.
+//!
+//! A surface with a parallax (issue #366, ADR 0122) is read where the core's
+//! `march` (or the one a test gives) meets its height.
 
 #![allow(dead_code)]
 
@@ -17,11 +20,17 @@ use trino_core::math3d;
 use trino_core::post;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
+use trino_core::texel_density;
 use trino_core::{
-    Color, DynVertex, DynamicMesh, LocalLight, Mat34, Material, ModelId, ModelParams, Renderer,
-    SpriteId, Surface, Vec2, Vec3,
+    Color, DynVertex, DynamicMesh, LocalLight, Mat34, Material, ModelId, ModelParams, Parallax,
+    Renderer, SpriteId, Surface, SurfaceSetting, Vec2, Vec3,
 };
 use trino_platform_pc::PcRenderer;
+
+/// How a parallax's ray is followed: the core's [`set::march`] at a level,
+/// or a test's finer one. The height, the coordinate, its frame, the
+/// direction to the eye, the parallax and how far the eye is.
+pub type March = dyn Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32) -> set::Hit;
 
 /// A texture as it is uploaded: level 0 alone.
 #[derive(Clone)]
@@ -196,6 +205,17 @@ struct Made {
     detail: Vec3,
     shaded: set::Shaded,
     has_orm: bool,
+    /// Where the surface is read (a parallax moves it from `at`'s).
+    uv: Vec2,
+    /// What the relief's own shadow leaves of the sun.
+    shadow: f32,
+}
+
+/// The core's march at a `surface` level.
+fn march_at(
+    level: SurfaceSetting,
+) -> impl Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32) -> set::Hit {
+    move |h, uv, f, v, p, dist| set::march(h, uv, f, v, p, dist, level)
 }
 
 fn vec3(c: [f32; 3]) -> Vec3 {
@@ -240,6 +260,17 @@ impl RefScene {
         r.set_light(&self.light);
         r.set_local_lights(&self.lamps);
         r.set_linear_light(self.linear.as_ref());
+    }
+
+    /// The frame drawn and not read back (a measurement's).
+    pub fn draw_only(&self, r: &mut PcRenderer) {
+        r.begin_frame(Color::rgb(12, 20, 40));
+        self.light(r);
+        for p in &self.panels {
+            let params = p.params_in(r);
+            r.draw_model_matrix(p.model, &Mat34::IDENTITY, Material::VertexLit, &params);
+        }
+        r.end_frame();
     }
 
     /// The frame `draws` makes of this camera and light.
@@ -305,23 +336,93 @@ impl RefScene {
         (Texel::new(r, g, b, base.a), got.height * l.relief())
     }
 
+    /// The height a parallax marches on `p`, 0..=1: the height map's, or the
+    /// layers' blended one with what the pixel at `at` reads of them.
+    fn height_field<'a>(&'a self, p: &'a Panel, at: Vec2) -> impl Fn(Vec2) -> f32 + 'a {
+        let layered = p.surface.layers.map(|l| {
+            let scale = 256.0 / l.mask_scale_256 as f32;
+            let control = self.read(l.mask, Vec2::new(at.x / scale, at.y / scale));
+            let w = control.map_or([0.0; 3], |c| c.rgb);
+            let on = core::array::from_fn(|i| l.layers[i].is_some());
+            (l, w, set::march_reads(w, on))
+        });
+        let slot = move |l: &layers::SurfaceLayers, i: usize, uv: Vec2| {
+            let s = l.layers[i].as_ref();
+            s.and_then(|s| self.read(s.sprite, s.uv(uv)))
+                .map_or(0.0, |t| t.a)
+        };
+        let base = move |uv| layers::luma(self.read(p.base, uv).expect("the base").rgb);
+        let fixed = layered.map(|(l, ..)| {
+            let mut h = [base(at); 4];
+            for i in 0..MAX_LAYERS {
+                h[i + 1] = slot(&l, i, at);
+            }
+            h
+        });
+        move |uv| {
+            let Some(((l, w, reads), fixed)) = layered.zip(fixed) else {
+                let t = self.read(p.surface.maps.height, uv).expect("a height");
+                return t.rgb[0];
+            };
+            let mut h = fixed;
+            if reads[0] {
+                h[0] = base(uv);
+            }
+            for i in 0..MAX_LAYERS {
+                if reads[i + 1] {
+                    h[i + 1] = slot(&l, i, uv);
+                }
+            }
+            set::march_height(&l, w, h)
+        }
+    }
+
     /// What pixel (`x`, `y`) of a `size` frame shows, in the frame's own
     /// values (0..=1), or `None` where the two by two pixels around it (what
     /// the GPU takes its rates of change from) don't all see one panel.
     pub fn expect(&self, size: (u32, u32), at: (u32, u32)) -> Option<[f32; 3]> {
-        let m = self.made(size, at)?;
+        self.expect_at(size, at, SurfaceSetting::Medium)
+    }
+
+    /// [`expect`](Self::expect) at a `surface` level of the quality.
+    pub fn expect_at(
+        &self,
+        size: (u32, u32),
+        at: (u32, u32),
+        level: SurfaceSetting,
+    ) -> Option<[f32; 3]> {
+        let march = march_at(level);
+        self.expect_with(size, at, level, &march)
+    }
+
+    /// [`expect_at`](Self::expect_at) with the parallax's ray followed by
+    /// `march`.
+    pub fn expect_with(
+        &self,
+        size: (u32, u32),
+        at: (u32, u32),
+        level: SurfaceSetting,
+        march: &March,
+    ) -> Option<[f32; 3]> {
+        let m = self.made(size, at, level, march)?;
         let p = &self.panels[m.at.panel];
         Some(match &self.linear {
             Some(l) => {
                 let texel = mul(decoded(m.texel), decoded(m.detail));
-                self.linear_pixel(l, p, &m.at, m.normal, texel, &m.shaded)
+                self.linear_pixel(l, p, &m.at, m.normal, texel, &m.shaded, m.shadow)
             }
             None => {
                 let texel = mul(m.texel, m.detail);
                 let n = p.normal();
-                self.base_pixel(p, &m.at, n, m.normal, texel, &m.shaded, m.has_orm)
+                self.base_pixel(p, &m.at, n, m.normal, texel, &m.shaded, m.has_orm, m.shadow)
             }
         })
+    }
+
+    /// Which panel pixel (`x`, `y`) sees, the first two of a scene told
+    /// apart.
+    pub fn panel_at(&self, size: (u32, u32), (x, y): (u32, u32)) -> Option<u8> {
+        Some(self.hit(size, x, y)?.panel as u8)
     }
 
     /// The alpha of the base's picture there.
@@ -332,14 +433,15 @@ impl RefScene {
 
     /// What a debug view (ADR 0119) finds there.
     pub fn sample(&self, size: (u32, u32), at: (u32, u32)) -> Option<DebugSample> {
-        let m = self.made(size, at)?;
+        let level = SurfaceSetting::Medium;
+        let m = self.made(size, at, level, &march_at(level))?;
         let p = &self.panels[m.at.panel];
         let list = |v: Vec3| [v.x, v.y, v.z];
         let factors = [list(rgb(p.params.tint)), list(m.texel), list(m.detail)];
         let front = (self.camera.target - self.camera.eye).normalized();
         let control = p.surface.layers.as_ref().map(|l| {
             let k = l.mask_scale_256 as f32 / 256.0;
-            self.read(l.mask, Vec2::new(m.at.uv.x * k, m.at.uv.y * k))
+            self.read(l.mask, Vec2::new(m.uv.x * k, m.uv.y * k))
                 .expect("a control")
                 .rgb
         });
@@ -351,11 +453,25 @@ impl RefScene {
             metal: m.shaded.metal,
             occlusion: m.shaded.occlusion,
             masks: control.unwrap_or([1.0; 3]),
+            // The base texture's, over the panel's own corners (the other
+            // triangle of a parallelogram has the same).
+            texels_per_m: self.pictures.get(&p.base).and_then(|tex| {
+                let three = [p.p[0], p.p[1], p.p[2]];
+                let uv = [p.uv[0], p.uv[1], p.uv[2]];
+                let size = (tex.side, tex.side);
+                texel_density::triangle(three, uv, size).map(|d| d.px_per_m)
+            }),
             ..DebugSample::default()
         })
     }
 
-    fn made(&self, size: (u32, u32), (x, y): (u32, u32)) -> Option<Made> {
+    fn made(
+        &self,
+        size: (u32, u32),
+        (x, y): (u32, u32),
+        level: SurfaceSetting,
+        march: &March,
+    ) -> Option<Made> {
         let at = self.hit(size, x, y)?;
         let same = |h: &Hit| h.panel == at.panel;
         // One step to the right and one down, within the block of four.
@@ -369,30 +485,74 @@ impl RefScene {
         let maps = &p.surface.maps;
 
         let (dpx, dpy) = (x1.world - x0.world, y1.world - y0.world);
-        let frame = set::frame_from(dpx, dpy, x1.uv - x0.uv, y1.uv - y0.uv, n);
-        let height = |h: &Hit| self.layered(p, h.uv).1;
-        let mut slopes = vec![set::height_gradient(
-            dpx,
-            dpy,
-            height(&x1) - height(&x0),
-            height(&y1) - height(&y0),
-            n,
-        )];
-        if let Some(t) = self.read(maps.normal, at.uv) {
+        let (dx, dy) = (x1.uv - x0.uv, y1.uv - y0.uv);
+        let frame = set::frame_from(dpx, dpy, dx, dy, n);
+        let parallax = p.surface.parallax.filter(|q| {
+            let there = self.pictures.contains_key(&maps.height);
+            q.depth_mm > 0 && level != SurfaceSetting::Off && (p.surface.layers.is_some() || there)
+        });
+        // Where the surface is read, and what the relief leaves of the sun.
+        let (mut uv, mut shadow) = (at.uv, 1.0);
+        let slope = if let Some(q) = &parallax {
+            let height = self.height_field(p, at.uv);
+            let to = self.camera.eye - at.world;
+            let (v, dist) = (to.normalized(), math3d::sqrt(to.dot(to)));
+            let hit = march(&height, at.uv, &frame, v, q, dist);
+            uv = hit.uv;
+            if q.casts_shadow() && level == SurfaceSetting::High {
+                let to_sun = self.light.dir.normalized() * -1.0;
+                shadow = set::self_shadow(&height, &hit, &frame, to_sun, q, dist);
+            }
+            let span = match &p.surface.layers {
+                Some(l) => l.relief(),
+                None if maps.normal != set::NO_MAP => 0.0,
+                None => q.depth(),
+            };
+            let here = height(uv);
+            let along = |d: Vec2| (height(Vec2::new(uv.x + d.x, uv.y + d.y)) - here) * span;
+            let (mut x, mut y) = (along(dx), along(dy));
+            // The differences over the block, of the heights where each of
+            // its pixels is read, take over as the march fades out.
+            let t = set::fade_of(q, dist);
+            if t > 0.0 {
+                let shown = |h: &Hit| {
+                    let to = self.camera.eye - h.world;
+                    let (v, dist) = (to.normalized(), math3d::sqrt(to.dot(to)));
+                    let field = self.height_field(p, h.uv);
+                    let uv = march(&field, h.uv, &frame, v, q, dist).uv;
+                    match &p.surface.layers {
+                        Some(_) => self.layered(p, uv).1,
+                        None => field(uv) * span,
+                    }
+                };
+                let flat = (shown(&x1) - shown(&x0), shown(&y1) - shown(&y0));
+                x += (flat.0 - x) * t;
+                y += (flat.1 - y) * t;
+            }
+            set::height_gradient(dpx, dpy, x, y, n)
+        } else {
+            let height = |h: &Hit| self.layered(p, h.uv).1;
+            let (x, y) = (height(&x1) - height(&x0), height(&y1) - height(&y0));
+            set::height_gradient(dpx, dpy, x, y, n)
+        };
+        let mut slopes = vec![slope];
+        if let Some(t) = self.read(maps.normal, uv) {
             let rg = [t.rgb[0], t.rgb[1]];
             slopes.push(set::normal_gradient(rg, maps.normal_scale(), &frame));
         }
         let nr = set::normal(n, &slopes);
-        let orm = self.read(maps.orm, at.uv).map(|t| t.rgb);
+        let orm = self.read(maps.orm, uv).map(|t| t.rgb);
         let shaded = set::shaded(maps, orm, p.params.gloss, p.params.metal);
-        let (texel, _) = self.layered(p, at.uv);
+        let (texel, _) = self.layered(p, uv);
         let detail = p.surface.detail.or(p.params.detail).map_or(Vec3::ONE, |d| {
             let k = f32::from(1u16 << d.scale_log2);
-            let uv = Vec2::new(at.uv.x * k, at.uv.y * k);
+            let uv = Vec2::new(uv.x * k, uv.y * k);
             vec3(self.read(d.sprite, uv).expect("a detail").rgb)
         });
         Some(Made {
             at,
+            uv,
+            shadow,
             normal: nr,
             texel: vec3(texel.rgb),
             detail,
@@ -401,6 +561,7 @@ impl RefScene {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn linear_pixel(
         &self,
         linear: &LinearLight,
@@ -409,6 +570,7 @@ impl RefScene {
         nr: Vec3,
         texel: Vec3,
         s: &set::Shaded,
+        shadow: f32,
     ) -> [f32; 3] {
         let surface = LinearSurface {
             pos: at.world,
@@ -429,7 +591,7 @@ impl RefScene {
                 wetness: 0.0,
                 eye: self.camera.eye,
             };
-            lit::shade_linear(&surface, &scene, 1.0)
+            lit::shade_linear(&surface, &scene, shadow)
         };
         // Occlusion is over the light that comes from everywhere: what is
         // left of the whole without it is the sun's and the lamps'.
@@ -456,6 +618,7 @@ impl RefScene {
         texel: Vec3,
         s: &set::Shaded,
         has_orm: bool,
+        shadow: f32,
     ) -> [f32; 3] {
         let l = &self.light;
         let to_sun = l.dir.normalized() * -1.0;
@@ -469,14 +632,14 @@ impl RefScene {
         // Of the vertices' light, how much was ambient once a metal gave up
         // its share of the sun.
         let amb = l.ambient / (l.ambient + (1.0 - l.ambient) * keeps);
-        let sun_left = if has_orm { 1.0 - s.metal } else { 1.0 };
+        let sun_left = if has_orm { 1.0 - s.metal } else { 1.0 } * shadow;
         let gain = set::base_gain(n, nr, to_sun, amb, s.occlusion, sun_left);
         let albedo = mul(tint, texel);
         let shine = Vec3::ONE + (albedo - Vec3::ONE) * s.metal;
         let eye = (self.camera.eye - at.world).normalized();
         let mut c = lit * gain;
         if s.gloss > 0.0 && nr.dot(to_sun) > 0.0 {
-            let k = lit::specular(nr, to_sun, eye, s.gloss) * (1.0 - l.ambient);
+            let k = lit::specular(nr, to_sun, eye, s.gloss) * (1.0 - l.ambient) * shadow;
             c += mul(rgb(l.color), shine) * k;
         }
         for lamp in &self.lamps {
@@ -515,11 +678,21 @@ pub struct Off {
 /// Every `step`th pixel of the frame against the reference, rounded to a byte
 /// as the frame is.
 pub fn compare(scene: &RefScene, size: (u32, u32), frame: &[u8], step: u32) -> Off {
+    compare_to(size, frame, step, |at| scene.expect(size, at))
+}
+
+/// [`compare`] against whatever `want` says a pixel shows.
+pub fn compare_to(
+    size: (u32, u32),
+    frame: &[u8],
+    step: u32,
+    want_of: impl Fn((u32, u32)) -> Option<[f32; 3]>,
+) -> Off {
     let mut off = Off::default();
     let mut sum = 0.0;
     for y in (1..size.1 - 1).step_by(step as usize) {
         for x in (1..size.0 - 1).step_by(step as usize) {
-            let Some(want) = scene.expect(size, (x, y)) else {
+            let Some(want) = want_of((x, y)) else {
                 continue;
             };
             let i = ((y * size.0 + x) * 4) as usize;

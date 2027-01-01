@@ -2291,6 +2291,7 @@ pub(crate) fn material_editor_on(
     }
     changed |= super::surface::maps_editor(ui, def, textures);
     changed |= super::surface::layers_editor(ui, &mut def.layers, textures);
+    changed |= super::surface::parallax_editor(ui, def);
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);

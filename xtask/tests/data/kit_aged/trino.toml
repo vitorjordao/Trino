@@ -1,0 +1,6 @@
+[project]
+name = "aged"
+title = "Aged"
+description = "Walls the Blender age helper bent"
+author = ""
+platforms = ["pc"]

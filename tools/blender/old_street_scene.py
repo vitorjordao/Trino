@@ -3,6 +3,7 @@
 # change them by hand, and only `cargo xtask blender old-street --layout` writes them again.
 import math
 import os
+import tomllib
 
 import old_street_layout as plan
 from old_street_kit import BAND, CELL, HALF, HOLD, PARTS
@@ -72,9 +73,15 @@ def ent(name, where, *fields, children=()):
     return f"({inner})"
 
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "manifest.toml"), "rb") as _f:
+    # The parts whose manifest entry asks for levels of detail (issue #376).
+    LEVELS = {k[len("street_"):] for k, v in tomllib.load(_f)["models"].items() if k.startswith("street_") and "lods" in v}
+
+
 def part(name, kind, x, y, z, deg=0.0, size=1.0, swap={}, extra="", material="", pitch=0.0, on_slope=None):
     material = material or (LEAF if kind in LEAVES else "")
     own = f', material: Some("{material}")' if material else ""
+    own += ", lod: Auto" if kind in LEVELS else ""
     model = f'model: Some((path: "models/street_{kind}"{own}{materials(kind, swap)}))'
     where = pose(x, y, z, deg, pitch, size) if on_slope is None else pose_on_slope(x, y, z, deg, on_slope, size)
     return ent(name, where, model, "" if kind in NO_SHADOW else SHADOW, extra)

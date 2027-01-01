@@ -18,8 +18,8 @@ TILE = {
     "iron": 1.0, "sky": 1.0, "low_flat": 1.0,
 }
 
-# Where the rubble's texture shows one big stone: u0, v0, u1, v1.
-ONE_STONE = [(0.70, 0.59, 0.87, 0.69), (0.155, 0.815, 0.34, 0.875), (0.515, 0.285, 0.605, 0.355), (0.47, 0.735, 0.605, 0.82)]
+# Where the rubble's texture shows one big stone: the middle of each, u, v.
+ONE_STONE = [(0.785, 0.64), (0.688, 0.32), (0.25, 0.845), (0.58, 0.67)]
 
 # The glTF materials, in the order a model lists them: a part's ranges are these, less what it
 # lacks. Iron, glass and everything flat share one, colored by its vertices.
@@ -201,17 +201,23 @@ class Mesh:
         at = (rnd(seed, 93) * 3.0, rnd(seed, 94) * 3.0) if mat in ("dressed", "plaster") else (0.0, 0.0)
         sides = [skip[i:i + 2] for i in range(0, len(skip), 2)]
         one = None
-        if mat == "stone":   # a stone that stands out of the rubble wears one stone of its texture
-            u0, v0, u1, v1 = ONE_STONE[int(rnd(seed, 95) * len(ONE_STONE)) % len(ONE_STONE)]
-            fit = min((u1 - u0) / (size[0] + size[1]), (v1 - v0) / (size[2] + size[1] * 0.5))
+        if mat == "stone":   # a stone that stands out of the rubble wears one stone of its texture, as dense as the wall
+            middle = ONE_STONE[int(rnd(seed, 95) * len(ONE_STONE)) % len(ONE_STONE)]
 
-            def one(p):
-                x, y, z = p[0] - c[0], p[1] - c[1], p[2] - c[2]
-                return ((u0 + u1) / 2 + (x + y) * fit, (v0 + v1) / 2 + (z + y * 0.5) * fit)
+            def one(p, n):
+                u, v = project(p, n, mat)
+                uc, vc = project(c, n, mat)
+                return (middle[0] + u - uc, middle[1] + v - vc)
 
         def quad(pts):
-            mid = mul(tuple(sum(p[i] for p in pts) for i in range(3)), 1.0 / len(pts))
-            self.face(pts, mat, one and [one(p) for p in pts], col=col, out=sub(mid, c), smooth=smooth, at=at)
+            out = sub(mul(tuple(sum(p[i] for p in pts) for i in range(3)), 1.0 / len(pts)), c)
+            uv = None
+            if one:
+                n = newell(pts)
+                if dot(n, out) < 0:
+                    n = mul(n, -1)
+                uv = [one(p, n) for p in pts]
+            self.face(pts, mat, uv, col=col, out=out, smooth=smooth, at=at)
 
         for axis, name in enumerate("xyz"):
             for s, sign in ((-1, "-"), (1, "+")):

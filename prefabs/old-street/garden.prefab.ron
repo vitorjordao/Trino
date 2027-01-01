@@ -2,13 +2,13 @@
 (
     version: 2,
     root: (name: "garden", children: [
-        (name: "wall-1", transform: (pos: (3.1, -0.65, -10.51), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
-        (name: "wall-2", transform: (pos: (3.1, -0.441, -7.53), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
-        (name: "wall-3", transform: (pos: (3.1, -0.233, -4.55), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
-        (name: "wall-4", transform: (pos: (3.1, -0.024, -1.57), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
+        (name: "wall-1", transform: (pos: (3.1, -0.65, -10.51), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
+        (name: "wall-2", transform: (pos: (3.1, -0.441, -7.53), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
+        (name: "wall-3", transform: (pos: (3.1, -0.233, -4.55), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
+        (name: "wall-4", transform: (pos: (3.1, -0.024, -1.57), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
         (name: "corner-1", transform: (pos: (3.1, -0.661, -12.1), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_corner")), shadow: Some((cast: Mesh))),
-        (name: "back-1", transform: (pos: (4.85, -0.579, -12.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
-        (name: "back-2", transform: (pos: (7.85, -0.601, -12.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
-        (name: "back-3", transform: (pos: (10.85, -0.483, -12.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall")), shadow: Some((cast: Mesh))),
+        (name: "back-1", transform: (pos: (4.85, -0.579, -12.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
+        (name: "back-2", transform: (pos: (7.85, -0.601, -12.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
+        (name: "back-3", transform: (pos: (10.85, -0.483, -12.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_garden_wall", lod: Auto)), shadow: Some((cast: Mesh))),
     ]),
 )

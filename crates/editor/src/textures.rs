@@ -281,9 +281,10 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
             if platform == Platform::Pc {
                 settings = s.clone();
             }
-            let report =
-                texture::choose(platform, logical, m.source, &s, m.width, m.height, &m.rgba)
-                    .map(|c| texture::report(platform, c, m.width, m.height));
+            let report = texture::choose(
+                platform, logical, m.source, &s, m.width, m.height, &m.rgba,
+            )
+            .map(|c| texture::report(platform, c, m.width, m.height).with_mipmaps(m.mipmaps));
             // A failing declared format still shows what it would sample.
             let shown = match &report {
                 Ok(r) => Some(r.format.clone()),

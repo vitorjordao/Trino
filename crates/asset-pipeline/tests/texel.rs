@@ -1,0 +1,373 @@
+//! Texel density of a project (issue #363, ADR 0120): what `model inspect`,
+//! `scene check` and `scene budget` measure, through the public API.
+
+mod common;
+
+use std::path::Path;
+
+use common::Gltf;
+use trino_asset_pipeline::texel::{self, ProjectArt, Surface, Use};
+use trino_asset_pipeline::{Manifest, Platform, bake_model};
+use trino_core::math3d::Mat34;
+use trino_core::render3d::Mesh;
+use trino_core::texel_density::Verdict;
+use trino_core::{LayerBlend, ModelParams, SpriteId, SurfaceLayer, SurfaceLayers};
+use trino_scene::{Library, Scene};
+
+const ART: &str = "[art]\ntexel_density = { pc = 512, n64 = 32 }\n";
+
+/// A gradient: no part of it repeats.
+fn png(path: &Path, w: u32, h: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(path).unwrap();
+    let mut enc = png::Encoder::new(file, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let v = (x * 255 / w.max(1)) as u8;
+            data.extend_from_slice(&[v, (y * 255 / h) as u8, 90, 255]);
+        }
+    }
+    enc.write_header().unwrap().write_image_data(&data).unwrap();
+}
+
+/// Two 1 m right triangles facing +Z, material `wall` at x = 0 and `roof`
+/// at x = 2, each over one whole repeat of its texture.
+fn house(path: &Path) {
+    let mut g = Gltf::new();
+    let prims: Vec<String> = [(0.0f32, 0usize), (2.0, 1)]
+        .into_iter()
+        .map(|(x, material)| {
+            let pos = g.f32s("VEC3", &[x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x, 1.0, 0.0]);
+            let nrm = g.f32s("VEC3", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+            let uv = g.f32s("VEC2", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+            let idx = g.u16s("SCALAR", &[0, 1, 2]);
+            format!(
+                "{{\"attributes\": {{\"POSITION\": {pos}, \"NORMAL\": {nrm}, \
+                 \"TEXCOORD_0\": {uv}}}, \"indices\": {idx}, \"material\": {material}}}"
+            )
+        })
+        .collect();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}],
+"nodes": [{{"name": "house", "mesh": 0}}],
+"materials": [{{"name": "wall"}}, {{"name": "roof"}}],
+"meshes": [{{"primitives": [{}]}}]"#,
+            prims.join(",")
+        ),
+    );
+}
+
+fn entity(name: &str, model: &str, x: f32, scale: f32, more: &str) -> String {
+    format!(
+        "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+         scale: ({scale:?}, {scale:?}, {scale:?})), model: Some((path: \"{model}\"{more})))"
+    )
+}
+
+fn scene_text(entities: &[String]) -> String {
+    format!(
+        "(version: 12, name: \"s\", environment: (camera: (eye: (0.5, 0.5, 4.0), \
+         target: (0.5, 0.5, 0.0), fov: 60.0)), entities: [{}])",
+        entities.join(", ")
+    )
+}
+
+/// A project: a 1 m cube textured 512², a two-material house (512² wall,
+/// 64² roof), a 64² grain as a detail, and `art` as its `[art]`.
+fn project(root: &Path, art: &str) {
+    let assets = root.join("assets");
+    png(&assets.join("shared/textures/big.png"), 512, 512);
+    png(&assets.join("shared/textures/trim.png"), 64, 64);
+    png(&assets.join("shared/textures/grain.png"), 64, 64);
+    house(&assets.join("shared/models/house.gltf"));
+    std::fs::write(
+        assets.join("shared/models/cube.prim.ron"),
+        "(shape: Box(size: (1.0, 1.0, 1.0)))",
+    )
+    .unwrap();
+    std::fs::create_dir_all(assets.join("materials")).unwrap();
+    std::fs::write(
+        assets.join("materials/grainy.material.ron"),
+        "(version: 1, detail: Some((texture: \"sprites/grain\", scale_log2: 3)))",
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("manifest.toml"),
+        format!(
+            "version = 1\n{art}\n\
+             [sprites.big]\nfile = \"textures/big.png\"\n\
+             [sprites.trim]\nfile = \"textures/trim.png\"\n\
+             [sprites.grain]\nfile = \"textures/grain.png\"\n\
+             [models.cube]\nfile = \"models/cube.prim.ron\"\ntexture = \"sprites/big\"\n\
+             [models.house]\nfile = \"models/house.gltf\"\nsubmeshes = true\n\
+             textures = {{ wall = \"sprites/big\", roof = \"sprites/trim\" }}\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn manifest(root: &Path) -> Result<Manifest, String> {
+    Manifest::load(&root.join("assets/manifest.toml"))
+}
+
+fn tmp() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+fn surfaces(root: &Path, platform: Platform, scene: &str) -> texel::SceneSurfaces {
+    let manifest = manifest(root).unwrap();
+    let lib = Library::load(root);
+    assert!(lib.errors.is_empty(), "{:?}", lib.errors);
+    let scene = Scene::from_ron(scene).unwrap();
+    ProjectArt::load(&root.join("assets"), &manifest, platform).scene(&scene, &lib, &manifest)
+}
+
+#[track_caller]
+fn near(got: f32, want: f32) {
+    assert!((got - want).abs() < want * 1e-4, "{got} is not {want}");
+}
+
+#[test]
+fn a_one_meter_cube_with_a_512_texture_is_512_px_per_m_and_256_scaled_by_two() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let m = manifest(dir.path()).unwrap();
+    let cube = texel::model(&dir.path().join("assets"), &m, "cube").unwrap();
+    let pc = cube.iter().find(|s| s.platform == Platform::Pc).unwrap();
+    near(pc.spread.median, 512.0);
+    near(pc.spread.p5, 512.0);
+    near(pc.spread.p95, 512.0);
+    near(pc.spread.stretch, 1.0);
+    near(pc.spread.area, 6.0);
+    assert_eq!((pc.target, pc.verdict), (Some(512.0), Some(Verdict::Ok)));
+    // The N64 holds the same master to its own target.
+    let n64 = cube.iter().find(|s| s.platform == Platform::N64).unwrap();
+    assert_eq!((n64.target, n64.verdict), (Some(32.0), Some(Verdict::Over)));
+    // The 3DS has no target in this project: measured, not judged.
+    let n3ds = cube.iter().find(|s| s.platform == Platform::N3ds).unwrap();
+    assert_eq!((n3ds.target, n3ds.verdict), (None, None));
+
+    // In a scene, at scale 2, half the density.
+    let scene = scene_text(&[entity("big cube", "models/cube", 0.0, 2.0, "")]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    let cube = &s.surfaces[0];
+    near(cube.spread.median, 256.0);
+    near(cube.spread.area, 24.0);
+    assert_eq!(cube.verdict, Some(Verdict::Under));
+    assert!(cube.screen_px > 10_000.0, "{cube:?}");
+    assert_eq!(s.off_target().len(), 1);
+}
+
+#[test]
+fn a_trim_a_detail_and_a_layer_are_each_reported() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let scene = scene_text(&[entity(
+        "house",
+        "models/house",
+        0.0,
+        1.0,
+        ", material: Some(\"materials/grainy\")",
+    )]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    let of = |submesh: usize, use_: Use| -> &Surface {
+        s.surfaces
+            .iter()
+            .find(|x| x.submesh == submesh && x.use_ == use_)
+            .unwrap_or_else(|| panic!("no {submesh} {use_:?}: {:?}", s.surfaces))
+    };
+    // The wall's 512 texture on target, the trim's own 64 one under it.
+    assert_eq!(of(0, Use::Base).texture, "sprites/big");
+    near(of(0, Use::Base).spread.median, 512.0);
+    assert_eq!(of(1, Use::Base).texture, "sprites/trim");
+    near(of(1, Use::Base).spread.median, 64.0);
+    assert_eq!(of(1, Use::Base).verdict, Some(Verdict::Under));
+    // The detail: 64 texels, 2^3 repeats per meter. Reported, not judged.
+    let detail = of(0, Use::Detail);
+    assert_eq!(detail.texture, "sprites/grain");
+    near(detail.spread.median, 512.0);
+    assert_eq!((detail.target, detail.verdict), (None, None));
+    assert_eq!(of(1, Use::Detail).texture, "sprites/grain");
+
+    // A surface layer (set in game code): its own repeats, judged.
+    let m = manifest(dir.path()).unwrap();
+    let decl = &m.models["cube"];
+    let source =
+        trino_asset_pipeline::resolve_source(&dir.path().join("assets"), Platform::Pc, &decl.file)
+            .unwrap();
+    let blob = bake_model(&source, &decl.options()).unwrap();
+    let mut layers = SurfaceLayers::new(SpriteId::from_path("sprites/grain"), 1.0);
+    layers.layers[1] = Some(SurfaceLayer::new(
+        SpriteId::from_path("sprites/grain"),
+        4.0,
+        LayerBlend::Overlay,
+    ));
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    let drawn = texel::drawn(mesh, &ModelParams::DEFAULT, &[], Some(&layers));
+    assert_eq!(
+        drawn.iter().map(|d| d.use_).collect::<Vec<_>>(),
+        [Use::Base, Use::Layer(1)]
+    );
+    assert!(drawn[1].use_.judged());
+    let spread = texel::spread(&drawn[1], &Mat34::IDENTITY, (64, 64)).unwrap();
+    near(spread.median, 256.0);
+}
+
+#[test]
+fn a_model_may_have_its_own_target() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let path = dir.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "texture = \"sprites/big\"\n",
+        "texture = \"sprites/big\"\ntexel_density = { n64 = 512 }\n",
+    );
+    std::fs::write(&path, text).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/cube", Platform::N64), Some(512.0));
+    // What the model doesn't name is the project's, and the Web follows the
+    // PC.
+    assert_eq!(m.texel_target("models/cube", Platform::Pc), Some(512.0));
+    assert_eq!(m.texel_target("models/cube", Platform::Web), Some(512.0));
+    assert_eq!(m.texel_target("models/house", Platform::N64), Some(32.0));
+}
+
+#[test]
+fn a_project_without_art_is_judged_by_nothing() {
+    let dir = tmp();
+    project(dir.path(), "");
+    let m = manifest(dir.path()).unwrap();
+    assert!(!m.judges_texel_density());
+    assert_eq!(m.texel_target("models/cube", Platform::Pc), None);
+    let scene = scene_text(&[entity("big cube", "models/cube", 0.0, 50.0, "")]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    assert!(!s.surfaces.is_empty());
+    assert!(s.surfaces.iter().all(|x| x.verdict.is_none()));
+    assert!(s.off_target().is_empty());
+    // Nor by a model's own target alone.
+    let path = dir.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "texture = \"sprites/big\"\n",
+        "texture = \"sprites/big\"\ntexel_density = 16\n",
+    );
+    std::fs::write(&path, text).unwrap();
+    assert_eq!(
+        manifest(dir.path())
+            .unwrap()
+            .texel_target("models/cube", Platform::Pc),
+        None
+    );
+}
+
+#[test]
+fn off_target_is_worst_first_by_area_on_screen() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let scene = scene_text(&[
+        // Far and small on screen, then near and big: both under.
+        entity("far", "models/cube", -3.0, 2.0, ""),
+        entity("near", "models/cube", 0.0, 2.5, ""),
+        // Behind the camera: off target, covering nothing.
+        entity("behind", "models/cube", 40.0, 3.0, ""),
+    ]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    let order: Vec<&str> = s.off_target().iter().map(|x| x.entity.as_str()).collect();
+    assert_eq!(order, ["near", "far", "behind"], "{:?}", s.off_target());
+    assert_eq!(s.off_target()[2].screen_px, 0.0);
+    assert_eq!(s.off_target()[2].px_per_texel, 0.0);
+    let lines = s.report_lines(&|_| (1, 1));
+    assert!(
+        lines[0].starts_with("near (models/cube submesh 0, base sprites/big 512x512): 205 px/m"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[0].contains("target 512 (±25 %), under"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[0].contains("tile it 2.5 times more often"),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
+fn resizing_help_names_a_size_and_a_tiling() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let scene = scene_text(&[entity("cube", "models/cube", 0.0, 1.0, "")]);
+    let s = surfaces(dir.path(), Platform::N64, &scene);
+    let line = &s.report_lines(&|_| (1, 1))[0];
+    // 512 px/m against 32: a sixteenth of the size.
+    assert!(
+        line.contains("32x32 at the same tiling gives 32 px/m"),
+        "{line}"
+    );
+    let line = &s.report_lines(&|_| (4, 2))[0];
+    assert!(
+        line.contains("repeats 4x2 within itself: 128x256"),
+        "{line}"
+    );
+
+    assert_eq!(
+        texel::smaller_size((1024, 1024), 1024.0, 512.0),
+        Some(((512, 512), 512.0))
+    );
+    // 1.3 of the target: halving would land further off.
+    assert_eq!(texel::smaller_size((1024, 1024), 666.0, 512.0), None);
+
+    // A picture whose left half is its right half, and one whose isn't.
+    let mut two = Vec::new();
+    for _y in 0..2 {
+        for x in 0..8u8 {
+            two.extend_from_slice(&[x % 2, 0, 0, 255]);
+        }
+    }
+    assert_eq!(texel::periods(&two, 8, 2), (4, 2));
+    let ramp: Vec<u8> = (0..4 * 4 * 4).map(|i| i as u8).collect();
+    assert_eq!(texel::periods(&ramp, 4, 4), (1, 1));
+}
+
+#[test]
+fn wrong_art_keys_and_values_are_named() {
+    let dir = tmp();
+    for (art, want) in [
+        (
+            "[art]\ntexel_density = { ps2 = 4 }",
+            "unknown platform `ps2`",
+        ),
+        (
+            "[art]\ntexel_density = { n64 = -1 }",
+            "texel_density n64: -1",
+        ),
+        ("[art]\ntexel_density = 0", "texel_density pc: 0"),
+        ("[art]\ntolerance = 1.5", "tolerance: 1.5"),
+        ("[art]\nmax_texture = { pc = 0 }", "max_texture pc: 0"),
+        (
+            "[art]\ntexture_budget_mb = { web = 0 }",
+            "texture_budget_mb web: 0",
+        ),
+        ("[art]\ntexel_densty = 4", "texel_densty"),
+    ] {
+        project(dir.path(), art);
+        let e = manifest(dir.path()).unwrap_err();
+        assert!(e.contains(want), "{art}: {e}");
+    }
+    project(dir.path(), ART);
+    let path = dir.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "submeshes = true\n",
+        "submeshes = true\ntexel_density = { pc = -5 }\n",
+    );
+    std::fs::write(&path, text).unwrap();
+    let e = manifest(dir.path()).unwrap_err();
+    assert!(e.contains("models/house: texel_density pc: -5"), "{e}");
+}

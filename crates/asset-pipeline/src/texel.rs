@@ -1,0 +1,1097 @@
+//! Texel density of a project (issue #363, ADR 0120): the `[art]` targets of
+//! `assets/manifest.toml`, what each textured surface of a model or a scene
+//! gets in pixels per meter on each platform, and what falls outside the
+//! target, worst first by its area on screen from the scene's cameras.
+//!
+//! The per-triangle number is [`trino_core::texel_density::triangle`]; this
+//! module walks meshes and scenes with it. Nothing here bakes or changes a
+//! byte: a project without `[art] texel_density` gets no judgement at all.
+//!
+//! What is measured:
+//!
+//! - every submesh's base texture (the material's over the baked one), which
+//!   is also what a trim or an atlas on its own submesh is;
+//! - the detail texture, at its `2^n` repeats per base repeat (reported, not
+//!   judged: it is meant to be denser);
+//! - each `SurfaceLayers` layer at its repeats per base repeat (judged). A
+//!   material can't name layers yet (they are set in game code), so a scene
+//!   file has none to measure.
+//!
+//! The bind pose of a skinned model, its full mesh (no LOD level), and the
+//! UVs' own tiling; scrolling moves a texture and doesn't change its size.
+//! Impostors and 2D sprites are not surfaces and are left out.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::Deserialize;
+use trino_core::math::{Vec2, Vec3};
+use trino_core::math3d::Mat34;
+use trino_core::render3d::{Camera3, Mesh};
+use trino_core::texel_density::{self, Verdict};
+use trino_core::{ModelId, ModelParams, SpriteId, SubmeshSurface, SurfaceLayers};
+use trino_scene::{Library, Scene, Target, resolve_for};
+
+use crate::manifest::{Manifest, PerPlatform};
+use crate::{Platform, resolve_source};
+
+/// The tolerance of `[art]` without one: a quarter over or under.
+pub const DEFAULT_TOLERANCE: f32 = 0.25;
+
+/// `[art]` of the manifest: what the project's art is held to. Every key is
+/// optional, and what is absent is not checked.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtDecl {
+    /// Pixels per meter, one number or `{ pc = 512, web = 256, n3ds = 64,
+    /// n64 = 32 }`. The Web without its own takes the PC's.
+    #[serde(default)]
+    pub texel_density: Option<PerPlatform<f32>>,
+    /// How far over or under is still on target (0.25 without it).
+    #[serde(default)]
+    pub tolerance: Option<f32>,
+    /// The longest side a texture may have, per platform.
+    #[serde(default)]
+    pub max_texture: Option<PerPlatform<u32>>,
+    /// MiB of textures a scene or an asset group may hold, per platform.
+    #[serde(default)]
+    pub texture_budget_mb: Option<PerPlatform<f32>>,
+}
+
+impl ArtDecl {
+    pub fn tolerance(&self) -> f32 {
+        self.tolerance.unwrap_or(DEFAULT_TOLERANCE)
+    }
+
+    /// The texture budget of `platform` in bytes.
+    pub fn budget_bytes(&self, platform: Platform) -> Option<u64> {
+        let mb = self.texture_budget_mb.as_ref()?.get(platform)?;
+        Some((mb as f64 * 1024.0 * 1024.0) as u64)
+    }
+
+    pub fn max_texture(&self, platform: Platform) -> Option<u32> {
+        self.max_texture.as_ref()?.get(platform)
+    }
+
+    /// Wrong keys and values, named.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let unknown = [
+            (
+                "texel_density",
+                self.texel_density
+                    .as_ref()
+                    .map(PerPlatform::unknown_keys)
+                    .unwrap_or_default(),
+            ),
+            (
+                "max_texture",
+                self.max_texture
+                    .as_ref()
+                    .map(PerPlatform::unknown_keys)
+                    .unwrap_or_default(),
+            ),
+            (
+                "texture_budget_mb",
+                self.texture_budget_mb
+                    .as_ref()
+                    .map(PerPlatform::unknown_keys)
+                    .unwrap_or_default(),
+            ),
+        ];
+        for (key, names) in unknown {
+            if let Some(k) = names.first() {
+                return Err(format!(
+                    "[art] {key}: unknown platform `{k}` (pc, n64, n3ds, web)"
+                ));
+            }
+        }
+        for p in Platform::ALL {
+            if let Some(v) = self.texel_density.as_ref().and_then(|v| v.get(p))
+                && !(v.is_finite() && v > 0.0)
+            {
+                return Err(format!(
+                    "[art] texel_density {}: {v} (pixels per meter, more than 0)",
+                    p.key()
+                ));
+            }
+            if self.max_texture(p) == Some(0) {
+                return Err(format!("[art] max_texture {}: 0 (texels)", p.key()));
+            }
+            if let Some(v) = self.texture_budget_mb.as_ref().and_then(|v| v.get(p))
+                && !(v.is_finite() && v > 0.0)
+            {
+                return Err(format!(
+                    "[art] texture_budget_mb {}: {v} (MiB, more than 0)",
+                    p.key()
+                ));
+            }
+        }
+        let t = self.tolerance();
+        if !(t.is_finite() && (0.0..1.0).contains(&t)) {
+            return Err(format!("[art] tolerance: {t} (0 up to, not including, 1)"));
+        }
+        Ok(())
+    }
+}
+
+/// A model's own `texel_density` (`[models.x]`): a thing held in the hand is
+/// denser than the project, a far backdrop thinner. A number or a table by
+/// platform; a platform it does not name takes the project's.
+///
+/// `Debug` always prints the same, so the bake record (`crate::record`) does
+/// not rebake a model when only its target changes.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct TexelOverride(pub Option<PerPlatform<f32>>);
+
+impl std::fmt::Debug for TexelOverride {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TexelOverride")
+    }
+}
+
+impl TexelOverride {
+    pub(crate) fn check(&self, model: &str) -> Result<(), String> {
+        let Some(v) = &self.0 else {
+            return Ok(());
+        };
+        if let Some(k) = v.unknown_keys().first() {
+            return Err(format!(
+                "models/{model}: texel_density: unknown platform `{k}` (pc, n64, n3ds, web)"
+            ));
+        }
+        for p in Platform::ALL {
+            if let Some(d) = v.get(p)
+                && !(d.is_finite() && d > 0.0)
+            {
+                return Err(format!(
+                    "models/{model}: texel_density {}: {d} (pixels per meter, more than 0)",
+                    p.key()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Manifest {
+    /// The px/m `model` (`models/<name>`) is held to on `platform`, `None`
+    /// when the project declares no `[art] texel_density` or none for it.
+    pub fn texel_target(&self, model: &str, platform: Platform) -> Option<f32> {
+        let project = self.art.as_ref()?.texel_density.as_ref()?;
+        let own = model
+            .strip_prefix("models/")
+            .and_then(|m| self.models.get(m))
+            .and_then(|d| d.texel_density.0.as_ref())
+            .and_then(|v| v.get(platform));
+        own.or_else(|| project.get(platform))
+    }
+
+    /// Whether the project declares `[art] texel_density`: without it no
+    /// tool says anything about density.
+    pub fn judges_texel_density(&self) -> bool {
+        self.art.as_ref().is_some_and(|a| a.texel_density.is_some())
+    }
+
+    pub(crate) fn check_art(&self) -> Result<(), String> {
+        if let Some(a) = &self.art {
+            a.check()?;
+        }
+        for (name, decl) in &self.models {
+            decl.texel_density.check(name)?;
+        }
+        Ok(())
+    }
+}
+
+/// What a surface uses a texture as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Use {
+    Base,
+    Detail,
+    /// `SurfaceLayers::layers[n]`.
+    Layer(u8),
+}
+
+impl Use {
+    pub fn label(self) -> String {
+        match self {
+            Use::Base => "base".into(),
+            Use::Detail => "detail".into(),
+            Use::Layer(n) => format!("layer {}", n + 1),
+        }
+    }
+
+    /// Held to the target: a detail texture is denser on purpose.
+    pub fn judged(self) -> bool {
+        self != Use::Detail
+    }
+}
+
+/// One texture on one submesh of a draw.
+#[derive(Clone, Copy)]
+pub struct Drawn<'a> {
+    /// 0-based; 0 for a model without submeshes.
+    pub submesh: usize,
+    pub use_: Use,
+    pub texture: SpriteId,
+    /// Repeats per base repeat.
+    pub uv_scale: f32,
+    /// The submesh alone.
+    pub mesh: Mesh<'a>,
+    pub double_sided: bool,
+}
+
+/// The textured surfaces of one draw of `mesh`, as a backend splits it:
+/// `params` with `materials` (one per submesh, empty for one material over
+/// the model) and `layers`. A submesh without a texture has none.
+pub fn drawn<'a>(
+    mesh: Mesh<'a>,
+    params: &ModelParams,
+    materials: &[SubmeshSurface],
+    layers: Option<&SurfaceLayers>,
+) -> Vec<Drawn<'a>> {
+    let split = params.submesh == 0 && mesh.submesh_count() > 0;
+    let count = match (split, materials.is_empty()) {
+        (false, _) => 1,
+        (true, true) => mesh.submesh_count(),
+        (true, false) => materials.len().min(mesh.submesh_count()),
+    };
+    let mut out = Vec::new();
+    for i in 0..count {
+        let (submesh, part, p) = if split {
+            let base = materials.get(i).map_or(*params, |s| s.over(params));
+            (i, mesh.with_submesh(i as u8 + 1), base)
+        } else {
+            let i = (params.submesh as usize).saturating_sub(1);
+            (i, mesh.with_submesh(params.submesh), *params)
+        };
+        let Some(texture) = part.texture_for(&p) else {
+            continue;
+        };
+        let mut add = |use_, texture, uv_scale| {
+            out.push(Drawn {
+                submesh,
+                use_,
+                texture,
+                uv_scale,
+                mesh: part,
+                double_sided: p.double_sided,
+            })
+        };
+        add(Use::Base, texture, 1.0);
+        if let Some(d) = p.detail {
+            add(Use::Detail, d.sprite, (1u32 << d.scale_log2.min(15)) as f32);
+        }
+        for (n, layer) in layers
+            .iter()
+            .flat_map(|l| l.layers.iter().enumerate())
+            .filter_map(|(n, l)| l.map(|l| (n, l)))
+        {
+            add(Use::Layer(n as u8), layer.sprite, layer.scale());
+        }
+    }
+    out
+}
+
+/// The corners of triangle `t` of `d` in the world, and its texture
+/// coordinates.
+fn triangle_of(d: &Drawn, matrix: &Mat34, t: usize) -> ([Vec3; 3], [Vec2; 3]) {
+    let at = [0, 1, 2].map(|k| d.mesh.index(t * 3 + k) as usize);
+    let world = at.map(|i| matrix.transform_point(d.mesh.position(i)));
+    let uv = at.map(|i| {
+        let uv = d.mesh.uv(i);
+        Vec2::new(uv.x * d.uv_scale, uv.y * d.uv_scale)
+    });
+    (world, uv)
+}
+
+/// A surface's density over its area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spread {
+    /// Area-weighted median of the triangles' px/m, and the 5th and 95th
+    /// percentiles.
+    pub median: f32,
+    pub p5: f32,
+    pub p95: f32,
+    /// Area-weighted median of the stretch between U and V (1 = none; 0 when
+    /// every triangle's UVs are collapsed).
+    pub stretch: f32,
+    /// Surface, m².
+    pub area: f32,
+}
+
+/// The value at the share `q` of the total weight, of `(value, weight)`
+/// sorted by value.
+fn percentile(sorted: &[(f32, f32)], total: f64, q: f64) -> f32 {
+    let mut seen = 0.0f64;
+    for &(v, w) in sorted {
+        seen += w as f64;
+        if seen >= total * q {
+            return v;
+        }
+    }
+    sorted.last().map_or(0.0, |&(v, _)| v)
+}
+
+/// [`Spread`] of `d` placed by `matrix`, its texture `size` texels. `None`
+/// when no triangle has an area.
+pub fn spread(d: &Drawn, matrix: &Mat34, size: (u32, u32)) -> Option<Spread> {
+    let mut density = Vec::new();
+    let mut stretch = Vec::new();
+    for t in 0..d.mesh.index_count / 3 {
+        let (world, uv) = triangle_of(d, matrix, t);
+        let Some(m) = texel_density::triangle(world, uv, size) else {
+            continue;
+        };
+        density.push((m.px_per_m, m.area));
+        if m.stretch() > 0.0 {
+            stretch.push((m.stretch(), m.area));
+        }
+    }
+    if density.is_empty() {
+        return None;
+    }
+    let total = |v: &[(f32, f32)]| v.iter().map(|&(_, w)| w as f64).sum::<f64>();
+    let by_value = |a: &(f32, f32), b: &(f32, f32)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+    density.sort_by(by_value);
+    stretch.sort_by(by_value);
+    let (area, stretched) = (total(&density), total(&stretch));
+    Some(Spread {
+        median: percentile(&density, area, 0.5),
+        p5: percentile(&density, area, 0.05),
+        p95: percentile(&density, area, 0.95),
+        stretch: percentile(&stretch, stretched, 0.5),
+        area: area as f32,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Models (`model inspect`).
+
+/// A platform's textures by handle: logical path and size.
+#[derive(Default)]
+pub struct Textures(BTreeMap<u32, (String, (u32, u32))>);
+
+impl Textures {
+    /// Every sprite of `manifest` as `platform` resolves it (its override
+    /// over the shared master). A master that can't be read is left out:
+    /// the bake is what reports it.
+    pub fn load(assets_root: &Path, manifest: &Manifest, platform: Platform) -> Textures {
+        let mut out = Textures::default();
+        for (name, decl) in &manifest.sprites {
+            let size = resolve_source(assets_root, platform, &decl.file)
+                .ok()
+                .and_then(|p| png_size(&p));
+            if let Some(size) = size {
+                out.insert(format!("sprites/{name}"), size);
+            }
+        }
+        out
+    }
+
+    pub fn insert(&mut self, logical: String, size: (u32, u32)) {
+        self.0
+            .insert(trino_core::asset_id(&logical), (logical, size));
+    }
+
+    pub fn get(&self, id: SpriteId) -> Option<(&str, (u32, u32))> {
+        self.0.get(&id.0).map(|(n, s)| (n.as_str(), *s))
+    }
+}
+
+/// A PNG's size from its header.
+fn png_size(path: &Path) -> Option<(u32, u32)> {
+    let file = std::fs::File::open(path).ok()?;
+    let reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .ok()?;
+    let info = reader.info();
+    Some((info.width, info.height))
+}
+
+/// One textured submesh of a model on a platform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelSurface {
+    pub platform: Platform,
+    pub submesh: usize,
+    pub use_: Use,
+    pub texture: String,
+    pub size: (u32, u32),
+    pub spread: Spread,
+    /// The target it is held to, and where it sits against it.
+    pub target: Option<f32>,
+    pub verdict: Option<Verdict>,
+}
+
+/// The surfaces of model `models/<name>` at scale 1 on each platform it bakes
+/// for, as `model inspect` prints them. Empty for a model without textures.
+pub fn model(
+    assets_root: &Path,
+    manifest: &Manifest,
+    name: &str,
+) -> Result<Vec<ModelSurface>, String> {
+    let decl = manifest
+        .models
+        .get(name)
+        .ok_or_else(|| format!("model `models/{name}` is not in the manifest"))?;
+    let tolerance = manifest
+        .art
+        .as_ref()
+        .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance);
+    let mut out = Vec::new();
+    for platform in Platform::ALL {
+        let target = Target::from(platform);
+        if !decl.bakes_for(target) {
+            continue;
+        }
+        let source = resolve_source(assets_root, platform, &decl.file)?;
+        let blob = crate::bake_model(&source, &decl.options_for(platform, name))?;
+        let mesh = Mesh::from_tmdl(&blob).map_err(|e| format!("models/{name}: {e:?}"))?;
+        let textures = Textures::load(assets_root, manifest, platform);
+        for d in drawn(mesh, &ModelParams::DEFAULT, &[], None) {
+            let Some((texture, size)) = textures.get(d.texture) else {
+                continue;
+            };
+            let Some(spread) = spread(&d, &Mat34::IDENTITY, size) else {
+                continue;
+            };
+            let target = manifest
+                .texel_target(&format!("models/{name}"), platform)
+                .filter(|_| d.use_.judged());
+            out.push(ModelSurface {
+                platform,
+                submesh: d.submesh,
+                use_: d.use_,
+                texture: texture.to_string(),
+                size,
+                spread,
+                target,
+                verdict: target.map(|t| texel_density::verdict(spread.median, t, tolerance)),
+            });
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Scenes (`scene check`, `scene budget`, `texture report`, the Inspector).
+
+/// The picture a platform's density is read on: the console's screen, and
+/// 1080p on the PC and the Web.
+pub fn reference_screen(platform: Platform) -> Vec2 {
+    match platform {
+        Platform::N64 => Vec2::new(320.0, 240.0),
+        Platform::N3ds => Vec2::new(400.0, 240.0),
+        Platform::Pc | Platform::Web => Vec2::new(1920.0, 1080.0),
+    }
+}
+
+/// A scene camera ready to project with.
+#[derive(Clone, Copy)]
+struct View {
+    view: Mat34,
+    eye: Vec3,
+    focal: f32,
+    near: f32,
+    screen: Vec2,
+}
+
+impl View {
+    fn new(camera: &Camera3, screen: Vec2) -> View {
+        let half = camera.fov_y * 0.5;
+        View {
+            view: camera.view(),
+            eye: camera.eye,
+            focal: trino_core::math3d::cos(half) / trino_core::math3d::sin(half) * screen.y * 0.5,
+            near: camera.near_plane(),
+            screen,
+        }
+    }
+
+    /// The pixels triangle `world` covers (0 when none: behind, outside or
+    /// facing away) and the view depth of its nearest visible point.
+    fn cover(&self, world: [Vec3; 3], double_sided: bool) -> Option<(f32, f32)> {
+        if !double_sided {
+            let n = (world[1] - world[0]).cross(world[2] - world[0]);
+            if n.dot(self.eye - world[0]) <= 0.0 {
+                return None;
+            }
+        }
+        // Clipped to the near plane in view space, then to the picture.
+        let v = world.map(|p| self.view.transform_point(p));
+        let mut near = Vec::with_capacity(4);
+        for i in 0..3 {
+            let (a, b) = (v[i], v[(i + 1) % 3]);
+            if a.z > self.near {
+                near.push(a);
+            }
+            if (a.z > self.near) != (b.z > self.near) {
+                let t = (self.near - a.z) / (b.z - a.z);
+                near.push(a + (b - a) * t);
+            }
+        }
+        if near.len() < 3 {
+            return None;
+        }
+        let depth = near.iter().fold(f32::MAX, |d, p| d.min(p.z)).max(self.near);
+        let mut poly: Vec<Vec2> = near
+            .iter()
+            .map(|p| {
+                let k = self.focal / p.z.max(self.near);
+                Vec2::new(self.screen.x * 0.5 + p.x * k, self.screen.y * 0.5 - p.y * k)
+            })
+            .collect();
+        let (w, h) = (self.screen.x, self.screen.y);
+        // The four edges as `(nx, ny, d)`: inside where n·p + d >= 0.
+        for (nx, ny, d) in [
+            (1.0, 0.0, 0.0),
+            (-1.0, 0.0, w),
+            (0.0, 1.0, 0.0),
+            (0.0, -1.0, h),
+        ] {
+            let side = |p: Vec2| nx * p.x + ny * p.y + d;
+            let mut out = Vec::with_capacity(poly.len() + 1);
+            for i in 0..poly.len() {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                let (sa, sb) = (side(a), side(b));
+                if sa >= 0.0 {
+                    out.push(a);
+                }
+                if (sa >= 0.0) != (sb >= 0.0) {
+                    let t = sa / (sa - sb);
+                    out.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+                }
+            }
+            poly = out;
+            if poly.len() < 3 {
+                return None;
+            }
+        }
+        let mut twice = 0.0f32;
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            twice += a.x * b.y - b.x * a.y;
+        }
+        let area = twice.abs() * 0.5;
+        (area > 0.0).then_some((area, depth))
+    }
+}
+
+/// One textured surface of a scene's entity on one platform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surface {
+    pub entity: String,
+    pub model: String,
+    pub submesh: usize,
+    pub use_: Use,
+    pub texture: String,
+    pub size: (u32, u32),
+    pub spread: Spread,
+    pub target: Option<f32>,
+    pub verdict: Option<Verdict>,
+    /// Pixels of the reference screen it covers, from the camera that shows
+    /// it most (hidden surfaces are not taken out).
+    pub screen_px: f32,
+    /// Screen pixels per texel at its nearest visible point over every
+    /// camera, 0 when no camera shows it: at 0.5 and below no view samples
+    /// the texture's top mip level.
+    pub px_per_texel: f32,
+    /// Repeats of the texture across the surface's coordinates, the larger
+    /// of U and V: above 1 it tiles.
+    pub tiles: f32,
+}
+
+/// The extent of `d`'s texture coordinates, in repeats.
+fn tiles(d: &Drawn) -> f32 {
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for t in 0..d.mesh.index_count {
+        let uv = d.mesh.uv(d.mesh.index(t) as usize);
+        for (k, v) in [uv.x, uv.y].into_iter().enumerate() {
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    ((hi[0] - lo[0]).max(hi[1] - lo[1]) * d.uv_scale).max(0.0)
+}
+
+/// Every textured surface of a scene on one platform.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneSurfaces {
+    pub surfaces: Vec<Surface>,
+    pub tolerance: f32,
+}
+
+impl SceneSurfaces {
+    /// The judged surfaces outside their target, worst first: the most
+    /// screen covered, then by name.
+    pub fn off_target(&self) -> Vec<&Surface> {
+        let mut out: Vec<&Surface> = self
+            .surfaces
+            .iter()
+            .filter(|s| matches!(s.verdict, Some(Verdict::Under | Verdict::Over)))
+            .collect();
+        out.sort_by(|a, b| {
+            b.screen_px
+                .total_cmp(&a.screen_px)
+                .then_with(|| a.entity.cmp(&b.entity))
+                .then_with(|| (a.submesh, a.use_).cmp(&(b.submesh, b.use_)))
+        });
+        out
+    }
+
+    /// `off_target` with each entry's line and resizing help, as
+    /// `scene check` and `scene budget` print them. `periods` answers how
+    /// often a texture's picture repeats within itself ([`periods_of`]).
+    pub fn report_lines(&self, periods: &dyn Fn(&str) -> (u32, u32)) -> Vec<String> {
+        self.off_target()
+            .into_iter()
+            .map(|s| {
+                let p = periods(&s.texture);
+                let help = s.advice(p, self.tolerance);
+                format!("{}; {help}", s.describe(self.tolerance))
+            })
+            .collect()
+    }
+
+    /// The surfaces of the entity named `name` (a draw's name).
+    pub fn of<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s Surface> {
+        self.surfaces.iter().filter(move |s| s.entity == name)
+    }
+}
+
+/// The textured surfaces of `scene` on `platform`: every drawn model with its
+/// materials and scale, seen by the scene's cameras (the environment's and
+/// each camera entity). `meshes` gives the platform's baked bytes of a model.
+pub fn scene_surfaces<'m>(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+    platform: Platform,
+    textures: &Textures,
+    meshes: &dyn Fn(ModelId) -> Option<&'m [u8]>,
+) -> SceneSurfaces {
+    measure(scene, lib, manifest, platform, textures, meshes, None)
+}
+
+/// [`scene_surfaces`] of the draws named `name` only (the Inspector's
+/// selection): the scene's cameras still see them.
+pub fn entity_surfaces<'m>(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+    platform: Platform,
+    textures: &Textures,
+    meshes: &dyn Fn(ModelId) -> Option<&'m [u8]>,
+    name: &str,
+) -> SceneSurfaces {
+    measure(scene, lib, manifest, platform, textures, meshes, Some(name))
+}
+
+fn measure<'m>(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+    platform: Platform,
+    textures: &Textures,
+    meshes: &dyn Fn(ModelId) -> Option<&'m [u8]>,
+    only: Option<&str>,
+) -> SceneSurfaces {
+    let resolved = resolve_for(scene, lib, 0.0, Target::from(platform));
+    let screen = reference_screen(platform);
+    let mut views = vec![View::new(&scene.environment.core_camera(), screen)];
+    views.extend(
+        resolved
+            .items
+            .iter()
+            .filter_map(|i| i.camera.map(|c| View::new(&c.at(&i.matrix), screen))),
+    );
+    let tolerance = manifest
+        .art
+        .as_ref()
+        .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance);
+    let mut out = SceneSurfaces {
+        surfaces: Vec::new(),
+        tolerance,
+    };
+    for item in &resolved.items {
+        if only.is_some_and(|n| item.name != n) {
+            continue;
+        }
+        let Some((id, model)) = &item.model else {
+            continue;
+        };
+        let Some(mesh) = meshes(*id).and_then(|b| Mesh::from_tmdl(b).ok()) else {
+            continue;
+        };
+        for d in drawn(mesh, &item.params, &item.surfaces, None) {
+            let Some((texture, size)) = textures.get(d.texture) else {
+                continue;
+            };
+            let Some(spread) = spread(&d, &item.matrix, size) else {
+                continue;
+            };
+            let mut area = vec![0.0f32; views.len()];
+            let mut px_per_texel = 0.0f32;
+            for t in 0..d.mesh.index_count / 3 {
+                let (world, uv) = triangle_of(&d, &item.matrix, t);
+                let Some(m) = texel_density::triangle(world, uv, size) else {
+                    continue;
+                };
+                for (v, sum) in views.iter().zip(&mut area) {
+                    if let Some((px, depth)) = v.cover(world, d.double_sided) {
+                        *sum += px;
+                        if m.px_per_m > 0.0 {
+                            px_per_texel = px_per_texel.max(v.focal / depth / m.px_per_m);
+                        }
+                    }
+                }
+            }
+            let target = manifest
+                .texel_target(model, platform)
+                .filter(|_| d.use_.judged());
+            out.surfaces.push(Surface {
+                entity: item.name.clone(),
+                model: model.clone(),
+                submesh: d.submesh,
+                use_: d.use_,
+                texture: texture.to_string(),
+                size,
+                spread,
+                target,
+                verdict: target.map(|t| texel_density::verdict(spread.median, t, tolerance)),
+                screen_px: area.into_iter().fold(0.0, f32::max),
+                px_per_texel,
+                tiles: tiles(&d),
+            });
+        }
+    }
+    out
+}
+
+impl Surface {
+    /// `crate (models/crate submesh 0, base sprites/planks 32x32): 16 px/m,
+    /// target 64 (±25 %), under, 1234 px on screen`.
+    pub fn describe(&self, tolerance: f32) -> String {
+        format!(
+            "{} ({} submesh {}, {} {} {}x{}): {:.0} px/m, target {:.0} (±{:.0} %), {}, \
+             {:.0} px on screen",
+            self.entity,
+            self.model,
+            self.submesh,
+            self.use_.label(),
+            self.texture,
+            self.size.0,
+            self.size.1,
+            self.spread.median,
+            self.target.unwrap_or(0.0),
+            tolerance * 100.0,
+            self.verdict.map_or("not judged", Verdict::label),
+            self.screen_px,
+        )
+    }
+
+    /// What would bring it to its target. `periods` is how often the
+    /// picture repeats within itself ([`periods`]).
+    pub fn advice(&self, periods: (u32, u32), tolerance: f32) -> String {
+        let Some(target) = self.target else {
+            return String::new();
+        };
+        let (w, h) = self.size;
+        let px = self.spread.median;
+        match texel_density::verdict(px, target, tolerance) {
+            Verdict::Ok => String::new(),
+            Verdict::Over => {
+                let mut out = Vec::new();
+                if let Some(((sw, sh), got)) = smaller_size(self.size, px, target) {
+                    out.push(format!("{sw}x{sh} at the same tiling gives {got:.0} px/m"));
+                }
+                if self.tiles > 1.05 || out.is_empty() {
+                    out.push(format!(
+                        "{w}x{h} repeated {:.1} times less often gives {target:.0} px/m",
+                        px / target
+                    ));
+                }
+                if periods.0 > 1 || periods.1 > 1 {
+                    out.push(format!(
+                        "its picture repeats {}x{} within itself: {}x{} tiled that much more \
+                         often is the same picture",
+                        periods.0,
+                        periods.1,
+                        w / periods.0.max(1),
+                        h / periods.1.max(1)
+                    ));
+                }
+                out.join(", or ")
+            }
+            Verdict::Under if px <= 0.0 => "its UVs are collapsed: unwrap it".into(),
+            Verdict::Under => {
+                let times = target / px;
+                let bigger = times.ceil().max(1.0) as u32;
+                let bigger = bigger.next_power_of_two();
+                format!(
+                    "tile it {times:.1} times more often (no new memory), or paint it {}x{}",
+                    w.saturating_mul(bigger),
+                    h.saturating_mul(bigger)
+                )
+            }
+        }
+    }
+}
+
+/// [`periods`] of `sprites/<name>` as `platform` resolves it; `(1, 1)` when
+/// its master can't be read.
+pub fn periods_of(
+    assets_root: &Path,
+    manifest: &Manifest,
+    logical: &str,
+    platform: Platform,
+) -> (u32, u32) {
+    crate::texture::master(assets_root, manifest, logical, platform)
+        .map_or((1, 1), |(_, m)| periods(&m.rgba, m.width, m.height))
+}
+
+/// A platform's models and textures of a project, baked in memory: what the
+/// command-line tools measure scenes with.
+pub struct ProjectArt {
+    pub platform: Platform,
+    pub textures: Textures,
+    models: BTreeMap<u32, Vec<u8>>,
+}
+
+impl ProjectArt {
+    /// A model that fails to bake is left out: the bake reports it.
+    pub fn load(assets_root: &Path, manifest: &Manifest, platform: Platform) -> ProjectArt {
+        let models = manifest
+            .models
+            .iter()
+            .filter(|(_, d)| d.bakes_for(Target::from(platform)))
+            .filter_map(|(name, d)| {
+                let source = resolve_source(assets_root, platform, &d.file).ok()?;
+                let blob = crate::bake_model(&source, &d.options_for(platform, name)).ok()?;
+                Some((trino_core::asset_id(&format!("models/{name}")), blob))
+            })
+            .collect();
+        ProjectArt {
+            platform,
+            textures: Textures::load(assets_root, manifest, platform),
+            models,
+        }
+    }
+
+    pub fn scene(&self, scene: &Scene, lib: &Library, manifest: &Manifest) -> SceneSurfaces {
+        scene_surfaces(scene, lib, manifest, self.platform, &self.textures, &|id| {
+            self.models.get(&id.0).map(Vec::as_slice)
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Resizing help.
+
+/// How a texture above its target could be cut down: the size that lands
+/// closest to the target at the same tiling, with the density it gives, or
+/// `None` when no halving lands closer than the size it has.
+pub fn smaller_size(size: (u32, u32), px_per_m: f32, target: f32) -> Option<((u32, u32), f32)> {
+    let (mut size, mut px) = (size, px_per_m);
+    let mut halved = false;
+    // Halving lands closer (in ratio) while px² > 2·target².
+    while px * px > 2.0 * target * target && size.0 > 1 && size.1 > 1 {
+        size = (size.0 / 2, size.1 / 2);
+        px *= 0.5;
+        halved = true;
+    }
+    halved.then_some((size, px))
+}
+
+/// How many times a picture holds itself along each axis: `(2, 1)` when its
+/// left half equals its right one. Such a texture shrunk to one period and
+/// tiled that many times as often is the same picture.
+pub fn periods(rgba: &[u8], width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = (width as usize, height as usize);
+    if rgba.len() != w * h * 4 || w == 0 || h == 0 {
+        return (1, 1);
+    }
+    let mut px = w;
+    while px % 2 == 0 {
+        let half = px / 2;
+        let same = rgba
+            .chunks_exact(w * 4)
+            .all(|row| row[..(w - half) * 4] == row[half * 4..]);
+        if !same {
+            break;
+        }
+        px = half;
+    }
+    let mut py = h;
+    while py % 2 == 0 {
+        let half = py / 2;
+        if rgba[..(h - half) * w * 4] != rgba[half * w * 4..] {
+            break;
+        }
+        py = half;
+    }
+    ((w / px) as u32, (h / py) as u32)
+}
+
+// ---------------------------------------------------------------------------
+// The texture budget (`texture report`).
+
+/// A texture longer than `[art] max_texture`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Oversize {
+    pub platform: Platform,
+    pub texture: String,
+    pub size: (u32, u32),
+    pub limit: u32,
+}
+
+/// A texture on 3D surfaces whose top mip level no camera of the scenes
+/// samples: it could be smaller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unseen {
+    pub platform: Platform,
+    pub texture: String,
+    pub size: (u32, u32),
+    /// The most screen pixels one texel covers in any view.
+    pub px_per_texel: f32,
+    /// The largest power-of-two cut that still has a texel per pixel or more.
+    pub enough: (u32, u32),
+}
+
+/// The textures a set of loaded groups holds against the budget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Total {
+    pub platform: Platform,
+    /// `boot`, `boot + <group>` or a scene's path.
+    pub name: String,
+    pub bytes: u64,
+    pub budget: u64,
+}
+
+impl Total {
+    pub fn over(&self) -> bool {
+        self.bytes > self.budget
+    }
+}
+
+/// What `[art]` adds to `texture report`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtReport {
+    pub over_max: Vec<Oversize>,
+    pub unseen: Vec<Unseen>,
+    pub totals: Vec<Total>,
+}
+
+/// A size cut in half while a texel still covers at most half a pixel.
+fn enough_size(size: (u32, u32), px_per_texel: f32) -> (u32, u32) {
+    let ((mut w, mut h), mut r) = (size, px_per_texel);
+    while r > 0.0 && r <= 0.5 && w > 1 && h > 1 {
+        (w, h) = (w / 2, h / 2);
+        r *= 2.0;
+    }
+    (w, h)
+}
+
+/// The `[art]` checks of the project at `root` on `platforms` over the
+/// textures `entries` measured: sizes over `max_texture`, textures larger
+/// than any camera of the scenes can use, and what boot, each asset group and
+/// each scene holds against `texture_budget_mb`. Empty without `[art]`.
+pub fn art_report(
+    root: &Path,
+    manifest: &Manifest,
+    platforms: &[Platform],
+    entries: &[crate::texture::TextureEntry],
+) -> ArtReport {
+    let mut out = ArtReport::default();
+    let Some(art) = &manifest.art else {
+        return out;
+    };
+    let assets = root.join("assets");
+    let lib = Library::load(root);
+    let scenes: Vec<(String, Scene)> = crate::scene_check::scene_files(root)
+        .iter()
+        .filter_map(|p| {
+            let name = p.strip_prefix(root).unwrap_or(p).display().to_string();
+            Some((name.replace('\\', "/"), Scene::load(p).ok()?))
+        })
+        .collect();
+    for &platform in platforms {
+        let of = |logical: &str| {
+            entries
+                .iter()
+                .find(|e| e.logical == logical)
+                .and_then(|e| e.platforms.iter().find(|(p, _)| *p == platform))
+                .and_then(|(_, r)| r.as_ref().ok())
+        };
+        if let Some(limit) = art.max_texture(platform) {
+            for e in entries {
+                if let Some(r) = of(&e.logical)
+                    && r.width.max(r.height) > limit
+                {
+                    out.over_max.push(Oversize {
+                        platform,
+                        texture: e.logical.clone(),
+                        size: (r.width, r.height),
+                        limit,
+                    });
+                }
+            }
+        }
+        if !scenes.is_empty() {
+            let project = ProjectArt::load(&assets, manifest, platform);
+            // Per texture: the most pixels a texel of it covers anywhere.
+            let mut closest = BTreeMap::<String, ((u32, u32), f32)>::new();
+            for (_, scene) in &scenes {
+                for s in project.scene(scene, &lib, manifest).surfaces {
+                    let c = closest.entry(s.texture).or_insert((s.size, 0.0));
+                    c.1 = c.1.max(s.px_per_texel);
+                }
+            }
+            for (texture, (size, px_per_texel)) in closest {
+                let enough = enough_size(size, px_per_texel);
+                if enough != size {
+                    out.unseen.push(Unseen {
+                        platform,
+                        texture,
+                        size,
+                        px_per_texel,
+                        enough,
+                    });
+                }
+            }
+        }
+        if let Some(budget) = art.budget_bytes(platform) {
+            // What is loaded with `groups` beside boot.
+            let held = |groups: &[String]| -> u64 {
+                entries
+                    .iter()
+                    .filter(|e| {
+                        manifest
+                            .groups_of(&e.logical)
+                            .iter()
+                            .any(|g| g == crate::groups::BOOT || groups.contains(g))
+                    })
+                    .filter_map(|e| of(&e.logical))
+                    .map(|r| r.memory_bytes)
+                    .sum()
+            };
+            let mut total = |name: String, groups: &[String]| {
+                out.totals.push(Total {
+                    platform,
+                    name,
+                    bytes: held(groups),
+                    budget,
+                })
+            };
+            total(crate::groups::BOOT.to_string(), &[]);
+            for g in manifest.group_names().into_iter().skip(1) {
+                total(format!("boot + {g}"), std::slice::from_ref(&g));
+            }
+            for (name, scene) in &scenes {
+                total(name.clone(), &crate::groups::scene_groups(scene));
+            }
+        }
+    }
+    out
+}

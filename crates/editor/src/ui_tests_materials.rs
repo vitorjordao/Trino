@@ -14,8 +14,8 @@ use trino_scene::{Entity, MaterialDef, ModelComponent, Prefab, PrefabInstance};
 use crate::app::{App, Cmd, Tab};
 use crate::panels::assets::AssetTab;
 use crate::ui_tests::{
-    assets_label, click, evidence, find, leave_temp_project, pick, temp_project_app_timed,
-    temp_project_app_with,
+    assets_label, click, evidence, find, leave_temp_project, pick, press, temp_project_app_timed,
+    temp_project_app_with, wait_for,
 };
 use crate::ui_tests_shell::scene_proj;
 
@@ -261,7 +261,10 @@ fn a_material_dropped_on_a_surface_goes_on_it() {
     app.lib.model_submeshes.clear();
     let (tx, rx) = std::sync::mpsc::channel();
     app.asset_events = rx;
-    tx.send(vec![trino_core::asset_id("models/slab")]).unwrap();
+    let ids = vec![trino_core::asset_id("models/slab")];
+    let files = Vec::new();
+    tx.send(trino_asset_pipeline::watch::Changed { ids, files })
+        .unwrap();
     h.run_steps(3);
     let known = &h.state().lib.model_submeshes;
     assert_eq!(known.get("models/slab"), Some(&2));
@@ -425,7 +428,7 @@ fn the_asset_browser_follows_the_folders() {
     }
     h.state_mut().cmds.push(Cmd::NewMaterial(
         "props/metal/gold".into(),
-        MaterialDef::default(),
+        Box::default(),
         None,
     ));
     h.run_steps(12);
@@ -1093,6 +1096,51 @@ fn a_thumbnail_has_the_materials_of_its_submeshes() {
     leave_temp_project(&repo);
 }
 
+/// `[models.x] maps` (issue #365) shows as its text says, though a line
+/// changed there may bake no other byte of the model.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_maps_of_a_model_follow_the_manifest() {
+    let Some((mut h, tmp, repo)) = slab_app() else {
+        return;
+    };
+    let assets = tmp.path().join("assets");
+    let flat = [128, 128, 255, 255].repeat(8 * 8);
+    for name in ["wall_n", "tile_n"] {
+        let png = trino_asset_pipeline::font::encode_png(8, 8, &flat).unwrap();
+        std::fs::write(assets.join(format!("shared/sprites/{name}.png")), png).unwrap();
+    }
+    let file = assets.join("manifest.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let mut shown = |maps: &str| {
+        let slab = "file = \"models/slab.gltf\"\n";
+        let text = before.replace(slab, &format!("{slab}{maps}"));
+        let sprites = ["wall_n", "tile_n"]
+            .map(|n| format!("\n[sprites.{n}]\nfile = \"sprites/{n}.png\"\nkind = \"normal\"\n"));
+        std::fs::write(&file, text + &sprites.concat()).unwrap();
+        h.run_steps(3);
+        let app = h.state();
+        let items = app.resolved.items.iter().filter(|i| i.name == "slab");
+        let sets = items.map(|i| i.sets.clone()).next().unwrap();
+        let normal = |s: Option<trino_core::Surface>| s.map(|s| s.maps.normal);
+        let known = app.lib.model_maps.contains_key("models/slab");
+        (known, sets.into_iter().map(normal).collect::<Vec<_>>())
+    };
+    let id = trino_core::SpriteId::from_path;
+    assert_eq!(shown(""), (false, vec![]));
+    let maps = "maps = { left = { normal = \"sprites/wall_n\" } }\n";
+    let wall = vec![Some(id("sprites/wall_n")), None];
+    assert_eq!(shown(maps), (true, wall));
+    // By the material's place in the file, and another picture.
+    let maps = "maps = { \"#1\" = { normal = \"sprites/tile_n\" } }\n";
+    let tile = vec![None, Some(id("sprites/tile_n"))];
+    assert_eq!(shown(maps), (true, tile.clone()));
+    // A line half typed changes nothing.
+    assert_eq!(shown("maps = { left = \n"), (true, tile));
+    assert_eq!(shown(""), (false, vec![]));
+    leave_temp_project(&repo);
+}
+
 /// A material is on a model and not in the scene: its tile is dragged, and
 /// offers nothing else.
 #[test]
@@ -1197,5 +1245,156 @@ fn a_new_material_goes_in_any_folder_there_is() {
     assert!(tmp.path().join(file).is_file());
     let made = "materials/Old Props/v1.2/moss";
     assert!(h.state().lib.materials.contains_key(made));
+    leave_temp_project(&repo);
+}
+
+/// Issue #369: a model on a trim sheet offers its layout's other sheets and
+/// no other texture; picking one is a material change, and on a prefab
+/// instance the usual override.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_trim_sheet_is_swapped_for_another_of_its_layout() {
+    let setup = |repo: &std::path::Path, project: &std::path::Path| {
+        let scene = std::fs::read_to_string(repo.join("scenes/trim-doorway.scene.ron")).unwrap();
+        let bare = "(name: \"bare\", model: Some((path: \"models/trim_doorway\"))),";
+        let scene = scene.replacen(
+            "    entities: [\n",
+            &format!("    entities: [\n        {bare}\n"),
+            1,
+        );
+        std::fs::write(project.join("scenes/showcase.scene.ron"), scene).unwrap();
+    };
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let path_of = |h: &Harness<'static, App>, name: &str| {
+        let scene = &h.state().doc.scene;
+        vec![scene.entities.iter().position(|e| e.name == name).unwrap()]
+    };
+
+    // The entity: its material changes.
+    let bare = path_of(&h, "bare");
+    h.state_mut().cmds.push(Cmd::Select(Some(bare.clone())));
+    h.run_steps(4);
+    pick(&mut h, "Trim sheet", "trim_wood");
+    let material = |h: &Harness<'static, App>| {
+        let e = h.state().doc.scene.get(&bare).unwrap();
+        e.model.as_ref().unwrap().material.clone()
+    };
+    assert_eq!(material(&h).as_deref(), Some("materials/trim-wood"));
+    // No other texture of the project is offered.
+    press(&mut h, egui::accesskit::Role::ComboBox, "Trim sheet");
+    assert!(h.query_by_label("trim_stone").is_some());
+    assert!(h.query_by_label("tex_planks").is_none());
+    egui::Popup::close_all(&h.ctx);
+    h.run_steps(3);
+    // Back to the model's own sheet: the shipped stone material.
+    pick(&mut h, "Trim sheet", "trim_stone");
+    assert_eq!(material(&h).as_deref(), Some("materials/trim-stone"));
+
+    // The prefab instance: an override, and none for the prefab's own.
+    let stone = path_of(&h, "stone");
+    h.state_mut().cmds.push(Cmd::Select(Some(stone.clone())));
+    h.run_steps(4);
+    let overrides = |h: &Harness<'static, App>| {
+        let e = h.state().doc.scene.get(&stone).unwrap();
+        e.prefab.as_ref().unwrap().overrides.clone()
+    };
+    pick(&mut h, "Trim sheet", "trim_wood");
+    assert_eq!(overrides(&h).len(), 1);
+    assert_eq!(
+        overrides(&h)[0].material.as_deref(),
+        Some("materials/trim-wood")
+    );
+    evidence(&mut h, "trim-sheet-swap.png");
+    pick(&mut h, "Trim sheet", "trim_stone");
+    assert!(overrides(&h).is_empty(), "{:?}", overrides(&h));
+    leave_temp_project(&repo);
+}
+
+/// A model with two submeshes has a sheet per slot, written to `materials`.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_trim_sheet_is_swapped_slot_by_slot() {
+    let setup = |repo: &std::path::Path, project: &std::path::Path| {
+        write_models(project);
+        let scene = std::fs::read_to_string(repo.join("scenes/trim-doorway.scene.ron")).unwrap();
+        let slab = "(name: \"slab\", model: Some((path: \"models/slab\", \
+                    materials: [\"materials/trim-stone\", \"materials/trim-wood\"]))),";
+        let scene = scene.replacen(
+            "    entities: [\n",
+            &format!("    entities: [\n        {slab}\n"),
+            1,
+        );
+        std::fs::write(project.join("scenes/showcase.scene.ron"), scene).unwrap();
+    };
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let path = find(&h.state().doc.scene, "slab");
+    h.state_mut().cmds.push(Cmd::Select(Some(path)));
+    h.run_steps(4);
+    let slots = |h: &Harness<'static, App>| {
+        let m = model(h, "slab");
+        assert_eq!(m.material, None);
+        m.materials
+    };
+    pick(&mut h, "Sheet 2", "trim_stone");
+    assert_eq!(slots(&h), ["materials/trim-stone", "materials/trim-stone"]);
+    pick(&mut h, "Sheet 1", "trim_wood");
+    assert_eq!(slots(&h), ["materials/trim-wood", "materials/trim-stone"]);
+    evidence(&mut h, "trim-sheet-slots.png");
+    leave_temp_project(&repo);
+}
+
+const LATE_LAYOUT: &str = r#"(size: (64, 64), density: 64,
+    strips: [(name: "a", y: 0, h: 64, pad: 4)], sheets: ["sprites/late"])"#;
+
+/// Issue #369: a project's first layout reaches an editor already open, its
+/// folder not there when it started.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_first_trim_layout_reaches_an_open_editor() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        std::fs::remove_dir_all(project.join("assets/trims")).unwrap();
+    };
+    let Some((mut h, tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    assert!(h.state().project.trims.is_empty());
+    let folder = tmp.path().join("assets/trims");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("late.trim.ron"), LATE_LAYOUT).unwrap();
+    wait_for(&mut h, "the new layout", |app| app.project.trims.len() == 1);
+    // And its folder is watched from then on.
+    std::fs::write(
+        folder.join("more.trim.ron"),
+        LATE_LAYOUT.replace("late", "more"),
+    )
+    .unwrap();
+    wait_for(&mut h, "a second layout", |app| {
+        app.project.trims.len() == 2
+    });
+    leave_temp_project(&repo);
+}
+
+/// Issue #369: a layout broken before the editor opened is said in the
+/// Console, as no event will say it.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_trim_layout_broken_at_start_is_said() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        std::fs::write(project.join("assets/trims/bad.trim.ron"), "(size: (1, 1)").unwrap();
+    };
+    let Some((h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    let said = h.state().log.entries.iter();
+    assert!(
+        said.into_iter().any(|e| e.text.contains("bad.trim.ron")),
+        "the Console does not name the file"
+    );
     leave_temp_project(&repo);
 }

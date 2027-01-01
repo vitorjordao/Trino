@@ -81,6 +81,7 @@ pub(crate) fn tri_wgsl(webgl2: bool, terms: Terms) -> String {
 pub(crate) fn mesh_wgsl(terms: Terms) -> String {
     [
         include_str!("shaders_tnl.wgsl"),
+        include_str!("cut.wgsl"),
         include_str!("layers.wgsl"),
         &shading(MESH_GROUP, terms),
         include_str!("linear_mesh.wgsl"),

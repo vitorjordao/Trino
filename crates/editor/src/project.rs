@@ -30,6 +30,8 @@ pub struct SpriteAsset {
     /// What the 3DS samples from the sprite's 3DS format (the bake's
     /// `preview_3ds`), drawn by the Game view's 3DS profile.
     pub preview_3ds: Option<Vec<u8>>,
+    /// What the N64 draws of a sprite with `bake_light`, for its look.
+    pub graded: Option<Vec<u8>>,
     /// The PC's BCn blocks (the bake's `compressed`): the Game view's PC
     /// profile draws them decoded, what any BC GPU samples.
     pub compressed: Option<pipeline::CompressedSprite>,
@@ -38,6 +40,8 @@ pub struct SpriteAsset {
     pub mipmaps: bool,
     /// How that chain is averaged (the manifest's `mip_alpha`).
     pub mip_alpha: trino_core::mip::MipAlpha,
+    /// What its texels are (the manifest's `kind`).
+    pub kind: pipeline::texture::TexKind,
     pub thumb: Option<egui::TextureHandle>,
 }
 
@@ -50,6 +54,33 @@ impl SpriteAsset {
             r.upload_sprite_mipmapped_with(id, w, h, &self.rgba, self.mip_alpha);
         } else {
             r.upload_sprite(id, self.width, self.height, &self.rgba);
+        }
+    }
+
+    /// Upload what `target` samples of it in its own format, where that
+    /// shows: the PC's blocks decoded, the 3DS's preview.
+    fn upload_look(&self, r: &mut PcRenderer, target: trino_scene::Target) {
+        let id = trino_core::SpriteId(self.id);
+        let (w, h) = (self.width, self.height);
+        match target {
+            trino_scene::Target::Pc => {
+                let Some(c) = &self.compressed else { return };
+                let levels = c.format.levels(w, h, &c.data);
+                let Some(px) = levels.and_then(|l| c.format.decode(w, h, l[0])) else {
+                    return;
+                };
+                if self.mipmaps {
+                    r.upload_sprite_mipmapped_with(id, w, h, &px, self.mip_alpha);
+                } else {
+                    r.upload_sprite(id, w, h, &px);
+                }
+            }
+            trino_scene::Target::N3ds => {
+                if let Some(p) = &self.preview_3ds {
+                    r.upload_sprite(id, w, h, p);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -74,6 +105,9 @@ pub struct ModelAsset {
     pub max: [f32; 3],
     /// What each joint moves (`Mesh::joint_reach`): a bound in any pose.
     pub reach: Vec<Option<(Vec3, Vec3)>>,
+    /// The model it is a generated level of (the manifest's `lods`, issue
+    /// #376), and how far from it, in metres.
+    pub lod: Option<(String, f32)>,
     /// Bounding sphere (covers animation).
     pub center: [f32; 3],
     pub radius: f32,
@@ -84,11 +118,16 @@ pub struct ModelAsset {
     /// Ambient occlusion baked into its vertex colors (the manifest's
     /// `ao`).
     pub ao: Option<pipeline::AoBake>,
+    /// Manifest `lods` (the levels of detail the bake makes of it).
+    pub lods: Option<pipeline::simplify::LodGenDecl>,
     /// The LUT the consoles' bake grades its colors through (the manifest's
     /// `grading`, issue #64), and that graded twin: what the Game view's
     /// console profiles draw.
     pub grading: Option<String>,
     pub graded: Option<Vec<u8>>,
+    /// The sprite each submesh samples unless a material says otherwise (one
+    /// entry for a model without submeshes): what the bake stored.
+    pub slot_textures: Vec<Option<String>>,
     /// Clips whose root motion the bake extracts and each clip's timeline
     /// events (the manifest's `root_motion` and `events.<clip>`, issue #65).
     pub root_motion: Vec<String>,
@@ -150,6 +189,11 @@ pub struct Project {
     /// Baked collision meshes (`TCOL`, issue #66) by blob id
     /// (`collision/<name>`; `Shape::Mesh::mesh`).
     pub collision: BTreeMap<u32, Vec<u8>>,
+    /// The trim layouts (`assets/trims/*.trim.ron`, issue #369) by name, and
+    /// what is wrong with those that did not load.
+    /// Shared, so a panel can hold them while it changes the project.
+    pub trims: std::sync::Arc<Vec<(String, trino_scene::trim::TrimLayout)>>,
+    pub trim_errors: Vec<String>,
     /// Bumped whenever asset content changes (viewports re-upload, caches
     /// invalidate).
     pub generation: u64,
@@ -170,9 +214,17 @@ impl Project {
             luts: BTreeMap::new(),
             bake_grading: Vec::new(),
             collision: BTreeMap::new(),
+            trims: Default::default(),
+            trim_errors: Vec::new(),
             generation: 0,
             load_errors: Vec::new(),
         }
+    }
+
+    /// Read the trim layouts again (a layout is no baked asset).
+    pub fn reload_trims(&mut self) {
+        let (trims, errors) = trino_scene::trim::load_layouts(&self.root);
+        (self.trims, self.trim_errors) = (std::sync::Arc::new(trims), errors);
     }
 
     /// The models whose collision mesh is baked (`Mesh` colliders).
@@ -196,6 +248,59 @@ impl Project {
     pub fn model_submeshes(&self) -> BTreeMap<String, usize> {
         let count = |m: &ModelAsset| (m.logical.clone(), m.submeshes.len());
         self.models.values().map(count).collect()
+    }
+
+    /// The generated levels of each model that has any, as `lod: Auto`
+    /// draws them (`Library::model_lods`).
+    pub fn model_lods(&self) -> BTreeMap<String, Vec<trino_scene::ModelLod>> {
+        let mut out = BTreeMap::<String, Vec<_>>::new();
+        for m in self.models.values() {
+            if let Some((of, _)) = &m.lod {
+                out.entry(of.clone()).or_default().push(m);
+            }
+        }
+        let levels = |(of, levels): (String, Vec<&ModelAsset>)| {
+            let drawn = self.drawn_levels(&of, levels.into_iter());
+            (of, drawn)
+        };
+        out.into_iter().map(levels).collect()
+    }
+
+    /// [`model_lods`](Self::model_lods) of the model `of` alone: what a panel
+    /// asks on every frame.
+    pub fn model_lods_of(&self, of: &str) -> Vec<trino_scene::ModelLod> {
+        let its = |m: &&ModelAsset| m.lod.as_ref().is_some_and(|(o, _)| o == of);
+        self.drawn_levels(of, self.models.values().filter(its))
+    }
+
+    fn drawn_levels<'a>(
+        &self,
+        of: &str,
+        levels: impl Iterator<Item = &'a ModelAsset>,
+    ) -> Vec<trino_scene::ModelLod> {
+        let level = |m: &ModelAsset| {
+            Some(trino_scene::ModelLod {
+                path: m.logical.clone(),
+                error: m.lod.as_ref()?.1,
+                tris: m.tris,
+            })
+        };
+        let full = self.models.get(of).map_or(usize::MAX, |m| m.tris);
+        pipeline::model::useful_levels(full, levels.filter_map(level).collect())
+    }
+
+    /// What `manifest` gives each model's submeshes to be shaded by
+    /// (`Library::model_maps`), of the models as they are loaded.
+    pub fn model_maps(&self, manifest: &pipeline::Manifest) -> pipeline::ModelMapsMap {
+        let models = manifest.models.iter().filter(|(_, d)| !d.maps.is_empty());
+        models
+            .filter_map(|(name, decl)| {
+                let m = self.models.get(&format!("models/{name}"))?;
+                let called = |i: usize, _| m.submeshes.get(i).cloned();
+                let maps = pipeline::maps_by_submesh(decl, &m.tmdl, &called)?;
+                Some((m.logical.clone(), maps))
+            })
+            .collect()
     }
 
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).
@@ -267,9 +372,15 @@ impl Project {
             }
         }
         let manifest = Manifest::load(&self.manifest_path()).ok();
+        if ids.is_none() {
+            self.reload_trims();
+        }
         if let Ok(formats) = pipeline::texture_formats(&self.baked_dir()) {
             self.n64_formats = formats.into_iter().collect();
         }
+        let lods = pipeline::generated_lods(&self.baked_dir()).unwrap_or_default();
+        let mut lods: BTreeMap<String, (String, f32)> =
+            lods.into_iter().map(|(l, of, e)| (l, (of, e))).collect();
         let mut n = 0;
         for s in assets.sprites {
             n += 1;
@@ -277,6 +388,8 @@ impl Project {
                 s.id,
                 n64_tmem(manifest.as_ref(), &s.logical, s.width, s.height),
             );
+            let decl = manifest.as_ref().zip(s.logical.strip_prefix("sprites/"));
+            let decl = decl.and_then(|(m, name)| m.sprites.get(name));
             self.sprites.insert(
                 s.logical.clone(),
                 SpriteAsset {
@@ -286,9 +399,11 @@ impl Project {
                     height: s.height,
                     rgba: s.rgba,
                     preview_3ds: s.preview_3ds,
+                    graded: s.graded,
                     compressed: s.compressed,
                     mipmaps: s.mipmaps,
                     mip_alpha: s.mip_alpha,
+                    kind: decl.map(|d| d.tex_kind()).unwrap_or_default(),
                     thumb: None,
                 },
             );
@@ -300,6 +415,7 @@ impl Project {
             let source = decl.map(|d| d.file.clone()).unwrap_or_default();
             let opts = decl.map(|d| d.options()).unwrap_or_default();
             let ao = opts.ao.clone();
+            let asked = decl.and_then(|d| d.lods.clone());
             let grading = decl.and_then(|d| d.grading.clone());
             let src_path = self.resolve_source(&source);
             let proxy = if source.ends_with(".prim.ron") {
@@ -344,6 +460,23 @@ impl Project {
                         .collect()
                 }
             };
+            let sprite = |id: trino_core::SpriteId| {
+                let mut all = self.sprites.values();
+                all.find(|s| s.id == id.0).map(|s| s.logical.clone())
+            };
+            let default = mesh
+                .default_texture()
+                .and_then(sprite)
+                .or_else(|| decl.and_then(|d| d.texture.clone()));
+            let slot_textures = match mesh.submesh_count() {
+                0 => vec![default],
+                n => (0..n)
+                    .map(|i| {
+                        let own = mesh.submesh(i).and_then(|s| s.texture);
+                        own.and_then(sprite).or_else(|| default.clone())
+                    })
+                    .collect(),
+            };
             let asset = ModelAsset {
                 submeshes,
                 verts: mesh.vertex_count,
@@ -356,13 +489,16 @@ impl Project {
                 min,
                 max,
                 reach,
+                lod: lods.remove(&m.logical),
                 center,
                 radius,
                 clips,
                 source,
                 proxy,
                 ao,
+                lods: asked,
                 grading,
+                slot_textures,
                 graded: m.graded,
                 root_motion: opts.root_motion,
                 events: opts.events,
@@ -440,35 +576,16 @@ impl Project {
     /// each sprite's 3DS format (ETC1 blocks, 4-bit banding); on the PC,
     /// the BCn blocks decoded. Every other sprite keeps the master.
     pub fn upload_platform_sprites(&self, r: &mut PcRenderer, target: trino_scene::Target) {
-        if target == trino_scene::Target::Pc {
-            for s in self.sprites.values() {
-                let level0 = s
-                    .compressed
-                    .as_ref()
-                    .and_then(|c| Some((c, c.format.levels(s.width, s.height, &c.data)?[0])));
-                if let Some((c, l0)) = level0
-                    && let Some(px) = c.format.decode(s.width, s.height, l0)
-                {
-                    let id = trino_core::SpriteId(s.id);
-                    if s.mipmaps {
-                        r.upload_sprite_mipmapped_with(id, s.width, s.height, &px, s.mip_alpha);
-                    } else {
-                        r.upload_sprite(id, s.width, s.height, &px);
-                    }
-                }
-            }
-            return;
-        }
-        if target == trino_scene::Target::N3ds {
-            for s in self.sprites.values() {
-                if let Some(p) = &s.preview_3ds {
-                    r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, p);
-                }
-            }
-            return;
+        for s in self.sprites.values() {
+            s.upload_look(r, target);
         }
         if target != trino_scene::Target::N64 {
             return;
+        }
+        for s in self.sprites.values() {
+            if let Some(lit) = &s.graded {
+                r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, lit);
+            }
         }
         for name in pipeline::impostor::names(&self.assets_dir()) {
             let file = self.assets_dir().join(format!("n64/impostors/{name}.png"));
@@ -477,6 +594,19 @@ impl Project {
                     trino_core::SpriteId::from_path(&pipeline::impostor::sprite_logical(&name));
                 r.upload_sprite(id, w, h, &rgba);
             }
+        }
+    }
+
+    /// [`upload_platform_sprites`](Self::upload_platform_sprites) for the
+    /// sprites `logicals` alone.
+    pub fn upload_platform_some(
+        &self,
+        r: &mut PcRenderer,
+        target: trino_scene::Target,
+        logicals: &[String],
+    ) {
+        for s in logicals.iter().filter_map(|l| self.sprites.get(l)) {
+            s.upload_look(r, target);
         }
     }
 
@@ -665,6 +795,46 @@ impl Project {
         })
     }
 
+    /// Have the bake make levels of detail of a model (`Some`) or none: its
+    /// manifest `lods` line (live: the watcher rebakes).
+    pub fn set_model_lods(
+        &self,
+        name: &str,
+        lods: Option<&pipeline::simplify::LodGenDecl>,
+    ) -> Result<(), String> {
+        let value = lods.map(|l| l.to_toml());
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_lods(t, name, value.as_deref())
+        })
+    }
+
+    /// Take up the `lods` the manifest has now, and let go of the levels it no
+    /// longer asks for: a line taken away bakes nothing, so no handle changes
+    /// and nothing is reloaded. `true` when something was not so before. A
+    /// manifest that doesn't load changes nothing.
+    pub fn follow_lods(&mut self) -> bool {
+        let Ok(manifest) = Manifest::load(&self.manifest_path()) else {
+            return false;
+        };
+        let before = self.models.len();
+        self.models
+            .retain(|_, m| m.lod.is_none() || manifest.models.contains_key(&m.name));
+        let mut changed = self.models.len() != before;
+        for m in self.models.values_mut() {
+            let now = manifest.models.get(&m.name).and_then(|d| d.lods.clone());
+            if m.lods != now {
+                m.lods = now;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The models somebody made: without the levels of detail the bake did.
+    pub fn own_models(&self) -> impl Iterator<Item = &ModelAsset> {
+        self.models.values().filter(|m| m.lod.is_none())
+    }
+
     /// A clip's timeline events (Animation tab): its manifest
     /// `events.<clip>` line. Live: the watcher rebakes the model.
     pub fn set_clip_events(
@@ -735,6 +905,21 @@ impl Project {
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
         self.edit_manifest(&[("sprites", name)], |t| {
             edit::set_sprite_mipmaps(t, name, chain)
+        })
+    }
+
+    /// Say what a sprite's texels are (`kind`), without the keys another kind
+    /// had. Live: the watcher rebakes.
+    pub fn set_sprite_kind(
+        &self,
+        logical: &str,
+        kind: pipeline::texture::TexKind,
+    ) -> Result<(), String> {
+        let name = logical
+            .strip_prefix("sprites/")
+            .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_kind(t, name, kind)
         })
     }
 

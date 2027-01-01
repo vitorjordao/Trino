@@ -104,6 +104,7 @@ fn tmdl_slotted(
 }
 
 /// [`tmdl`] with room for `cap` bytes from the start.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn tmdl_cap(cap: usize, positions: &[Vec3], indices: &[u16], center: Vec3, radius: f32) -> Vec<u8> {
     let mut b = Vec::with_capacity(cap);
     b.extend_from_slice(TMDL_MAGIC);
@@ -178,6 +179,7 @@ const CHECK_PALETTE: trino_core::Palette = [
 /// its scenes ([`forget_palette_meshes`]), so the base N64's heap holds
 /// them only while they are used (they took the block the reserve needs
 /// when registered at boot).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
     // Only the non-palette call registers the triangle and the doubled grid:
     // the palette call runs on the base N64's last free block, so it builds
@@ -830,6 +832,7 @@ fn n_grid_half() -> usize {
 
 /// [`RIGID`]: the grid's two halves, each with its own copy of the middle
 /// column, and a `SKEL` of two identity joints (the bind pose; no clips).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn rigid_grid(pos: &[Vec3], half: usize, radius: f32, slotted: bool) -> Vec<u8> {
     let mut verts = Vec::new();
     let mut joint = Vec::new();

@@ -79,6 +79,9 @@ pub struct PrecompileRequest {
     /// The sun's cascades' pipelines ([`with_cascades`](Self::with_cascades)).
     /// `false`: built on first use, so one map pays nothing.
     pub cascades: bool,
+    /// The pipelines of the draws with maps ([`with_surfaces`](Self::with_surfaces)).
+    /// `false`: built on first use.
+    pub surfaces: bool,
 }
 
 /// What a game's frames under [`Renderer::set_linear_light`] ask for
@@ -143,6 +146,7 @@ impl PrecompileRequest {
         precision: crate::post::ScenePrecision::Bits64,
         toon: false,
         cascades: false,
+        surfaces: false,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
@@ -152,6 +156,7 @@ impl PrecompileRequest {
         precision: crate::post::ScenePrecision::Bits64,
         toon: false,
         cascades: false,
+        surfaces: false,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
@@ -205,6 +210,16 @@ impl PrecompileRequest {
     pub const fn with_cascades(self) -> PrecompileRequest {
         PrecompileRequest {
             cascades: true,
+            ..self
+        }
+    }
+
+    /// The same and the pipelines of the draws with maps
+    /// ([`crate::Renderer::surface`], ADR 0121): of the base light, and with
+    /// [`with_linear`](Self::with_linear) of the linear one.
+    pub const fn with_surfaces(self) -> PrecompileRequest {
+        PrecompileRequest {
+            surfaces: true,
             ..self
         }
     }

@@ -561,7 +561,7 @@ pub struct ModelParams {
 /// [`ModelParams`] a *material* sets, which differ from one submesh of a
 /// model to the next. [`Renderer::draw_model_submeshes`] draws submesh `i`
 /// with `surfaces[i]` over the call's params; everything a material does
-/// not set (pose, palette, shadows, water, layers) stays the call's.
+/// not set (pose, palette, shadows, water) stays the call's.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SubmeshSurface {
     /// Replaces [`ModelParams::tint`].
@@ -581,6 +581,10 @@ pub struct SubmeshSurface {
     pub metal: u8,
     /// Replaces [`ModelParams::flags`].
     pub flags: crate::surface::DrawFlags,
+    /// Replaces [`ModelParams::layers`]: the submesh's own layers or maps
+    /// ([`Renderer::surface`], issue #365). [`crate::LayersId::NONE`] keeps
+    /// the call's.
+    pub layers: crate::layers::LayersId,
 }
 
 impl SubmeshSurface {
@@ -599,6 +603,7 @@ impl SubmeshSurface {
             emissive_strength: p.emissive_strength,
             metal: p.metal,
             flags: p.flags.material(),
+            layers: p.layers,
         }
     }
 
@@ -620,6 +625,11 @@ impl SubmeshSurface {
             metal: self.metal,
             // Whether it receives shadows is the whole draw's.
             flags: self.flags.material().with(base.flags.draw()),
+            layers: if self.layers.is_none() {
+                base.layers
+            } else {
+                self.layers
+            },
             ..*base
         }
     }
@@ -944,6 +954,27 @@ pub fn preload_model(r: &mut dyn Renderer, model: ModelId) {
     let _ = (r, model);
 }
 
+/// One of the two draws of a change of detail ([`Renderer::set_lod_fade`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LodFade {
+    /// How much of the level that comes is there, 0..=255.
+    pub amount: u8,
+    /// This draw is the level that goes: it has the pixels the other has not.
+    pub out: bool,
+}
+
+impl LodFade {
+    /// Does the draw have the pixel at `x`, `y`? The reference the shaders
+    /// follow: a 4x4 ordered pattern, so that at every amount the two levels
+    /// share the pixels out with none twice and none left.
+    pub fn has(self, x: u32, y: u32) -> bool {
+        // The Bayer matrix by its bits: x^y and y, interleaved.
+        let (a, b) = ((x ^ y) & 3, y & 3);
+        let rank = (a & 1) << 3 | (b & 1) << 2 | (a & 2) | (b & 2) >> 1;
+        (rank * 16 + 8 < self.amount as u32) != self.out
+    }
+}
+
 /// What every platform backend implements.
 ///
 /// Call order per frame: `begin_frame` → any number of draws → `end_frame`.
@@ -1248,6 +1279,16 @@ pub trait Renderer {
         crate::layers::LayersId::NONE
     }
 
+    /// The id of a surface with maps for [`ModelParams::layers`]
+    /// ([`crate::surface_set`], issue #365, ADR 0121), interned by value as
+    /// [`surface_layers`](Self::surface_layers) are: a surface of layers
+    /// alone gets those layers' id. Targets where [`Caps::surface_maps`] is
+    /// false hand out its layers' id, or [`crate::LayersId::NONE`]: the draw
+    /// shows its texture. [`crate::Surface::over`] asks and fills the draw.
+    fn surface(&mut self, _surface: &crate::surface_set::Surface) -> crate::layers::LayersId {
+        crate::layers::LayersId::NONE
+    }
+
     /// Screen-space ambient occlusion for this frame ([`crate::ao`]): on
     /// the [`crate::AoTier::ScreenSpace`] tier (PC native) the 3D drawn
     /// before the frame's last 3D draw is darkened in creases and where
@@ -1428,6 +1469,24 @@ pub trait Renderer {
     /// PC's console profiles: content is authored per console).
     fn lod_bias(&self) -> f32 {
         1.0
+    }
+
+    /// The picture this renderer draws beside the nominal one the distances of
+    /// `lod: Auto` are worked out for ([`crate::scene::lod_view`] of its 3D
+    /// lines and its camera's field of view): a level that is a pixel off there
+    /// is a pixel off here. Read it after `set_camera`. 1.0 by default.
+    fn lod_view(&self) -> f32 {
+        1.0
+    }
+
+    /// The next 3D draws are one of the two levels a change of detail dissolves
+    /// between (ADR 0132): part of their pixels, the other level's the rest,
+    /// also in the shadow maps. `None`, the default (**cleared at
+    /// [`begin_frame`](Self::begin_frame)**), draws whole. Returns whether this
+    /// target fades at all: the PC's native profile and the Web. The consoles
+    /// and the PC's console profiles switch hard.
+    fn set_lod_fade(&mut self, _fade: Option<LodFade>) -> bool {
+        false
     }
 
     /// What [`TexFilter::Default`] means for the next 3D draws (persists,
@@ -1645,6 +1704,14 @@ pub trait Renderer {
     /// ([`preload_model`], which a game calls: it compiles everywhere).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     fn preload_model(&mut self, _model: ModelId) {}
+
+    /// Which level of a LOD chain the draws that follow are, for
+    /// [`crate::DebugView::Lod`] (issue #362, ADR 0119). Whoever walks a
+    /// scene says it before a draw and says [`BASE`](crate::LodTag::BASE)
+    /// after it; `begin_frame` forgets it. Ignored unless that view is on,
+    /// and not compiled for the consoles.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn set_draw_lod(&mut self, _lod: crate::LodTag) {}
 
     /// Give `sprite` the pixels of `image`: a texture the game makes while
     /// it runs ([`crate::runtime_texture`], issue #222, ADR 0086). It then

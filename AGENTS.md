@@ -512,6 +512,14 @@ since #122.
   - **Tests:** the `ambient occlusion` self-test step on PC, in ares and in Azahar
     (`models/selftest_ao` vs `selftest_ao_raw`); goldens `tests/golden/pc/ao_*`;
     evidence via `cargo test -p xtask --test ao_shots -- --ignored`.
+- **Ambient occlusion under MSAA (2027-01, ADR 0137, GitHub #310):** one pass copies the
+  multisampled depth's first sample to an `R32Float` of the depth's size (GPU zone `ao
+  depth`), which the gather, the blur and the composite read as the depth. Its pipeline
+  waits for the first occlusion that reads it (a post stack without AO builds nothing new),
+  and the targets are sized by the depth, so a step of dynamic resolution allocates nothing.
+  Open pixels leave the composite and the blur without a depth read or a blend (all frames).
+  A copy at the occlusion's half size moved the picture and was dropped. A switch of MSAA no
+  longer leaves the post stack's passes on the old depth. Numbers in ADR 0137.
 
 - **Water surfaces (2026-10-17, ADR 0015, GitHub #49):** one material, a tier per
   platform (`Caps::water_tier`).
@@ -2236,6 +2244,69 @@ since #122.
   - **Not done:** the importer (#173), incremental export, a run on a Unity version other
     than 6000.3.24f1.
 
+- **Debug views (2027-01-01, ADR 0119, GitHub #362):** what a surface is made of, in the lit frame's place.
+  - `trino_core::DebugView` (`base`, `normals`, `depth`, `gloss`, `metal`, `occlusion`, `masks`, `lod`,
+    `batches`, `overdraw`, `wire`) and its table `VIEW_INFO`; `sample_value`, `view_color`, `read_value` and
+    `legend` are the reference.
+  - `PcRenderer::{set_debug_view, set_debug_view_range, read_view, offers_view}`, `TRINO_VIEW=<view>[:near,far]`
+    (the Web: `?view=`), `cargo xtask scene shot --view <view> [--range] [--probe x,y].. [--json]`, `TRINO_EDITOR_VIEW`. A console's
+    look has `base`, `masks`, `lod`, `wire`.
+  - A second pass over the frame's own draw calls (`renderer/debug_view.rs`, `debug_view*.wgsl`), single
+    sampled, each pixel a value and not a color. Nothing of it exists before the first frame with a view.
+  - `base` multiplies as the draw's light does (`debug_view::base_color`): decoded under the linear tier.
+  - **Another view:** the places are listed at the top of `core/src/debug_view.rs` and in ADR 0119 §1 (the core's
+    enum, table and `sample_value`; `debug_view.wgsl`; `xtask/tests/view_cli.rs`; a golden; `docs/PLATFORMS.md`).
+  - A surface with maps takes another module and a larger texture group there (`PipeKey::maps`,
+    `debug_view_maps.wgsl`), read by `surf_pixel` itself. The draw's tag is in a copy of the instance's `misc`
+    (`gpu_tnl.rs::view_misc`): vertex location 15 is not the views'.
+  - `Renderer::set_draw_lod(LodTag)` says a draw's level (not compiled for the consoles).
+  - Editor: `viewport/surface_view.rs`, and a material at its real size in `material_preview.rs`.
+  - Tests: `crates/platform-pc/tests/debug_view.rs` (each view against a ray cast, goldens `view_*`),
+    `xtask/tests/view_cli.rs`, `crates/editor/src/ui_tests_surface.rs`.
+- **Levels of detail made by the bake (2027-01-01, ADR 0132, GitHub #376):** `lods = { levels = 3, error =
+  [0.004, 0.012, 0.04], lock = "borders" }` on a `[models.*]` entry.
+  - `asset-pipeline/src/simplify.rs` is our own quadric collapse (no libm, no hash order: the same bytes on
+    the three systems): points only move onto neighbors, the error is measured in metres, shading
+    included, and `_LOD` (0..1) is the artist's mask. `Manifest::parse` adds the levels as ordinary models
+    `models/x.lodN` (`ModelDecl::generated`), so groups, memory and live reload need nothing more.
+  - `Lods::Auto(&[(LodLevel, reach)])` (TSCN v27: a negative distance, the reach in the record's word 4)
+    starts where the error is a pixel of 1080 lines at 60°; `Renderer::lod_view` moves it with the picture's
+    lines and the camera's angle. `scene::lod_start` is the one rule; a level once drawn starts 10 %
+    nearer (`LodState`, in `NodeOpts::lod` or for `EntityStore::draw_in_opts`, one set a view: presentation, never
+    hashed).
+  - A model and its levels read their master once (`model::ModelSources`); a console's image bakes each model
+    once and gives its scenes the facts (`console_models::bake`): never ask `platform_model_facts` in a
+    loop over scenes, it bakes every model. Levels nothing would draw are not in the image.
+  - `Renderer::set_lod_fade(Some(LodFade))` answers true on the PC native profile and the Web: both levels
+    are drawn 0.25 s, each pixel of one of them (`renderer/cut.rs`, `cut.wgsl`), the maps of the sun and
+    of the lamps too; what blends fades by its opacity. Consoles change at once.
+  - `model inspect` lists the levels; the editor: `panels/levels.rs`. Impostors are drawn with their
+    model's baked texture.
+  - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
+    `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
+- **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
+  roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
+  their profiles draw the base texture.
+  - **Pipeline:** `kind = "normal" | "orm" | "height" | "mask" | "nrh"` on `[sprites.*]`
+    (`texture/kind.rs`); without it a sprite keeps its bytes. Levels by kind (`MipAlpha::{Linear, Normal}`),
+    BC4 and BC5 (own encoder), BC7 with modes 4 and 5 (`texture/bc7_planes.rs`, data maps alone), linear
+    KTX2 UASTC. `SpriteDecl::bakes_on`: no console bakes one; `bake_light` puts their shade in the color there.
+    `flip_green`, `max_angle`; `cargo xtask texture normal-from-height | pack-orm`.
+  - **API:** `Renderer::surface(&Surface { maps, layers, detail, .. }) -> LayersId` (tag `0xC000`) into
+    `ModelParams::layers` or `SubmeshSurface::layers`. The reference is `trino_core::surface_set`.
+  - **Renderer:** `renderer/surface.rs` copies the base and the linear modules and replaces pieces of their
+    fragment (`patched`, each asserted to be there once); `surface.wgsl` has the rest. Family chosen at record
+    time by `TexKey::has_maps`; pipelines at the first draw, or in the warm-up once a host
+    called `note_data_map` (`PrecompileRequest::with_surfaces`).
+  - **Files:** `maps:` and `layers:` in `material.ron` (`scene/src/surface.rs`), TSCN v23 (`surface_sets()`, a
+    table of 104-byte sets), `scene::draw_nodes_surfaced(renderer, nodes, &view, sets)`, `BakedScene::draw`,
+    `EntityStore::spawn_surfaced`; `draw_nodes` draws no maps (`LayersId::UNNAMED`, a warning). `scene_check::material_problems` asks the manifest for each picture's kind. `[models.x] maps`
+    (`ModelDecl::maps`) are for the entities without a material (`Library::model_maps`).
+  - `QualitySettings::surface` (`SurfaceSetting`, off in Low: the layers alone).
+  - Tests: `crates/platform-pc/tests/surface_maps.rs` (a whole frame against the reference,
+    `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
+    `crates/asset-pipeline/tests/data_textures.rs`.
+
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and
@@ -2324,6 +2395,35 @@ since #122.
   step runs on the PC and in the browsers (not in the consoles' images).
   Inspector › Shadows shows the texel size; the shadow debug view paints the cascades.
   Tests: `crates/platform-pc/tests/cascades.rs` (golden `cascades_street`), `cascades_off.rs`.
+- **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
+  (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
+  `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
+  check|stress|list`: pure checks over the baked TMDL per platform (origin, footprint,
+  foundation, borders, coplanar faces), and a deterministic stress scene with its sheet.
+  A scene's `run` (scene 18) is expanded by the resolve (`run::expand`) into ordinary pieces,
+  following entities tagged or layered `ground` (not mesh colliders). `loosen` turns matrix,
+  collider and children together, cut so no socket drifts past what the parts hide.
+  `scene check` names floating `foundation` parts (the entity's `kit`) and cut limits. The
+  editor's **Kit** tab (Window menu) snaps parts by socket, turns, changes variant and
+  replaces, and Arrange has Loosen, one undo step each. Nothing of the kit format reaches a
+  console. The engine's own kit is `kits/old_town.kit.ron` (18 parts and a garden wall run,
+  `cargo xtask blender old-town`, CC0), with `scenes/old_town_kit.scene.ron`; its models are
+  in the asset group `old_town`.
+- **Trim sheets (2027-01-01, ADR 0125, GitHub #369, skills `add-asset`,
+  `blender-asset`):** `assets/trims/<layout>.trim.ron` (`trino_scene::trim`: size,
+  density, maps, strips with padding, sheets) is the one place strips are written.
+  `cargo xtask trim check [--platform] [--json]` (sizes, maps, side tiling, the mip a
+  strip bleeds from and at what distance seen head-on, console survival, and the
+  manifest's models on a sheet) and `trim template`;
+  `model inspect` checks the UVs of every submesh on a sheet (face and strip named);
+  `tools/blender/trim_tools.py` (`map_faces`, `trim_report`, in `blender smoke`). A sheet
+  swap is a material swap (the prefab `material` override); the Inspector's **Trim
+  sheet** offers the layout's sheets only, one picker per submesh slot (none on a prefab
+  part of such a model). Content: `doorway.trim.ron`, stone and oak
+  sheets and a doorway (`tools/blender/trim_doorway.py`),
+  `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. A material
+  draws a sheet's maps through its `maps` (ADR 0121), and a sheet swap takes them along;
+  the shipped materials don't (the color has the relief).
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -2335,6 +2435,24 @@ since #122.
   U over the whole run (bent walls match; one reveal edge keeps a break it names), `age`
   holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
   keys are refused.
+
+- **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
+  the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
+  room behind a door, six cameras as entities. It is photographed again as each feature lands, so nothing
+  in it moves.
+  - **Sources:** `tools/blender/old_street*.py` (`cargo xtask blender old-street [--only a,b] [--layout]
+    [--paint]`): the kit (a function per part, `snap.*` empties), the layout, the writer of the scene and
+    its prefabs. `tools/old_street_textures.py` fetches the CC0 texture sets. All in the asset group
+    `old_street`, which only that scene requires; projects made from a demo don't get it.
+  - **Pictures and numbers:** `cargo test -p xtask --test old_street_shots -- --ignored --nocapture`
+    (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`:
+    every feature the street adopts moves them, so a branch leaves them alone and whoever merges the wave
+    blesses them once (ADR 0118 §6).
+  - **Baseline:** 270 draw calls and 5.8 MiB of textures in the street view, but 63 ms at 1080p High on a
+    Renoir integrated GPU (30 to 40 ms in the other views) against 16.6; the N64 about 260 ms by estimate.
+- **The ground stays a mesh (2027-01-01, ADR 0131 proposed, GitHub #375, the `blender-asset` skill):** no
+  terrain system; `tools/blender/ground_tools.py` levels it under a building (`conform`) and lays a road on an
+  engine path (`road`, through `cargo xtask scene path`). Whether that is enough is the owner's decision.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2531,6 +2649,7 @@ TRINO_PRECOMPILE=blocking cargo run -p trino-app-pc   # warm every pipeline befo
 cargo xtask lut neutral [--size 32] [--out x.png] | inspect <file|luts/x> [--json]   # grading LUTs (issue #64)
 cargo xtask post check [--json]                     # LUTs bake, scenes name declared LUTs, graded scenes draw graded models
 cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom] [--size WxH] [--out x.png] [--json]
+cargo xtask scene shot <scene.ron> --view depth [--range 0,20] [--probe x,y].. [--json]   # a debug view and its values at pixels
 cargo xtask scene export --platform n64 --bake-grading <scene.ron> <out.rs>   # the scene's colors graded for a console
 env -u DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc   # no window, no display (ADR 0050)
 TRINO_HEADLESS=1 TRINO_REPLAY=x.trec TRINO_CAPTURE_VIDEO=x.gif TRINO_CAPTURE_AUDIO=x.wav cargo run -p trino-app-pc   # frames + mix on disk
@@ -2576,7 +2695,8 @@ Run modes: `TRINO_SCENE=scenes/x.scene.ron cargo run -p trino-app-pc` plays a sc
 (reloads when the scene, prefabs or materials change; model edits need a restart);
 `TRINO_GAME=showcase cargo run -p trino-app-pc` runs the exported-scene game;
 `TRINO_AO=off|on|mask` forces the PC's screen-space AO off, on (defaults when the game
-sets none) or to the occlusion alone; editor hooks (`TRINO_EDITOR_SCREENSHOT`, `_SELECT`, `_TAB`, `_ECHO_LOG`,
+sets none) or to the occlusion alone; `TRINO_VIEW=normals` (any debug view, ADR 0119) shows what the
+surfaces are made of; editor hooks (`TRINO_EDITOR_SCREENSHOT`, `_SELECT`, `_TAB`, `_ECHO_LOG`,
 `_SCENE`) are listed in the `editor` skill.
 
 **When a task is done, delete the `target/` folder of the tree you built in** (`rm -rf
@@ -2651,6 +2771,42 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
+  `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
+  shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
+  after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
+  per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
+  under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
+- **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
+  `r.lod_view()` as well as `r.lod_bias()`, adds the reach after both, and never does it for a level written
+  by hand (`scene::lod_start`).
+- **A test that runs xtask in a folder of its own writes a `trino.toml` there**: without one the command works on
+  the engine's own scenes and assets, whatever the working directory.
+- **A new way to draw a mesh asks `Cut`** (ADR 0132 §5, `renderer/cut.rs`): one that doesn't shows both
+  levels of a change whole, for a quarter of a second, and a still test never sees it.
+  `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.
+- **What a model's record keeps of its settings leaves `lods` out** (`bake.rs`): it changes other models'
+  bytes, not its own. A new manifest field that makes *another* asset does the same.
+- **A second color attribute on a mesh with none becomes its color** in the glTF export (`'ACTIVE'`): layer
+  weights added that way paint the model black in the game. Add a white `Color` first and leave it active
+  (`ground_tools._weigh`).
+- **Vertices at one place are several in an imported or exported mesh** (seams, sharp edges): a tool that
+  moves a vertex must move them together or the mesh cracks.
+- **A PC bake encodes the 3DS preview from the PC's master**, even where `assets/3ds/` overrides it: `ETC1` for
+  eleven textures, six of them 1024², took a clean bake of the old street from 28 to 256 s of CPU. Where the
+  preview does not matter, give the 3DS `RGB565`; and store a big art group on the PC
+  (`compression = { pc = "none" }`: 15 s more).
+- **A test that bakes the engine's `assets/` does it through `xtask/tests/support/engine_assets.rs`:** one bake
+  for the whole binary, without the old street. `engine_checks` baked once for each of its tests, so what one
+  asset group adds to a bake was paid about 85 times. The editor's tests have their own
+  (`ui_tests::engine_content`: each project starts with the baked folder and its record).
+- **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
+  ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
+- **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a
+  scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
+- **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
+  textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
 - **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
   (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
   per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone
@@ -2677,10 +2833,6 @@ cargo test --workspace
   Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
   A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
   and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
-- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
-  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
-  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
-  per-part materials there.
 - **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
   ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
   --drop x,y,z`.
@@ -3891,11 +4043,15 @@ cargo test --workspace
   the first `set_msaa(true)`: building them in every `PcRenderer::new` made parallel
   headless tests segfault in RADV. Goldens stay single-sampled.
 - **MSAA and SSAO meet in one pass on the PC.** With MSAA on, the scene's depth is the
-  multisampled target: the AO pass reads it through its own `AoPass` built for
-  `texture_depth_multisampled_2d` (the first sample), the scene pass stores that depth
-  only when AO follows, and the 2D after the AO draws single-sampled over the resolved
-  frame. An `AoPass` caches bind groups by size, not by view: invalidate it whenever
-  the depth view it reads is recreated (`set_msaa`, resizes).
+  multisampled target: the AO has its own `AoPass`, which copies the first sample once into
+  a single-sampled `R32Float` of the depth's size that its other passes read (ADR 0137). The scene pass stores that
+  depth only when AO follows, and the 2D after the AO draws single-sampled over the
+  resolved frame.
+- **A pass that holds a bind group over the depth forgets it when the depth is made again.**
+  `set_msaa` invalidated the 8-bit scene's passes and not the post stack's (`hdr_sets[1]`):
+  after 4x, 1x, 4x the occlusion and the shadow-map composite read the last frame drawn under
+  MSAA before (#310). A new such pass joins `PcRenderer::forget_msaa_depth` (MSAA) and the
+  loops of `rebuild_scene_targets` (sizes).
 - **MSAA and the per-pixel water share the scene pass on the PC.** The water's foam
   reads a copy of the scene's depth taken before the first water draw, so the pass
   splits there. With MSAA on, the first part holds its samples (`MsPass::Hold`: color
@@ -4034,9 +4190,18 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
+- **A trim strip's mip level `L` mixes rows on a grid from the sheet's top**, not from
+  the strip: a strip off the `2^L` grid bleeds earlier than its padding suggests, and
+  the sheet wraps top to bottom (`TrimLayout::bleed_level` does both).
+- **A "do the sides tile" check must compare the seam with the sharpest column step
+  inside, not a percentile:** a joint drawn on the sheet's edge failed a p99 rule
+  though the same joint tiled inside.
 - **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
   any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
   measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
+- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120): `bytes`, `levels` and
+  `memory_bytes` come from the format's choice (`texture::Choice`), so a new reader counts nothing itself;
+  it agrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.
@@ -4086,6 +4251,13 @@ cargo test --workspace
   it from the export (lights are not recognised, the `gltf` crate's punctual-lights
   feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
   is that joint's own matrix.
+- **A kit part's border is its outline in the socket's plane** (ADR 0126): open edges, or
+  where an end face meets the sides; a part that stops short of the socket has none. A socket
+  faces its empty's Blender -Y (glTF +Z): one turned the other way mates the part inside
+  out.
+- **A sheared matrix makes a box collide as its world bounds** (`box_turn`): anything that
+  shears a piece with a collider (a run on a slope) must give physics an upright, turned box
+  of its own.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web
@@ -4166,6 +4338,20 @@ cargo test --workspace
   dropped the wait itself, and only the compiler's warning said so.
 - **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
   the width the lit side lost.
+- **A picture of numbers without its `kind` bakes as a color** (ADR 0121): its levels are averaged in linear
+  light, its KTX2 is read through sRGB and `auto` takes a format that bends normals. Nothing fails; the
+  light is wrong. `scene check` refuses it in a material, code that names it gets no warning.
+- **Whatever draws a resolved item calls `DrawItem::draw_with`**, never `draw_model_matrix(.., &item.params)`:
+  `scene shot` did the second, and maps, layers, toon and submeshes' materials were missing from the very
+  pictures people look at, with every test of the renderer green. Compare a shot with and without.
+- **A byte of a normal map is `(v - 128) / 127`** on every path: with `v / 255 * 2 - 1` no byte is flat, and a
+  flat map tilts the light by 0.2 degrees everywhere.
+- **Edit a fragment in `SCENE_WGSL`, `shaders_tnl_lit.wgsl` or `linear.wgsl` and `renderer/surface.rs` may have
+  to follow:** it replaces pieces of those by their text and panics at the first surface when one is
+  gone. `webgl2_translates_every_module_and_its_twin` finds it without a GPU.
+- **Two endpoints a block don't hold three channels that go their own ways:** BC7 mode 6 alone left an
+  occlusion / roughness / metalness map at 22 to 25 dB. A new packed format is measured on channels that
+  are not correlated.
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.

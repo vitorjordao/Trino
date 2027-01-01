@@ -69,10 +69,13 @@ impl PcRenderer {
             no_layers: _,
             ao_pass: _,
             ao_pass_ms: _,
+            ao_copy: _,
             atmos_passes: _,
             linear_gpu: _,
             blend_gpu: _,
             toon_gpu: _,
+            surface_gpu: _,
+            last_surface: _,
             view_formats: _,
             msaa_sampled: _,
             paced,
@@ -134,6 +137,7 @@ impl PcRenderer {
             tri2d_verts: _,
             scissor: _,
             alpha_cutoff: _,
+            fading: _,
             back_faces: _,
             translucent_shadows: _,
             layer_phases: _,
@@ -217,6 +221,8 @@ impl PcRenderer {
             liquid_warned,
             toons,
             toon_slots,
+            surfaces,
+            surface_slots,
             mipmaps_on,
             meshes,
             dyn_slots,
@@ -229,9 +235,12 @@ impl PcRenderer {
             last_times,
             ao_view,
             mix_warned,
+            unnamed_warned,
+            data_maps,
             skies,
             blend_copies,
             shadow_view,
+            view,
             camera,
             light,
             clear,
@@ -277,6 +286,8 @@ impl PcRenderer {
         self.liquid_warned = *liquid_warned;
         self.toons = take(toons);
         self.toon_slots = take(toon_slots);
+        self.surfaces = take(surfaces);
+        self.surface_slots = take(surface_slots);
         self.camera = *camera;
         self.light = *light;
         self.tnl_ctx = None;
@@ -317,6 +328,7 @@ impl PcRenderer {
         self.post_seed = *post_seed;
         self.ao_view = *ao_view;
         self.shadow_view = *shadow_view;
+        self.view.take_over(view);
         self.stereo_view = *stereo_view;
         self.stereo_slider = *stereo_slider;
         self.safe_area = *safe_area;
@@ -341,6 +353,8 @@ impl PcRenderer {
         self.flash_monitor = *flash_monitor;
         self.flash_frames = *flash_frames;
         self.mix_warned = *mix_warned;
+        self.unnamed_warned = *unnamed_warned;
+        self.data_maps = *data_maps;
 
         // The quality as it was, dynamic resolution where it had got to.
         self.quality.refresh_hz = quality.refresh_hz;

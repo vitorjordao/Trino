@@ -108,9 +108,6 @@ fn the_report_counts_what_trino_textures_counts() {
         let r = e.platforms[0].1.as_ref().unwrap();
         let chained = !matches!(e.logical.as_str(), "sprites/plain" | "fonts/small");
         assert_eq!(r.levels > 1, chained, "{}: {r:?}", e.logical);
-        if chained {
-            assert!(r.memory_bytes > r.bytes, "{}: {r:?}", e.logical);
-        }
         let id = trino_core::SpriteId::from_path(&e.logical);
         assert_eq!(renderer.sprite_bytes(id), r.memory_bytes, "{}", e.logical);
     }

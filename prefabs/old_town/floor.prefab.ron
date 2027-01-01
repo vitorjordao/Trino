@@ -1,0 +1,1 @@
+(version: 13, root: (name: "floor", model: Some((path: "models/old_town_floor")), collider: Some((shape: Box(size: (3.0, 0.05, 3.0)), offset: (0.0, 0.025, 0.0)))))

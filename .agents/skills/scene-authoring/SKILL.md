@@ -106,6 +106,55 @@ A console that cannot hold the level in RAM loads it in pieces: declare the part
 Declare every part then: one declared part is enough for the level to be in pieces, and the others are held to no
 budget. `assets check` names them in a `note:`.
 
+## Modular kits: `kits/<name>.kit.ron` (issue #370, ADR 0126)
+
+A kit names parts that snap into levels. A scene places them as ordinary prefab instances.
+
+```ron
+(
+    footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 4.0,   // meters; `hide: 0.05`, `socket_grid: snap / 2`
+    parts: [(name: "wall", kind: "wall", prefabs: ["prefabs/kit/wall_a"], cells: (1, 1, 1))],
+    joins: [("wall.side", "wall.side"), ("wall.side", "corner.side"), ("wall.top", "roof.eave")],
+    runs: [(name: "retaining_wall", segments: ["prefabs/kit/rw_a"], cap: "prefabs/kit/rw_cap",
+            ends: "prefabs/kit/rw_end", max_turn: 12)],
+)
+```
+
+Assembling as text:
+- A part whose ends differ names two socket types (`snap.left`, `snap.right`); the one that
+  closes a row (a verge) is declared `end_piece: true` and has one of the two only.
+- A run's cap is exactly as long as its segments; its end starts where the run stops.
+- A part's origin is the middle of its footprint's floor, so a level is built on the `snap` grid:
+  with a 3 m footprint, walls in a row are at x = 0, 3, 6 and their ends at ±1.5 of each.
+- `rot: (0, 90, 0)` turns a part; kits are built for quarter turns.
+- Two parts meet where their sockets sit on each other. `cargo xtask kit check <kit> [--json]`
+  says which borders do not match and which faces would z-fight.
+- `cargo xtask kit stress <kit> --out sheet.png [--scene x.scene.ron]` writes the assemblies that
+  break kits as a scene (open it in the editor) and its sheet.
+- `cargo xtask kit list [--json]` lists the project's kits.
+- Replacing a part: change its `prefab.path` to another part of the same kind; its overrides stay.
+- Say what an instance is with `kit: Some((kit: "kits/town", part: "footing"))` (scene 18). The
+  Kit tab writes it. `scene check` then names each `foundation` part that floats above the ground,
+  the ground being the entities tagged `ground` (or on the `ground` physics layer) with a box or
+  ramp collider.
+- A run: an entity with a `points` prop (`Vec3s`, drawn as a path gizmo) and
+  `run: Some((kit: "kits/town", name: "retaining_wall", seed: 3, ground: Slope))` becomes the
+  pieces on resolve. `ground` is `None` (follow the path's own heights), `Slope` or `Step`.
+  Its boxes are turned about Y, exact for casts and overlaps. The `CharacterController` meets
+  their world bounds, so a diagonal segment is cut into short boxes (up to 6 for 3 m at 45
+  degrees, 0.25 m of excess); each is a node and a solid, so a run along an axis costs least.
+- `loosen: Some((seed: 1, turn: 2.0, offset: 0.03, scale: 0.02))` crooks an instance (or a run's
+  pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
+  hides are cut with a warning. In the editor: Arrange > Loosen.
+
+The engine's own kit is `kits/old_town.kit.ron` (old houses and a garden wall run), and
+`scenes/old_town_kit.scene.ron` builds a house and two walls from it. Its models are in the
+asset group `old_town`: a scene that uses them says `requires: ["boot", "old_town"]`.
+
+Planning a kit (issue #364): pick the footprint from the smallest room the game needs, make
+`snap` half of it, and list walls, corners (in and out), openings, a foundation and a roof edge
+before any variant. Every variant of a part keeps the borders untouched.
+
 ## Per-platform variants (`platforms`)
 
 One scene, three looks — no `cfg` in game code. A platform without a variant draws the
@@ -207,6 +256,17 @@ platforms: (
 
 Each component ends up in `SceneNode` / `Entity`, and in TSCN and codegen. Keep these
 rules in mind:
+- **Let the bake make the levels** (ADR 0132): `lods = { levels = 3, error = [0.004, 0.012,
+  0.04] }` on the model in the manifest, then `lod: Auto` on the entity instead of a list. Each
+  level starts where its error is one pixel for the entity's scale, the camera's angle, the
+  picture's lines and the quality preset's `lod_bias`. `Auto(pixels: 2.0)` allows two pixels (half
+  the distance), `cull: 300.0` draws nothing past 300 m, `impostor: "impostors/hut"` ends the chain
+  in a billboard. `scene check` names the entity whose model has no `lods`. A list written by hand
+  keeps its distances.
+- A level once drawn stays until the camera is 10 % nearer than its start, and on the PC and the
+  Web it comes in over 0.25 s. Code that walks nodes itself keeps a `LodState` per node
+  (`draw_nodes_opts` with `NodeOpts::lod`), or one per slot for `EntityStore::draw_in_opts`: one set for
+  each view. `EntityStore::draw` and `draw_in` remember nothing and change at once.
 - **LOD levels resolve per platform** (`LodDef::distance_on`): `At(d)` moves a level,
   `Never` skips it (the previous level keeps drawing). An impostor level needs the
   impostor baked; otherwise `scene check` warns and that level draws nothing. Games draw a
@@ -355,6 +415,13 @@ model: Some((path: "models/house", materials: ["materials/wall", "materials/roof
   count differs from the model's submeshes). At most 8. Works on
   prefab parts and through prefab overrides. An unknown material is a warning; a material's
   `water` is ignored on a range.
+- **A material with `maps` or `layers`** (normal, roughness and height maps, blended pictures; ADR 0121,
+  `add-asset` › Data maps) draws them on the PC and the Web: each range may have its own. The editor, the
+  scene player and `scene shot` show them. A game that draws a baked scene itself calls
+  `baked.draw(r, &NodeView { root, time, eye, visible, access })`, an exported one
+  `scene::draw_nodes_surfaced(r, nodes, &view, surface_sets())`, and with entities
+  `store.spawn_surfaced(r, nodes, sets)`: `draw_nodes` and `spawn_nodes` know no table, draw the textures
+  alone and warn once.
 - Platform variants swap `model` and `material`, not `materials`: a variant that swaps in a
   model with another range count needs its own entity.
 - `scene budget` counts one draw per range (with each range's RSP/GPU plan); `draw_nodes` and
@@ -574,6 +641,16 @@ its own file, not in the scenes that use it.
   its flow in UVs per second. `scene check` reports out-of-range fields. Games call
   `Renderer::set_water(time, ripples)` every frame; a scene played by `apps/pc` or
   the editor gets the clock and the editor's ripples.
+
+- **A portal joins two cells, and what stands in no cell is always drawn.** A room with one door needs a
+  small cell outside the door too (`porch` in `prefabs/old-street/house-a.prefab.ron`), and the room's
+  camera still pays for the street outside: 330 draw calls, more than the street view's 270 (issue #377). Cells don't turn with a prefab.
+- **An instance override has no `materials`**: a prefab placed twice has the same material per submesh.
+- `light.ground_color` costs the N64 its RSP path; a scene with `linear_light` doesn't need it.
+- The consoles' copy of a place is the same scene: big light models under
+  `platforms: (pc: Some((disabled: true)), web: ..)` beside the parts under `n64` and `n3ds`
+  (`scenes/old-street.scene.ron`). Textured faces over 3 units deep are split on the N64's CPU
+  (`scene budget` says "texture needing splits").
 
 - Logical paths, not file paths: `models/crate`, `materials/wood`, `prefabs/tree`.
 - Rotations are degrees in files, radians in `trino_core`.

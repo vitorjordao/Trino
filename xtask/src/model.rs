@@ -12,12 +12,13 @@ use trino_asset_pipeline::topology::{
     Profile as TopoProfile, Severity as TopoSeverity, TopologyConfig, TopologyOptions,
     TopologyReport, analyze as analyze_topology,
 };
+use trino_asset_pipeline::trim::ModelTrim;
 use trino_asset_pipeline::{ModelOptions, bake_model, clip_names};
 use trino_core::Mesh;
 use trino_core::perf::FRAME_30FPS_US;
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]
+  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--trim layout] [--json]
     (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes, topology)
   cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>
   cargo xtask model intake <file.glb|.gltf> [--as prop|character] [--height <metres>] [--json]
@@ -52,6 +53,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     let mut flag_joint_bounds = false;
     let mut flag_fps: Option<f32> = None;
     let mut flag_once: Option<Vec<String>> = None;
+    let mut flag_trim: Option<String> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match *a {
@@ -80,6 +82,13 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
                 }
             },
             "--smooth" => flag_smooth = true,
+            "--trim" => match it.next() {
+                Some(v) => flag_trim = Some(v.to_string()),
+                None => {
+                    eprintln!("xtask: --trim needs a layout of assets/trims/");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--mirror-x" => flag_mirror_x = true,
             "--submeshes" => flag_submeshes = true,
             "--joint-bounds" => flag_joint_bounds = true,
@@ -157,6 +166,8 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             if compressed {
                 r.add_compression(&path, &opts);
             }
+            r.add_trim(root, &path, &opts, flag_trim.as_deref());
+            r.add_levels(root, file);
             r
         })
         .and_then(|mut r| {
@@ -329,12 +340,21 @@ pub struct Report {
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
     pub submeshes: Vec<SubmeshReport>,
+    /// The data maps the glTF's own materials name, which no bake reads by
+    /// itself: what to make sprites of and give `[models.x] maps` (#365).
+    pub gltf_maps: Vec<(String, Vec<(&'static str, String)>)>,
     /// Baked-mesh topology analysis (issue #392).
     pub topology: TopologyReport,
     /// Print the full topology finding list in text output (`--topology`).
     pub show_topology: bool,
     /// Topology errors fail the gate (`--strict`).
     pub strict: bool,
+    /// Submeshes textured with a trim sheet (issue #369): the strips their
+    /// faces sit on. Their problems are in `errors` and `warnings`.
+    pub trim: Vec<ModelTrim>,
+    /// The levels of detail the bake makes of it (the manifest's `lods`,
+    /// issue #376). Empty for a file, and for a model without any.
+    pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -410,6 +430,44 @@ fn pose(root: &Path, model: &str, rest: &[&str]) -> ExitCode {
 }
 
 impl Report {
+    /// The levels the manifest asks for of `models/<name>`.
+    pub fn add_levels(&mut self, root: &Path, file: &str) {
+        let Some(name) = file.strip_prefix("models/") else {
+            return;
+        };
+        if Path::new(file).exists() || !root.join("assets/manifest.toml").exists() {
+            return;
+        }
+        match trino_asset_pipeline::lods::report(&root.join("assets"), name) {
+            Ok(levels) => self.levels = levels,
+            // (The sockets are of the same file: it would be said twice.)
+            Err(e) => return self.errors.push(format!("lods: {e}")),
+        }
+        let loose = trino_asset_pipeline::lods::loose_sockets(&root.join("assets"), name);
+        let loose = loose.unwrap_or_else(|e| {
+            self.errors.push(format!("sockets: {e}"));
+            Vec::new()
+        });
+        for (socket, off) in loose {
+            let why = match off.is_finite() {
+                true => format!("the mesh ends {:.1} mm from it", off * 1000.0),
+                false => "it faces nowhere".to_string(),
+            };
+            self.warnings.push(format!(
+                "socket `{socket}` holds no end of the mesh: {why}, and only what is within \
+                 1 mm of its plane stays in every level (two parts with different levels will \
+                 show a gap)"
+            ));
+        }
+        for l in self.levels.iter().filter(|l| !l.drawn) {
+            self.warnings.push(format!(
+                "{} is never drawn: another level has no more triangles and is no farther \
+                 from the model (give it a larger error, or ask for fewer levels)",
+                l.path
+            ));
+        }
+    }
+
     /// `--compressed`: every clip as `ANMC` would be (bytes, keys, worst error).
     pub fn add_compression(&mut self, path: &Path, opts: &ModelOptions) {
         let bounds = opts.anim_compression.unwrap_or_default();
@@ -417,6 +475,70 @@ impl Report {
             Ok(r) => self.compression = Some(r),
             Err(e) => self.warnings.push(format!("compression: {e}")),
         }
+    }
+
+    /// The UVs of every submesh textured with a sheet of a layout of the
+    /// project at `root` (or, with `forced`, every face against that one).
+    pub fn add_trim(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        opts: &ModelOptions,
+        forced: Option<&str>,
+    ) {
+        let (layouts, errors) = trino_scene::trim::load_layouts(root);
+        // A layout that cannot be read is an error: its strips go unchecked.
+        self.errors.extend(errors);
+        if forced.is_some() && layouts.is_empty() {
+            self.errors
+                .push("--trim: the project has no layout under assets/trims/".into());
+        }
+        match trino_asset_pipeline::trim::check_model(path, opts, &layouts, forced) {
+            Ok(found) => {
+                for t in &found {
+                    let (errors, warnings) = t.messages();
+                    self.errors.extend(errors);
+                    self.warnings.extend(warnings);
+                }
+                self.trim = found;
+            }
+            Err(e) => self.errors.push(format!("trim: {e}")),
+        }
+    }
+
+    /// `,"trim":[..]` of the JSON; empty without a trim sheet.
+    fn trim_json(&self) -> String {
+        if self.trim.is_empty() {
+            return String::new();
+        }
+        let list: Vec<serde_json::Value> = self
+            .trim
+            .iter()
+            .map(|t| {
+                let faces: Vec<serde_json::Value> = t
+                    .issues
+                    .iter()
+                    .map(|i| {
+                        serde_json::json!({
+                            "face": i.face,
+                            "at": i.at,
+                            "error": i.problem.is_error(),
+                            "message": i.message(t.density),
+                        })
+                    })
+                    .collect();
+                let strips: serde_json::Map<String, serde_json::Value> = t
+                    .strips
+                    .iter()
+                    .map(|(n, c)| (n.clone(), (*c).into()))
+                    .collect();
+                serde_json::json!({
+                    "layout": t.layout, "sheet": t.sheet,
+                    "faces": t.faces(), "strips": strips, "issues": faces,
+                })
+            })
+            .collect();
+        format!(",\"trim\":{}", serde_json::Value::Array(list))
     }
 
     /// Measure every clip (`--anim`): their warnings join the report's.
@@ -480,6 +602,25 @@ impl Report {
                 )
             })
             .collect();
+        let levels: Vec<String> = self
+            .levels
+            .iter()
+            .map(|l| {
+                let starts = l.starts.iter().map(|(t, d)| format!("\"{}\":{d}", t.key()));
+                format!(
+                    "{{\"path\":{},\"triangles\":{},\"vertices\":{},\"bytes\":{},\"error_m\":{},\"allowed_m\":{},\"drawn\":{},\"starts_m\":{{{}}}}}",
+                    quote(&l.path),
+                    l.tris,
+                    l.verts,
+                    l.bytes,
+                    l.error,
+                    l.allowed,
+                    l.drawn,
+                    starts.collect::<Vec<_>>().join(",")
+                )
+            })
+            .collect();
+        let levels = levels.join(",");
         let boxes: Vec<String> = self
             .joint_bounds
             .iter()
@@ -622,11 +763,12 @@ impl Report {
                 findings.join(","),
             )
         };
+        let trim = self.trim_json();
         let texel = self.texel.as_ref().map_or(String::new(), |t| {
             format!("\"texel_density\":{},", texel_json(t))
         });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -658,6 +800,14 @@ impl Report {
                     r.opaque,
                     r.radius
                 ))
+                .collect::<Vec<_>>()
+                .join(","),
+            self.gltf_maps
+                .iter()
+                .map(|(material, maps)| {
+                    let maps = maps.iter().map(|(field, of)| format!(",\"{field}\":{}", quote(of)));
+                    format!("{{\"material\":{}{}}}", quote(material), maps.collect::<String>())
+                })
                 .collect::<Vec<_>>()
                 .join(","),
             n64_draw_us(self.verts, self.tris),
@@ -715,6 +865,40 @@ impl Report {
                     "warning"
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
+        if !self.levels.is_empty() {
+            s += "  levels of detail (`lod: Auto` in a scene; from where, at the model's own \
+                  size and 60 degrees of view):\n";
+        }
+        for l in &self.levels {
+            let from = l
+                .starts
+                .iter()
+                .map(|(t, d)| format!("{} {d:.1} m", t.label()));
+            s += &format!(
+                "    {}: {} triangles ({:.0}%), {} vertices, {:.1} KB, {:.1} mm off of the {:.1} \
+                 allowed; {}\n",
+                l.path,
+                l.tris,
+                100.0 * l.tris as f32 / self.tris.max(1) as f32,
+                l.verts,
+                l.bytes as f32 / 1024.0,
+                l.error * 1000.0,
+                l.allowed * 1000.0,
+                match l.drawn {
+                    true => from.collect::<Vec<_>>().join(", "),
+                    false => "never drawn".to_string(),
+                }
+            );
+        }
+        if !self.gltf_maps.is_empty() {
+            s += "  data maps its materials name (not baked by themselves: make them sprites \
+                  with a `kind`, then `maps` on the model):\n";
+            for (material, maps) in &self.gltf_maps {
+                let maps = maps.iter().map(|(field, of)| format!("{field} `{of}`"));
+                let maps: Vec<String> = maps.collect();
+                s += &format!("    `{material}`: {}\n", maps.join(", "));
             }
         }
         if !self.submeshes.is_empty() {
@@ -852,6 +1036,21 @@ impl Report {
                 } else {
                     " — not baked so (manifest: anim_compression = true)"
                 }
+            );
+        }
+        for t in &self.trim {
+            let strips: Vec<String> = t
+                .strips
+                .iter()
+                .filter(|s| s.1 > 0)
+                .map(|(n, c)| format!("{n} {c}"))
+                .collect();
+            s += &format!(
+                "  trim `{}` ({}): {} faces; {}\n",
+                t.layout,
+                t.sheet,
+                t.faces(),
+                strips.join(", ")
             );
         }
         // `--topology` listed those above, with their severity.
@@ -1027,9 +1226,12 @@ pub fn inspect_with_topology(
         anmc: mesh.compressed_clips(),
         submeshes,
         texel: None,
+        gltf_maps: trino_asset_pipeline::gltf_map_names(path),
         topology,
         show_topology,
         strict,
+        trim: Vec::new(),
+        levels: Vec::new(),
     })
 }
 
@@ -1461,7 +1663,7 @@ fn shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
             root,
             &scenes,
             family,
-            trino_render_wgpu::PostView::Game,
+            &crate::post::Look::default(),
             render_size,
             None,
             time,

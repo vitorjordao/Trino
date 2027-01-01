@@ -46,12 +46,15 @@ use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
 use super::OFFSCREEN_FORMAT;
 use super::affine;
 use super::batch::TexKey;
+use super::cut::Cut;
+use super::debug_view::{self, ViewNote};
 use super::linear;
 use super::see_through::{Other, Reach};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("shaders_tnl_lit.wgsl")
 );
@@ -60,6 +63,7 @@ pub(crate) const MESH_WGSL: &str = concat!(
 /// screen-space pass shares (`water.wgsl`) and its entry points.
 pub(crate) const MESH_WATER_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("water.wgsl"),
     include_str!("shaders_tnl_water.wgsl")
@@ -391,10 +395,13 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 }
 
 /// The copy of a cutout draw: the first alpha it keeps
-/// (`Renderer::set_alpha_cutoff`, ADR 0085), in the top byte the last
-/// palette entry leaves free.
-pub fn cutoff_instance(mut inst: GpuInstance, first: u8) -> GpuInstance {
-    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (first as u32) << 24;
+/// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
+/// entry leaves free, and its share of a change of detail (ADR 0132) in the
+/// detail scale's word, four bits over the shape flags and the sign.
+pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
+    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
+    let share = cut.share_bits();
+    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
     inst
 }
 
@@ -726,6 +733,9 @@ pub struct DrawKey<'a> {
     /// Opaque, translucent, additive or multiply (every copy sorted on its
     /// own) or water (the instance names its set, [`water_instance`]).
     pub pass: MeshPass,
+    /// What it says of itself for the frame's debug view; `None` without
+    /// one (`debug_view.rs`).
+    pub view: Option<ViewNote>,
 }
 
 /// The GPU T&L path's pipelines, resident meshes and per-frame streams.
@@ -787,6 +797,23 @@ pub struct GpuTnl {
     source: MeshSource,
     /// Posing scratch.
     skin: Box<[Mat34; trino_core::render3d::POSE_JOINTS]>,
+    /// The last draw's [`DrawKey::view`]: every draw of a frame has one, or
+    /// none has.
+    view: Option<ViewNote>,
+    /// Beside the instances, the `misc` that `vs_view` reads in their place
+    /// ([`view_misc`]): empty without a view.
+    tags: Vec<[u32; 4]>,
+    pending_tags: Vec<[u32; 4]>,
+}
+
+/// What a debug view needs to know of a draw call ([`GpuTnl::view_call`]).
+pub(super) struct ViewCall {
+    /// It writes depth.
+    pub opaque: bool,
+    pub cutout: bool,
+    /// Its surface has maps.
+    pub maps: bool,
+    pub faces: Faces,
 }
 
 fn align(n: u64, to: u64) -> u64 {
@@ -806,8 +833,8 @@ fn identity_rows() -> Vec<[f32; 4]> {
 pub const MESH_PIPES: usize = 22;
 
 /// Which faces a pipeline rasterizes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Faces {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Faces {
     Front,
     /// A double-sided translucent draw's first pass: the far side of a
     /// convex shape, under its near side.
@@ -1006,6 +1033,9 @@ impl GpuTnl {
             opaque_done: false,
             source: src,
             skin: Box::new([Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS]),
+            view: None,
+            tags: Vec::new(),
+            pending_tags: Vec::new(),
         }
     }
 
@@ -1170,7 +1200,7 @@ impl GpuTnl {
         params: &ModelParams,
         room: u64,
     ) -> Kept {
-        let shared = shares_vertices(mesh.vertices.len(), mesh.indices.len(), params);
+        let shared = self.shares(mesh.vertices.len(), mesh.indices.len(), params);
         let recorded = mesh_key(key, 0);
         let last = self.pending.last().filter(|d| d.model == recorded);
         let Some(mirrored) = last.map(|d| d.mirrored) else {
@@ -1289,7 +1319,7 @@ impl GpuTnl {
             return 0;
         }
         let corners = tris.len() * 3;
-        let shared = shares_vertices(mesh.vertices.len(), corners, params);
+        let shared = self.shares(mesh.vertices.len(), corners, params);
         let count = if shared { mesh.vertices.len() } else { corners };
         let created = &mut self.buffers_created;
         let have = self.meshes.remove(&model);
@@ -1425,6 +1455,12 @@ impl GpuTnl {
         self.meshes.values().map(|m| m.bytes).sum()
     }
 
+    /// [`shares_vertices`], but under a view that tells a triangle's corners
+    /// apart.
+    fn shares(&self, vertices: usize, indices: usize, params: &ModelParams) -> bool {
+        !self.view.is_some_and(|v| v.corners) && shares_vertices(vertices, indices, params)
+    }
+
     /// Forget the last frame's streams.
     pub fn begin_frame(&mut self) {
         self.ctxs.clear();
@@ -1433,9 +1469,8 @@ impl GpuTnl {
         self.joint_last = 0;
         self.instances.clear();
         self.batches.clear();
-        self.pending.clear();
-        self.pending_inst.clear();
-        self.opaque_done = false;
+        self.tags.clear();
+        self.end_batch();
     }
 
     /// Record a draw of `instances` copies of `key.mesh` with `ctx`. A
@@ -1445,6 +1480,7 @@ impl GpuTnl {
         if instances.is_empty() {
             return;
         }
+        self.view = key.view;
         let c = mesh_ctx(ctx);
         if self.last_ctx != Some(c) {
             self.ctxs.push(c);
@@ -1497,7 +1533,11 @@ impl GpuTnl {
             let mut shape = pose.under(key.mesh, &Mat34 { m: inst.model });
             shape.mirrored = shape.mirrored != behind;
             let at = self.pending_inst.len() as u32;
-            self.pending_inst.push(shaped_instance(*inst, shape));
+            let inst = shaped_instance(*inst, shape);
+            self.pending_inst.push(inst);
+            if let Some(note) = key.view {
+                self.pending_tags.push(view_misc(&key, &inst, note));
+            }
             if key.pass == MeshPass::Opaque {
                 if run.mirrored != shape.mirrored && run.count > 0 {
                     self.pending.push(run);
@@ -1670,6 +1710,7 @@ impl GpuTnl {
     pub fn end_batch(&mut self) {
         self.pending.clear();
         self.pending_inst.clear();
+        self.pending_tags.clear();
         self.opaque_done = false;
     }
 
@@ -1693,6 +1734,10 @@ impl GpuTnl {
                 let d = self.pending[i as usize];
                 let src = &self.pending_inst[d.first as usize..(d.first + d.count) as usize];
                 self.instances.extend_from_slice(src);
+                if self.view.is_some() {
+                    let tags = d.first as usize..(d.first + d.count) as usize;
+                    self.tags.extend_from_slice(&self.pending_tags[tags]);
+                }
             }
             let instances = first..self.instances.len() as u32;
             let faces: &[Faces] = match (head.pass, head.double_sided) {
@@ -1861,6 +1906,19 @@ impl GpuTnl {
         (base, lin)
     }
 
+    /// Whether any draw call of `range` reads a surface's maps
+    /// (`surface.rs`), in the base tier and in the linear one.
+    pub fn any_surface(&self, range: Range<u32>) -> (bool, bool) {
+        let (mut base, mut lin) = (false, false);
+        for b in self.batches(range) {
+            if b.texture.is_some_and(|t| t.has_maps()) {
+                lin |= b.linear.is_some();
+                base |= b.linear.is_none();
+            }
+        }
+        (base, lin)
+    }
+
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
     /// pipelines). `texture` gives a draw's group 1, `lights` the lit
     /// draws' group 3, `water` the water draws', `linear` the linear tier's
@@ -1879,6 +1937,8 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
+        // A surface's, in the base tier and in the linear one.
+        maps: [Option<&super::surface::SurfacePipes>; 2],
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1928,9 +1988,22 @@ impl GpuTnl {
                     pass.set_bind_group(3, lights, &[]);
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
+            } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
+                let Some(pipes) = maps[0] else {
+                    continue;
+                };
+                // (The lights are bound below, as any lit draw's.)
+                pass.set_pipeline(pipes.mesh.get(linear_slot(b.pipe as usize)));
             } else if let Some(block) = b.linear {
                 let Some((pipes, sets)) = linear else {
                     continue;
+                };
+                let pipes = match b.texture {
+                    Some(t) if t.has_maps() => match maps[1] {
+                        Some(p) => &p.mesh,
+                        None => continue,
+                    },
+                    _ => pipes,
                 };
                 pass.set_pipeline(pipes.get(linear_slot(b.pipe as usize)));
                 pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
@@ -1952,26 +2025,110 @@ impl GpuTnl {
             } else if b.lit {
                 pass.set_bind_group(3, lights, &[]);
             }
-            pass.set_bind_group(1, texture(b.texture), &[]);
-            pass.set_bind_group(
-                2,
-                &self.bg,
-                &[(b.ctx as u64 * self.ctx_stride) as u32, b.joints],
-            );
-            pass.set_vertex_buffer(0, mesh.buf.slice(..));
-            if let Some(indices) = mesh.indices.as_ref().filter(|_| mesh.indexed) {
-                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
-            } else if let Some(corners) = self.rewound.as_ref().filter(|_| b.mirrored) {
-                pass.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
-            } else {
-                pass.draw(0..mesh.verts, b.instances.clone());
-            }
+            self.draw_batch(pass, b, mesh, texture(b.texture));
             calls += 1;
         }
         calls
     }
+
+    /// Draw `b` with the pipeline and the group 3 that are set.
+    fn draw_batch(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        b: &GpuBatch,
+        mesh: &GpuMesh,
+        texture: &wgpu::BindGroup,
+    ) {
+        pass.set_bind_group(1, texture, &[]);
+        pass.set_bind_group(
+            2,
+            &self.bg,
+            &[(b.ctx as u64 * self.ctx_stride) as u32, b.joints],
+        );
+        pass.set_vertex_buffer(0, mesh.buf.slice(..));
+        if let Some(indices) = mesh.indices.as_ref().filter(|_| mesh.indexed) {
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
+        } else if let Some(corners) = self.rewound.as_ref().filter(|_| b.mirrored) {
+            pass.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
+        } else {
+            pass.draw(0..mesh.verts, b.instances.clone());
+        }
+    }
+
+    /// Number draw call `batch` for the frame's debug view (the two passes
+    /// over a double-sided translucent copy are one draw) and say what it
+    /// is; `None` for one that no view draws: a toon outline's hull.
+    pub(super) fn view_call(&mut self, batch: u32, number: &mut u32) -> Option<ViewCall> {
+        let b = &self.batches[batch as usize];
+        if b.outline || !self.meshes.contains_key(&b.model) {
+            return None;
+        }
+        let (pass, faces, _, cutout) = pipe_kind(b.pipe as usize);
+        for i in b.instances.clone() {
+            if let Some(tag) = self.tags.get_mut(i as usize) {
+                tag[1] = tag[1] & !debug_view::CALL | *number & debug_view::CALL;
+            }
+        }
+        *number += (faces != Faces::Back) as u32;
+        Some(ViewCall {
+            opaque: pass == MeshPass::Opaque,
+            cutout,
+            maps: b.texture.is_some_and(|t| t.has_maps()),
+            faces,
+        })
+    }
+
+    /// The [`view_misc`] of the frame's instances, for vertex buffer 2.
+    pub(super) fn view_tags(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.tags)
+    }
+
+    /// Draw `batch` again with the view's pipeline, which is set.
+    pub(super) fn record_view<'a>(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        batch: u32,
+        texture: &dyn Fn(Option<TexKey>) -> &'a wgpu::BindGroup,
+    ) {
+        let b = &self.batches[batch as usize];
+        if let Some(mesh) = self.meshes.get(&b.model) {
+            pass.set_vertex_buffer(1, self.inst_buf.slice(..));
+            self.draw_batch(pass, b, mesh, texture(b.texture));
+        }
+    }
+}
+
+/// What [`cutoff_instance`] wrote.
+fn cut_of_instance(inst: &GpuInstance) -> Cut {
+    let (first, w) = (inst.palette[3] >> 24, inst.misc[3]);
+    Cut::of_bits((first | (w >> 19 & 15) << 8 | (w >> 31) << 12) as u16)
+}
+
+/// The `misc` that `vs_view` reads of a copy of `key`'s draw in its
+/// instance's place: the same but for what no view shows, where the draw's
+/// tag goes ([`debug_view::tag`], [`debug_view::cut_tag`]; `debug_view_mesh.wgsl`
+/// puts it together again). `y`, the emissive: the draw call and the cut. In
+/// `z`, over the light set, the lamps and a gloss only a lit draw has: 8..16
+/// the gloss, 16..19 the water set, 19..22 the LOD's slot, 22 water, 23 the
+/// linear light. The metal is in the palette already, `FLAG_PAINTED` in `z`.
+fn view_misc(key: &DrawKey<'_>, inst: &GpuInstance, note: ViewNote) -> [u32; 4] {
+    let [x, _, z, w] = inst.misc;
+    let water = (key.pass == MeshPass::Water).then_some(z >> 16 & 7);
+    let cut = key.cutout.then(|| cut_of_instance(inst));
+    let tag = debug_view::tag(key.params, note, false, water);
+    let held = (tag & 255) << 8
+        | (tag >> 21 & 7) << 16
+        | (tag >> 16 & 7) << 19
+        | (water.is_some() as u32) << 22
+        | (key.linear.is_some() as u32) << 23;
+    [
+        x,
+        debug_view::cut_tag(key.pass == MeshPass::Opaque, cut, note.shows),
+        z & !0x0FFF_FF00 | held,
+        w,
+    ]
 }
 
 /// What a compressed texture's alpha does ([`super::SpriteAlpha`]), read
@@ -1990,7 +2147,7 @@ pub fn bc_alpha_class(format: super::CompressedFormat, blocks: &[u8]) -> super::
             (0..16).map(move |t| values[((bits >> (3 * t)) & 7) as usize])
         })),
         F::Bc1 | F::Bc7 => bc_alpha(format, blocks).into(),
-        F::Etc2Rgb8 => SpriteAlpha::Opaque,
+        F::Etc2Rgb8 | F::Bc4 | F::Bc5 => SpriteAlpha::Opaque,
         F::Etc2Rgba8 | F::Astc4x4 => SpriteAlpha::Blend,
     }
 }
@@ -2045,6 +2202,8 @@ pub fn bc_alpha(format: super::CompressedFormat, blocks: &[u8]) -> bool {
                 _ => true,
             }
         }),
+        // One and two channels: no alpha at all.
+        F::Bc4 | F::Bc5 => false,
         // Not read from the blocks: the caller knows (the Web's KTX2).
         F::Etc2Rgb8 => false,
         F::Etc2Rgba8 | F::Astc4x4 => true,
@@ -2254,6 +2413,32 @@ pub(super) fn linear_pipelines(
     })
 }
 
+/// The pipelines of the draws with maps (`surface.rs`), in [`linear_slot`]
+/// order: the lit or the linear ones' with other modules. `fs`: as it is,
+/// cut, multiplied.
+pub(super) fn surface_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    (vs, fs): (&'static str, [&'static str; 3]),
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> Family<LINEAR_MESH_PIPES> {
+    let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    Family::new(move |slot| {
+        let i = LINEAR_PIPES[slot];
+        let (pass, _, _, cut) = pipe_kind(i);
+        let fs = if pass == MeshPass::Multiply {
+            fs[2]
+        } else if cut {
+            fs[1]
+        } else {
+            fs[0]
+        };
+        mesh_pipeline(&device, i, (&shader, &layout, vs, fs), samples, format)
+    })
+}
+
 /// The toon ramp pipelines (`toon.rs`), in [`linear_slot`] order, reading
 /// per-vertex toon attributes from vertex buffer slot 2 (`@location(15)`).
 pub(super) fn toon_pipelines(
@@ -2431,6 +2616,78 @@ pub(super) fn mesh_pipeline(
     mesh_pipeline_impl(device, i, (module, layout, vs, fs), samples, format, false)
 }
 
+const VERTEX_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    0 => Float32x3,
+    1 => Float32x3,
+    2 => Float32x3,
+    3 => Uint8x4,
+    4 => Float32x2,
+    5 => Uint8x4,
+    6 => Uint8x4,
+];
+const INSTANCE_ATTRS: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+    7 => Float32x4,
+    8 => Float32x4,
+    9 => Float32x4,
+    10 => Float32x4,
+    11 => Float32x4,
+    12 => Float32x4,
+    13 => Uint32x4,
+    14 => Uint32x4,
+];
+/// The same without `misc`, which a view reads from a buffer of its own.
+const VIEW_INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = {
+    let [a, b, c, d, e, f, _, palette] = INSTANCE_ATTRS;
+    [a, b, c, d, e, f, palette]
+};
+const VIEW_MISC_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![13 => Uint32x4];
+
+/// The mesh and instance streams.
+const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] = [
+    wgpu::VertexBufferLayout {
+        array_stride: MESH_VERTEX_STRIDE,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &VERTEX_ATTRS,
+    },
+    wgpu::VertexBufferLayout {
+        array_stride: INSTANCE_STRIDE,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &INSTANCE_ATTRS,
+    },
+];
+
+/// The debug views': `misc` comes from [`GpuTnl::view_tags`]. No location
+/// past the instances' own is taken: 15, WebGL2's last, is free for a stream
+/// of the mesh's.
+pub(super) const VIEW_BUFFERS: [wgpu::VertexBufferLayout<'static>; 3] = {
+    let [vertices, _] = MESH_BUFFERS;
+    let instances = wgpu::VertexBufferLayout {
+        array_stride: INSTANCE_STRIDE,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &VIEW_INSTANCE_ATTRS,
+    };
+    let misc = wgpu::VertexBufferLayout {
+        array_stride: 16,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &VIEW_MISC_ATTRS,
+    };
+    [vertices, instances, misc]
+};
+
+/// Front faces are counter-clockwise in the engine's Y-down screen space
+/// (`tessellate_with`'s positive area), which is clockwise in Y-up clip space.
+pub(super) fn primitive(faces: Faces) -> wgpu::PrimitiveState {
+    wgpu::PrimitiveState {
+        front_face: wgpu::FrontFace::Cw,
+        cull_mode: match faces {
+            Faces::Front => Some(wgpu::Face::Back),
+            Faces::Back => Some(wgpu::Face::Front),
+            Faces::Both => None,
+        },
+        ..Default::default()
+    }
+}
+
 fn mesh_pipeline_impl(
     device: &wgpu::Device,
     i: usize,
@@ -2440,45 +2697,16 @@ fn mesh_pipeline_impl(
     toon_slot: bool,
 ) -> wgpu::RenderPipeline {
     let (pass, faces, lit, _) = pipe_kind(i);
-    let vertex_attrs = wgpu::vertex_attr_array![
-        0 => Float32x3,
-        1 => Float32x3,
-        2 => Float32x3,
-        3 => Uint8x4,
-        4 => Float32x2,
-        5 => Uint8x4,
-        6 => Uint8x4,
-    ];
-    let instance_attrs = wgpu::vertex_attr_array![
-        7 => Float32x4,
-        8 => Float32x4,
-        9 => Float32x4,
-        10 => Float32x4,
-        11 => Float32x4,
-        12 => Float32x4,
-        13 => Uint32x4,
-        14 => Uint32x4,
-    ];
     let toon_attrs = [wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Uint8x4,
         offset: 4,
         shader_location: 15,
     }];
-    let buffers_2 = [
-        wgpu::VertexBufferLayout {
-            array_stride: MESH_VERTEX_STRIDE,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &vertex_attrs,
-        },
-        wgpu::VertexBufferLayout {
-            array_stride: INSTANCE_STRIDE,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &instance_attrs,
-        },
-    ];
+    let buffers_2 = MESH_BUFFERS;
+    let [vertices, instances] = MESH_BUFFERS;
     let buffers_3 = [
-        buffers_2[0].clone(),
-        buffers_2[1].clone(),
+        vertices,
+        instances,
         wgpu::VertexBufferLayout {
             array_stride: super::toon::TOON_VERTEX_STRIDE,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -2518,18 +2746,7 @@ fn mesh_pipeline_impl(
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            // Front faces are counter-clockwise in the engine's Y-down
-            // screen space (`tessellate_with`'s positive area), which is
-            // clockwise in Y-up clip space.
-            primitive: wgpu::PrimitiveState {
-                front_face: wgpu::FrontFace::Cw,
-                cull_mode: match faces {
-                    Faces::Front => Some(wgpu::Face::Back),
-                    Faces::Back => Some(wgpu::Face::Front),
-                    Faces::Both => None,
-                },
-                ..Default::default()
-            },
+            primitive: primitive(faces),
             // What blends (sorted copies, water) is tested
             // against the depth but never writes it: what is drawn
             // after it and lies behind it still shows.

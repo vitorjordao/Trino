@@ -10,7 +10,7 @@
 use eframe::egui::{self, RichText};
 use trino_core::{
     AoSetting, DynRes, FrameLimit, PostSetting, QualityPreset, QualitySettings, ShadowSetting,
-    TexFilter,
+    SurfaceSetting, TexFilter,
 };
 
 use crate::app::App;
@@ -87,6 +87,7 @@ enum Row {
     Shadows,
     Cascades,
     Post,
+    Surface,
     LodBias,
     Particles,
     Filter,
@@ -106,6 +107,7 @@ impl Row {
         Row::Shadows,
         Row::Cascades,
         Row::Post,
+        Row::Surface,
         Row::LodBias,
         Row::Particles,
         Row::Filter,
@@ -126,6 +128,7 @@ impl Row {
             Row::Shadows => "shadows",
             Row::Cascades => "shadow cascades",
             Row::Post => "post",
+            Row::Surface => "surface maps",
             Row::LodBias => "lod bias",
             Row::Particles => "particles",
             Row::Filter => "texture filter",
@@ -145,6 +148,7 @@ impl Row {
             Row::Shadows => "Shadow map size and filtering (Off: planar shadows only)",
             Row::Cascades => "Most maps the shadow distance is split into, for games that ask",
             Row::Post => "Post-processing quality (read by the post stack of issue #64)",
+            Row::Surface => "Normal, roughness and height maps (Off: the texture alone)",
             Row::LodBias => "Multiplies every LOD distance (above 1: detail further away)",
             Row::Particles => "Multiplies every particle effect's cap",
             Row::Filter => "The textures' filter where a game leaves the default",
@@ -298,6 +302,10 @@ fn cell(ui: &mut egui::Ui, row: Row, q: &mut QualitySettings, name: &str) -> boo
         Row::Post => {
             let opts = PostSetting::ALL.map(|l| (l, l.label()));
             combo(ui, name, &mut q.post, &opts)
+        }
+        Row::Surface => {
+            let opts = SurfaceSetting::ALL.map(|l| (l, l.label()));
+            combo(ui, name, &mut q.surface, &opts)
         }
         Row::LodBias => drag(ui, &mut q.lod_bias, 0.1..=4.0),
         Row::Particles => drag(ui, &mut q.particle_scale, 0.1..=4.0),

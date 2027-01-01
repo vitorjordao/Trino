@@ -301,7 +301,10 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Scrolling UVs from a script | `uv_scroll` (repeats per second, the whole draw), on the clock of `set_water` | **Today** |
 | Texture wrap mode Clamp | `wrap: Clamp` | **Today** (both axes at once) |
 | Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
-| Normal map | — | Not planned; bake the detail into the texture or use `detail` |
+| Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
+| Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
+| Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map | **Today**; parallax is #366 |
+| Detail maps | `detail` (a color, multiplied); layers in the file (`layers: (slots: [..])`) | **Today**; no detail normal map |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
 | Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |
 | Alpha clipping, its threshold | A mask is cut at one half; `Renderer::set_alpha_cutoff` before the draw sets another, and the mapped shadow gets the same holes (PC and Web) | **Today** |
@@ -776,6 +779,11 @@ the references of step 1.
 | B | One camera post, flat materials | Geometry and placement |
 | C | The same post with materials, light and post-processing | The light model |
 | D | A whole level, by eye, side by side | Everything |
+
+When a level fails, ask the surface before the light. `cargo trino scene shot <scene> --view normals
+--probe 320,180 --json` (also `base`, `gloss`, `metal`, `masks`, `depth`, `lod`: Unity's Rendering
+Debugger has most of them) says what Trino has at a pixel, and the editor shows the same under the
+pointer (View › Surface view). A material's own page draws it on four shapes at real size.
 
 Keep a list of what differs on purpose. When the port is done that list, with the
 numbers, is the proof.

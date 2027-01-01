@@ -527,6 +527,7 @@ impl PcRenderer {
                 .flatten()
                 .map(|p| p.bytes())
                 .sum::<u64>()
+            + self.cascade_atlas.as_ref().map_or(0, |a| a.bytes())
             + self.layer.as_ref().map_or(0, |l| l.bytes())
             + self.linear_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.blend_gpu.as_ref().map_or(0, |p| p.bytes())
@@ -571,6 +572,14 @@ impl PcRenderer {
             p.release();
         }
         self.layer = None;
+        // The sun's cascades: drawn into a new atlas by the next frame that
+        // reads them, and the composites' groups bind the scene's depth.
+        if let Some(a) = &mut self.cascade_atlas {
+            a.release();
+        }
+        for c in &mut self.cascade_maps {
+            c.invalidate();
+        }
         if let Some(p) = &mut self.linear_gpu {
             p.release(&self.device);
         }

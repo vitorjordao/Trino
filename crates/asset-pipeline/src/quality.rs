@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use trino_core::{
     AoSetting, DynRes, PostSetting, PresetTable, QualityPreset, QualitySettings, ShadowSetting,
+    SurfaceSetting,
 };
 
 /// The schema version this engine reads.
@@ -69,6 +70,9 @@ pub struct PresetDecl {
     pub shadow_cascades: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post: Option<String>,
+    /// The maps of surfaces (issue #365).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lod_bias: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,6 +124,7 @@ impl PresetDecl {
             shadows: Some(q.shadows.key().into()),
             shadow_cascades: Some(q.shadow_cascades),
             post: Some(q.post.key().into()),
+            surface: Some(q.surface.key().into()),
             lod_bias: Some(q.lod_bias),
             particle_scale: Some(q.particle_scale),
             texture_filter: Some(trino_core::quality::filter_key(q.texture_filter).into()),
@@ -145,6 +150,7 @@ impl PresetDecl {
             shadows: keep(&full.shadows, &b.shadows),
             shadow_cascades: keep(&full.shadow_cascades, &b.shadow_cascades),
             post: keep(&full.post, &b.post),
+            surface: keep(&full.surface, &b.surface),
             lod_bias: keep(&full.lod_bias, &b.lod_bias),
             particle_scale: keep(&full.particle_scale, &b.particle_scale),
             texture_filter: keep(&full.texture_filter, &b.texture_filter),
@@ -215,6 +221,9 @@ impl PresetDecl {
         }
         if let Some(v) = &self.post {
             q.post = PostSetting::ALL[level("post", v)?];
+        }
+        if let Some(v) = &self.surface {
+            q.surface = SurfaceSetting::ALL[level("surface", v)?];
         }
         if let Some(v) = self.lod_bias {
             q.lod_bias = range("lod_bias", v, 0.1, 4.0)?;

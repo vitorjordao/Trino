@@ -15,7 +15,9 @@ mod bench;
 pub(crate) mod blend;
 mod cascades;
 mod cpu_tnl;
+mod cut;
 mod cvd;
+pub(crate) mod debug_view;
 mod depth_blit;
 mod draw_report;
 mod family;
@@ -44,6 +46,7 @@ mod shadow_map;
 mod sky;
 mod stereo;
 mod sun_casters;
+mod surface;
 mod take_over;
 mod toon;
 mod tri2d;
@@ -78,6 +81,7 @@ use batch::{
     build_segments, make_command,
 };
 pub use bench::{Bench, Calibration};
+use cut::{Cut, Fading};
 use cvd::CvdKind;
 pub use shadow::ShadowView;
 
@@ -144,6 +148,10 @@ pub enum CompressedFormat {
     Bc1,
     /// 16 bytes: BC1 color plus interpolated alpha.
     Bc3,
+    /// 8 bytes: one channel, in red (a height, a mask; issue #365).
+    Bc4,
+    /// 16 bytes: two channels, in red and green (a normal map).
+    Bc5,
     /// 16 bytes: RGBA.
     Bc7,
     /// 8 bytes: ETC2 color (phones; ETC1 blocks are ETC2 blocks).
@@ -161,6 +169,8 @@ impl CompressedFormat {
         match self {
             CompressedFormat::Bc1 => wgpu::TextureFormat::Bc1RgbaUnorm,
             CompressedFormat::Bc3 => wgpu::TextureFormat::Bc3RgbaUnorm,
+            CompressedFormat::Bc4 => wgpu::TextureFormat::Bc4RUnorm,
+            CompressedFormat::Bc5 => wgpu::TextureFormat::Bc5RgUnorm,
             CompressedFormat::Bc7 => wgpu::TextureFormat::Bc7RgbaUnorm,
             CompressedFormat::Etc2Rgb8 => wgpu::TextureFormat::Etc2Rgb8Unorm,
             CompressedFormat::Etc2Rgba8 => wgpu::TextureFormat::Etc2Rgba8Unorm,
@@ -173,8 +183,9 @@ impl CompressedFormat {
 
     pub fn block_bytes(self) -> u32 {
         match self {
-            CompressedFormat::Bc1 | CompressedFormat::Etc2Rgb8 => 8,
+            CompressedFormat::Bc1 | CompressedFormat::Bc4 | CompressedFormat::Etc2Rgb8 => 8,
             CompressedFormat::Bc3
+            | CompressedFormat::Bc5
             | CompressedFormat::Bc7
             | CompressedFormat::Etc2Rgba8
             | CompressedFormat::Astc4x4 => 16,
@@ -184,13 +195,11 @@ impl CompressedFormat {
     /// The device feature that samples it.
     pub fn feature(self) -> wgpu::Features {
         match self {
-            CompressedFormat::Bc1 | CompressedFormat::Bc3 | CompressedFormat::Bc7 => {
-                wgpu::Features::TEXTURE_COMPRESSION_BC
-            }
+            f if f.is_bc() => wgpu::Features::TEXTURE_COMPRESSION_BC,
             CompressedFormat::Etc2Rgb8 | CompressedFormat::Etc2Rgba8 => {
                 wgpu::Features::TEXTURE_COMPRESSION_ETC2
             }
-            CompressedFormat::Astc4x4 => wgpu::Features::TEXTURE_COMPRESSION_ASTC,
+            _ => wgpu::Features::TEXTURE_COMPRESSION_ASTC,
         }
     }
 
@@ -198,7 +207,11 @@ impl CompressedFormat {
     pub fn is_bc(self) -> bool {
         matches!(
             self,
-            CompressedFormat::Bc1 | CompressedFormat::Bc3 | CompressedFormat::Bc7
+            CompressedFormat::Bc1
+                | CompressedFormat::Bc3
+                | CompressedFormat::Bc4
+                | CompressedFormat::Bc5
+                | CompressedFormat::Bc7
         )
     }
 }
@@ -312,6 +325,9 @@ pub struct PcFrameTimes {
     /// vertex by their own `Light`, without lamps, gloss or wetness (issue
     /// #235); a stylized liquid is drawn plain, in its mean color.
     pub light_refused: u32,
+    /// Draws with maps ([`trino_core::Surface`]) that found no light set:
+    /// drawn with their texture and layers, without a map.
+    pub surface_refused: u32,
     /// Draws the game lit with the base light in a frame whose sun's map
     /// is the linear tier's: they lose their mapped shadow.
     pub linear_mixed: u32,
@@ -392,11 +408,14 @@ pub struct SceneMemory {
     pub copies: u64,
     /// `PcFrameTimes::layers`' texture.
     pub layer: u64,
+    /// The single-sampled copy of a multisampled depth that the ambient
+    /// occlusion reads (ADR 0137); 0 without MSAA.
+    pub ao_depth: u64,
 }
 
 impl SceneMemory {
     pub fn total(&self) -> u64 {
-        self.scene + self.second + self.msaa + self.chain + self.copies + self.layer
+        self.scene + self.second + self.msaa + self.chain + self.copies + self.layer + self.ao_depth
     }
 }
 
@@ -411,6 +430,7 @@ struct FloatPasses {
     blend: [blend::BlendSet; 2],
     linear: Vec<Option<linear::LinearPipes>>,
     toon: Vec<Option<toon::ToonPipes>>,
+    surface: Vec<Option<surface::SurfacePipes>>,
 }
 
 /// Keep the post stack's set a warm-up built, or take its pipelines into the
@@ -478,6 +498,18 @@ impl PassesOver<'_> {
                 gpu.is_some_and(|g| g.built_over_float(slot))
             },
             |p| p.toon.get(slot).is_some_and(Option::is_some),
+        )
+    }
+
+    /// Those of the draws with maps at `slot`
+    /// ([`surface::Variant::slot`]), over the float scene.
+    fn has_surface(&self, slot: usize) -> bool {
+        self.parked.map_or_else(
+            || {
+                let gpu = self.r.surface_gpu.as_ref();
+                gpu.is_some_and(|g| g.built_over_float(slot))
+            },
+            |p| p.surface.get(slot).is_some_and(Option::is_some),
         )
     }
 }
@@ -642,6 +674,8 @@ pub struct PcRenderer {
     /// cleared at `begin_frame`.
     alpha_cutoff: Option<u8>,
     back_faces: bool,
+    /// `set_lod_fade`, what it leaves of a draw; cleared at `begin_frame`.
+    fading: Fading,
     /// `set_translucent_shadows`; cleared at `begin_frame`.
     translucent_shadows: bool,
     /// What the scene pipelines are built from, and the ten again for a
@@ -709,6 +743,14 @@ pub struct PcRenderer {
     toon_slots: HashMap<[u8; trino_core::toon::TOON_BYTES], u16>,
     /// Their pipelines, made by the first draw that needs one.
     toon_gpu: Option<toon::ToonGpu>,
+    /// The surfaces with maps handed out ([`Renderer::surface`], ADR 0121),
+    /// each with the slot of its layers in `layer_sets`, the place each has,
+    /// and the last one asked for (a model's draws ask for the same).
+    surfaces: Vec<SurfaceEntry>,
+    surface_slots: HashMap<trino_core::Surface, u16>,
+    last_surface: Option<(trino_core::Surface, trino_core::LayersId)>,
+    /// Their pipelines, made by the first draw that needs one.
+    surface_gpu: Option<surface::SurfaceGpu>,
     tex3d_bgl: wgpu::BindGroupLayout,
     /// Wrapping (models) and clamp-to-edge (billboards: sprite regions must
     /// not bleed) samplers, nearest and linear.
@@ -816,6 +858,9 @@ pub struct PcRenderer {
     ao_pass: Option<ao::AoPass>,
     /// The same over the multisampled depth (MSAA on).
     ao_pass_ms: Option<ao::AoPass>,
+    /// The multisampled depth's copy, built with the first occlusion that
+    /// reads one (or by the warm-up), shared by every pass that does.
+    ao_copy: Option<ao::DepthCopy>,
     /// This frame's atmosphere (`set_atmosphere`, clamped, `None` when it
     /// draws nothing; cleared at `begin_frame`) and its passes by
     /// [`atmos_slot`] (8-bit or HDR scene × single or multisampled depth),
@@ -831,6 +876,10 @@ pub struct PcRenderer {
     /// whether the game was told what mixing the two costs.
     base_lit: u32,
     mix_warned: bool,
+    /// A draw lost its maps for want of its scene's table, and that was said.
+    unnamed_warned: bool,
+    /// A sprite holds data maps ([`note_data_map`](Self::note_data_map)).
+    data_maps: bool,
     linear_gpu: Option<linear::LinearGpu>,
     /// The skies its lights mirror by table (issue #299, `sky.rs`).
     skies: sky::Skies,
@@ -862,6 +911,8 @@ pub struct PcRenderer {
     shadows: ShadowFrame,
     shadow_game: Option<ShadowSettings>,
     shadow_view: ShadowView,
+    /// The debug view (`set_debug_view`, `TRINO_VIEW`; ADR 0119).
+    view: debug_view::Views,
     pending_shadow: Vec<(ScreenTri, shadow::ShadowRun)>,
     shadow_pipes: Option<shadow::ShadowPipes>,
     shadow_pipes_ms: Option<shadow::ShadowPipes>,
@@ -1115,6 +1166,8 @@ struct QualityState {
     shadow_cascades: Option<u8>,
     /// The post stack's level (`None`: never applied, High).
     post: Option<trino_core::PostSetting>,
+    /// How much of the surfaces' maps (`None`: never applied, Medium).
+    surface: Option<trino_core::SurfaceSetting>,
     lod_bias: f32,
     sharpen: f32,
     anisotropy: u8,
@@ -1132,6 +1185,7 @@ impl QualityState {
         shadows: None,
         shadow_cascades: None,
         post: None,
+        surface: None,
         lod_bias: 1.0,
         sharpen: 0.0,
         anisotropy: 1,
@@ -1288,6 +1342,7 @@ pub(crate) fn depth_sample_type(webgl2: bool) -> wgpu::TextureSampleType {
 /// shares with the GPU T&L path's water pipelines (`water.wgsl`).
 pub(crate) const SCENE_WGSL: &str = concat!(
     include_str!("shaders.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("water.wgsl"),
     include_str!("layers.wgsl")
 );
@@ -1587,12 +1642,16 @@ impl PcFrameTimes {
     }
 }
 
-fn binds_sprite(
-    k: &TexKey,
-    id: u32,
-    (sets, liquids): (&[trino_core::SurfaceLayers], &[trino_core::Liquid]),
-) -> bool {
+/// What a texture key's `layers` may name.
+type Named<'a> = (
+    &'a [trino_core::SurfaceLayers],
+    &'a [trino_core::Liquid],
+    &'a [SurfaceEntry],
+);
+
+fn binds_sprite(k: &TexKey, id: u32, (sets, liquids, surfaces): Named) -> bool {
     k.id == id
+        || surface_of(surfaces, k.layers).is_some_and(|s| s.set.sprites().any(|s| s.0 == id))
         || liquid_of(liquids, k.layers).is_some_and(|l| l.mask.0 == id)
         || k.detail.is_some_and(|d| d.sprite.0 == id)
         || layer_set(sets, k.layers).is_some_and(|l| l.sprites().any(|s| s.0 == id))
@@ -1617,6 +1676,33 @@ fn liquid_of(liquids: &[trino_core::Liquid], slot: u16) -> Option<&trino_core::L
     liquids.get(trino_core::LayersId(slot).liquid()?)
 }
 
+/// A surface with maps as the renderer keeps it: without the detail layer
+/// (the draw's), and the slot of its layers (0 = none).
+struct SurfaceEntry {
+    set: trino_core::Surface,
+    layers: u16,
+}
+
+/// The surface slot `slot` names, when it names one.
+fn surface_of(surfaces: &[SurfaceEntry], slot: u16) -> Option<&SurfaceEntry> {
+    surfaces.get(trino_core::LayersId(slot).surface()?)
+}
+
+/// A draw's surface, where it shades with one.
+#[derive(Clone, Copy)]
+struct SurfaceDraw {
+    id: trino_core::LayersId,
+    /// Its packed map is loaded: the pixel's metalness comes from there.
+    orm: bool,
+}
+
+/// What a surface's group binds beside the others' ([`create_tex3d_bind_group`]).
+struct MapBind<'a> {
+    views: [&'a wgpu::TextureView; 3],
+    sampler: &'a wgpu::Sampler,
+    params: &'a wgpu::Buffer,
+}
+
 /// What a 3D texture bind group gives the surface layers (`layers.wgsl`,
 /// ADR 0047): the three slots' and the control texture's views, their
 /// sampler and the draw's [`layers::LayerUniform`] (white views and the
@@ -1627,60 +1713,137 @@ struct LayerBind<'a> {
     params: &'a wgpu::Buffer,
 }
 
+/// A texture of a 3D draw's group, and a sampler.
+fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
+/// The layout of a 3D draw's textures: the base, the detail layer, and the
+/// surface layers (ADR 0047): three slots and the control texture, their
+/// sampler and the draw's parameters.
+fn tex3d_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
+    [
+        tex_entry(0),
+        sampler_entry(1),
+        tex_entry(2),
+        sampler_entry(3),
+        tex_entry(4),
+        tex_entry(5),
+        tex_entry(6),
+        tex_entry(7),
+        sampler_entry(8),
+        wgpu::BindGroupLayoutEntry {
+            binding: 9,
+            // The vertex stage lifts a liquid by its swell.
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(layers::LayerUniform::SIZE),
+            },
+            count: None,
+        },
+    ]
+}
+
 /// A 3D texture bind group: the base texture and the detail layer, each
-/// with its sampler, and the surface layers.
+/// with its sampler, the surface layers, and a surface's maps (`layout` is
+/// [`surface::surf_bgl`]'s with them).
 fn create_tex3d_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     base: (&wgpu::TextureView, &wgpu::Sampler),
     detail: (&wgpu::TextureView, &wgpu::Sampler),
     layers: &LayerBind,
+    maps: Option<&MapBind>,
 ) -> wgpu::BindGroup {
+    let maps = maps.map(|m| {
+        let view = |i: usize| wgpu::BindGroupEntry {
+            binding: surface::MAP_BINDINGS[i],
+            resource: wgpu::BindingResource::TextureView(m.views[i]),
+        };
+        [
+            view(0),
+            view(1),
+            view(2),
+            wgpu::BindGroupEntry {
+                binding: surface::PARAMS_BINDING,
+                resource: m.params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: surface::SAMPLER_BINDING,
+                resource: wgpu::BindingResource::Sampler(m.sampler),
+            },
+        ]
+    });
+    let entries = [
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(base.0),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::Sampler(base.1),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(detail.0),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Sampler(detail.1),
+        },
+        wgpu::BindGroupEntry {
+            binding: 4,
+            resource: wgpu::BindingResource::TextureView(layers.views[0]),
+        },
+        wgpu::BindGroupEntry {
+            binding: 5,
+            resource: wgpu::BindingResource::TextureView(layers.views[1]),
+        },
+        wgpu::BindGroupEntry {
+            binding: 6,
+            resource: wgpu::BindingResource::TextureView(layers.views[2]),
+        },
+        wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::TextureView(layers.views[3]),
+        },
+        wgpu::BindGroupEntry {
+            binding: 8,
+            resource: wgpu::BindingResource::Sampler(layers.sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 9,
+            resource: layers.params.as_entire_binding(),
+        },
+    ];
+    let entries: Vec<_> = entries
+        .into_iter()
+        .chain(maps.into_iter().flatten())
+        .collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("trino-tex3d-bg"),
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(base.0),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(base.1),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(detail.0),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::Sampler(detail.1),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(layers.views[0]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::TextureView(layers.views[1]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::TextureView(layers.views[2]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::TextureView(layers.views[3]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 8,
-                resource: wgpu::BindingResource::Sampler(layers.sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 9,
-                resource: layers.params.as_entire_binding(),
-            },
-        ],
+        entries: &entries,
     })
 }
 
@@ -1930,9 +2093,8 @@ struct Mix {
     blend: bool,
     /// `gpu_tnl::order_rank`.
     order: u8,
-    /// The first alpha an opaque draw's texture keeps
-    /// ([`PcRenderer::cut_of`]).
-    cut: Option<u8>,
+    /// What an opaque draw leaves out ([`PcRenderer::cut_of`]).
+    cut: Option<Cut>,
 }
 
 impl Mix {
@@ -1945,8 +2107,8 @@ impl Mix {
         cut: None,
     };
 
-    /// Of a draw with `params`, cut at `cut`, on a target with `caps`.
-    fn of(params: &ModelParams, caps: &Caps, cut: Option<u8>) -> Mix {
+    /// Of a draw with `params` that leaves `cut` out, on a target with `caps`.
+    fn of(params: &ModelParams, caps: &Caps, cut: Option<Cut>) -> Mix {
         let mut mix = Mix {
             add: params.blend == trino_core::Blend::Add,
             multiply: params.blend == trino_core::Blend::Multiply && caps.draw_modes,
@@ -2605,6 +2767,7 @@ impl PcRenderer {
         {
             r.set_shadow_view(view);
         }
+        r.view_from_env();
         Ok(r)
     }
 
@@ -3033,48 +3196,9 @@ impl PcRenderer {
         // 3D triangle pipeline: same offscreen target; vertex colors
         // modulated by one texture per segment (white when untextured) and
         // its detail layer (white when none).
-        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let sampler_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
-        // The surface layers (ADR 0047): three slots and the control
-        // texture, their sampler and the draw's parameters.
         let tex3d_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-tex3d-bgl"),
-            entries: &[
-                tex_entry(0),
-                sampler_entry(1),
-                tex_entry(2),
-                sampler_entry(3),
-                tex_entry(4),
-                tex_entry(5),
-                tex_entry(6),
-                tex_entry(7),
-                sampler_entry(8),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    // The vertex stage lifts a liquid by its swell.
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(layers::LayerUniform::SIZE),
-                    },
-                    count: None,
-                },
-            ],
+            entries: &tex3d_entries(),
         });
         let tri_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("trino-tri-layout"),
@@ -3307,6 +3431,7 @@ impl PcRenderer {
                 sampler: &tex3d_nearest,
                 params: &no_layers,
             },
+            None,
         );
         let tex_filter = default_filter(profile);
 
@@ -3342,6 +3467,7 @@ impl PcRenderer {
             tri2d_verts: Vec::new(),
             tri2d_buf: None,
             alpha_cutoff: None,
+            fading: Fading::Whole,
             back_faces: false,
             translucent_shadows: false,
             sources,
@@ -3377,6 +3503,10 @@ impl PcRenderer {
             toons: Vec::new(),
             toon_slots: HashMap::new(),
             toon_gpu: None,
+            surfaces: Vec::new(),
+            surface_slots: HashMap::new(),
+            last_surface: None,
+            surface_gpu: None,
             tex3d_bgl,
             tex3d_nearest,
             tex3d_linear,
@@ -3426,6 +3556,7 @@ impl PcRenderer {
             ao_view: AoView::Game,
             ao_pass: None,
             ao_pass_ms: None,
+            ao_copy: None,
             atmos: None,
             atmos_passes: [None, None, None, None],
             light_sets: lights::LightSets::default(),
@@ -3434,6 +3565,8 @@ impl PcRenderer {
             skies: sky::Skies::default(),
             base_lit: 0,
             mix_warned: false,
+            unnamed_warned: false,
+            data_maps: false,
             linear_gpu: None,
             linear_blend: trino_core::lit::LinearBlend::OFF,
             in_text: false,
@@ -3452,6 +3585,7 @@ impl PcRenderer {
                 .ok()
                 .and_then(|v| ShadowView::parse(&v))
                 .unwrap_or_default(),
+            view: Default::default(),
             pending_shadow: Vec::new(),
             shadow_pipes: None,
             shadow_pipes_ms: None,
@@ -4008,6 +4142,38 @@ impl PcRenderer {
         self.ask(request, Some(named))
     }
 
+    /// A texture of numbers was uploaded (a manifest `kind`, issue #365):
+    /// from here on every warm-up asked for builds the pipelines that draw
+    /// with maps too ([`trino_core::PrecompileRequest::with_surfaces`]). The
+    /// hosts call it as they load; a game without such textures builds none.
+    /// What was asked before the first one (a host that warms up and then
+    /// loads, a group loaded later) gets them too.
+    pub fn note_data_map(&mut self) {
+        if std::mem::replace(&mut self.data_maps, true) {
+            return;
+        }
+        for w in &mut self.warm_waiting {
+            w.request.surfaces = true;
+        }
+        let float = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        for i in 0..self.asked.len() {
+            self.asked[i].surfaces = true;
+            let asked = precompile::Asked {
+                request: self.asked[i],
+                float,
+                again: None,
+            };
+            if !self.warm_waiting.contains(&asked) {
+                self.warm_waiting.push_back(asked);
+            }
+        }
+        self.warm_next();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
+    }
+
     /// The float scene's format `request` names, if it names one.
     fn named_float(&self, request: &trino_core::PrecompileRequest) -> Option<wgpu::TextureFormat> {
         let packed = request.precision == trino_core::ScenePrecision::Bits32;
@@ -4021,6 +4187,10 @@ impl PcRenderer {
         request: &trino_core::PrecompileRequest,
         behind: Option<Option<wgpu::TextureFormat>>,
     ) -> trino_core::PrecompileStatus {
+        let request = &trino_core::PrecompileRequest {
+            surfaces: request.surfaces || self.data_maps,
+            ..*request
+        };
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
             self.warm = precompile::Warmup::new(self.paced);
         }
@@ -4064,15 +4234,20 @@ impl PcRenderer {
         }
         self.warm_next();
         if request.mode == trino_core::PrecompileMode::Blocking {
-            while !self.warm.is_idle() {
-                self.warm_hand_all();
-                for b in self.warm.finish() {
-                    self.warm_install(b);
-                }
-                self.warm_next();
-            }
+            self.warm_finish();
         }
         self.precompile_status()
+    }
+
+    /// Everything asked for, built before this returns.
+    fn warm_finish(&mut self) {
+        while !self.warm.is_idle() {
+            self.warm_hand_all();
+            for b in self.warm.finish() {
+                self.warm_install(b);
+            }
+            self.warm_next();
+        }
     }
 
     /// Start the first waiting request with something left to build, once
@@ -4149,6 +4324,7 @@ impl PcRenderer {
             all.all_settings |= request.all_settings;
             all.toon |= request.toon;
             all.cascades |= request.cascades;
+            all.surfaces |= request.surfaces;
             all.linear = all.linear.or(request.linear);
             all.linear_blend = all.linear_blend.or(request.linear_blend);
             for kind in self.precompile_plan(&request, float) {
@@ -4171,11 +4347,19 @@ impl PcRenderer {
             all.linear.get_or_insert_default();
         }
         for j in &jobs {
-            if let J::Toon(v) = j {
-                all.toon = true;
-                if v.linear.is_some() {
-                    all.linear.get_or_insert_default();
+            let linear = match j {
+                J::Toon(v) => {
+                    all.toon = true;
+                    v.linear.is_some()
                 }
+                J::Surface(v) => {
+                    all.surfaces = true;
+                    v.linear.is_some()
+                }
+                _ => false,
+            };
+            if linear {
+                all.linear.get_or_insert_default();
             }
         }
         if jobs.iter().any(|j| matches!(j, J::Blend(..))) {
@@ -4226,6 +4410,7 @@ impl PcRenderer {
             }
         }
         jobs.extend(toon::Variant::ALL.map(J::Toon));
+        jobs.extend(surface::Variant::all().map(J::Surface));
         jobs
     }
 
@@ -4604,6 +4789,37 @@ impl PcRenderer {
                 }
             }
         }
+        if request.surfaces && self.caps.surface_maps {
+            let post =
+                full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
+            let light = request.linear.filter(|_| self.caps.linear_light);
+            let terms = light.map(|l| linear::Terms::asked(&l));
+            let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
+            let blends = linear_blend.is_some_and(|b| b.scene);
+            for v in surface::Variant::all() {
+                // (A frame that draws no marked lamp is without them.)
+                let wanted = match v.linear {
+                    None => true,
+                    Some((t, maps)) => {
+                        terms == Some(t)
+                            && (!maps.lamps || marks)
+                            && (!maps.cascades || lit_cascades)
+                    }
+                };
+                if !wanted || (v.hdr && !post) || (v.ms && !want_ms) || (v.blend && !blends) {
+                    continue;
+                }
+                let built = if v.hdr {
+                    over.has_surface(v.slot())
+                } else {
+                    let gpu = self.surface_gpu.as_ref();
+                    gpu.is_some_and(|g| g.pipes(v).is_some())
+                };
+                if !built || unfilled(J::Surface(v)) {
+                    jobs.push(J::Surface(v));
+                }
+            }
+        }
         // Last: the first frames build from these what they draw.
         if unfilled(J::Scene) {
             jobs.push(J::Scene);
@@ -4715,6 +4931,8 @@ impl PcRenderer {
             .then(|| self.ensure_blend_gpu().source().clone());
         let toon = (request.toon && self.caps.toon)
             .then(|| self.ensure_toon_gpu(linear.is_some()).source());
+        let surface = (request.surfaces && self.caps.surface_maps)
+            .then(|| self.ensure_surface_gpu(linear.is_some()).source());
         let gpu_source = std::sync::OnceLock::new();
         if let Some(g) = &self.gpu {
             let _ = gpu_source.set(g.ms_source());
@@ -4728,6 +4946,7 @@ impl PcRenderer {
             linear,
             blend,
             toon,
+            surface,
             entry: self.pipe_entry.clone(),
             hold: self.warm_hold.take(),
             device: self.device.clone(),
@@ -4777,6 +4996,13 @@ impl PcRenderer {
                 match &aside.toon[v.slot()] {
                     Some(there) => there.adopt(&p),
                     None => aside.toon[v.slot()] = Some(*p),
+                }
+            }
+            (B::Surface(v, p), Some(aside)) if v.hdr => {
+                (aside.surface).resize_with(surface::Variant::COUNT, || None);
+                match &aside.surface[v.slot()] {
+                    Some(there) => there.adopt(&p),
+                    None => aside.surface[v.slot()] = Some(*p),
                 }
             }
             (B::Blend(true, ms, part), Some(aside)) => aside.blend[ms as usize].install(part),
@@ -4830,11 +5056,12 @@ impl PcRenderer {
                     None => *slot = Some(*p),
                 }
             }
-            B::Ao(false, p) => {
+            B::Ao(false, p, _) => {
                 self.ao_pass.get_or_insert(*p);
             }
-            B::Ao(true, p) => {
+            B::Ao(true, p, copy) => {
                 self.ao_pass_ms.get_or_insert(*p);
+                self.ao_copy = self.ao_copy.take().or(copy);
             }
             B::Atmosphere(hdr, ms, p) => {
                 self.atmos_passes[atmos_slot(hdr, ms)].get_or_insert(*p);
@@ -4898,6 +5125,11 @@ impl PcRenderer {
             }
             B::Toon(v, p) => {
                 if let Some(g) = &mut self.toon_gpu {
+                    g.install(v, *p);
+                }
+            }
+            B::Surface(v, p) => {
+                if let Some(g) = &mut self.surface_gpu {
                     g.install(v, *p);
                 }
             }
@@ -4999,6 +5231,61 @@ impl PcRenderer {
         }
     }
 
+    /// The layouts of the draws with maps, made by the first one or a
+    /// [`precompile`](Self::precompile) that asks for them (`linear`: under
+    /// the linear tier too).
+    fn ensure_surface_gpu(&mut self, linear: bool) -> &mut surface::SurfaceGpu {
+        if linear {
+            self.ensure_linear_gpu();
+        }
+        let _pipes = pipes::scope(&self.pipe_entry);
+        let gpu = self.surface_gpu.get_or_insert_with(|| {
+            let groups = [&self.globals_bgl, &self.water.groups[2]];
+            surface::SurfaceGpu::new(&self.device, groups, self.webgl2)
+        });
+        if let Some(l) = self.linear_gpu.as_ref().filter(|_| linear) {
+            gpu.with_linear(&self.device, &self.globals_bgl, l.bgl());
+        }
+        gpu
+    }
+
+    /// The pipelines the draws with maps among `segments` take, in a pass of
+    /// this format and sample count (`blend`: into linear light, `blend.rs`).
+    fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
+        // The base tier's, the linear tier's.
+        let mut tiers = [false; 2];
+        for s in segments {
+            match s {
+                Segment::Tris { kind, texture, .. } if texture.is_some_and(|t| t.has_maps()) => {
+                    if let Some(linear) = kind.per_pixel() {
+                        tiers[linear as usize] = true;
+                    }
+                }
+                Segment::Meshes { first, count, .. } => {
+                    if let Some(g) = &self.gpu {
+                        let (base, linear) = g.any_surface(*first..first + count);
+                        tiers = [tiers[0] | base, tiers[1] | linear];
+                    }
+                }
+                _ => {}
+            }
+        }
+        let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.maps()));
+        for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
+            let v = surface::Variant {
+                linear: rung.filter(|_| tier == 1),
+                blend,
+                hdr,
+                ms,
+            };
+            self.warm_wait(precompile::JobKind::Surface(v));
+            self.ensure_surface_gpu(tier == 1);
+            let _pipes = pipes::scope(&self.pipe_entry);
+            let gpu = self.surface_gpu.as_mut().expect("just made");
+            gpu.ensure(&self.device, v, self.float);
+        }
+    }
+
     /// The variant a frame that needs `v` draws with: `v`, or the one with the
     /// sky tables when that is ready (or on its way) and `v` is not. A game
     /// that precompiled for its tables builds nothing in a menu without one;
@@ -5069,6 +5356,13 @@ impl PcRenderer {
                 let pipes = match over.parked {
                     Some(p) if v.hdr => p.toon.get(v.slot()).and_then(Option::as_ref),
                     _ => self.toon_gpu.as_ref().and_then(|g| g.pipes(v)),
+                };
+                pipes.map_or_else(Vec::new, |p| p.families().into())
+            }
+            J::Surface(v) => {
+                let pipes = match over.parked {
+                    Some(p) if v.hdr => p.surface.get(v.slot()).and_then(Option::as_ref),
+                    _ => self.surface_gpu.as_ref().and_then(|g| g.pipes(v)),
                 };
                 pipes.map_or_else(Vec::new, |p| p.families().into())
             }
@@ -5359,11 +5653,22 @@ impl PcRenderer {
             }
         }
         self.msaa_targets = (samples > 1).then(|| self.new_msaa_targets(self.scene_extent()));
+        self.forget_msaa_depth();
+    }
+
+    /// The multisampled targets were made again (or dropped): every pass
+    /// that holds a bind group over the old depth lets it go, or it reads
+    /// the depth of the last frame drawn with it.
+    fn forget_msaa_depth(&mut self) {
         if let Some(ao) = &mut self.ao_pass_ms {
             ao.invalidate();
         }
         if let Some(m) = &mut self.shadow_map_ms {
             m.invalidate();
+        }
+        if let Some(h) = &mut self.hdr_sets[1] {
+            h.ao.invalidate();
+            h.map.invalidate();
         }
     }
 
@@ -5422,6 +5727,10 @@ impl PcRenderer {
                 .sum(),
             copies: self.blend_gpu.as_ref().map_or(0, |g| g.bytes()),
             layer: self.layer.as_ref().map_or(0, once::LayerTarget::bytes),
+            ao_depth: (self.ao_pass_ms.iter())
+                .chain(self.hdr_sets[1].as_ref().map(|s| &s.ao))
+                .map(ao::AoPass::copy_bytes)
+                .sum(),
         }
     }
 
@@ -5460,6 +5769,9 @@ impl PcRenderer {
         }
         if let Some(g) = &mut self.toon_gpu {
             g.swap_hdr(&mut p.toon);
+        }
+        if let Some(g) = &mut self.surface_gpu {
+            g.swap_hdr(&mut p.surface);
         }
         // What is put aside is pipelines: their targets go (and the groups
         // that hold the depth of when they last drew).
@@ -5511,6 +5823,11 @@ impl PcRenderer {
         self.quality.shadow_cascades = Some(q.shadow_cascades);
         self.quality.post = Some(q.post);
         self.quality.lod_bias = q.lod_bias;
+        if self.quality.surface != Some(q.surface) {
+            self.quality.surface = Some(q.surface);
+            // (Their groups hold the level.)
+            self.tex3d.retain(|k, _| !k.has_maps());
+        }
         self.quality.sharpen = q.sharpen;
         self.quality.frame_limit = q.frame_limit;
         if q.texture_filter != self.quality.filter {
@@ -6112,6 +6429,8 @@ impl PcRenderer {
         use trino_core::CvdMode as M;
         match self.cvd_filter {
             M::Off | M::Grayscale => M::Off,
+            // (A debug view's colors are its legend's.)
+            _ if self.view.covers() => M::Off,
             _ if self.caps.post_tier != trino_core::PostTier::Full => M::Off,
             m => m,
         }
@@ -6166,6 +6485,25 @@ impl PcRenderer {
 
     pub fn ao_view(&self) -> AoView {
         self.ao_view
+    }
+
+    /// What the occlusion of a picture of `size` is worked out with.
+    fn ao_uniform(&self, ao: AmbientOcclusion, mask: bool, size: (u32, u32)) -> ao::AoUniform {
+        use trino_core::math3d::{cos, sin};
+        let half = self.camera.fov_y * 0.5;
+        let fog = self.light.fog;
+        ao::AoUniform {
+            size,
+            focal: cos(half) / sin(half) * size.1 as f32 * 0.5,
+            near: self.camera.near_plane(),
+            ao,
+            fog: if fog.enabled() {
+                (fog.near, fog.far)
+            } else {
+                (0.0, 0.0)
+            },
+            mask,
+        }
     }
 
     /// The AO this frame runs with, and whether it shows as the mask: the
@@ -6501,7 +6839,7 @@ impl PcRenderer {
                 },
             ],
         });
-        let sets = (&self.layer_sets[..], &self.liquids[..]);
+        let sets = (&self.layer_sets[..], &self.liquids[..], &self.surfaces[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id, sets));
         self.sprites.insert(
             id,
@@ -6533,7 +6871,7 @@ impl PcRenderer {
 
     /// The render targets `segments` show are in use.
     fn note_shown_targets(&mut self, segments: &[Segment]) {
-        let sets = (&self.layer_sets[..], &self.liquids[..]);
+        let sets = (&self.layer_sets[..], &self.liquids[..], &self.surfaces[..]);
         let gpu = self.gpu.as_ref();
         for (id, t) in self.targets.iter_mut().filter(|(_, t)| t.idle > 0) {
             let binds = |k: &TexKey| binds_sprite(k, *id, sets);
@@ -6699,7 +7037,7 @@ impl PcRenderer {
                 },
             ],
         });
-        let sets = (&self.layer_sets[..], &self.liquids[..]);
+        let sets = (&self.layer_sets[..], &self.liquids[..], &self.surfaces[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.insert(
             id.0,
@@ -6753,7 +7091,7 @@ impl PcRenderer {
     pub fn remove_sprite(&mut self, id: SpriteId) -> u64 {
         self.note_growth();
         self.runtime.forget(id.0);
-        let sets = (&self.layer_sets[..], &self.liquids[..]);
+        let sets = (&self.layer_sets[..], &self.liquids[..], &self.surfaces[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.remove(&id.0).map_or(0, |e| e.bytes)
     }
@@ -6979,14 +7317,20 @@ impl PcRenderer {
     /// Read `tex` back, waiting for the GPU; `None` where the backend
     /// can't wait (a browser's WebGPU).
     fn try_read_texture(&self, tex: &wgpu::Texture, size: (u32, u32)) -> Option<Vec<u8>> {
-        // A browser's WebGPU maps only after the script yields: give up
-        // before allocating. A dropped buffer isn't freed there until the
-        // page's GC runs, and a probe per pixel leaked enough mapped
-        // read-backs that Chromium on SwiftShader destroyed the device.
-        if cfg!(target_arch = "wasm32") && !self.webgl2 {
+        // Give up before allocating. A dropped buffer isn't freed in a
+        // browser until the page's GC runs, and a probe per pixel leaked
+        // enough mapped read-backs that Chromium on SwiftShader destroyed
+        // the device.
+        if !self.can_wait() {
             return None;
         }
         let (buffer, padded) = self.copy_to_readback(tex, size);
+        self.read_buffer(&buffer, |data| unpad_rows(data, size, padded))
+    }
+
+    /// `read` a buffer that what was submitted fills, waiting for the GPU;
+    /// `None` where that can't be done.
+    fn read_buffer<R>(&self, buffer: &wgpu::Buffer, read: impl FnOnce(&[u8]) -> R) -> Option<R> {
         let slice = buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
@@ -7002,7 +7346,13 @@ impl PcRenderer {
         };
         mapped.expect("failed to map readback buffer");
         let data = slice.get_mapped_range();
-        Some(unpad_rows(&data, size, padded))
+        Some(read(&data))
+    }
+
+    /// Whether the caller can wait for the GPU: a browser's WebGPU maps a
+    /// buffer only after the script yields.
+    fn can_wait(&self) -> bool {
+        !cfg!(target_arch = "wasm32") || self.webgl2
     }
 
     pub fn internal_size(&self) -> (u32, u32) {
@@ -7298,6 +7648,8 @@ impl PcRenderer {
                 }
                 self.tag_pending(before, n, job.texture);
                 self.tag_mix(before, n, &job.params, job.cutoff);
+                let view = chunk.view.get(at..at + n).unwrap_or(&[]);
+                self.view.add(before, view, &self.pending_tris);
                 if n > 0
                     && let Some(glow) = chunk.glow.get(at..at + n)
                     && cpu_tnl::glows(&job.params)
@@ -7413,6 +7765,7 @@ impl PcRenderer {
         self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
+        self.view.end_batch();
     }
 
     /// Append `order`'s triangles as GPU vertices and commands, a command
@@ -7458,6 +7811,7 @@ impl PcRenderer {
                 (None, Mode::Multiply) => TriKind::LitMultiply,
             },
         };
+        self.view.level(&self.tri_verts);
         let mut run_start = self.tri_verts.len() as u32;
         let mut run = order.first().map(|(t, _, s, b, _)| (*t, kind(s, *b)));
         for (tex, tri, surf, blend, index) in order {
@@ -7470,7 +7824,7 @@ impl PcRenderer {
             // (None of a draw that isn't cut.)
             let cut = (self.pending_mix.get(*index as usize))
                 .and_then(|m| m.cut)
-                .unwrap_or(0) as u16;
+                .unwrap_or(Cut::at(0));
             let lit = surf.is_some();
             let k = kind(surf, *blend);
             if Some((*tex, k)) != run {
@@ -7488,6 +7842,16 @@ impl PcRenderer {
                 run_start = self.tri_verts.len() as u32;
                 run = Some((*tex, k));
             }
+            // The texture's mode bits, the detail layer's scale.
+            let look = tex.map_or([0; 2], |t| {
+                let detail = t.detail.filter(|d| self.sprites.contains_key(&d.sprite.0));
+                [
+                    (t.filter == TexFilter::Point) as u16
+                        | ((t.wrap == TexWrap::Clamp) as u16) << 1,
+                    detail.map_or(0, |d| d.scale() as u16),
+                ]
+            });
+            self.view.push(tri, *index as usize, (*tex, look), k, cut);
             for i in 0..3 {
                 let p = tri.pts[i];
                 let mut v = TriVertex {
@@ -7502,15 +7866,8 @@ impl PcRenderer {
                     gloss: 0.0,
                     set: 0.0,
                     tex: match tex {
-                        Some(t) => [
-                            (t.filter == TexFilter::Point) as u16
-                                | ((t.wrap == TexWrap::Clamp) as u16) << 1
-                                | cut << 8,
-                            t.detail
-                                .filter(|d| self.sprites.contains_key(&d.sprite.0))
-                                .map_or(0, |d| d.scale() as u16),
-                        ],
-                        None => [0; 2],
+                        Some(_) => [look[0] | cut.in_mode(), look[1]],
+                        None => [cut.in_mode(), 0],
                     },
                     weights: paint[i],
                 };
@@ -7544,7 +7901,7 @@ impl PcRenderer {
                             v.tex[1] & 255 | (l.emissive.b as u16) << 8,
                         ];
                         v.base[3] = l.strength;
-                        v.gloss += 2.0 * cut as f32;
+                        v.gloss += 2.0 * cut.bits() as f32;
                         // `LinOut::glow`'s fourth number: 22 bits, exact in
                         // f32.
                         let metal = (s.metal as u32) << 14;
@@ -7701,6 +8058,9 @@ impl PcRenderer {
             .unwrap_or(mesh);
         match plan {
             ShadowPlan::None => {}
+            // (Two levels would darken the floor twice: the one that comes
+            // has the blob.)
+            ShadowPlan::Blob { .. } if self.fading.share().is_some_and(|s| !s.comes()) => {}
             ShadowPlan::Blob { radius } => {
                 let Some(b) = self.shadows.blob(&ctx, sphere.0, sphere.1, radius) else {
                     return;
@@ -7770,12 +8130,16 @@ impl PcRenderer {
     }
 
     /// Note the parts of a caster of `model` drawn with `params` that their
-    /// textures cut, in `map_cuts`. For the maps of the sun and the lamps
-    /// alike.
+    /// textures cut, in `map_cuts`; all of them while it changes its level of
+    /// detail. For the maps of the sun and the lamps alike.
     fn caster_cuts(&mut self, model: ModelId, params: &ModelParams) -> std::ops::Range<usize> {
         let from = self.map_cuts.len();
-        let Some((tmdl, layout)) = (self.meshes.get(&model.0))
-            .filter(|_| self.alpha_cutoff.is_some_and(|first| first > 0))
+        let share = self.fading.share();
+        if share.is_some() {
+            self.ensure_torn_sprite();
+        }
+        let holes = self.alpha_cutoff.is_some_and(|first| first > 0);
+        let Some((tmdl, layout)) = (self.meshes.get(&model.0)).filter(|_| holes || share.is_some())
         else {
             return from..from;
         };
@@ -7795,18 +8159,27 @@ impl PcRenderer {
             };
             let part = mesh.with_submesh(sel);
             let texture = part.texture_for(&p);
-            let cut = self.cut_of(texture, &p, gpu_tnl::MeshPass::of(&part, &p));
-            if let (Some(t), Some(first)) = (texture, cut) {
-                let mut texture = TexKey::model(t.0, &p, self.tex_filter);
-                texture.layers = 0;
-                texture.bind.detail = None;
-                self.map_cuts.push(shadow_map::CasterCut {
-                    submesh: sel,
-                    texture,
-                    shift: trino_core::surface::uv_shift(offset),
-                    cutoff: shadow_map::cut_at(first),
-                });
-            }
+            let Some(cut) = self.cut_of(texture, &p, gpu_tnl::MeshPass::of(&part, &p)) else {
+                continue;
+            };
+            // (A mask no cutoff was asked for casts whole, in a change of
+            // detail as out of one: only the pattern cuts it.)
+            let holed =
+                texture.filter(|t| holes && self.sprites.get(&t.0).is_some_and(|e| e.alpha));
+            let (id, cut) = match (holed, share) {
+                (Some(t), _) => (t, cut),
+                (None, Some(s)) => (TORN_SPRITE, Cut::at(0).with_share(s)),
+                (None, None) => continue,
+            };
+            let mut texture = TexKey::model(id.0, &p, self.tex_filter);
+            texture.layers = 0;
+            texture.bind.detail = None;
+            self.map_cuts.push(shadow_map::CasterCut {
+                submesh: sel,
+                texture,
+                shift: trino_core::surface::uv_shift(offset),
+                cut,
+            });
         }
         from..self.map_cuts.len()
     }
@@ -7832,23 +8205,66 @@ impl PcRenderer {
         }
     }
 
-    /// The first alpha the game's cutoff keeps of a draw of `texture`
-    /// (`set_alpha_cutoff`, ADR 0085). `None` without a cutoff, for a draw
-    /// that blends, water and liquids, and for a texture that is opaque.
+    /// The camera the game set last: a stereo recording holds it in its
+    /// commands.
+    fn camera_now(&self) -> Camera3 {
+        let recorded = (self.screen == 0 && self.stereo.recording)
+            .then(|| {
+                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
+                    trino_core::stereo::StereoCmd::Camera(c) => Some(*c),
+                    _ => None,
+                })
+            })
+            .flatten();
+        recorded.unwrap_or(self.camera)
+    }
+
+    /// What a draw of `texture` leaves out: under the game's cutoff
+    /// (`set_alpha_cutoff`, ADR 0085), and to the other level of a change of
+    /// detail (`set_lod_fade`, ADR 0132). `None` for a draw that leaves out
+    /// nothing by either (a mask is cut without them too, at a half) and for
+    /// one that blends, water and liquids.
     fn cut_of(
         &self,
         texture: Option<SpriteId>,
         params: &ModelParams,
         pass: gpu_tnl::MeshPass,
-    ) -> Option<u8> {
-        let first = self.alpha_cutoff?;
-        let cuts = pass == gpu_tnl::MeshPass::Opaque
-            && params.water.is_none()
-            && params.layers.liquid().is_none()
-            && texture
-                .and_then(|t| self.sprites.get(&t.0))
-                .is_some_and(|e| e.alpha);
-        cuts.then_some(first)
+    ) -> Option<Cut> {
+        let share = self.fading.share();
+        if (self.alpha_cutoff.is_none() && share.is_none())
+            || pass != gpu_tnl::MeshPass::Opaque
+            || params.water.is_some()
+            || params.layers.liquid().is_some()
+        {
+            return None;
+        }
+        let sprite = texture.and_then(|t| self.sprites.get(&t.0));
+        let holed = sprite.is_some_and(|e| e.alpha);
+        let own = self.alpha_cutoff.filter(|_| holed);
+        let Some(share) = share else {
+            return own.map(Cut::at);
+        };
+        let first = match own {
+            Some(first) => first,
+            None if sprite.is_some_and(|e| e.cutout) => cut::HALF,
+            // (Its texture blends.)
+            None if holed => return None,
+            None => 0,
+        };
+        Some(Cut::at(first).with_share(share))
+    }
+
+    /// `params` of a draw in a change of detail that has no pixels to share
+    /// out, since it blends: the level fades by its opacity.
+    fn faded(
+        &self,
+        texture: Option<SpriteId>,
+        mesh: &Mesh,
+        params: &ModelParams,
+    ) -> Option<ModelParams> {
+        let share = self.fading.share()?;
+        let pass = gpu_tnl::MeshPass::of(mesh, params);
+        (self.cut_of(texture, params, pass).is_none()).then(|| share.faded(params))
     }
 
     /// The Map tier's frame: the triangles of the casters over the box
@@ -8104,7 +8520,7 @@ impl PcRenderer {
 
     /// Record how the `added` triangles appended at `before` blend (the
     /// list is only materialized once a draw says something).
-    fn tag_mix(&mut self, before: usize, added: usize, params: &ModelParams, cut: Option<u8>) {
+    fn tag_mix(&mut self, before: usize, added: usize, params: &ModelParams, cut: Option<Cut>) {
         let mix = Mix::of(params, &self.caps, cut);
         if mix != Mix::PLAIN || !self.pending_mix.is_empty() {
             self.pending_mix.resize(before, Mix::PLAIN);
@@ -8126,6 +8542,9 @@ impl PcRenderer {
     /// re-uploaded.
     fn tex3d_group(&mut self, key: TexKey) -> Option<&wgpu::BindGroup> {
         if !self.tex3d.contains_key(&key) {
+            if key.has_maps() {
+                self.ensure_surface_gpu(false);
+            }
             let entry = self.sprites.get(&key.id)?;
             // The N64 look filters in the shader (3-point or point), from
             // nearest texels; elsewhere the sampler does.
@@ -8170,7 +8589,9 @@ impl PcRenderer {
             // them: always filtered (they are materials), from their mipmap
             // chains where the target samples chains; a control texture not
             // loaded yet draws the base alone, a slot not loaded is empty.
-            let surface = layer_set(&self.layer_sets, key.layers)
+            // A surface with maps brings its layers.
+            let maps = surface_of(&self.surfaces, key.layers);
+            let surface = layer_set(&self.layer_sets, maps.map_or(key.layers, |s| s.layers))
                 .copied()
                 .filter(|l| {
                     self.caps.surface_layers
@@ -8235,12 +8656,36 @@ impl PcRenderer {
                 },
                 params,
             };
+            let map_params = maps.map(|s| {
+                let size = |id: SpriteId| self.sprites.get(&id.0).map(|e| e.size);
+                surface::SurfUniform::of(&s.set, surface.as_ref(), size, self.surface_level())
+                    .buffer(&self.device, &self.queue)
+            });
+            let mbind = maps.zip(map_params.as_ref()).map(|(s, params)| {
+                let m = &s.set.maps;
+                MapBind {
+                    views: [m.normal, m.orm, m.height].map(|id| layer_view(Some(id))),
+                    // Filtered and from their chains whatever the base asks
+                    // for, over its edges as it goes.
+                    sampler: match (key.wrap != TexWrap::Repeat, chains) {
+                        (true, true) => &self.clamp_linear_mip,
+                        (true, false) => &self.clamp_linear,
+                        (false, _) => lbind.sampler,
+                    },
+                    params,
+                }
+            });
+            let layout = match (&mbind, &self.surface_gpu) {
+                (Some(_), Some(g)) => &g.bgl,
+                _ => &self.tex3d_bgl,
+            };
             let bg = create_tex3d_bind_group(
                 &self.device,
-                &self.tex3d_bgl,
+                layout,
                 (view_of(entry, mips), sampler),
                 (detail, dsampler),
                 &lbind,
+                mbind.as_ref(),
             );
             self.tex3d.insert(key, bg);
         } else if key.phase != 0
@@ -8331,16 +8776,7 @@ impl PcRenderer {
             .is_some_and(|t| t.format != want || t.sampled != sampled)
         {
             self.msaa_targets = Some(self.new_msaa_targets(self.scene_extent()));
-            if let Some(ao) = &mut self.ao_pass_ms {
-                ao.invalidate();
-            }
-            if let Some(m) = &mut self.shadow_map_ms {
-                m.invalidate();
-            }
-            if let Some(h) = &mut self.hdr_sets[1] {
-                h.ao.invalidate();
-                h.map.invalidate();
-            }
+            self.forget_msaa_depth();
         }
         if !on {
             return;
@@ -8518,6 +8954,7 @@ impl PcRenderer {
             self.queue.write_buffer(&self.tri_buf, 0, tri_bytes);
         }
         self.times.upload_bytes += tri_bytes.len() as u32;
+        self.view.level(&self.tri_verts);
         self.tri_verts.clear();
         let tri2d_bytes: &[u8] = bytemuck::cast_slice(&self.tri2d_verts);
         if !tri2d_bytes.is_empty() {
@@ -8644,15 +9081,21 @@ impl PcRenderer {
         // light pass goes before the scene, and nothing is composited.
         let linear_map = map.filter(|_| self.linear.is_some() || !self.linear_sets.is_empty());
         let map = if linear_map.is_some() { None } else { map };
-        let split =
-            if ao.is_some() || atmos.is_some() || scaled || map.is_some() || post_frame.is_some() {
-                segments
-                    .iter()
-                    .rposition(|s| matches!(s, Segment::Tris { .. } | Segment::Meshes { .. }))
-                    .map(|i| i + 1)
-            } else {
-                None
-            };
+        let view = !second && self.view.on();
+        let split = if ao.is_some()
+            || atmos.is_some()
+            || scaled
+            || map.is_some()
+            || post_frame.is_some()
+            || view
+        {
+            segments
+                .iter()
+                .rposition(|s| matches!(s, Segment::Tris { .. } | Segment::Meshes { .. }))
+                .map(|i| i + 1)
+        } else {
+            None
+        };
         // A map that no pass draws after all is not in the atlas.
         // (The linear tier's is drawn with its sets.)
         let undrawn = (split.is_none() && map.is_some_and(|m| m.cascades.is_some()))
@@ -9058,22 +9501,7 @@ impl PcRenderer {
             } else {
                 self.internal_size
             };
-            let half = self.camera.fov_y * 0.5;
-            let focal =
-                trino_core::math3d::cos(half) / trino_core::math3d::sin(half) * h as f32 * 0.5;
-            let fog = self.light.fog;
-            let params = ao::AoUniform {
-                size: (w, h),
-                focal,
-                near: self.camera.near_plane(),
-                ao: settings,
-                fog: if fog.enabled() {
-                    (fog.near, fog.far)
-                } else {
-                    (0.0, 0.0)
-                },
-                mask,
-            };
+            let params = self.ao_uniform(settings, mask, (w, h));
             let (color, scene_depth) = match (&self.scene, scene_pass) {
                 (Some(t), true) => (&t.color_view, &t.depth_view),
                 _ => (&self.offscreen_view, &self.depth_view),
@@ -9108,6 +9536,7 @@ impl PcRenderer {
                 &self.device,
                 &self.queue,
                 &mut encoder,
+                &mut self.ao_copy,
                 depth,
                 color,
                 linear_scene,
@@ -9222,6 +9651,11 @@ impl PcRenderer {
                 self.times.upscales += 1;
             }
         }
+        if let Some(end) = split.filter(|_| view) {
+            // (All of the 3D: `first_part` is what follows the depth's copy.)
+            self.draw_view(&mut encoder, &segments[..end], ao.map(|(a, _)| a));
+        }
+        self.view.forget();
         if split.is_some() && !rest.is_empty() {
             if let Some(z) = &mut zones {
                 z.mark(&mut encoder, "2d");
@@ -9250,7 +9684,7 @@ impl PcRenderer {
         // N64 Video Interface: dedither the finished 16-bit frame, then put
         // it back where every consumer (window blit, editor, readback)
         // reads it.
-        if self.n64_look && self.vi_dedither && !second {
+        if self.n64_look && self.vi_dedither && !second && !self.view.covers() {
             if let Some(z) = &mut zones {
                 z.mark(&mut encoder, "vi");
             }
@@ -9608,6 +10042,13 @@ impl PcRenderer {
                 self.ensure_toon(run, hdr, msaa, whole || *linear);
             }
         }
+        if !self.surfaces.is_empty() {
+            let hdr = dest == Dest::Main && self.scene_is_hdr(scene);
+            let whole = dest == Dest::Main && self.linear_scene(scene);
+            for (linear, run) in &runs {
+                self.ensure_surface(run, hdr, msaa, whole || *linear);
+            }
+        }
         if dest == Dest::Main && self.linear_scene(scene) {
             let Some(color) = self.pass_color(dest, scene, msaa) else {
                 return (0, 0);
@@ -9830,6 +10271,19 @@ impl PcRenderer {
         let toon_base = toon(None);
         let toon_linear =
             (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.maps()))?, &g.bg)));
+        // The draws with maps, in the base tier and in the linear one.
+        let maps = |linear| {
+            self.surface_gpu.as_ref()?.pipes(surface::Variant {
+                linear,
+                blend: linear_target.is_some(),
+                hdr,
+                ms: ms.is_some(),
+            })
+        };
+        let maps = [
+            maps(None),
+            (self.linear_gpu.as_ref()).and_then(|g| maps(Some((g.terms, g.maps())))),
+        ];
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -9979,6 +10433,24 @@ impl PcRenderer {
                             let per_pixel = self.caps.water_tier == WaterTier::PerPixel && !second;
                             (water.get(usize::from(!per_pixel)), 4)
                         }
+                        // One that reads a surface's maps: built by
+                        // `ensure_surface` before the pass.
+                        _ if let Some(linear) = (kind.per_pixel())
+                            .filter(|_| texture.is_some_and(|t| t.has_maps())) =>
+                        {
+                            let Some(p) = maps[linear as usize] else {
+                                continue;
+                            };
+                            match (kind.linear_block(), &self.linear_gpu) {
+                                (Some(block), Some(g)) => {
+                                    let at = [linear::block_offset(block)];
+                                    pass.set_bind_group(2, &g.bg, &at);
+                                }
+                                _ => pass.set_bind_group(2, &self.lights_bg, &[]),
+                            }
+                            let slot = kind.surface_slot();
+                            (p.tri.get(slot), 35 + 5 * linear as u8 + slot as u8)
+                        }
                         TriKind::Lit => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
                             (pipes.get(3), 3)
@@ -10105,6 +10577,7 @@ impl PcRenderer {
                             twins.and_then(|t| t.mesh.as_ref()),
                             toon_base,
                             toon_linear,
+                            maps,
                         );
                     }
                 }
@@ -10186,12 +10659,7 @@ impl PcRenderer {
             return Some((flat, None));
         }
         self.ensure_white_sprite();
-        if !self.sprites.contains_key(&TORN_SPRITE.0) {
-            self.upload_sprite(TORN_SPRITE, 1, 1, &[255; 4]);
-            if let Some(e) = self.sprites.get_mut(&TORN_SPRITE.0) {
-                (e.alpha, e.cutout) = (true, true);
-            }
-        }
+        self.ensure_torn_sprite();
         let own = ModelParams {
             texture: None,
             detail: None,
@@ -10208,6 +10676,16 @@ impl PcRenderer {
             lamps,
         };
         Some((own, Some(draw)))
+    }
+
+    /// [`TORN_SPRITE`], there from its first use on.
+    fn ensure_torn_sprite(&mut self) {
+        if !self.sprites.contains_key(&TORN_SPRITE.0) {
+            self.upload_sprite(TORN_SPRITE, 1, 1, &[255; 4]);
+            if let Some(e) = self.sprites.get_mut(&TORN_SPRITE.0) {
+                (e.alpha, e.cutout) = (true, true);
+            }
+        }
     }
 
     /// `params` as the paths any draw takes read them: without a toon surface
@@ -10238,6 +10716,9 @@ impl PcRenderer {
             // (The hull has no texture: it would draw a cut out card's whole
             // outline, not its picture's.)
             .filter(|o| o.px > 0.0 && self.caps.toon && self.alpha_cutoff.is_none())
+            // (A hull can't be shared out: in a change of detail the level
+            // that has more of the pixels draws it.)
+            .filter(|_| self.fading.share().is_none_or(|s| s.leads()))
             .map(|o| (params.layers, o));
         if ramp || outline.is_some() {
             // (An untextured or outline draw binds it: the toon numbers go with
@@ -10250,6 +10731,44 @@ impl PcRenderer {
             let layers = trino_core::LayersId::NONE;
             (ModelParams { layers, ..params }, false, outline)
         }
+    }
+
+    /// How much of the maps the quality draws.
+    fn surface_level(&self) -> trino_core::SurfaceSetting {
+        self.quality.surface.unwrap_or_default()
+    }
+
+    /// `params` as the paths any draw takes read them: where they name a
+    /// surface with maps, its layers in its place, and the surface when this
+    /// draw can shade with it. Not at the quality that leaves them out, nor
+    /// unlit or as water; without a light set the caller drops it too.
+    fn surface_parts(&mut self, params: ModelParams) -> (ModelParams, Option<SurfaceDraw>) {
+        let id = params.layers;
+        let Some(s) = id.surface() else {
+            return (params, None);
+        };
+        if id == trino_core::LayersId::UNNAMED && self.caps.surface_maps && !self.unnamed_warned {
+            self.unnamed_warned = true;
+            eprintln!(
+                "[trino] surface maps: a scene's node was drawn without the maps of its \
+                 material: draw it by BakedScene::draw, draw_nodes_surfaced or \
+                 EntityStore::spawn_surfaced, with the scene's surface_sets()."
+            );
+        }
+        let set = self.surfaces.get(s);
+        let layers = trino_core::LayersId(set.map_or(0, |s| s.layers));
+        let orm = set.is_some_and(|s| self.sprites.contains_key(&s.set.maps.orm.0));
+        let shades = set.is_some()
+            && self.surface_level() != trino_core::SurfaceSetting::Off
+            && params.water.is_none()
+            && params.shading != trino_core::Shading::Unlit
+            && self.caps.light_tier == LightTier::PerPixel;
+        if shades {
+            // (An untextured draw reads its maps too.)
+            self.ensure_white_sprite();
+        }
+        let own = ModelParams { layers, ..params };
+        (own, shades.then_some(SurfaceDraw { id, orm }))
     }
 
     /// Cached `TexKey` carrying the toon surface's `LayerUniform` (and current
@@ -10389,6 +10908,7 @@ impl PcRenderer {
                 cutout: accepted[0].4,
                 back_faces: self.back_faces,
                 pass: accepted[0].3,
+                view: self.view.note(),
             },
             &insts,
         );
@@ -10412,6 +10932,7 @@ impl PcRenderer {
                     cutout: false,
                     back_faces: false,
                     pass: gpu_tnl::MeshPass::Opaque,
+                    view: self.view.note(),
                 },
                 &insts,
             );
@@ -10658,20 +11179,20 @@ type GpuInstanceOf = (
     bool,
 );
 
-/// `inst` with what the draw modes of ADR 0085 ask of it: the first alpha
-/// its texture keeps when it is cut (half, unless the game said), and the fog
-/// of a multiply draw (the linear tier's is per pixel).
+/// `inst` with what the draw modes of ADR 0085 ask of it: what it leaves out
+/// when it is cut (a mask's texels under a half, unless the game said), and
+/// the fog of a multiply draw (the linear tier's is per pixel).
 fn moded_instance(
     inst: gpu_tnl::GpuInstance,
     pass: gpu_tnl::MeshPass,
     linear: bool,
     cutout: bool,
-    cutoff: Option<u8>,
+    cutoff: Option<Cut>,
 ) -> gpu_tnl::GpuInstance {
     if pass == gpu_tnl::MeshPass::Multiply && !linear {
         gpu_tnl::multiply_instance(inst)
     } else if cutout {
-        gpu_tnl::cutoff_instance(inst, cutoff.unwrap_or(shadow_map::HALF))
+        gpu_tnl::cutoff_instance(inst, cutoff.unwrap_or(Cut::at(cut::HALF)))
     } else {
         inst
     }
@@ -10789,6 +11310,7 @@ impl Renderer for PcRenderer {
         self.warm_poll();
         self.free_doomed_textures();
         self.clear = clear;
+        self.view.begin_frame();
         self.stereo.begin();
         self.screen = 0;
         self.main_cmds = 0;
@@ -10810,6 +11332,7 @@ impl Renderer for PcRenderer {
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
         self.scene_asked = false;
         self.alpha_cutoff = None;
+        self.fading = Fading::Whole;
         self.back_faces = false;
         self.translucent_shadows = false;
         self.skies.begin_frame();
@@ -10889,6 +11412,7 @@ impl Renderer for PcRenderer {
             t.idle = 0;
         }
         self.target = Some((target.sprite.0, clear));
+        self.view.target(true);
         self.scissor = None;
         true
     }
@@ -10906,6 +11430,7 @@ impl Renderer for PcRenderer {
         self.main_cmds += cmds;
         self.main_tris += tris;
         self.target = None;
+        self.view.target(false);
         // Asked in the target and left on: from here it is the screen's.
         self.scene_asked |= self.linear_blend.scene;
         self.scissor = None;
@@ -11135,16 +11660,7 @@ impl Renderer for PcRenderer {
     }
 
     fn camera_eye(&self) -> Option<trino_core::Vec3> {
-        // (A stereo recording holds the frame's camera in its commands.)
-        let recorded = (self.screen == 0 && self.stereo.recording)
-            .then(|| {
-                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
-                    trino_core::stereo::StereoCmd::Camera(c) => Some(c.eye),
-                    _ => None,
-                })
-            })
-            .flatten();
-        Some(recorded.unwrap_or(self.camera.eye))
+        Some(self.camera_now().eye)
     }
 
     fn set_light(&mut self, light: &Light) {
@@ -11317,8 +11833,24 @@ impl Renderer for PcRenderer {
         self.tex_filter = self.resolve_filter(filter);
     }
 
+    fn set_draw_lod(&mut self, lod: trino_core::LodTag) {
+        self.view.set_lod(lod);
+    }
+
     fn lod_bias(&self) -> f32 {
         self.quality.lod_bias
+    }
+
+    fn lod_view(&self) -> f32 {
+        // The lines the preset asks for: dynamic resolution breathes, and the
+        // levels would change with it.
+        let scale = match (&self.quality.applied, &self.dynres) {
+            _ if self.target.is_some() => 1.0,
+            (Some(q), Some(_)) => q.start_scale(),
+            _ => self.quality.scale,
+        };
+        let lines = self.current_screen_size().y * scale;
+        trino_core::scene::lod_view(lines, self.camera_now().fov_y)
     }
 
     fn set_post(&mut self, post: Option<&trino_core::PostSettings>) {
@@ -11393,6 +11925,44 @@ impl Renderer for PcRenderer {
         self.toons.push(trino_core::ToonSurface::unpack(&pack));
         self.toon_slots.insert(pack, i as u16);
         LayersId::of_toon(i)
+    }
+
+    fn surface(&mut self, surface: &trino_core::Surface) -> trino_core::LayersId {
+        use trino_core::{LayersId, Surface};
+        if let Some((last, id)) = &self.last_surface
+            && last == surface
+        {
+            return *id;
+        }
+        let layers = match &surface.layers {
+            Some(l) => self.surface_layers(l),
+            None => LayersId::NONE,
+        };
+        // (Not on the console profiles, which draw what the consoles do.)
+        if !self.caps.surface_maps || surface.is_plain() {
+            return layers;
+        }
+        // The detail layer is the draw's.
+        let set = Surface {
+            detail: None,
+            ..*surface
+        };
+        let i = match self.surface_slots.get(&set) {
+            Some(&i) => i as usize,
+            None if self.surfaces.len() >= LayersId::MAX => return layers,
+            None => {
+                let i = self.surfaces.len();
+                self.surfaces.push(SurfaceEntry {
+                    set,
+                    layers: layers.0,
+                });
+                self.surface_slots.insert(set, i as u16);
+                i
+            }
+        };
+        let id = LayersId::of_surface(i);
+        self.last_surface = Some((*surface, id));
+        id
     }
 
     fn set_atmosphere(&mut self, atmosphere: Option<&trino_core::Atmosphere>) {
@@ -11511,6 +12081,9 @@ impl Renderer for PcRenderer {
             });
             return;
         }
+        if self.fading == Fading::Nothing {
+            return;
+        }
         trino_core::zone!("draw");
         if self.gpu.is_none() && self.gpu_tnl_active() {
             self.warm_wait(precompile::JobKind::GpuTnl);
@@ -11549,6 +12122,7 @@ impl Renderer for PcRenderer {
         };
         let (own, ramp, outline) = self.toon_parts(own);
         let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
+        let (mut own, surface) = self.surface_parts(own);
         let params = &own;
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             // Unknown or not loaded (its group is not ready): skip, counted.
@@ -11575,6 +12149,11 @@ impl Renderer for PcRenderer {
                 .filter(|t| self.sprites.contains_key(&t.0)),
         };
         let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, matrix));
+        // (Into `own`: what follows changes it again and reads it whole.)
+        if let Some(p) = self.faded(texture, &mesh, params) {
+            own = p;
+        }
+        let params = &own;
         if let Some(t) = liquid.map(|l| l.mask).or(texture) {
             texture_budget(
                 TextureBudget {
@@ -11589,6 +12168,10 @@ impl Renderer for PcRenderer {
                 true,
             );
         }
+        // A surface's maps are read by the mesh's coordinates, over the white
+        // texel where the draw has no texture.
+        let surface = surface.filter(|_| mesh.has_uvs());
+        let texture = texture.or(surface.map(|_| FILL_SPRITE));
         if let (Some(t), Some(d), true) = (texture, params.detail, self.strict) {
             // Base and detail share texture memory (the N64's TMEM), each
             // in the format its N64 bake chose (else 16-bit texels); the
@@ -11730,6 +12313,7 @@ impl Renderer for PcRenderer {
                         cutout: false,
                         back_faces: false,
                         pass: gpu_tnl::MeshPass::Water,
+                        view: self.view.note(),
                     },
                     &[inst],
                 );
@@ -11768,6 +12352,7 @@ impl Renderer for PcRenderer {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    view: self.view.cpu_note(),
                 });
                 return;
             }
@@ -11820,6 +12405,9 @@ impl Renderer for PcRenderer {
             self.times.tnl_us += micros(t0);
             self.frame_stats.tnl.add(&tnl);
             let added = self.pending_tris.len() - before;
+            let draw = (&mesh, matrix, params);
+            let tris = (before, &self.pending_tris[..]);
+            (self.view).trace(&ctx, &mut self.surf_scratch, draw, Some(set), tris);
             self.tag_pending(before, added, texkey);
             return;
         }
@@ -11890,6 +12478,7 @@ impl Renderer for PcRenderer {
             None if per_pixel
                 && (liquid.is_some()
                     || ramp
+                    || surface.is_some()
                     || !unlit
                         && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief)) =>
             {
@@ -11919,6 +12508,23 @@ impl Renderer for PcRenderer {
         } else {
             texkey
         };
+        // The maps are read where the light is, per pixel: a draw without a
+        // set keeps its texture and its layers.
+        self.times.surface_refused += (surface.is_some() && !lit) as u32;
+        let surface = surface.filter(|_| lit);
+        let texkey = match surface {
+            Some(s) => texkey.map(|t| TexKey {
+                layers: s.id.0,
+                ..t
+            }),
+            None => texkey,
+        };
+        if surface.is_some_and(|s| s.orm) {
+            // The metalness is the pixel's: the vertex colors keep the whole
+            // sun, and the shader takes what each texel gives up.
+            own.metal = 0;
+        }
+        let params = &own;
         let receives = linear.is_some() && self.receives(pass, params);
         if native {
             let sprite = texture.and_then(|t| self.sprites.get(&t.0));
@@ -12043,6 +12649,7 @@ impl Renderer for PcRenderer {
                         cutout,
                         back_faces: self.back_faces,
                         pass: drawn,
+                        view: self.view.note(),
                     },
                     &[inst],
                 );
@@ -12068,6 +12675,7 @@ impl Renderer for PcRenderer {
                             cutout: false,
                             back_faces: false,
                             pass: gpu_tnl::MeshPass::Opaque,
+                            view: self.view.note(),
                         },
                         &[inst],
                     );
@@ -12135,6 +12743,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                view: self.view.cpu_note(),
             });
             // Emit the opaque hull before the main job when there is no `both`
             // record (so front faces win equal-depth ties), or after `both`'s
@@ -12166,6 +12775,7 @@ impl Renderer for PcRenderer {
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
+                view: self.view.cpu_note(),
             });
             if both.is_some()
                 && let Some(hj) = hull_job
@@ -12214,6 +12824,9 @@ impl Renderer for PcRenderer {
         };
         let added = &mut self.pending_tris[before..];
         trino_core::surface::place(&self.caps, params, offset, added);
+        let draw = (&mesh, matrix, params);
+        let tris = (before, &self.pending_tris[..]);
+        (self.view).trace(&ctx, &mut self.surf_scratch, draw, None, tris);
         self.times.tnl_us += micros(t0);
         self.frame_stats.tnl.add(&tnl);
         if self.profile == SimProfile::N64 {
@@ -12346,9 +12959,14 @@ impl Renderer for PcRenderer {
     }
 
     fn set_alpha_cutoff(&mut self, cutoff: Option<f32>) {
-        self.alpha_cutoff = cutoff
-            .filter(|_| self.caps.draw_modes)
-            .map(shadow_map::first_kept);
+        self.alpha_cutoff = cutoff.filter(|_| self.caps.draw_modes).map(cut::first_kept);
+    }
+
+    fn set_lod_fade(&mut self, fade: Option<trino_core::LodFade>) -> bool {
+        let fades = self.profile.is_native();
+        self.fading = Fading::of(fade.filter(|_| fades));
+        self.view.set_share(self.fading.share());
+        fades
     }
 
     fn set_back_faces(&mut self, only: bool) {
@@ -12406,7 +13024,7 @@ impl Renderer for PcRenderer {
         palettes: &[Palette],
         params: &ModelParams,
     ) {
-        if !self.meshes.contains_key(&model.0) {
+        if !self.meshes.contains_key(&model.0) || self.fading == Fading::Nothing {
             return;
         }
         if !self.gpu_tnl_active() || (self.screen == 0 && self.stereo.recording) {
@@ -12456,6 +13074,7 @@ impl Renderer for PcRenderer {
         let mut liquid_copies = Vec::new();
         // (Every copy has the call's surface.)
         let (own, ramp, outline) = self.toon_parts(*params);
+        let (own, surface) = self.surface_parts(own);
         let layers = own.layers;
         let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
         if params.layers.liquid().is_some() {
@@ -12513,6 +13132,9 @@ impl Renderer for PcRenderer {
                         .texture_for(&p)
                         .filter(|t| self.sprites.contains_key(&t.0)),
                 };
+                let surface = surface.filter(|_| mesh.has_uvs());
+                let texture = texture.or(surface.map(|_| FILL_SPRITE));
+                let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
                 let layers = layer_set(&self.layer_sets, p.layers.0)
                     .filter(|_| texture.is_some() && self.caps.surface_layers);
                 let relief = layers.is_some_and(|l| l.relief_mm > 0);
@@ -12554,6 +13176,7 @@ impl Renderer for PcRenderer {
                         None if per_pixel
                             && (liquid.is_some()
                                 || ramp
+                                || surface.is_some()
                                 || !unlit
                                     && (reach != 0
                                         || self.wetness > 0.0
@@ -12572,6 +13195,12 @@ impl Renderer for PcRenderer {
                         None => None,
                     };
                     let lit = lit_set.is_some();
+                    self.times.surface_refused += (surface.is_some() && !lit) as u32;
+                    let surface = surface.filter(|_| lit);
+                    if surface.is_some_and(|s| s.orm) {
+                        // (As `draw_model_matrix` has it.)
+                        p.metal = 0;
+                    }
                     let receives = linear.is_some() && self.receives(pass, &p);
                     let detail = detail_scale(&self.sprites, texture, &p);
                     let affine = !trino_core::render3d::split_policy(&ctx, &mesh, &p);
@@ -12607,7 +13236,14 @@ impl Renderer for PcRenderer {
                             p.layers
                         };
                         let p = ModelParams { layers, ..p };
-                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter))
+                        let key = texture.map(|t| TexKey::model(t.0, &p, self.tex_filter));
+                        match surface {
+                            Some(s) => key.map(|k| TexKey {
+                                layers: s.id.0,
+                                ..k
+                            }),
+                            None => key,
+                        }
                     };
                     let inst = gpu_tnl::scrolled_instance(
                         gpu_tnl::painted_instance(inst, painted),
@@ -12670,6 +13306,23 @@ impl Renderer for PcRenderer {
             });
             return;
         }
+        if self.fading == Fading::Nothing {
+            return;
+        }
+        // In a change of detail it is cut by the pattern as by its texture,
+        // and one that blends fades.
+        let share = self.fading.share();
+        let solid = params.tint.a == 255;
+        let cutoff = share
+            .filter(|_| solid)
+            .map(|s| Cut::at(cut::HALF).with_share(s));
+        let faded = share
+            .filter(|_| !solid)
+            .map(|s| trino_core::BillboardParams {
+                tint: s.faded_color(params.tint),
+                ..*params
+            });
+        let params = faded.as_ref().unwrap_or(params);
         let Some(entry) = self.sprites.get(&sprite.0) else {
             self.frame_stats.not_loaded += 1;
             return;
@@ -12722,12 +13375,14 @@ impl Renderer for PcRenderer {
                 swell: None,
                 offset: [0, 0],
                 back_faces: false,
-                cutoff: None,
+                cutoff,
+                view: self.view.cpu_note(),
             });
             return;
         }
         let before = self.pending_tris.len();
         self.pending_tris.extend_from_slice(&tris);
+        self.view.cards(before, &self.pending_tris);
         self.tag_pending(before, 2, texture);
     }
 
@@ -12975,6 +13630,8 @@ impl Renderer for PcRenderer {
         if self.screen != 0 || self.stereo.recording {
             return;
         }
+        // A debug view is one picture, whatever slider the settings hold.
+        let settings = settings.filter(|_| !self.view.on());
         // The simulated slider is up only under a preview mode.
         let hw = match self.stereo_view {
             StereoView::Off => 0.0,
@@ -13762,6 +14419,16 @@ mod webgl2_tests {
                 assert!(n > 0, "{name}{twin}");
             }
         }
+        // The debug views' (ADR 0119), on each T&L path.
+        for view in trino_core::DebugView::active() {
+            for (mesh, maps) in [(false, false), (true, false), (false, true), (true, true)] {
+                let what = format!("view {} (mesh: {mesh}, maps: {maps})", view.key());
+                let source = debug_view::wgsl(view, mesh, maps, true);
+                let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert!(n > 0, "{what}");
+            }
+        }
+        glsl_es_300(&debug_view::show_wgsl()).unwrap_or_else(|e| panic!("show a view: {e}"));
         let raw = glsl_es_300(SCENE_WGSL).unwrap_err();
         assert!(raw.contains("fs_water"), "{raw}");
         // The GPU T&L path's water reads the same depth copy: the same.
@@ -13824,6 +14491,21 @@ mod webgl2_tests {
             "the water's sampler"
         );
         assert!(water.contains("textureSampleLevel(t_scene_depth, s_t_scene_depth"));
+        // The MSAA variants of ao.wgsl (no WebGL2 there): what wgpu is given.
+        for (name, source) in [
+            ("ao.wgsl (msaa)", ao::wgsl(true, false)),
+            ("ao.wgsl (msaa, linear)", ao::linear_wgsl(true, false)),
+            ("ao.wgsl (depth copy)", ao::copy_wgsl()),
+        ] {
+            let module =
+                naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
         let ao = depth_as_float(include_str!("ao.wgsl"));
         assert!(ao.contains(&format!(
             "@group(0) @binding({ao_slot}) var s_t_depth: sampler;"

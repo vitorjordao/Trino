@@ -504,7 +504,11 @@ jobs:
         run: xvfb-run -a cargo xtask test web --no-build
         env:
           TRINO_SKIP_BROWSER_INSTALL: "1"
-          TRINO_WEB_TIMEOUT: "900"
+          # A limit for a hang, not a budget. WebGPU is drawn in software here:
+          # of the 711 s it takes, 534 are the linear light's pipelines
+          # compiled for both scene formats (the harness prints the slowest
+          # steps). The same step takes 4 s in WebGL2.
+          TRINO_WEB_TIMEOUT: "1500"
           TRINO_WEB_FIREFOX_HEADED: "1"
       # Online play in the browser (issue #67): two Chromium pages meet in a
       # lobby room and play over WebRTC; the same hash on frame 760.

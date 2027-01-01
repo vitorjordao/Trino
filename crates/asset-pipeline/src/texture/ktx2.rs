@@ -57,6 +57,33 @@ impl Ktx2Mode {
             _ => texels,
         }
     }
+
+    /// GPU bytes once transcoded across a full mipmap chain (`trino_core::mip::levels`).
+    pub fn gpu_chain_bytes(self, width: u32, height: u32, alpha: bool) -> u64 {
+        (0..trino_core::mip::levels(width, height))
+            .map(|l| {
+                let (lw, lh) = trino_core::mip::level_size(width, height, l);
+                self.gpu_bytes(lw, lh, alpha)
+            })
+            .sum()
+    }
+
+    /// The bytes of the `.ktx2` with a chain averaged by `mean`, known without
+    /// encoding it: UASTC blocks are all of one size. `None` for ETC1S, whose
+    /// size is its content's. (A 1024 takes the encoder ten seconds and more.)
+    pub fn chain_file_bytes(self, width: u32, height: u32, mean: MipAlpha) -> Option<u64> {
+        if self != Ktx2Mode::Uastc {
+            return None;
+        }
+        // (As `to_ktx2` lays it out.)
+        let levels = trino_core::mip::levels(width, height);
+        let head = 80 + 24 * levels as usize + DFD_UASTC.len() + mean.ktx2_entry().len();
+        let blocks = (0..levels).map(|l| {
+            let (w, h) = trino_core::mip::level_size(width, height, l);
+            w.div_ceil(4) as u64 * h.div_ceil(4) as u64 * 16
+        });
+        Some(head.next_multiple_of(16) as u64 + blocks.sum::<u64>())
+    }
 }
 
 /// A texture encoded for the Web.
@@ -74,6 +101,12 @@ pub struct Encoded {
 
 static TRANSCODER: Once = Once::new();
 
+#[cfg(test)]
+thread_local! {
+    /// How many textures this thread's tests had the encoder take.
+    pub(super) static ENCODES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Encode `rgba` (`width`×`height`) in `mode`: the KTX2 file and its
 /// decode. Deterministic (one encoder thread, fixed settings), so bakes
 /// write the same bytes every time.
@@ -84,7 +117,10 @@ pub fn encode(mode: Ktx2Mode, width: u32, height: u32, rgba: &[u8]) -> Result<En
 /// [`encode`] with a mipmap chain (Bongo-Kart #178): the levels
 /// [`trino_core::mip`] makes from `rgba` (the PC's BC chain is the same
 /// pixels), one KTX2 level each. `decoded` stays level 0. A size that
-/// can't carry a chain encodes one level.
+/// can't carry a chain encodes one level. A data map's chain
+/// ([`MipAlpha::Linear`], [`MipAlpha::Normal`]) also says that the texels
+/// are numbers: the encoder then weighs every channel alike and the file
+/// says linear (issue #365).
 pub fn encode_mipmapped(
     mode: Ktx2Mode,
     width: u32,
@@ -100,8 +136,10 @@ fn encode_levels(
     width: u32,
     height: u32,
     rgba: &[u8],
-    chain_alpha: Option<MipAlpha>,
+    chain: Option<MipAlpha>,
 ) -> Result<Encoded, String> {
+    #[cfg(test)]
+    ENCODES.with(|n| n.set(n.get() + 1));
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let mut params = CompressorParams::new();
     params.set_basis_format(match mode {
@@ -109,16 +147,20 @@ fn encode_levels(
         Ktx2Mode::Uastc => BasisTextureFormat::UASTC4x4,
     });
     // The engine's colors are display-referred (sRGB values sampled as
-    // they are): perceptual error metrics, and the KTX2 file says sRGB.
-    params.set_color_space(ColorSpace::Srgb);
+    // they are): perceptual error metrics, and the KTX2 file says sRGB. A
+    // data map's numbers take plain ones, and its file says linear.
+    let mean = chain.unwrap_or_default();
+    params.set_color_space(if mean.is_color() {
+        ColorSpace::Srgb
+    } else {
+        ColorSpace::Linear
+    });
     params.set_etc1s_quality_level(basis_universal::ETC1S_QUALITY_MAX);
     params.set_uastc_quality_level(basis_universal::UASTC_QUALITY_DEFAULT);
     params.set_generate_mipmaps(false);
     params.set_print_status_to_stdout(false);
     params.source_image_mut(0).init(rgba, width, height, 4);
-    if let Some(mean) = chain_alpha
-        && trino_core::mip::chainable(width, height)
-    {
+    if chain.is_some() && trino_core::mip::chainable(width, height) {
         let mut chain = vec![0u8; trino_core::mip::rgba8_chain_bytes(width, height)];
         chain[..rgba.len()].copy_from_slice(rgba);
         trino_core::mip::fill_rgba8_chain_with(&mut chain, width, height, mean);
@@ -151,7 +193,7 @@ fn encode_levels(
     }
     let basis = compressor.basis_file().to_vec();
     let alpha = rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
-    let ktx2 = to_ktx2(&basis, mode, alpha, chain_alpha.unwrap_or_default())?;
+    let ktx2 = to_ktx2(&basis, mode, alpha, mean)?;
     let decoded = decode_basis(&basis, width, height)?;
     Ok(Encoded {
         ktx2,
@@ -268,7 +310,8 @@ const DFD_UASTC: [u8; 44] = [
     0x0, 0x0, 0x10, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x7F, 0x4, 0x0, 0x0, 0x0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0xFF, 0xFF, 0xFF, 0xFF,
 ];
-/// KHR_DF_TRANSFER_SRGB.
+/// KHR_DF_TRANSFER_LINEAR and KHR_DF_TRANSFER_SRGB.
+const TRANSFER_LINEAR: u32 = 1;
 const TRANSFER_SRGB: u32 = 2;
 /// The UASTC channel ids: RGB, RGBA.
 const UASTC_RGB: u32 = 0;
@@ -281,14 +324,10 @@ pub fn basis_to_ktx2(basis: &[u8], mode: Ktx2Mode, alpha: bool) -> Result<Vec<u8
     to_ktx2(basis, mode, alpha, MipAlpha::Opacity)
 }
 
-/// [`basis_to_ktx2`], a chain whose alpha is data saying so in the file's
-/// key/value data (a browser that decodes to RGBA8 makes the chain again).
-fn to_ktx2(
-    basis: &[u8],
-    mode: Ktx2Mode,
-    alpha: bool,
-    chain_alpha: MipAlpha,
-) -> Result<Vec<u8>, String> {
+/// [`basis_to_ktx2`], the file saying what its texels are: the DFD's
+/// transfer function, and how the chain was averaged in the key/value data (a
+/// browser that decodes to RGBA8 makes the chain again).
+fn to_ktx2(basis: &[u8], mode: Ktx2Mode, alpha: bool, mean: MipAlpha) -> Result<Vec<u8>, String> {
     // basis_file_header (basisu_file_headers.h), packed little-endian.
     if le(basis, 0, 2)? != u64::from(u16::from_le_bytes(*b"sB")) {
         return Err("not a .basis file".into());
@@ -378,7 +417,12 @@ fn to_ktx2(
         dfd[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes())
     };
     // Transfer function (byte 2 of word 3).
-    let w3 = (word(&dfd, 3) & !(0xFF << 16)) | (TRANSFER_SRGB << 16);
+    let transfer = if mean.is_color() {
+        TRANSFER_SRGB
+    } else {
+        TRANSFER_LINEAR
+    };
+    let w3 = (word(&dfd, 3) & !(0xFF << 16)) | (transfer << 16);
     set(&mut dfd, 3, w3);
     if mode == Ktx2Mode::Etc1s {
         // Supercompressed: bytesPlane0 = 0.
@@ -399,14 +443,9 @@ fn to_ktx2(
     let dfd_at = out.len();
     out.extend_from_slice(&dfd);
     // The DFD is whole words, so the key/value data is 4-aligned.
-    let (kvd_at, kvd_len) = match chain_alpha {
-        MipAlpha::Opacity => (0, 0),
-        MipAlpha::Data => {
-            let at = out.len();
-            out.extend_from_slice(trino_core::mip::KTX2_DATA_ALPHA);
-            (at, trino_core::mip::KTX2_DATA_ALPHA.len())
-        }
-    };
+    let kvd = mean.ktx2_entry();
+    let kvd_at = if kvd.is_empty() { 0 } else { out.len() };
+    out.extend_from_slice(kvd);
     let sgd_at = if sgd.is_empty() {
         0
     } else {
@@ -444,7 +483,7 @@ fn to_ktx2(
         dfd_at as u32,
         dfd.len() as u32,
         kvd_at as u32,
-        kvd_len as u32,
+        kvd.len() as u32,
     ] {
         header.extend_from_slice(&v.to_le_bytes());
     }
@@ -471,6 +510,8 @@ pub struct Ktx2Info {
     pub mode: Ktx2Mode,
     /// The DFD carries an alpha channel.
     pub alpha: bool,
+    /// The DFD declares `KHR_DF_TRANSFER_LINEAR` (data map, issue #365).
+    pub linear: bool,
     /// Mip levels: 1, or a sprite's chain (`mipmaps = true`, Bongo-Kart
     /// #178: [`trino_core::mip::levels`] of them).
     pub levels: u32,
@@ -509,6 +550,7 @@ pub fn parse(file: &[u8]) -> Result<Ktx2Info, String> {
         (SS_NONE, 0xA6) => (Ktx2Mode::Uastc, (dfd[31] & 0xF) as u32 == UASTC_RGBA),
         (s, m) => return Err(format!("not Basis Universal (scheme {s}, model {m})")),
     };
+    let linear = dfd[14] as u32 == TRANSFER_LINEAR;
     for l in 0..levels as usize {
         let e = 80 + 24 * l;
         let level_at = u64::from_le_bytes(file[e..e + 8].try_into().unwrap());
@@ -525,6 +567,7 @@ pub fn parse(file: &[u8]) -> Result<Ktx2Info, String> {
         height,
         mode,
         alpha,
+        linear,
         levels,
     })
 }
@@ -606,7 +649,8 @@ pub fn ktx2_to_basis(file: &[u8]) -> Result<Vec<u8>, String> {
     // Header flags (basisu_file_headers.h): ETC1S = 1, HasAlphaSlices = 4,
     // SRGB = 16.
     let etc1s = if info.mode == Ktx2Mode::Etc1s { 1 } else { 0 };
-    let flags = etc1s | if info.alpha { 4 } else { 0 } | 16;
+    let srgb = if info.linear { 0 } else { 16 };
+    let flags = etc1s | if info.alpha { 4 } else { 0 } | srgb;
     put(&mut out, 21, flags, 2);
     put(&mut out, 39, endpoints as u64, 2);
     put(&mut out, 41, book_at[0] as u64, 4);
@@ -699,6 +743,7 @@ mod tests {
                         height: 32,
                         mode,
                         alpha,
+                        linear: false,
                         levels: 1,
                     },
                     "{mode:?} alpha={alpha}"
@@ -755,7 +800,7 @@ mod tests {
     fn a_remembered_texture_is_the_one_asked_for() {
         let rgba = image(32, 32, true);
         for mode in Ktx2Mode::ALL {
-            for alpha in [MipAlpha::Opacity, MipAlpha::Data, MipAlpha::Opacity] {
+            for alpha in MipAlpha::ALL.into_iter().chain(MipAlpha::ALL) {
                 let file = encode_mipmapped(mode, 32, 32, &rgba, alpha).unwrap();
                 let anew = encode_levels(mode, 32, 32, &rgba, Some(alpha)).unwrap();
                 assert!(file == anew, "{mode:?} {alpha:?}: another chain's file");
@@ -763,6 +808,35 @@ mod tests {
             }
             let plain = encode_cached(mode, 32, 32, &rgba).unwrap();
             assert_eq!(parse(&plain.ktx2).unwrap().levels, 1, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_chains_file_has_the_bytes_told_before_it_is_made() {
+        for (w, h) in [(32, 32), (64, 16), (20, 12)] {
+            for mean in MipAlpha::ALL {
+                let e = encode_mipmapped(Ktx2Mode::Uastc, w, h, &image(w, h, true), mean).unwrap();
+                let told = Ktx2Mode::Uastc.chain_file_bytes(w, h, mean);
+                assert_eq!(told, Some(e.ktx2.len() as u64), "{w}x{h} {mean:?}");
+            }
+        }
+    }
+
+    /// A data map's file says that its bytes are numbers, whatever its chain
+    /// (one level where the sides can't carry one), and decodes again.
+    #[test]
+    fn a_data_map_is_linear_and_a_color_is_srgb() {
+        for (w, h) in [(32, 32), (20, 12)] {
+            let rgba = image(w, h, false);
+            for mode in Ktx2Mode::ALL {
+                for mean in MipAlpha::ALL {
+                    let e = encode_mipmapped(mode, w, h, &rgba, mean).unwrap();
+                    let info = parse(&e.ktx2).unwrap();
+                    assert_eq!(info.linear, !mean.is_color(), "{mode:?} {mean:?}");
+                    assert_eq!(info.levels, trino_core::mip::levels(w, h));
+                    assert_eq!(decode(&e.ktx2).unwrap(), e.decoded);
+                }
+            }
         }
     }
 

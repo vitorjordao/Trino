@@ -119,8 +119,11 @@ is 20 % larger for the same margin, still far below one map's.
   `shadow_cascades.wgsl`), with contact hardening, the height fade, and the distance, fog
   and edge fades of the one-map composite. The edge fade applies to the last cascade only.
 - **Linear tier**: a variant of the linear shaders (`linear::Maps { cascades }`, also for
-  the toon and linear-blend twins) whose `sun_visible` reads the atlas. The linear tier
-  has no contact hardening, as with one map.
+  the toon, linear-blend and surface-map twins, ADR 0121) whose `sun_visible` reads the
+  atlas. The linear tier has no contact hardening, as with one map. A frame with no caster
+  has no cascades: a warm-up that did not ask for linear light compiles the linear cascade
+  family at the first frame that casts into it (3 pipelines in `lazy_pipelines` run with
+  cascades on), as it does any linear family it was not asked for.
 - Translucent receivers, lamps' maps, render targets and MSAA behave as with one map.
 - The debug view paints each cascade: red, green, blue, yellow.
 

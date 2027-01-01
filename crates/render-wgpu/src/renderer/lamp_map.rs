@@ -39,7 +39,9 @@ fn vs_lamp(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
 
 /// The casters their textures cut (`shadow_map::LIGHT_CUT_WGSL`, seen from a
 /// lamp).
-pub(super) const CUT_WGSL: &str = "
+pub(super) const CUT_WGSL: &str = concat!(
+    include_str!("cut.wgsl"),
+    "
 struct Face { x: vec4<f32>, y: vec4<f32>, w: vec4<f32>, depth: vec4<f32> };
 @group(0) @binding(0) var<uniform> F: Face;
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
@@ -65,11 +67,13 @@ fn vs_lamp_cut(
 }
 @fragment
 fn fs_lamp_cut(in: CutOut) {
-    if textureSample(t_sprite, s_sprite, in.uv).a < in.cutoff {
+    let a = textureSample(t_sprite, s_sprite, in.uv).a;
+    if cut_out(a, u32(in.cutoff + 0.5), in.clip.xy) {
         discard;
     }
 }
-";
+"
+);
 
 /// Texels per side of a face for the quality preset, within what the
 /// device takes.

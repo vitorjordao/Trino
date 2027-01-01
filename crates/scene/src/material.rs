@@ -21,14 +21,16 @@
 //! )
 //! ```
 //!
-//! `liquid: Some((..))` makes it a stylized liquid ([`crate::liquid`]).
+//! `liquid: Some((..))` makes it a stylized liquid ([`crate::liquid`]);
+//! `maps: (..)` and `layers: (..)` shade every pixel of it
+//! ([`crate::surface`]).
 //!
 //! `texture` is a sprite (logical path) sampled by meshes that carry UVs —
 //! one texture per draw, power-of-two sized; on the N64 it must fit TMEM
 //! (4 KB: 32x32 RGBA16, 64x64 CI4, ...).
 
 use serde::{Deserialize, Serialize};
-use trino_core::{Color, LiquidSurface, ModelParams, Shading, ToonSurface};
+use trino_core::{Color, LiquidSurface, ModelParams, Shading, Surface, ToonSurface};
 
 pub const MATERIAL_VERSION: u32 = 1;
 
@@ -130,6 +132,26 @@ pub struct MaterialDef {
         serialize_with = "crate::anim::bare_ser"
     )]
     pub outline: Option<crate::HullOutlineDef>,
+    /// A normal map, a packed occlusion / roughness / metalness map and a
+    /// height over `texture` (`maps: (normal: "sprites/wall_n")`, issue #365,
+    /// ADR 0121). PC and Web only; the consoles draw `texture` with the
+    /// material's own `gloss` and `metal`. A submesh may have its own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub maps: Option<crate::MapsDef>,
+    /// Up to three pictures over `texture`, weighed by a control picture or
+    /// by the mesh's vertex colors (ADR 0047). PC and Web only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub layers: Option<crate::LayersDef>,
     /// `Add`: light added to the frame (sparks, flames, glows; ADR 0043
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
@@ -381,6 +403,8 @@ impl Default for MaterialDef {
             liquid: None,
             ramp: None,
             outline: None,
+            maps: None,
+            layers: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
@@ -441,6 +465,21 @@ impl MaterialDef {
             out.extend(o.problems());
             if self.water.is_some() {
                 out.push("outline does nothing on a water surface".into());
+            }
+        }
+        let maps = self.maps.iter().flat_map(|m| m.problems());
+        out.extend(maps.chain(self.layers.iter().flat_map(|l| l.problems())));
+        if self.maps.is_some() || self.layers.is_some() {
+            let other = [
+                (self.liquid.is_some(), "a liquid"),
+                (self.water.is_some(), "a water surface"),
+                (self.toon_surface().is_some(), "a toon material"),
+            ];
+            for (_, what) in other.iter().filter(|(is, _)| *is) {
+                out.push(format!("maps and layers do nothing on {what}"));
+            }
+            if self.maps.is_some() && self.shading == ShadingDef::Unlit {
+                out.push("maps do nothing under shading Unlit: there is no light to turn".into());
             }
         }
         let s = self.emissive_strength;
@@ -528,6 +567,46 @@ impl MaterialDef {
             outline: self.outline.map(crate::HullOutlineDef::core),
         };
         (!s.is_empty()).then_some(s)
+    }
+
+    /// Its maps and layers as one surface (ADR 0121), `None` without any or
+    /// on a liquid, water or a toon material. The detail layer stays in
+    /// [`params`](Self::params).
+    pub fn surface(&self) -> Option<Surface> {
+        if self.liquid.is_some() || self.water.is_some() || self.toon_surface().is_some() {
+            return None;
+        }
+        let s = Surface {
+            maps: self
+                .maps
+                .as_ref()
+                .map_or(trino_core::SurfaceMaps::NONE, crate::MapsDef::core),
+            layers: self.layers.as_ref().map(crate::LayersDef::core),
+            ..Surface::NONE
+        };
+        (!s.is_none()).then_some(s)
+    }
+
+    /// The sprites it reads, each with the name of its field: `texture`,
+    /// `detail.texture`, `maps.normal`, `layers.slots[0].texture`...
+    pub fn sprites(&self) -> Vec<(String, &str)> {
+        let mut out: Vec<(String, &str)> = Vec::new();
+        out.extend(
+            self.texture
+                .iter()
+                .map(|t| ("texture".to_string(), t.as_str())),
+        );
+        let detail = self.detail.iter();
+        out.extend(detail.map(|d| ("detail.texture".to_string(), d.texture.as_str())));
+        for (name, path) in self.maps.iter().flat_map(|m| m.slots()) {
+            if !path.is_empty() {
+                out.push((format!("maps.{name}"), path));
+            }
+        }
+        for (name, path) in self.layers.iter().flat_map(|l| l.sprites()) {
+            out.push((format!("layers.{name}"), path));
+        }
+        out
     }
 
     /// The engine-side surface, with an optional per-entity tint on top. A

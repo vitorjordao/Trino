@@ -16,6 +16,10 @@ use trino_core::{Game, Vec2};
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_runner_pc::golden::{distance, read_png, write_png};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct NullAudio;
 impl trino_core::Audio for NullAudio {
     fn play_sound(&mut self, _: trino_core::SoundId) {}
@@ -37,14 +41,8 @@ fn root() -> PathBuf {
 /// A headless PC renderer on the Web profile with the Web's bake. `None`
 /// (skip) without a GPU.
 fn web_renderer(root: &Path) -> Option<PcRenderer> {
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Web,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(root, trino_asset_pipeline::Platform::Web);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Web)) {
         Ok(r) => r,
         Err(e) => {
@@ -97,6 +95,7 @@ fn frame(r: &mut PcRenderer, name: &str) -> Vec<u8> {
         "draw_2d" => castle64::selftest::draw_2d_frame(r).unwrap(),
         "linear_sky" => castle64::linear_sky::linear_sky_frame(r),
         "scene_lights" => showcase::lanterns::frame(r),
+        "surface_maps" => castle64::surface_maps::surface_maps_frame(r).unwrap(),
         other => panic!("no frame {other}"),
     }
     r.read_offscreen()
@@ -117,6 +116,7 @@ fn the_browsers_frames_are_the_pc_renderers() {
         "draw_2d",
         "linear_sky",
         "scene_lights",
+        "surface_maps",
     ] {
         let golden = root.join("tests/golden/web").join(format!("{name}.png"));
         let (w, h, want) = read_png(&golden).unwrap();

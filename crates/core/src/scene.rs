@@ -94,6 +94,15 @@ impl LodLevel {
             impostor: Some(impostor),
         }
     }
+
+    /// What it draws.
+    pub fn pick(&self) -> LodPick {
+        match (self.impostor, self.model) {
+            (Some(imp), _) => LodPick::Impostor(imp),
+            (None, Some(m)) => LodPick::Model(m),
+            (None, None) => LodPick::None,
+        }
+    }
 }
 
 /// What a LOD chain picked for one distance.
@@ -143,7 +152,54 @@ pub const LOD_RECORD_BYTES: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lods {
     List(&'static [LodLevel]),
+    /// (v27, ADR 0132: a **negative** distance is a level of `lod: Auto`,
+    /// its reach where an impostor has its size. Zero there before.)
     Packed(&'static [u8]),
+    /// A chain of `lod: Auto` in exported code: each level with its reach
+    /// ([`Lods::reach`]), 0 for a distance written by hand (the cull).
+    Auto(&'static [(LodLevel, f32)]),
+}
+
+/// The picture the distances of `lod: Auto` are worked out for: its lines
+/// (the vertical field of view is 60 degrees). [`lod_view`] is any other
+/// picture beside it.
+pub const LOD_LINES: f32 = 1080.0;
+
+/// How near a level that is drawn is left again, in times its start: a camera
+/// that breathes on the border changes level once, not every frame.
+pub const LOD_RETURN: f32 = 0.9;
+
+/// Seconds a change of level takes where levels fade ([`LodStates`]).
+pub const LOD_FADE_SECONDS: f32 = 0.25;
+
+/// What the distances of `lod: Auto` are multiplied by in a picture of `lines`
+/// lines seen under `fov_y` radians: 1 for [`LOD_LINES`] at 60 degrees, half
+/// for half the lines, more through a narrow lens. What a backend answers in
+/// [`Renderer::lod_view`].
+pub fn lod_view(lines: f32, fov_y: f32) -> f32 {
+    // (A lens of no angle sees everything near, and no infinity.)
+    lod_view_of(crate::render3d::focal_length(fov_y, lines)).min(1e3)
+}
+
+/// [`lod_view`] of a picture whose focal length, in pixels, is known
+/// ([`crate::TnlContext::focal`]): a console has worked its sine out already.
+pub fn lod_view_of(focal: f32) -> f32 {
+    const TAN_30: f32 = 0.577_350_26;
+    focal * (2.0 * TAN_30 / LOD_LINES)
+}
+
+/// Where a level starts: its distance in this picture (`scales` are the
+/// renderer's `lod_bias` and `lod_view`; the second moves only a level of
+/// `lod: Auto`, one with a `reach`), a tenth nearer once it is `drawn`.
+pub fn lod_start(distance: f32, reach: f32, (bias, view): (f32, f32), drawn: bool) -> f32 {
+    let mut start = distance * bias;
+    if reach > 0.0 {
+        start = start * view + reach;
+    }
+    if drawn {
+        start *= LOD_RETURN;
+    }
+    start
 }
 
 impl Lods {
@@ -153,6 +209,7 @@ impl Lods {
         match self {
             Lods::List(l) => l.len(),
             Lods::Packed(b) => b.len() / LOD_RECORD_BYTES,
+            Lods::Auto(l) => l.len(),
         }
     }
 
@@ -163,6 +220,7 @@ impl Lods {
     pub fn get(&self, i: usize) -> Option<LodLevel> {
         match self {
             Lods::List(l) => l.get(i).copied(),
+            Lods::Auto(l) => l.get(i).map(|(level, _)| *level),
             Lods::Packed(b) => {
                 let r = b.get(i * LOD_RECORD_BYTES..(i + 1) * LOD_RECORD_BYTES)?;
                 let u = |at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
@@ -170,7 +228,8 @@ impl Lods {
                 let id = u(4);
                 let sprite = u(8);
                 Some(LodLevel {
-                    distance: f(0),
+                    // (The sign says whose distance it is: `reach`.)
+                    distance: f32::from_bits(u(0) & 0x7FFF_FFFF),
                     model: (id != 0).then_some(ModelId(id)),
                     impostor: (sprite != 0).then(|| Impostor {
                         sprite: crate::render::SpriteId(sprite),
@@ -182,6 +241,22 @@ impl Lods {
                     }),
                 })
             }
+        }
+    }
+
+    /// How far level `i` reaches from the node's origin when it is one that
+    /// `lod: Auto` worked out (ADR 0132), 0 for a distance written by hand.
+    /// Such a level starts at its distance times [`lod_view`], past the
+    /// nearest the object can come to the eye, and never before the level it
+    /// follows (an impostor's own numbers might, in a picture of few lines).
+    pub fn reach(&self, i: usize) -> f32 {
+        match self {
+            Lods::List(_) => 0.0,
+            Lods::Auto(l) => l.get(i).map_or(0.0, |(_, reach)| *reach),
+            Lods::Packed(b) => match b.get(i * LOD_RECORD_BYTES..(i + 1) * LOD_RECORD_BYTES) {
+                Some(r) if r[3] & 0x80 != 0 => f32::from_le_bytes([r[16], r[17], r[18], r[19]]),
+                _ => 0.0,
+            },
         }
     }
 
@@ -201,26 +276,270 @@ impl Lods {
     /// [`crate::Renderer::lod_bias`] reports): above 1 detail stays
     /// farther out. A bias of 1 picks exactly what `pick` does.
     pub fn pick_biased(&self, base: Option<ModelId>, dist_sq: f32, bias: f32) -> LodPick {
+        self.walk::<false>(base, dist_sq, (bias, 1.0), 0).0
+    }
+
+    /// What to draw and which level it is (0 = `base`, `k` = level `k - 1`),
+    /// in a picture `view` times the nominal one ([`crate::Renderer::lod_view`];
+    /// only levels of `lod: Auto` move with it). With the level drawn `last`,
+    /// one already reached is left only at [`LOD_RETURN`] of its start;
+    /// `None` keeps nothing in mind: [`pick_biased`](Self::pick_biased).
+    pub fn pick_from(
+        &self,
+        base: Option<ModelId>,
+        dist_sq: f32,
+        bias: f32,
+        view: f32,
+        last: Option<u8>,
+    ) -> (LodPick, u8) {
+        self.walk::<true>(base, dist_sq, (bias, view), last.unwrap_or(0) as usize)
+    }
+
+    /// [`pick_from`](Self::pick_from) with level `last` drawn. Code that never
+    /// remembers one (`REMEMBER` false) has nothing of it: the N64's image
+    /// pays for what a game calls.
+    ///
+    /// (Out of line there: every picker shares one copy.)
+    #[cfg_attr(target_os = "none", inline(never))]
+    fn walk<const REMEMBER: bool>(
+        &self,
+        base: Option<ModelId>,
+        dist_sq: f32,
+        scales: (f32, f32),
+        last: usize,
+    ) -> (LodPick, u8) {
         let mut pick = base.map_or(LodPick::None, LodPick::Model);
-        for level in self.iter() {
-            let start = level.distance * bias;
+        let mut drawn = 0;
+        let mut before = 0.0f32;
+        for (i, level) in self.iter().enumerate() {
+            let reach = self.reach(i);
+            let mut start = lod_start(level.distance, reach, scales, REMEMBER && last > i);
+            if reach > 0.0 {
+                start = start.max(before);
+                before = start;
+            }
             if dist_sq >= start * start {
-                pick = match (level.impostor, level.model) {
-                    (Some(imp), _) => LodPick::Impostor(imp),
-                    (None, Some(m)) => LodPick::Model(m),
-                    (None, None) => LodPick::None,
-                };
-            } else {
+                pick = level.pick();
+                drawn = (i + 1).min(u8::MAX as usize) as u8;
+            } else if reach == 0.0 {
+                // (A cull written by hand may come before a level worked out.)
                 break;
             }
         }
-        pick
+        (pick, drawn)
+    }
+
+    /// What an object `away` from the eye draws this frame, which level that
+    /// is, and what it still fades from ([`LodState::step`]; without a state
+    /// the distance alone decides). `scales` are the renderer's `lod_bias` and
+    /// `lod_view`.
+    pub(crate) fn step_at<const REMEMBER: bool>(
+        &self,
+        base: Option<ModelId>,
+        away: Vec3,
+        scales: (f32, f32),
+        state: Option<&mut LodState>,
+        (fades, dt): (bool, f32),
+    ) -> (LodPick, u8, Option<LodFrom>) {
+        if self.is_empty() {
+            return (base.map_or(LodPick::None, LodPick::Model), 0, None);
+        }
+        let d = away.dot(away);
+        match state {
+            Some(s) if REMEMBER => s.step(self, base, d, scales, dt, fades),
+            _ => {
+                let (pick, level) = self.walk::<false>(base, d, scales, 0);
+                (pick, level, None)
+            }
+        }
     }
 
     /// The mesh [`pick`](Self::pick) chose (`None` for an impostor or a
     /// cull).
     pub fn select(&self, base: Option<ModelId>, dist_sq: f32) -> Option<ModelId> {
         self.pick(base, dist_sq).model()
+    }
+}
+
+/// What one node drew last, for [`LodStates`]: its level, and the one it
+/// still fades from. Four bytes, 0 before the first draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LodState(
+    /// Bits 0..4 the level + 1, 4..8 the one before + 1, 8..16 the fade left,
+    /// 16..32 whose it is ([`LodState::claim`]).
+    u32,
+);
+
+/// A change of level on its way: what was drawn before, and how much of the
+/// new level is there (0..=255).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LodFrom {
+    pub pick: LodPick,
+    /// Its place in the chain, as [`Lods::pick_from`] counts.
+    pub level: u8,
+    pub amount: u8,
+}
+
+impl LodFrom {
+    /// What the draw of the level that goes (`out`), or of the one that comes,
+    /// has of the picture.
+    pub fn fade(&self, out: bool) -> crate::LodFade {
+        crate::LodFade {
+            amount: self.amount,
+            out,
+        }
+    }
+}
+
+impl LodState {
+    /// Nothing drawn yet: the next pick is taken as it is, without a fade.
+    pub const NEW: LodState = LodState(0);
+
+    /// The level drawn last, `None` before the first draw.
+    pub fn level(self) -> Option<u8> {
+        (self.0 as u8 & 15).checked_sub(1)
+    }
+
+    /// An [`crate::EntityStore`]'s slot holds the entity of `generation` now:
+    /// what another one drew there before is nothing to it.
+    pub(crate) fn claim(&mut self, generation: u16) {
+        if (self.0 >> 16) as u16 != generation {
+            *self = LodState((generation as u32) << 16);
+        }
+    }
+
+    fn set(&mut self, level: u8, before: u8, left: u8) {
+        let whose = self.0 & 0xFFFF_0000;
+        // (A chain past 14 levels has no place to be remembered in.)
+        let drew = match level > 14 || before > 14 {
+            true => 0,
+            false => (level + 1) as u32 | ((before + 1) as u32) << 4 | (left as u32) << 8,
+        };
+        self.0 = whose | drew;
+    }
+
+    /// One frame on: what `lods` draws at `dist_sq`, knowing what it drew, and
+    /// where `fades` what it still fades from.
+    pub fn step(
+        &mut self,
+        lods: &Lods,
+        base: Option<ModelId>,
+        dist_sq: f32,
+        (bias, view): (f32, f32),
+        dt: f32,
+        fades: bool,
+    ) -> (LodPick, u8, Option<LodFrom>) {
+        let (pick, wanted) = lods.pick_from(base, dist_sq, bias, view, self.level());
+        let of = |level: u8| match level {
+            0 => base.map_or(LodPick::None, LodPick::Model),
+            k => lods.get(k as usize - 1).map_or(LodPick::None, |l| l.pick()),
+        };
+        let (level, from) = self.advance(wanted, dt, fades);
+        let from = from.map(|(before, amount)| LodFrom {
+            pick: of(before),
+            level: before,
+            amount,
+        });
+        let pick = if level == wanted { pick } else { of(level) };
+        (pick, level, from)
+    }
+
+    /// One frame on, the distance asking for `level`: the level to draw, and
+    /// where `fades` the one it still fades from with how much of the new one
+    /// is there (0..=255). A third level waits for the change on its way to
+    /// end: two are drawn at a time, and dropping one is the jump a fade is
+    /// there to hide.
+    pub fn advance(&mut self, level: u8, dt: f32, fades: bool) -> (u8, Option<(u8, u8)>) {
+        let Some(last) = self.level().filter(|_| LEVELS_FADE && fades) else {
+            self.set(level, level, 0);
+            return (level, None);
+        };
+        let before = ((self.0 >> 4) as u8 & 15).saturating_sub(1);
+        let left = (self.0 >> 8) as u8;
+        let level = match left > 0 && level != before {
+            true => last,
+            false => level,
+        };
+        let (before, left) = if level == last {
+            // (A frame too short for a step takes one: the fade always ends.)
+            let gone = (dt.clamp(0.0, LOD_FADE_SECONDS) * (255.0 / LOD_FADE_SECONDS)) as u8;
+            (before, left.saturating_sub(gone.max((dt > 0.0) as u8)))
+        } else if left > 0 && level == before {
+            // (Turned back half way: it goes on from where it is.)
+            (last, 255 - left)
+        } else {
+            (last, 255)
+        };
+        self.set(level, before, left);
+        let from = left > 0 && before != level;
+        (level, from.then_some((before, 255 - left)))
+    }
+}
+
+/// Whether any renderer of this target fades a change of level: a console's
+/// code has none of it.
+pub(crate) const LEVELS_FADE: bool = cfg!(not(any(target_os = "none", target_os = "horizon")));
+
+/// What the nodes of a scene drew last, kept by the game beside them (one
+/// [`LodState`] per node or per slot of an [`crate::EntityStore`]): with it a
+/// level that is drawn is left a tenth nearer than it came
+/// ([`LOD_RETURN`]), and on the PC and the Web a change of level is a dissolve
+/// of [`LOD_FADE_SECONDS`]. It is the picture's, never the simulation's: keep
+/// it out of a hashed state.
+///
+/// One set per view: a mirror, a second player's half of the screen or an
+/// inset camera stands elsewhere and keeps its own. Two that share one set
+/// undo each other's level every frame, and each fade runs twice as fast.
+///
+/// ([`LodStates::none()`] and not an `Option`: a float in an `Option` traps on
+/// the N64 once the compiler reads it ahead of the test.)
+pub struct LodStates<'a> {
+    /// A node past the end has none, and picks each frame on its own.
+    pub levels: &'a mut [LodState],
+    /// Seconds since the last draw.
+    pub dt: f32,
+}
+
+impl LodStates<'_> {
+    /// Nothing is remembered: the distance alone decides.
+    pub const fn none() -> Self {
+        LodStates {
+            levels: &mut [],
+            dt: 0.0,
+        }
+    }
+
+    /// Whether `renderer` fades them (asked once per call, where one could).
+    pub(crate) fn fade(&self, renderer: &mut dyn Renderer) -> (bool, f32) {
+        match LEVELS_FADE && !self.levels.is_empty() {
+            true => (renderer.set_lod_fade(None), self.dt),
+            false => (false, 0.0),
+        }
+    }
+}
+
+/// What [`draw_nodes_opts`] may be told beside the nodes.
+pub struct NodeOpts<'a> {
+    /// The player's accessibility settings ([`draw_nodes_with`]).
+    pub access: &'a NodeAccess<'a>,
+    /// What each node drew last.
+    pub lod: LodStates<'a>,
+    /// The maps of the materials ([`draw_nodes_surfaced`]).
+    pub sets: crate::SurfaceSets<'a>,
+    /// Painted masks: (node, its blob), ascending by node. Reserved for the
+    /// painted instances of issue #372; nothing reads it yet.
+    pub masks: &'a [(u32, u32)],
+}
+
+impl NodeOpts<'_> {
+    /// What [`draw_nodes_in`] draws.
+    pub const fn none() -> Self {
+        NodeOpts {
+            access: &NodeAccess::NONE,
+            lod: LodStates::none(),
+            sets: crate::SurfaceSets::NONE,
+            masks: &[],
+        }
     }
 }
 
@@ -289,7 +608,16 @@ pub struct SceneNode {
 /// has the bytes it had; a blob with them is a v13 one
 /// ([`TSCN_MATERIAL_VERSION`]), which a reader that knows only the old bits
 /// refuses.
+///
+/// A surface with maps (issue #365, ADR 0121) is named, not held: bit 2 of
+/// the filter's byte says that the detail's id is 1 + a place in the scene's
+/// table of sets ([`crate::SurfaceSets`]) instead, and the detail layer, if the
+/// material has one, is in the set. Those blobs are v23 ones
+/// ([`TSCN_SURFACE_VERSION`]).
 pub const SURFACE_RECORD_BYTES: usize = 20;
+
+/// The bit of a surface record's filter byte that says it names a set.
+const RECORD_SET: u8 = 4;
 
 /// Bytes of a node's surfaces block ([`SceneNode::surfaces`], TSCN v12): the
 /// number of surfaces (`u8`, 1 to [`crate::MAX_SUBMESHES`]), three reserved
@@ -375,6 +703,34 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
     b
 }
 
+/// [`node_surfaces`] whose submesh `i` is drawn with the surface in place
+/// `sets[i] - 1` of the scene's table ([`crate::SurfaceSets`]; 0 or past the
+/// list's end: none). That surface's detail layer is the set's
+/// ([`crate::Surface::detail`]): a record has room for one of the two.
+pub const fn node_surfaces_with_sets(
+    surfaces: &[SubmeshSurface],
+    sets: &[u16],
+) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = node_surfaces(surfaces);
+    let mut i = 0;
+    while i < b[0] as usize && i < sets.len() {
+        if sets[i] != 0 {
+            let at = 4 + i * SURFACE_RECORD_BYTES;
+            b[at] &= !16;
+            b[at + 2] |= RECORD_SET;
+            b[at + 3] &= 0xF0;
+            let id = (sets[i] as u32).to_le_bytes();
+            let mut k = 0;
+            while k < 4 {
+                b[at + 16 + k] = id[k];
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    b
+}
+
 /// The first byte of a block that holds a liquid: no count of surfaces.
 const LIQUID_BLOCK: u8 = 0xFF;
 
@@ -387,6 +743,11 @@ const CUTOFF_BLOCK: u8 = 0xFE;
 /// count of surfaces. After its bytes, whether the material has an alpha cutoff
 /// too and which (TSCN v21, ADR 0115).
 const TOON_BLOCK: u8 = 0xFD;
+/// The first byte of a block that names the surface with maps of a whole
+/// model (TSCN v23, issue #365, ADR 0121): no count of surfaces. Then an alpha
+/// cutoff as [`node_surfaces_with_cutoff`] has it, zero, and the name (`u32`),
+/// the rest zero.
+const MAPS_BLOCK: u8 = 0xFC;
 
 const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
 const _: () = assert!(1 + crate::toon::TOON_BYTES + 2 <= NODE_SURFACES_BYTES);
@@ -451,6 +812,22 @@ pub const fn node_toon(
     b
 }
 
+/// A node's surfaces block for a model drawn whole with the surface in place
+/// `set - 1` of the scene's table ([`crate::SurfaceSets`]): its detail layer
+/// stays the node's ([`ModelParams::detail`]).
+pub const fn node_surface(set: u16, cutoff: Option<u8>) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = [0u8; NODE_SURFACES_BYTES];
+    b[0] = MAPS_BLOCK;
+    if let Some(c) = cutoff {
+        b[1] = 1;
+        b[2] = c;
+    }
+    let id = set.to_le_bytes();
+    b[4] = id[0];
+    b[5] = id[1];
+    b
+}
+
 /// Whether a draw has what a v13 scene is written for: an emissive strength
 /// or a metal ([`TSCN_MATERIAL_VERSION`]).
 pub fn has_material(strength: EmissiveStrength, metal: u8) -> bool {
@@ -468,6 +845,10 @@ fn block_len(block: &[u8; NODE_SURFACES_BYTES]) -> Option<usize> {
 #[derive(Clone, Copy, Debug)]
 pub struct SubmeshSurfaces {
     list: [SubmeshSurface; crate::MAX_SUBMESHES],
+    /// 1 + the place of each one's maps in the scene's table, 0 = none. (The
+    /// consoles' scenes hold none.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    sets: [u16; crate::MAX_SUBMESHES],
     len: usize,
 }
 
@@ -476,6 +857,8 @@ impl SubmeshSurfaces {
     pub fn decode(block: &[u8; NODE_SURFACES_BYTES]) -> Self {
         let mut out = SubmeshSurfaces {
             list: [SubmeshSurface::of(&ModelParams::DEFAULT); crate::MAX_SUBMESHES],
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            sets: [0; crate::MAX_SUBMESHES],
             len: 0,
         };
         let Some(n) = block_len(block) else {
@@ -484,6 +867,10 @@ impl SubmeshSurfaces {
         for (i, slot) in out.list.iter_mut().enumerate().take(n) {
             let at = 4 + i * SURFACE_RECORD_BYTES;
             let flags = block[at];
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            if block[at + 2] & RECORD_SET != 0 {
+                out.sets[i] = rd_u32(block, at + 16) as u16;
+            }
             *slot = SubmeshSurface {
                 tint: rd_rgba(block, at + 4),
                 emissive: Color {
@@ -501,7 +888,7 @@ impl SubmeshSurfaces {
                 double_sided: flags & 4 != 0,
                 texture: (flags & 8 != 0).then(|| crate::render::SpriteId(rd_u32(block, at + 12))),
                 gloss: block[at + 1],
-                filter: match block[at + 2] & 0x0F {
+                filter: match block[at + 2] & 3 {
                     1 => crate::render::TexFilter::Point,
                     2 => crate::render::TexFilter::Bilinear,
                     _ => crate::render::TexFilter::Default,
@@ -517,10 +904,37 @@ impl SubmeshSurfaces {
                 } else {
                     crate::render::Blend::Alpha
                 },
+                layers: crate::layers::LayersId::NONE,
             };
         }
         out.len = n;
         out
+    }
+
+    /// The place in the scene's table of submesh `i`'s surface with maps
+    /// ([`crate::SurfaceSets::get`]), `None` when its material has none.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn set(&self, i: usize) -> Option<usize> {
+        let set = self.as_slice().get(i).map(|_| self.sets[i])?;
+        (set as usize).checked_sub(1)
+    }
+
+    /// Ask `renderer` for the surfaces these name in `sets`
+    /// ([`Renderer::surface`]), so that [`as_slice`](Self::as_slice) draws
+    /// with them. One that is not in `sets` is [`crate::LayersId::UNNAMED`].
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn intern(&mut self, renderer: &mut dyn Renderer, sets: crate::SurfaceSets<'_>) {
+        for i in 0..self.len {
+            let Some(place) = self.set(i) else {
+                continue;
+            };
+            if let Some(set) = sets.get(place) {
+                self.list[i].layers = renderer.surface(&set);
+                self.list[i].detail = set.detail;
+            } else {
+                self.list[i].layers = crate::LayersId::UNNAMED;
+            }
+        }
     }
 
     /// The surfaces, submesh 0 first.
@@ -700,7 +1114,7 @@ impl SceneNode {
     /// hands [`Renderer::draw_model_submeshes`].
     pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
         self.surfaces
-            .filter(|b| !matches!(b[0], LIQUID_BLOCK | CUTOFF_BLOCK | TOON_BLOCK))
+            .filter(|b| !matches!(b[0], LIQUID_BLOCK | CUTOFF_BLOCK | TOON_BLOCK | MAPS_BLOCK))
             .map(SubmeshSurfaces::decode)
     }
 
@@ -713,7 +1127,7 @@ impl SceneNode {
         } else if block[0] == TOON_BLOCK {
             let cut = &block[1 + crate::toon::TOON_BYTES..];
             (cut[0] != 0).then_some(cut[1])
-        } else if block_len(block).is_some() && block[1] != 0 {
+        } else if (block[0] == MAPS_BLOCK || block_len(block).is_some()) && block[1] != 0 {
             Some(block[2])
         } else {
             None
@@ -735,6 +1149,23 @@ impl SceneNode {
         let block = self.surfaces.filter(|b| b[0] == LIQUID_BLOCK)?;
         let packed = block[1..].first_chunk()?;
         Some(LiquidSurface::unpack(packed))
+    }
+
+    /// The surface with maps its whole model is drawn with, out of its
+    /// scene's `sets` (issue #365, ADR 0121). `None` without one, or with one
+    /// per submesh ([`SubmeshSurfaces::set`]). What a game that draws the node
+    /// itself, or keeps it as an [`Entity`](crate::Entity), asks once:
+    /// `node.surface(sets).map(|s| s.over(renderer, &node.params))`.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surface(&self, sets: crate::SurfaceSets<'_>) -> Option<crate::Surface> {
+        sets.get(self.surface_name()?.checked_sub(1)?)
+    }
+
+    /// 1 + the place of its whole model's surface in the scene's table.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub(crate) fn surface_name(&self) -> Option<usize> {
+        let block = self.surfaces.filter(|b| b[0] == MAPS_BLOCK)?;
+        Some(rd_u32(block, 4) as usize)
     }
 
     /// The stylized toon surface its model carries (ADR 0115), `None` for the
@@ -892,6 +1323,8 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a particle effect or a camera on some node (with or without the rest) | v19 ([`TSCN_TABLES_VERSION`]) |
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
+/// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
+/// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -965,7 +1398,24 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// 0053). A chunk starts at any byte, so its reader takes its words bytewise
 /// and never casts. A reader ignores a tag it does not know.
 ///
-/// Readers take v8 to v22; an older reader refuses what is above its version.
+/// v23 (issue #365, ADR 0121): some node's material has maps
+/// ([`crate::Surface`]). The environment ends with v22's pointer (8 bytes,
+/// length 0 without a chunk) and where the table of sets is
+/// (8 more): `u32 count`, then `count` times
+/// [`crate::surface_set::SURFACE_SET_BYTES`] ([`crate::Surface::pack`]), each
+/// set once, in the order the nodes first name them. A surface record names
+/// one ([`node_surfaces_with_sets`]). Only the PC's and the Web's bakes write
+/// it. `parse` does not look at it ([`BakedScene::validate_surface_sets`]).
+///
+/// v27 (issue #376, ADR 0132): some LOD level's distance is negative: one of
+/// `lod: Auto`, its start worked out from its error for the nominal picture
+/// ([`LOD_LINES`]), with its reach in the word an impostor has its size in
+/// ([`Lods::reach`]). v23's layout otherwise, with a table of sets of length 0
+/// where no material has maps; an older reader would square the distance and
+/// never move it with the picture. (v24 to v26 are other parts of issue #381.)
+///
+/// Readers take v8 to v23 and v27; an older reader refuses what is above its
+/// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -1003,6 +1453,12 @@ pub const TSCN_CUTOFF_VERSION: u16 = 20;
 /// (v21, ADR 0115: v19's layout with a [`TOON_BLOCK`] entry in the surfaces
 /// section, PC and Web bakes only).
 pub const TSCN_TOON_VERSION: u16 = 21;
+/// The version of a scene where some node's material has maps (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_SURFACE_VERSION: u16 = 23;
+/// The version of a scene where some node has levels of `lod: Auto` (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_LODS_VERSION: u16 = 27;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1024,13 +1480,20 @@ pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES
 pub const TSCN_CHUNKS_VERSION: u16 = 22;
 /// The chunk directory's (offset, length) in the environment (v22).
 pub const TSCN_ENV_CHUNKS_BYTES: usize = 8;
-/// Environment bytes of a v22 blob.
+/// The environment of a v22 blob: a v19 one and the chunk directory's pointer.
+/// A v23 blob always has it, with no length when it has no chunk.
 pub const TSCN_ENV_V22_BYTES: usize = TSCN_ENV_V19_BYTES + TSCN_ENV_CHUNKS_BYTES;
 /// Bytes of one record of the chunk directory.
 pub const TSCN_CHUNK_RECORD_BYTES: usize = 12;
 /// The effects section's and the cameras section's (offset, length) at the end
 /// of a v19 environment.
 pub const TSCN_ENV_TABLES_BYTES: usize = 16;
+/// The environment of a v23 blob: a v22 one and the pointer of the table of
+/// surface sets.
+pub const TSCN_ENV_V23_BYTES: usize = TSCN_ENV_V22_BYTES + TSCN_ENV_SETS_BYTES;
+/// The table of surface sets' (offset, length) at the end of a v23
+/// environment.
+pub const TSCN_ENV_SETS_BYTES: usize = 8;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -1097,6 +1560,9 @@ pub enum SceneError {
     /// The effects section or the cameras section (v19):
     /// [`BakedScene::validate_tables`] found it damaged.
     BadTables,
+    /// The table of surface sets (v23): [`BakedScene::validate_surface_sets`]
+    /// found it damaged, or a node names a set it does not have.
+    BadSurfaceSets,
     /// The chunk directory (v22), or a chunk it names, leaves the blob.
     BadChunks,
 }
@@ -1193,8 +1659,12 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // the defaults, a v15 one is a v16 without the lights section's, and a
     // v16 one is a v17 with a block of props per node, and a v17 one a v18
     // with the first nine types, and a v18 one a v19 without the effects
-    // section's pointer and the cameras section's.
+    // section's pointer and the cameras section's, and a v21 one a v23
+    // without the scene directory's pointer and the surface sets'.
     let env = match version {
+        // (v27 has the environment of the version before it: when one of v24 to
+        // v26 adds bytes to it, v27 has them too, at length 0.)
+        TSCN_SURFACE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
@@ -1412,6 +1882,13 @@ fn parse_surfaces(data: &[u8], node_count: usize) -> Result<(), SceneError> {
                 }
             }
             LIQUID_BLOCK => {}
+            MAPS_BLOCK => {
+                let cut = block[1] > 1 || (block[1] == 0 && block[2] != 0);
+                let more = block[3] != 0 || block[8..].iter().any(|&b| b != 0);
+                if cut || more || block[4..8] == [0; 4] {
+                    return Err(bad);
+                }
+            }
             TOON_BLOCK => {
                 let cut = &block[1 + crate::toon::TOON_BYTES..];
                 if cut[0] > 1 || (cut[0] == 0 && cut[1] != 0) || cut[2..].iter().any(|&b| b != 0) {
@@ -1471,6 +1948,80 @@ fn tscn_table(bytes: &[u8], env: usize, strings: usize, which: usize) -> &[u8] {
         .checked_add(off)
         .and_then(|start| bytes.get(start..start.checked_add(len)?))
         .unwrap_or(&[])
+}
+
+/// The table of surface sets of a blob laid out as `tscn_layout` says (v23):
+/// its count, then its bytes. Empty without one or when its pointer leaves the
+/// data table.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn tscn_sets(bytes: &[u8], env: usize, strings: usize) -> &[u8] {
+    if env < TSCN_ENV_V23_BYTES {
+        return &[];
+    }
+    let e = TSCN_HEADER + TSCN_ENV_V22_BYTES;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    strings
+        .checked_add(off)
+        .and_then(|start| bytes.get(start..start.checked_add(len)?))
+        .unwrap_or(&[])
+}
+
+/// The sets of a table's bytes: as many as it says and holds.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn sets_of(data: &[u8]) -> crate::SurfaceSets<'_> {
+    let Some((count, sets)) = data.split_first_chunk() else {
+        return crate::SurfaceSets::NONE;
+    };
+    let len = (u32::from_le_bytes(*count) as usize)
+        .saturating_mul(crate::surface_set::SURFACE_SET_BYTES)
+        .min(sets.len());
+    crate::SurfaceSets::new(&sets[..len])
+}
+
+/// The table is whole, and every surface record that names a set names one of
+/// it ([`BakedScene::validate_surface_sets`]).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn tscn_validate_sets(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> Result<(), SceneError> {
+    let data = tscn_sets(bytes, env, strings);
+    let count = match data.split_first_chunk() {
+        Some((n, _)) => u32::from_le_bytes(*n) as usize,
+        None => 0,
+    };
+    let said = match env >= TSCN_ENV_V23_BYTES {
+        true => rd_u32(bytes, TSCN_HEADER + TSCN_ENV_V22_BYTES + 4) as usize,
+        false => 0,
+    };
+    let want = count
+        .checked_mul(crate::surface_set::SURFACE_SET_BYTES)
+        .and_then(|n| n.checked_add(4));
+    let whole = data.len() == said && (said == 0 || want == Some(said));
+    let blocks = tscn_surfaces(bytes, env, strings)?.unwrap_or(&[]);
+    let named = |node: usize| {
+        let Some(block) = section_surfaces(blocks, node) else {
+            return true;
+        };
+        if block[0] == MAPS_BLOCK {
+            return rd_u32(block, 4) as usize <= count;
+        }
+        if block_len(block).is_none() {
+            return true;
+        }
+        let s = SubmeshSurfaces::decode(block);
+        (0..s.len).all(|i| (s.sets[i] as usize) <= count)
+            && (0..s.len).all(|i| {
+                let at = 4 + i * SURFACE_RECORD_BYTES;
+                block[at + 2] & RECORD_SET == 0 || rd_u32(block, at + 16) == s.sets[i] as u32
+            })
+    };
+    match whole && (0..node_count).all(named) {
+        true => Ok(()),
+        false => Err(SceneError::BadSurfaceSets),
+    }
 }
 
 fn tscn_validate_tables(
@@ -1596,6 +2147,18 @@ impl<'a> TscnView<'a> {
         tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
     }
 
+    /// [`BakedScene::surface_sets`].
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surface_sets(&self) -> crate::SurfaceSets<'a> {
+        sets_of(tscn_sets(self.bytes, self.env, self.strings))
+    }
+
+    /// [`BakedScene::validate_surface_sets`].
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn validate_surface_sets(&self) -> Result<(), SceneError> {
+        tscn_validate_sets(self.bytes, self.env, self.strings, self.node_count)
+    }
+
     /// [`BakedScene::validate_lights`].
     pub fn validate_lights(&self) -> Result<(), SceneError> {
         tscn_validate_lights(self.bytes, self.env, self.strings, self.node_count)
@@ -1667,7 +2230,7 @@ impl BakedScene {
         tscn_chunk(self.bytes, self.env, self.strings, tag)
     }
 
-    /// The blob's format version (8 to 22: the writer picks the lowest that
+    /// The blob's format version (8 to 27: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -1728,6 +2291,36 @@ impl BakedScene {
     /// and the fuzz target do.
     pub fn validate_surfaces(&self) -> Result<(), SceneError> {
         tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// The surfaces with maps its nodes' materials are (v23, issue #365, ADR
+    /// 0121): what [`draw_nodes_surfaced`] takes, and
+    /// [`SceneNode::surface`]. None when the table is damaged, and on the
+    /// consoles, whose scenes hold none.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surface_sets(&self) -> crate::SurfaceSets<'static> {
+        let bytes: &'static [u8] = self.bytes;
+        sets_of(tscn_sets(bytes, self.env, self.strings))
+    }
+
+    /// Whether the table of surface sets (v23) is whole and every node names
+    /// one of it. `parse` does not run it.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn validate_surface_sets(&self) -> Result<(), SceneError> {
+        tscn_validate_sets(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// Draw its nodes as `view` sees them, each in the whole of its material:
+    /// [`draw_nodes_surfaced`] with the scene's own table. What a game that
+    /// draws a baked scene as it is calls.
+    pub fn draw(&self, renderer: &mut dyn Renderer, view: &NodeView) {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let sets = self.surface_sets();
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let sets = crate::SurfaceSets::NONE;
+        for node in self.nodes() {
+            draw_nodes_surfaced(renderer, core::slice::from_ref(&node), view, sets);
+        }
     }
 
     /// The lights the scene's nodes carry (v16, issue #176, ADR 0088): what
@@ -2130,6 +2723,9 @@ pub fn draw_nodes_in(
 /// [`draw_nodes_in`] as the player's accessibility settings see it (issue
 /// #96): semantic slots in their color-vision mode, and in high contrast
 /// each outlined node's ring before it (one more unlit draw per node).
+///
+/// A material with maps is drawn as its texture, and the renderer says so
+/// once: [`draw_nodes_surfaced`] and [`BakedScene::draw`] draw the maps.
 pub fn draw_nodes_with(
     renderer: &mut dyn Renderer,
     nodes: &[SceneNode],
@@ -2139,29 +2735,117 @@ pub fn draw_nodes_with(
     visible: u64,
     access: &NodeAccess,
 ) {
+    let mut opts = NodeOpts {
+        access,
+        ..NodeOpts::none()
+    };
+    draw_each::<false>(renderer, nodes, root, time, eye, visible, &mut opts);
+}
+
+/// How a scene's nodes are seen: what [`draw_nodes_with`] takes one by one.
+#[derive(Clone, Copy)]
+pub struct NodeView<'a> {
+    pub root: &'a Mat34,
+    /// Seconds, for the clips.
+    pub time: f32,
+    /// The camera's place, for the levels of detail.
+    pub eye: Vec3,
+    /// The cells to draw ([`crate::vis::Cells::visible`]), `u64::MAX` for all.
+    pub visible: u64,
+    pub access: &'a NodeAccess<'a>,
+}
+
+/// [`draw_nodes_with`] whose materials have their maps (issue #365, ADR
+/// 0121): `sets` is the scene's table ([`BakedScene::surface_sets`], or the
+/// `surface_sets()` an exported scene's file has).
+pub fn draw_nodes_surfaced(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    view: &NodeView,
+    sets: crate::SurfaceSets<'_>,
+) {
+    let mut opts = NodeOpts {
+        access: view.access,
+        sets,
+        ..NodeOpts::none()
+    };
+    let (root, time, eye) = (view.root, view.time, view.eye);
+    draw_each::<false>(renderer, nodes, root, time, eye, view.visible, &mut opts);
+}
+
+/// [`draw_nodes_in`] with all it may be told: the accessibility settings, the
+/// materials' maps, and what each node drew last, so that levels of detail
+/// neither flicker on their border nor jump where the target can fade them
+/// ([`LodStates`]).
+pub fn draw_nodes_opts(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    root: &Mat34,
+    time: f32,
+    eye: Vec3,
+    visible: u64,
+    opts: &mut NodeOpts,
+) {
+    draw_each::<true>(renderer, nodes, root, time, eye, visible, opts);
+}
+
+/// [`draw_nodes_opts`]; what draws without states calls it with `REMEMBER`
+/// false, and an image where nothing passes any has no code for them.
+fn draw_each<const REMEMBER: bool>(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    root: &Mat34,
+    time: f32,
+    eye: Vec3,
+    visible: u64,
+    opts: &mut NodeOpts,
+) {
+    let access = opts.access;
+    // (No code for the sets on the consoles: their scenes hold none.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    let sets = opts.sets;
     // The quality's LOD bias (1 on the consoles), read once per call.
-    let bias = renderer.lod_bias();
-    for node in nodes {
+    let scales = (renderer.lod_bias(), renderer.lod_view());
+    let fade = match REMEMBER {
+        true => opts.lod.fade(renderer),
+        false => (false, 0.0),
+    };
+    for (i, node) in nodes.iter().enumerate() {
+        let state = match REMEMBER {
+            true => opts.lod.levels.get_mut(i),
+            false => None,
+        };
         if !crate::vis::in_view(node.cell, visible) {
+            if let Some(state) = state {
+                *state = LodState::NEW;
+            }
             continue;
         }
-        let pick = node.lod_from_biased(eye, bias);
+        let (pick, level, from) =
+            node.lod
+                .step_at::<REMEMBER>(node.model, node.position() - eye, scales, state, fade);
         // Culled by distance; a marker without a model may still glow.
-        if pick == LodPick::None && (node.model.is_some() || node.glow.is_none()) {
+        if pick == LodPick::None && from.is_none() && (node.model.is_some() || node.glow.is_none())
+        {
             continue;
         }
         let mut params = match node.access {
             Some(_) => semantic_params(&node.params, &node.semantic(), access.data, access.cvd),
             None => node.params,
         };
+        // (An impostor reads no liquid and no toon surface: the plain form.)
+        let plain = params.tint;
         // (No code for it on the consoles: their scenes hold none.)
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if !matches!(pick, LodPick::Impostor(_)) {
+        if from.is_some() || !matches!(pick, LodPick::Impostor(_)) {
             if let Some(liquid) = node.liquid() {
-                // (An impostor reads no liquid: it keeps the plain form.)
                 params = liquid.over(renderer, &params);
             } else if let Some(toon) = node.toon() {
                 params = toon.over(renderer, &params);
+            } else if let Some(surface) = node.surface(sets) {
+                params = surface.over(renderer, &params);
+            } else if node.surface_name().is_some_and(|n| n != 0) {
+                params.layers = crate::LayersId::UNNAMED;
             }
         }
         if let Some((clip, speed)) = node.anim {
@@ -2182,36 +2866,77 @@ pub fn draw_nodes_with(
                 params.anim,
             );
         }
+        let placed = (&matrix, &params, plain, eye);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        let cutoff = (!matches!(pick, LodPick::Impostor(_)))
-            .then(|| node.alpha_cutoff())
-            .flatten();
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if let Some(c) = cutoff {
-            renderer.set_alpha_cutoff(Some(c));
+        if let Some(f) = from {
+            renderer.set_lod_fade(Some(f.fade(true)));
+            node.draw_level(renderer, f.pick, f.level, sets, placed);
+            renderer.set_lod_fade(Some(f.fade(false)));
         }
-        match (pick, node.submesh_surfaces()) {
-            // The node's own model, drawn under one material per submesh
-            // (a LOD level is another model: it draws with `params`).
-            (LodPick::Model(m), Some(set)) if Some(m) == node.model => {
-                renderer.draw_model_submeshes(
-                    m,
-                    &matrix,
-                    Material::VertexLit,
-                    &params,
-                    set.as_slice(),
-                );
-            }
-            (LodPick::None, _) => {}
-            _ => pick.draw(renderer, &matrix, &params, eye),
-        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let sets = crate::SurfaceSets::NONE;
+        node.draw_level(renderer, pick, level, sets, placed);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if cutoff.is_some() {
-            renderer.set_alpha_cutoff(None);
+        if from.is_some() {
+            renderer.set_lod_fade(None);
         }
         if let Some(glow) = &node.glow {
             let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);
             crate::post::draw_glow(renderer, glow, at);
+        }
+    }
+}
+
+impl SceneNode {
+    /// Draws one level: a mesh under the node's own materials when it has its
+    /// submeshes (the model itself, or a level made from it), an impostor in
+    /// its plain tint, or nothing.
+    fn draw_level(
+        &self,
+        renderer: &mut dyn Renderer,
+        pick: LodPick,
+        level: u8,
+        sets: crate::SurfaceSets<'_>,
+        (matrix, params, plain, eye): (&Mat34, &ModelParams, Color, Vec3),
+    ) {
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = sets;
+        let m = match pick {
+            LodPick::Model(m) => m,
+            LodPick::Impostor(imp) => return imp.draw(renderer, matrix, eye, plain),
+            LodPick::None => return,
+        };
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let cutoff = self.alpha_cutoff();
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(c) = cutoff {
+            renderer.set_alpha_cutoff(Some(c));
+        }
+        // (Another model written by hand as a level draws with `params`.)
+        let own = level == 0 || Some(m) == self.model || self.lod.reach(level as usize - 1) > 0.0;
+        #[allow(unused_mut)]
+        let mut surfaces = self.submesh_surfaces().filter(|_| own);
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(s) = &mut surfaces {
+            s.intern(renderer, sets);
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::level(level));
+        match surfaces {
+            Some(set) => renderer.draw_model_submeshes(
+                m,
+                matrix,
+                Material::VertexLit,
+                params,
+                set.as_slice(),
+            ),
+            _ => renderer.draw_model_matrix(m, matrix, Material::VertexLit, params),
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::BASE);
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if cutoff.is_some() {
+            renderer.set_alpha_cutoff(None);
         }
     }
 }

@@ -81,9 +81,35 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   damaged table of effects or cameras. Only code that matches on every error of a scene sees it.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
+- **Export scenes whose models have a material per submesh again** (`cargo xtask scene export`):
+  `SubmeshSurface` has one more field, `layers` ([ADR 0121](docs/adr/0121-surface-maps.md)). The
+  compiler names the file. Written by hand, start from `SubmeshSurface::of(&params)`. Baked
+  scenes are the same bytes.
+- **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
+  `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
+  change.
+- **`ShadowSettings` has two more fields, `cascades` and `cascade_split`, `QualitySettings` one,
+  `shadow_cascades`, and `PrecompileRequest` one, `cascades`** (ADR 0135). A literal that names every field
+  ends in `..` a default now. A scene exported as Rust with `shadows` is written again with
+  `cargo xtask scene export`. The picture doesn't change.
 
 ### Changed
 
+- **An entity's level of detail holds on for 10 % of its distance** (every target,
+  [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
+  `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
+  until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
+  `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
+- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
+  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
+  reaches are left out of the ROM; no golden or ceiling moved.
+- **Ambient occlusion under MSAA costs about 1 ms more than without, not about 5** (PC,
+  [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
+  one single-sampled copy of the depth instead of the multisampled one. Above 540 lines some open
+  pixels are up to 3/255 brighter (the old upsample rounded them down); below, the picture is the
+  same. `SceneMemory` has a new field,
+  `ao_depth`. Switching MSAA off and on no longer leaves the post stack's occlusion and shadow
+  composite on the old depth.
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
@@ -269,7 +295,75 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   They drew the first material on all of it. An asset dragged over the Scene view shows where it will land,
   and one dropped on a row of the Hierarchy is no longer lost.
 
+- **`scene shot` and `access shot` draw a model's `materials`, one for each submesh**, and its liquid, as the
+  scene player does. They drew the first material on all of it. `access shot` also gives a scene the
+  semantic colors of `--cvd` and the outlines of `--contrast`.
+
 ### New
+
+- **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
+  `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
+  shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold.
+  In a scene, `environment.shadows.cascades`. The default of 1 draws as before; a preset caps the count
+  (Low 1). Consoles keep their blobs and planar shadows.
+- **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
+  ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
+  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the
+  editor's Kit tab snaps parts by socket. In a scene, `run` lays a wall along a path and `loosen` takes parts
+  off the ruler by a seed. `kits/old_town.kit.ron` is an original kit of 18 parts (CC0).
+- **Trim sheets** ([ADR 0125](docs/adr/0125-trim-sheets.md), GitHub #369): `assets/trims/<layout>.trim.ron`
+  says where a sheet's strips are. `cargo xtask trim check` checks the sheets and the models on them,
+  `tools/blender/trim_tools.py` maps faces to a strip, and the Inspector swaps a sheet for another of its
+  layout, maps included.
+- **Texel density and a texture budget** ([ADR 0120](docs/adr/0120-texel-density.md), GitHub #363): `[art]` in
+  the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
+  `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
+  texture with its mip levels.
+- **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
+  [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
+  and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`
+  lays one on a scene's path, which `cargo xtask scene path` prints).
+- **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
+  `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
+  with no display, and View › Surface view in the editor with the value under the pointer. A game that
+  picks LOD levels by itself says each draw's with `Renderer::set_draw_lod` to have them in the `lod` view;
+  scenes, `EntityStore` and impostors do. A surface with maps shows what its maps say (the bent normal, the
+  gloss, the metal, the occlusion). Nothing changes while none is on.
+- **A material at its real size in the editor** (ADR 0119 §6): on a plane, a cylinder, a sphere and an
+  outside corner, beside a figure of 1.8 m and a rule, in the scene's light and in the consoles' looks.
+- **`scene shot` draws impostors** at the distances where a scene shows them; it left them out before.
+- **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
+  GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
+  `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a
+  scene draws each from where its error is one pixel, for the object's scale, the picture's lines and
+  the camera's angle. On the PC and the Web the change takes a quarter of a second, in the shadow
+  maps too: `Renderer::set_lod_fade`, then `draw_nodes_opts` with a `LodState` a node, or
+  `EntityStore::draw_in_opts` with a `LodStates`, one set for each view. `EntityStore::draw` and `draw_in`
+  remember nothing: they pick by the distance alone, as before. A project without `lods` bakes the
+  same bytes. For a tool that builds consoles' images: `console_models::bake` gives the models and the
+  facts `console_scene` now takes, and `bake_console_scene` takes a `ModelFacts` too.
+  `manifest_model_facts` gives a `ModelFacts` (`.fill(&mut library)`) where it gave a pair, and
+  `bake_scene_with_bounds` is `bake_scene_with_facts`.
+- **Impostors are drawn with their model's texture** (same ADR), the one baked into the model
+  (`texture` in the manifest), its holes cut out. `cargo xtask impostor check` calls one of a textured
+  model stale once: bake it again.
+- **Surface maps** (PC and Web, [ADR 0121](docs/adr/0121-surface-maps.md), GitHub #365): a normal map, an
+  occlusion / roughness / metalness map and a height over a draw's texture, in both lighting tiers.
+  - In a material file: `maps: (normal: "sprites/wall_n", orm: "sprites/wall_orm")`, and `layers: (..)`, which
+    were code only. In code: `r.surface(&Surface::of(SurfaceMaps::new(normal, orm)))` into
+    `ModelParams::layers`, or a submesh's own.
+  - In the manifest, `kind = "normal" | "orm" | "height" | "mask"` on a sprite that holds numbers: its
+    mipmaps, its compression (BC4, BC5, BC7 on the PC, linear KTX2 on the Web) and what `auto` measures
+    follow it. A sprite without a `kind` bakes the bytes it did.
+  - `bake_light` on a color sprite bakes the maps' shade into the N64's and the 3DS's picture, which draw no
+    map.
+  - `cargo xtask texture normal-from-height` and `pack-orm` make maps; `texture inspect` says when a normal
+    map has its green flipped. `unity import` brings a URP material's normal, metallic and occlusion maps.
+  - A game that draws a baked or exported scene itself calls `BakedScene::draw`, `scene::draw_nodes_surfaced`
+    with the scene's `surface_sets()`, or `EntityStore::spawn_surfaced`; `draw_nodes` and `spawn_nodes` draw the
+    textures alone and a warning says so once.
+  - A custom quality file from before this has no `surface=`: it takes the one of the preset it is like.
+  - The quality setting `surface`: off in Low.
 
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the

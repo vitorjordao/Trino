@@ -623,7 +623,7 @@ mod tests {
         CutShadowVert {
             pos: [k as f32; 3],
             uv: [0.5; 2],
-            cutoff: 0.5,
+            cutoff: 128.0,
         }
     }
 

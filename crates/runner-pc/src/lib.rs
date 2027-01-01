@@ -538,6 +538,16 @@ pub fn upload_sprite(
     target: trino_asset_pipeline::Platform,
 ) {
     let id = trino_core::SpriteId(sprite.id);
+    if !sprite.mip_alpha.is_color() {
+        // (The boot's warm-up builds what draws with maps.)
+        renderer.note_data_map();
+    }
+    if renderer.profile() == SimProfile::N64
+        && let Some(lit) = &sprite.graded
+    {
+        renderer.upload_sprite(id, sprite.width, sprite.height, lit);
+        return;
+    }
     // A package made for another profile has no other pixels for the 3DS's.
     let blocks_only = sprite.rgba.is_empty();
     if (target == trino_asset_pipeline::Platform::Pc || blocks_only)
@@ -546,6 +556,8 @@ pub fn upload_sprite(
         let format = match c.format {
             trino_asset_pipeline::BcFormat::Bc1 => trino_platform_pc::CompressedFormat::Bc1,
             trino_asset_pipeline::BcFormat::Bc3 => trino_platform_pc::CompressedFormat::Bc3,
+            trino_asset_pipeline::BcFormat::Bc4 => trino_platform_pc::CompressedFormat::Bc4,
+            trino_asset_pipeline::BcFormat::Bc5 => trino_platform_pc::CompressedFormat::Bc5,
             trino_asset_pipeline::BcFormat::Bc7 => trino_platform_pc::CompressedFormat::Bc7,
         };
         // The master said what the alpha is (the blocks of a BC7 can't):

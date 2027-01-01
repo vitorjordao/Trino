@@ -193,7 +193,7 @@ pub fn ron_scene(data: &[u8]) {
 
 /// Every other RON format an agent or the editor writes: materials, UI
 /// screens, string tables, achievements and its lock, palettes, physics
-/// layers, animation graphs (scenes and prefabs: [`ron_scene`]).
+/// layers, trim layouts, animation graphs (scenes and prefabs: [`ron_scene`]).
 pub fn ron(data: &[u8]) {
     use trino_scene as s;
     let Some(t) = text(data) else { return };
@@ -206,8 +206,39 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    // A kit, and each of its runs along a path with a turn and a climb.
+    if let Ok(kit) = s::kit::Kit::from_ron(t) {
+        let points = [
+            [0.0, 0.0, 0.0],
+            [9.0, 1.0, 0.0],
+            [9.0, 1.0, 0.0],
+            [12.0, 2.0, 7.0],
+        ]
+        .map(|[x, y, z]| trino_core::Vec3::new(x, y, z));
+        for run in &kit.runs {
+            let expanded = s::run::expand(&s::run::RunInput {
+                points: &points,
+                shape: trino_core::path::PathShape::Smooth,
+                closed: data.len() % 2 == 1,
+                run,
+                length: run.length.unwrap_or(kit.footprint[0]),
+                depth: run.depth.unwrap_or(kit.footprint[2]),
+                cap_depth: kit.footprint[2],
+                seed: data.len() as u32,
+                follow: s::run::Follow::Path,
+                ground: None,
+            });
+            keep(expanded.pieces.len());
+        }
+    }
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
+    if let Ok(layout) = s::trim::TrimLayout::parse(t) {
+        keep(layout.to_ron().len());
+        for strip in &layout.strips {
+            keep((strip.used(), layout.bleed_level(strip, 0.125, 14)));
+        }
+    }
     if let Ok(d) = s::tuning::TuningDef::from_ron(t) {
         let blob = d.to_blob();
         let opened = trino_core::tuning::TuningReader::open(&blob, d.schema());

@@ -92,6 +92,11 @@ in matching pairs and keep the restriction. Never call libdragon directly from R
     optimize(size))]` gave 21 KB back, `slack=` 32 → 53 KB, and cost no game anything.
     Give a new step the attribute from the start; `array::map`/`from_fn` over a long
     array unrolls (22 `Vec3`: 3.6 KB), a loop over a slice does not;
+    #381 gave another 36 KB (`slack=` 40 → 76 KB): the attribute on the rest of the steps
+    and on the micro scenes' mesh builders (not on what a perf scene times), and
+    `cfg!(target_os = "none")` or a console stub in front of probes no N64 reaches (two
+    screens, mipmaps, dynamic meshes), so their code leaves the ROM and the step's answer
+    is the same;
   - out-of-line helpers for code called per field or per player (`StateHasher`, the
     TREC per-player codecs): ~5 KB.
   - **test-only meshes go in last and come out whole** (#122): the palette checks' five

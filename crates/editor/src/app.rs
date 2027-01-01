@@ -2,7 +2,7 @@
 //! menus / toolbar / status bar, file sync (hot reload of scenes, prefabs,
 //! materials and assets), shortcuts and undo.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::Receiver;
@@ -83,6 +83,9 @@ pub enum Tab {
     /// The project's PC saves decoded read-only (issue #68): slots,
     /// sequence numbers, checks, the version tag.
     Saves,
+    /// The parts of a modular kit (`kits/*.kit.ron`, issue #370), picked and
+    /// snapped into the scene.
+    Kit,
 }
 
 impl Tab {
@@ -90,11 +93,12 @@ impl Tab {
     /// the engine's own 2D platformer level, a file no other project has
     /// (there it only showed "No such file").
     pub fn offered(self) -> bool {
-        self != Tab::Level || Path::new(LEVEL_PATH).is_file()
+        (self != Tab::Level || Path::new(LEVEL_PATH).is_file())
+            && (self != Tab::Kit || Path::new(trino_scene::kit::KITS_DIR).is_dir())
     }
 
     /// Every tab, in the Window menu's order.
-    pub const ALL: [Tab; 19] = [
+    pub const ALL: [Tab; 20] = [
         Tab::Scene,
         Tab::Game,
         Tab::Hierarchy,
@@ -113,6 +117,7 @@ impl Tab {
         Tab::Localization,
         Tab::Net,
         Tab::Saves,
+        Tab::Kit,
         Tab::Level,
     ];
 
@@ -137,6 +142,7 @@ impl Tab {
             Tab::Profiler => (icon::PULSE, "Profiler"),
             Tab::Net => (icon::WIFI_HIGH, "Net"),
             Tab::Saves => (icon::FLOPPY_DISK, "Saves"),
+            Tab::Kit => (icon::PUZZLE_PIECE, "Kit"),
         };
         format!("{glyph}  {name}")
     }
@@ -212,6 +218,8 @@ pub enum Cmd {
     PasteValues(crate::multi::clip::Part),
     /// Say this in a toast.
     Warn(String),
+    /// The Kit tab and its keys (issue #370).
+    Kit(crate::kit::KitCmd),
     /// Bake every asset again, whatever the bake's stamp says (Unity's
     /// Assets › Reimport All).
     ReimportAll,
@@ -227,13 +235,16 @@ pub enum Cmd {
     DropRipple(Vec<usize>),
     /// A new material file; `Some(path)` also gives it to that entity's
     /// model (the Inspector's "+" beside Material).
-    NewMaterial(String, MaterialDef, Option<Vec<usize>>),
+    NewMaterial(String, Box<MaterialDef>, Option<Vec<usize>>),
     CreateProxy(String, pipeline::Primitive, bool),
     SaveProxy(String, pipeline::Primitive),
     RetargetModel(String, String),
     /// Bake (`Some`) or stop baking (`None`) ambient occlusion into a
     /// model's vertex colors: the manifest's `ao` (the watcher rebakes).
     SetModelAo(String, Option<pipeline::AoBake>),
+    /// The levels of detail the bake makes of a model (`[models.*] lods`), or
+    /// none. Name without `models/`.
+    SetModelLods(String, Option<pipeline::simplify::LodGenDecl>),
     /// A texture's manifest `formats` entry for one platform (`None`: the
     /// platform's default).
     SetTextureFormat(String, pipeline::Platform, Option<String>),
@@ -241,6 +252,8 @@ pub enum Cmd {
     SetTextureKey(String, &'static str, Option<String>),
     /// A sprite's mipmap chain (`mipmaps`, `mip_alpha`; `None`: none).
     SetSpriteMipmaps(String, Option<trino_core::mip::MipAlpha>),
+    /// What a sprite's texels are (`kind`, issue #365).
+    SetSpriteKind(String, pipeline::texture::TexKind),
     /// A sprite's color-vision icon (`cvd_icon`, issue #96).
     SetSpriteIcon(String, Option<String>),
     /// A sound's `quality`, `stream`, `loop` or `bus` (`None` removes it).
@@ -460,6 +473,12 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("L", "Level lights, or a plain light at the camera"),
             ("I", "Show or hide the pins of empty entities"),
             ("Axis widget", "Drag: orbit. Click an axis: look along it"),
+            (
+                "[ / ]",
+                "Kit tab: turn the picked part, or the selected parts",
+            ),
+            ("B", "Kit tab: the next variant"),
+            ("N", "Kit tab: the selected parts become the picked one"),
         ],
     ),
     (
@@ -956,6 +975,8 @@ pub struct App {
     pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
+    /// The manifest and the models `lib.model_maps` was made from.
+    maps_of: (u64, u64),
     pub level: LevelEditor,
     pub animate: bool,
     /// The entities' particle effects play in the views, with the animations.
@@ -1005,7 +1026,7 @@ pub struct App {
     game_cmd: Option<(std::time::Instant, Result<PlayCommand, String>)>,
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
-    pub(crate) asset_events: Receiver<Vec<u32>>,
+    pub(crate) asset_events: Receiver<pipeline::watch::Changed>,
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
@@ -1077,6 +1098,8 @@ pub struct App {
     pub pending_particles: HashSet<String>,
     /// The particle inspector's live preview.
     pub particles_view: crate::panels::particles::ParticlesView,
+    /// A material at its real size (issue #362).
+    pub material_preview: crate::material_preview::MaterialPreview,
     /// The texture inspector's measurements and the budget's texture
     /// memory (worker threads, keyed on the manifest).
     pub textures: crate::textures::Textures,
@@ -1099,6 +1122,7 @@ pub struct App {
     pub profiler: crate::profiler::ProfilerState,
     /// The Net tab (issue #67).
     pub net: crate::net::NetPanel,
+    pub kit: Box<crate::kit::KitState>,
     pub saves: crate::panels::saves::SavesPanel,
     /// Its overlay preview (the engine's list and popup).
     pub shipping_preview: Option<crate::preview::Preview>,
@@ -1154,6 +1178,7 @@ impl App {
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
         lib.model_submeshes = project.model_submeshes();
+        lib.model_lods = project.model_lods();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -1361,6 +1386,11 @@ impl App {
         {
             scene_view.shadow_view = view;
         }
+        // Dev hook: TRINO_EDITOR_VIEW=<view>[:near,far], what both views show
+        // of the surfaces (issue #362).
+        if let Some(view) = crate::viewport::SurfaceView::from_env() {
+            (scene_view.surface, game_view.surface) = (view, view);
+        }
         let cam = doc.scene.environment.core_camera();
         scene_view.cam.look_from(cam.eye, cam.target);
         // Dev hook: TRINO_EDITOR_SCENE_EYE=x,y,z puts the Scene view's eye
@@ -1381,10 +1411,11 @@ impl App {
 
         // Asset pipeline watcher: masters → rebake → changed handles.
         let (tx, asset_events) = std::sync::mpsc::channel();
-        let watcher = pipeline::watch::watch(
+        let watcher = pipeline::watch::watch_project(
             project.assets_dir(),
             pipeline::Platform::Pc,
             project.baked_dir(),
+            &[],
             move |changed| {
                 let _ = tx.send(changed);
             },
@@ -1428,6 +1459,7 @@ impl App {
             "assets/materials",
             "assets/impostors",
             "assets/shared/particles",
+            "assets/trims",
             "examples/platformer/src",
         ] {
             // (`scenes::folder_to_watch` reads `watched`: a folder inside
@@ -1435,7 +1467,7 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if dir.starts_with("examples/") && !Path::new(dir).is_dir() {
+            if (dir.starts_with("examples/") || dir == "assets/trims") && !Path::new(dir).is_dir() {
                 continue;
             }
             let _ = std::fs::create_dir_all(dir);
@@ -1533,6 +1565,7 @@ impl App {
             assets_folders: HashMap::new(),
             assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
+            maps_of: (0, 0),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
             effects: true,
@@ -1601,6 +1634,7 @@ impl App {
                 Ok("profiler") => Some(Tab::Profiler),
                 Ok("net") => Some(Tab::Net),
                 Ok("saves") => Some(Tab::Saves),
+                Ok("kit") => Some(Tab::Kit),
                 _ if std::env::var_os("TRINO_EDITOR_UI").is_some() => Some(Tab::Ui),
                 _ if std::env::var_os("TRINO_EDITOR_TRACE").is_some() => Some(Tab::Profiler),
                 _ => None,
@@ -1655,6 +1689,7 @@ impl App {
             products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
+            material_preview: Default::default(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
             particles_view: crate::panels::particles::ParticlesView {
                 platform: match open.rsplit_once('@').map(|(_, p)| p) {
@@ -1696,6 +1731,7 @@ impl App {
             shipping: crate::shipping::ShippingState::load(&root),
             profiler: crate::profiler::ProfilerState::new(&root),
             net: crate::net::NetPanel::new(&root),
+            kit: Default::default(),
             saves: Default::default(),
             shipping_preview: None,
             // Dev hook: TRINO_EDITOR_UI=<screen>[,<platform>[,<lang>[,<node
@@ -1756,6 +1792,7 @@ impl App {
             particles: &self.particles,
             effects: self.effects,
             access: self.access.view(),
+            kit: None,
             captions: Some((
                 &self.access.caption,
                 &self.localization.langs,
@@ -1801,6 +1838,20 @@ impl App {
             self.census = (of, std::sync::Arc::new(Census::of(&self.doc.scene)));
         }
         self.census.1.clone()
+    }
+
+    /// The maps the manifest gives the models (`[models.x] maps`) follow its
+    /// text and the models. (A line changed there may bake no other byte.)
+    fn follow_maps(&mut self) {
+        let of = (self.groups.rev(), self.project.generation);
+        if std::mem::replace(&mut self.maps_of, of) == of {
+            return;
+        }
+        let manifest = self.groups.manifest.as_ref();
+        let maps = manifest.map(|m| self.project.model_maps(m));
+        if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
+            self.lib.model_maps = maps;
+        }
     }
 
     /// What is made from the scene depends on: the document, the library and
@@ -1926,7 +1977,7 @@ impl App {
             let models = project.models.values();
             crate::products::Work {
                 resolved: resolved.clone(),
-                lib: trino_scene::Library::clone(lib),
+                lib: lib.shared(),
                 models: models
                     .map(|m| (m.logical.clone(), m.tmdl.clone()))
                     .collect(),
@@ -1956,7 +2007,7 @@ impl App {
             return;
         }
         let made = self.budget_job.frame(ctx, content, have, || {
-            let (scene, lib) = (self.doc.scene.clone(), self.lib.clone());
+            let (scene, lib) = (self.doc.scene.clone(), self.lib.shared());
             let consoles = self.console_models.1.clone();
             let models = self.project.models.values();
             let models: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =
@@ -2040,6 +2091,25 @@ impl App {
         }
     }
 
+    /// The manifest was written: its `lods` may ask for other levels of detail
+    /// (or none) than the project holds (`Project::follow_lods`).
+    fn follow_lods(&mut self) {
+        if self.project.follow_lods() {
+            self.lib.model_lods = self.project.model_lods();
+            self.follow_own_lods();
+        }
+    }
+
+    /// The levels of the platforms with masters of their own, for everything
+    /// that resolves a scene for one: the budgets, the Game view.
+    fn follow_own_lods(&mut self) {
+        let own = self.console_models.1.own_lods(&self.project);
+        // (Writing to it is news to all that is made from the library.)
+        if own != self.lib.own_lods {
+            self.lib.own_lods = own;
+        }
+    }
+
     pub(crate) fn rebake(&mut self, logical: &str) {
         self.log.info(format!("re-baking (asked for {logical})"));
         let mut failed = false;
@@ -2063,6 +2133,7 @@ impl App {
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
         self.lib.model_submeshes = self.project.model_submeshes();
+        self.lib.model_lods = self.project.model_lods();
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -2405,8 +2476,11 @@ impl App {
         }
         // Assets (rebaked by the pipeline watcher).
         let mut changed_ids: Vec<u32> = Vec::new();
-        while let Ok(ids) = self.asset_events.try_recv() {
-            changed_ids.extend(ids);
+        let before = self.project.generation;
+        let mut masters = false;
+        while let Ok(changed) = self.asset_events.try_recv() {
+            changed_ids.extend(changed.ids);
+            masters |= changed.files.iter().any(|f| is_mesh_master(f));
         }
         if !changed_ids.is_empty() {
             match self.project.reload(Some(&changed_ids)) {
@@ -2415,6 +2489,7 @@ impl App {
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
                     self.lib.model_submeshes = self.project.model_submeshes();
+                    self.lib.model_lods = self.project.model_lods();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -2456,6 +2531,11 @@ impl App {
                     .toast(Level::Error, format!("asset reload failed: {e}")),
             }
             log_load_errors(&mut self.log, &self.project);
+        }
+        if masters && self.project.generation == before {
+            // A console's master alone: nothing of the PC's bake changed, and
+            // what is made from `console_models` did.
+            self.project.generation += 1;
         }
         match self.log.take_action() {
             Some(crate::log::Action::Rebake { logical }) => self.rebake(&logical),
@@ -2510,7 +2590,33 @@ impl App {
             {
                 self.end_typing();
             }
-            if p == crate::audio::MixState::path(&self.project.assets_dir()) {
+            if p == self.project.manifest_path() {
+                self.follow_lods();
+            }
+            if s == "assets/trims" || s.starts_with("assets/trims/") && s.ends_with(".trim.ron") {
+                // A project's first layout brings the folder with it, after
+                // the watches were set up.
+                if s == "assets/trims" {
+                    if !p.is_dir() {
+                        self.watched.folders.retain(|f| f != &p);
+                        self.watched.trees.retain(|f| f != &p);
+                    } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
+                    {
+                        if !(self.watch_folder)(&p) {
+                            self.log.warn(format!("cannot watch {}", p.display()));
+                        }
+                        self.watched.folders.push(p.clone());
+                    }
+                }
+                self.project.reload_trims();
+                match self.project.trim_errors.first() {
+                    Some(e) => self.log.toast(Level::Error, e.clone()),
+                    None => self.log.toast(
+                        Level::Ok,
+                        format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                    ),
+                }
+            } else if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
                     continue;
@@ -2581,6 +2687,21 @@ impl App {
                         Level::Ok,
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
+                }
+            } else if s.ends_with(trino_scene::kit::KIT_EXT) {
+                // A kit (issue #370): the tab and every run follow it. Before
+                // the products' folders, which `kits/` is one of.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        self.project.generation += 1;
+                        crate::kit::changed(self);
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if PRODUCT_DIRS
                 .iter()
@@ -2784,6 +2905,33 @@ impl App {
     }
 
     // --------------------------------------------------------- commands --
+
+    /// The entities at `paths` become instances of the prefab `logical`.
+    pub(crate) fn replace_with(
+        &mut self,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<(), String> {
+        let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
+        let done = self.replace(&mut scene, paths, logical, keep);
+        *self.doc.scene = scene;
+        let done = done?;
+        for r in &done {
+            for lost in &r.lost {
+                self.log.warn(format!("{}: {lost}", r.entity));
+            }
+        }
+        let n = done.len();
+        let are = if n == 1 {
+            "entity is an instance"
+        } else {
+            "entities are instances"
+        };
+        let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
+        self.log.toast(Level::Ok, said);
+        Ok(())
+    }
 
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
@@ -3120,25 +3268,7 @@ impl App {
                 paths,
                 logical,
                 keep,
-            } => {
-                let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
-                let done = self.replace(&mut scene, &paths, &logical, keep);
-                *self.doc.scene = scene;
-                let done = done?;
-                for r in &done {
-                    for lost in &r.lost {
-                        self.log.warn(format!("{}: {lost}", r.entity));
-                    }
-                }
-                let n = done.len();
-                let are = if n == 1 {
-                    "entity is an instance"
-                } else {
-                    "entities are instances"
-                };
-                let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
-                self.log.toast(Level::Ok, said);
-            }
+            } => self.replace_with(&paths, &logical, keep)?,
             Cmd::Unpack(path) => {
                 let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
                 match self.doc.refs() {
@@ -3335,6 +3465,7 @@ impl App {
                 });
             }
             Cmd::DropRipple(path) => self.drop_ripple(&path),
+            Cmd::Kit(cmd) => crate::kit::apply(self, cmd),
             Cmd::SaveMaterial(logical) => {
                 // The in-memory library already has the edit (views update
                 // live); the file is written once the interaction settles.
@@ -3357,7 +3488,7 @@ impl App {
                         file.display()
                     ));
                 }
-                self.lib.materials.insert(logical.clone(), def);
+                self.lib.materials.insert(logical.clone(), *def);
                 self.run(Cmd::SaveMaterial(logical.clone()), ctx)?;
                 // Made for an entity (the Inspector's "+"): it gets the
                 // material and stays selected. Made from the Assets panel:
@@ -3527,6 +3658,17 @@ impl App {
                     },
                 );
             }
+            Cmd::SetModelLods(name, lods) => {
+                self.project.set_model_lods(&name, lods.as_ref())?;
+                self.follow_lods();
+                self.log.toast(
+                    Level::Ok,
+                    match lods {
+                        Some(_) => format!("models/{name}: making its levels of detail"),
+                        None => format!("models/{name}: no levels of detail made any more"),
+                    },
+                );
+            }
             Cmd::SetTextureFormat(logical, platform, format) => {
                 self.project
                     .set_texture_format(&logical, platform, format.as_deref())?;
@@ -3583,6 +3725,10 @@ impl App {
                     "{logical}: {}",
                     crate::panels::texture::mipmaps_text(chain)
                 ));
+            }
+            Cmd::SetSpriteKind(logical, kind) => {
+                self.project.set_sprite_kind(&logical, kind)?;
+                self.log.info(format!("{logical}: {}", kind.describe()));
             }
             Cmd::SetTextureKey(logical, key, value) => {
                 self.project
@@ -4766,6 +4912,12 @@ impl App {
                 if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
                     self.save_snap_steps();
                 }
+                ui.menu_button("Surface view", |ui| {
+                    self.scene_view.surface_menu(ui);
+                });
+                ui.menu_button("Surface view in the Game view", |ui| {
+                    self.game_view.surface_menu(ui);
+                });
                 ui.menu_button("Ambient occlusion", |ui| {
                     crate::viewport::ao_menu(ui, &mut self.scene_view.ao_view);
                 });
@@ -5260,6 +5412,7 @@ impl App {
 
     /// The *Arrange* menu (also reachable from the command palette).
     fn arrange_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::kit::KitCmd;
         use crate::ops::AlignTo;
         let n = self.doc.selection().len();
         ui.label(
@@ -5290,6 +5443,24 @@ impl App {
             {
                 self.cmds.push(Cmd::Distribute(axis));
             }
+        }
+        ui.separator();
+        // (Issue #370: a seeded turn, offset and scale over the authored
+        // transforms; again for another seed.)
+        if ui
+            .add_enabled(
+                n >= 1,
+                egui::Button::new(format!("{}  Loosen", icon::DICE_FIVE)),
+            )
+            .clicked()
+        {
+            self.cmds.push(Cmd::Kit(KitCmd::Loosen));
+        }
+        if ui
+            .add_enabled(n >= 1, egui::Button::new("Take loosening off"))
+            .clicked()
+        {
+            crate::kit::tighten(self);
         }
         ui.separator();
         if ui
@@ -5469,6 +5640,8 @@ impl App {
         add(label.into(), "GameObject", Cmd::Open(replace));
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
         add("Array…".into(), "Arrange", Cmd::Open(Dialog::array()));
+        use crate::kit::KitCmd;
+        add("Loosen".into(), "Arrange", Cmd::Kit(KitCmd::Loosen));
         for (axis, name) in [(0, "X"), (1, "Y"), (2, "Z")] {
             for (to, t) in [
                 (AlignTo::Min, "min"),
@@ -6530,6 +6703,24 @@ impl App {
             {
                 self.cmds.push(Cmd::Focus(sel));
             }
+            // The Kit tab's (issue #370): of the picked part, else of the
+            // selected ones. Without a kit read they are nobody's.
+            if crate::kit::chosen_key(self).is_some() {
+                use crate::kit::KitCmd;
+                for (key, cmd) in [
+                    (Key::OpenBracket, KitCmd::Turn(-1)),
+                    (Key::CloseBracket, KitCmd::Turn(1)),
+                    (Key::B, KitCmd::Variant),
+                    (Key::N, KitCmd::Replace),
+                ] {
+                    if plain(key) {
+                        self.cmds.push(Cmd::Kit(cmd));
+                    }
+                }
+                if self.kit.armed.is_some() && sc(Modifiers::NONE, Key::Escape) {
+                    self.cmds.push(Cmd::Kit(KitCmd::Stop));
+                }
+            }
         }
         // A real keyboard's Ctrl+C / Ctrl+X never arrive as keys: the window
         // layer (egui-winit) turns them into Copy / Cut events, and Ctrl+V
@@ -6867,21 +7058,90 @@ pub fn screenshot_from_env() -> Option<(u64, PathBuf)> {
     })
 }
 
+/// Whether `file` (from the project's folder) may hold a model's mesh, on
+/// whichever platform (`assets/n64/models/x.glb`).
+fn is_mesh_master(file: &str) -> bool {
+    let ends = [".glb", ".gltf", ".bin", ".prim.ron"];
+    file.starts_with("assets/") && ends.iter().any(|e| file.to_ascii_lowercase().ends_with(e))
+}
+
 /// Console model bakes keyed by (target, model id): `Some` for a model
 /// with its own source on that console, `None` for one it does not bake
 /// (the tiers too: a model can be on the New 3DS only).
-pub type ConsoleModels = HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>;
+#[derive(Default)]
+pub struct ConsoleModels {
+    bakes: HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>,
+    /// The models a platform bakes from a master of its own, a tier's under
+    /// its console's.
+    pub own: HashMap<(trino_scene::Target, u32), OwnModel>,
+}
+
+/// What the levels of detail ask of such a model (issue #376).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnModel {
+    pub tris: usize,
+    /// How far a generated level is from that master's mesh, metres.
+    pub error: Option<f32>,
+}
+
+impl ConsoleModels {
+    /// The levels each platform draws of the models it has a master of its
+    /// own for (`Library::own_lods`): what `cargo xtask scene budget` draws
+    /// there.
+    pub fn own_lods(&self, project: &Project) -> [BTreeMap<String, Vec<trino_scene::ModelLod>>; 4] {
+        let mut out: [BTreeMap<String, Vec<trino_scene::ModelLod>>; 4] = Default::default();
+        for (&(target, id), own) in &self.own {
+            let of = project.model_by_id(trino_core::ModelId(id));
+            let Some((of, _)) = of
+                .and_then(|m| m.lod.as_ref())
+                .filter(|_| own.error.is_some())
+            else {
+                continue;
+            };
+            let here = &mut out[target.index()];
+            if here.contains_key(of) {
+                continue;
+            }
+            let tris = |m: &crate::project::ModelAsset| {
+                self.own.get(&(target, m.id)).map_or(m.tris, |o| o.tris)
+            };
+            let levels = project.models.values().filter_map(|m| {
+                let (_, error) = m.lod.as_ref().filter(|(o, _)| o == of)?;
+                let own = self.own.get(&(target, m.id)).and_then(|o| o.error);
+                Some(trino_scene::ModelLod {
+                    path: m.logical.clone(),
+                    error: own.unwrap_or(*error),
+                    tris: tris(m),
+                })
+            });
+            let full = project.models.get(of).map_or(usize::MAX, tris);
+            let drawn = pipeline::model::useful_levels(full, levels.collect());
+            here.insert(of.clone(), drawn);
+        }
+        out
+    }
+}
+
+impl std::ops::Deref for ConsoleModels {
+    type Target = HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.bakes
+    }
+}
 
 /// The models whose console build differs from the PC's (see
 /// `App::console_models`); `cargo xtask scene budget` bakes each platform
 /// the same way.
 pub fn console_models(assets: &Path) -> ConsoleModels {
     use trino_scene::Target;
-    let mut out = ConsoleModels::new();
+    let mut all = ConsoleModels::default();
     let Ok(manifest) = pipeline::Manifest::load(&assets.join("manifest.toml")) else {
-        return out;
+        return all;
     };
+    let out = &mut all.bakes;
     for t in [
+        Target::Web,
         Target::N64,
         Target::N3ds,
         Target::N64Expanded,
@@ -6905,12 +7165,20 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             // Its own source there, or a model the PC doesn't bake at all
             // (a console's or a tier's only: the editor has no bake of it).
             if own.is_some() && (own != pc || !d.bakes_for(Target::Pc)) {
-                let blob = own.and_then(|src| pipeline::bake_model(&src, &d.options()).ok());
+                let made = own.and_then(|src| {
+                    pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
+                });
+                let (blob, error) = made.unzip();
+                let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
+                if let Some(Ok(mesh)) = mesh {
+                    let (tris, error) = (mesh.index_count / 3, error.flatten());
+                    all.own.insert((t.base(), id), OwnModel { tris, error });
+                }
                 out.insert((t, id), blob);
             }
         }
     }
-    out
+    all
 }
 
 /// Every impostor settings file under `assets/impostors/`, by name.
@@ -7035,6 +7303,7 @@ impl eframe::App for App {
             ctx.memory_mut(|m| m.surrender_focus(field));
         }
         self.groups.sync(&self.project.manifest_path());
+        self.follow_maps();
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -7123,6 +7392,14 @@ impl eframe::App for App {
         {
             self.tally = Tally::default();
         }
+        // (First: the levels a console draws are in the library.)
+        if self.console_models.0 != self.project.generation {
+            self.console_models = (
+                self.project.generation,
+                std::sync::Arc::new(console_models(&self.project.assets_dir())),
+            );
+            self.follow_own_lods();
+        }
         let work = self.resolve_kept();
         self.settle_parts();
         let content = self.content();
@@ -7167,13 +7444,8 @@ impl eframe::App for App {
         }
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
-        if self.console_models.0 != self.project.generation {
-            self.console_models = (
-                self.project.generation,
-                std::sync::Arc::new(console_models(&self.project.assets_dir())),
-            );
-        }
         self.keep_budgets(&ctx, content);
+        crate::kit::read(self, &ctx);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
             && self.ripples.is_empty()
@@ -7236,8 +7508,17 @@ impl eframe::App for App {
                     let _ = dock.set_active_tab(path);
                 }
                 // A tab the default layout leaves out (Net: the center's
-                // strip is full at 960 px) opens beside the focused one.
-                None => dock.push_to_focused_leaf(tab),
+                // strip is full at 960 px) opens beside the focused one;
+                // the Kit tab beside the Inspector, so the Scene view it
+                // places into stays in view.
+                None => {
+                    if tab == Tab::Kit
+                        && let Some(path) = dock.find_tab(&Tab::Inspector)
+                    {
+                        dock.set_focused_node_and_surface(path.node_path());
+                    }
+                    dock.push_to_focused_leaf(tab);
+                }
             }
         }
         let style = theme::dock_style(ui.style());
@@ -7274,6 +7555,7 @@ impl eframe::App for App {
         }
         self.shortcuts_window(&ctx);
         self.unity_window(&ctx);
+        crate::material_preview::window(self, &ctx);
         self.palette_window(&ctx);
         self.scene_picker_window(&ctx);
         crate::update::frame(self, &ctx);
@@ -7469,7 +7751,8 @@ impl egui_dock::TabViewer for TabView<'_> {
             | Tab::Project
             | Tab::Profiler
             | Tab::Net
-            | Tab::Saves => [false, false],
+            | Tab::Saves
+            | Tab::Kit => [false, false],
             _ => [false, true],
         }
     }
@@ -7545,6 +7828,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Profiler => crate::panels::profiler::ui(app, ui),
             Tab::Net => crate::panels::net::ui(app, ui),
             Tab::Saves => crate::panels::saves::ui(app, ui),
+            Tab::Kit => crate::panels::kit::ui(app, ui),
         }
     }
 }
@@ -7565,6 +7849,8 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     app.keep_products(ui.ctx(), kind);
     let open = app.open_instances();
     let open_at = app.opened_at();
+    let kit_lines =
+        (kind == ViewKind::Scene && app.kit.armed.is_some()).then(|| crate::kit::ghost_lines(app));
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7613,6 +7899,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         particles: &app.particles,
         effects: app.effects,
         access: app.access.view(),
+        kit: kit_lines.as_deref(),
         captions: Some((
             &app.access.caption,
             &app.localization.langs,
@@ -7656,6 +7943,14 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
             ViewAction::SaveSnapSteps => app.save_snap_steps(),
             ViewAction::Drop(payload, at) => app.cmds.push(Cmd::AddAsset(payload, Some(at))),
+            ViewAction::KitPointer(from, dir) => {
+                app.kit.ghost = crate::kit::aim(app, from, dir).1;
+            }
+            ViewAction::KitPlace(from, dir) => {
+                if let Some(at) = crate::kit::aim(app, from, dir).0 {
+                    app.cmds.push(Cmd::Kit(crate::kit::KitCmd::Place(at)));
+                }
+            }
             ViewAction::PutMaterial(target, material) => {
                 app.cmds.push(Cmd::PutMaterial(target, material))
             }
@@ -7710,6 +8005,12 @@ pub fn ripple_point(
 /// a Re-bake button (issue #68). An asset already listed since the last
 /// reload is not listed again.
 pub(crate) fn log_load_errors(log: &mut Log, project: &Project) {
+    // A trim layout broken before the editor opened: no event will say so.
+    for e in &project.trim_errors {
+        if !log.entries.iter().rev().take(200).any(|x| &x.text == e) {
+            log.push_with(Level::Error, e.clone(), None);
+        }
+    }
     for e in &project.load_errors {
         let text = format!("asset {} did not load: {}", e.logical, e.message);
         if log.entries.iter().rev().take(200).any(|x| x.text == text) {
@@ -7960,7 +8261,72 @@ mod tests {
             .as_deref()
             .expect("on the New 3DS only: no PC bake to fall back on");
         assert_eq!(tris(new), tris(&coin_bake));
-        assert_eq!(m.len(), 10);
+        // The Web follows the PC where no list names it, and has no source
+        // of its own here.
+        assert!(!m.contains_key(&(Target::Web, pc_only)));
+        assert_eq!(m[&(Target::Web, new_only)], None);
+        assert_eq!(m.len(), 11);
+    }
+
+    /// A level starts on a platform with a master of its own by how far it is
+    /// from that one (#376): what `model inspect` says there.
+    #[test]
+    fn a_levels_start_follows_each_platforms_master() {
+        use trino_scene::Target;
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        for (sub, radius) in [("shared", 0.5), ("n64", 1.5)] {
+            let to = assets.join(sub).join("models");
+            std::fs::create_dir_all(&to).unwrap();
+            let ball = format!(
+                "(shape: Sphere(radius: {radius:?}), segments: 16, color: (90, 180, 160, 255))"
+            );
+            std::fs::write(to.join("ball.prim.ron"), ball).unwrap();
+        }
+        std::fs::write(
+            assets.join("manifest.toml"),
+            "version = 1\n\n[models.ball]\nfile = \"models/ball.prim.ron\"\n\
+             lods = { levels = 1, error = [0.05] }\n",
+        )
+        .unwrap();
+        let mut project = Project::new(dir.path().to_path_buf());
+        for line in project.bake_and_load() {
+            line.unwrap();
+        }
+        let m = console_models(&assets);
+        let made = crate::panels::levels::made(&project, &m, "models/ball");
+        let said = pipeline::lods::report(&assets, "ball").unwrap();
+        assert_eq!(made, said, "the Inspector and `model inspect`");
+        let (pc, n64) = (said[0].starts[0].1, said[0].starts[3].1);
+        assert_eq!(said[0].starts[3].0, Target::N64);
+        assert_ne!(said[0].errors[3], said[0].errors[0], "two masters");
+
+        // The budgets draw it from there too: between where the N64's own
+        // level starts and where the PC's would on 240 lines.
+        let as_pc = said[0].starts[2].1;
+        assert!((n64 - as_pc).abs() > 0.1, "{n64} {as_pc} {pc}");
+        let far = (n64 + as_pc) * 0.5;
+        let scene = trino_scene::Scene::from_ron(&format!(
+            "(version: 18, name: \"yard\", environment: (camera: (eye: (0.0, 0.0, -{far:.3}), \
+             target: (0.0, 0.0, 0.0), fov: 60.0)), entities: [\
+             (name: \"ball\", model: Some((path: \"models/ball\", lod: Auto)))])"
+        ))
+        .unwrap();
+        let lib = Library {
+            model_bounds: project.model_bounds(),
+            model_lods: project.model_lods(),
+            own_lods: m.own_lods(&project),
+            ..Library::default()
+        };
+        let budgets = crate::budget::budgets_of(&scene, &lib, &|t, id| match m.get(&(t, id.0)) {
+            Some(own) => own.as_deref(),
+            None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
+        });
+        let level = |t| crate::budget::budget_of(&budgets, t).lod[1];
+        for t in [Target::N64, Target::N64Expanded] {
+            assert_eq!(level(t), u32::from(n64 < as_pc), "{t:?}");
+        }
+        assert_eq!(level(Target::N3ds), u32::from(as_pc < n64));
     }
 
     #[test]

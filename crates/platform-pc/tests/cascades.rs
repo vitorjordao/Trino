@@ -20,8 +20,8 @@ use trino_core::shadow::{box_fit, caster_sphere, light_axes};
 use trino_core::shadow_cascades::{CascadeLookup, MAX_CASCADES, Splits};
 use trino_core::{
     Color, DynVertex, DynamicMesh, LinearPasses, LocalLight, Material, ModelId, ModelParams,
-    PrecompileRequest, Renderer, ShadowCast, ShadowSettings, SpriteId, TextureImage, Transform3,
-    Vec2, Vec3, math3d, math3d::Mat34,
+    PrecompileRequest, Renderer, ShadowCast, ShadowSettings, SpriteId, Surface, SurfaceMaps,
+    TextureImage, Transform3, Vec2, Vec3, math3d, math3d::Mat34,
 };
 use trino_platform_pc::{PcRenderer, ShadowView, SimProfile};
 
@@ -1318,6 +1318,107 @@ fn linear_then_hud(r: &mut PcRenderer, blocks: &[Block], shadows: &ShadowSetting
     let at = Transform3::default();
     r.draw_model(model(0), &at, Material::VertexLit, &ModelParams::DEFAULT);
     r.end_frame();
+}
+
+/// A ground with a normal map reads the cascades as a plain one does: its
+/// pipelines bind the atlas too (ADR 0121 over 0135), and the warm-up takes
+/// them. A flat map changes nothing; a tilted one does, so the map is read.
+#[test]
+fn a_mapped_ground_takes_the_cascades_as_a_plain_one_does() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    const GRID: ModelId = ModelId(0x6200);
+    let white = SpriteId::from_path("sprites/cascade-white");
+    let flat = SpriteId::from_path("sprites/cascade-flat");
+    let tilted = SpriteId::from_path("sprites/cascade-tilted");
+    r.upload_sprite(white, 4, 4, &[255; 64]);
+    r.upload_sprite(flat, 4, 4, &[128, 128, 255, 255].repeat(16));
+    r.upload_sprite(tilted, 4, 4, &[220, 128, 200, 255].repeat(16));
+    // The ground's top, 5 m cells, with texture coordinates in metres.
+    let (cols, rows) = (6u16, 42u16);
+    let mut v = Vec::new();
+    let mut idx = Vec::new();
+    for j in 0..=rows {
+        for i in 0..=cols {
+            let (x, z) = (-15.0 + 5.0 * f32::from(i), -10.0 + 5.0 * f32::from(j));
+            let color = Color::rgb(GROUND[0], GROUND[1], GROUND[2]);
+            v.push(DynVertex {
+                uv: Vec2::new(x, z),
+                ..DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), color)
+            });
+        }
+    }
+    for j in 0..rows {
+        for i in 0..cols {
+            let a = j * (cols + 1) + i;
+            let b = a + cols + 1;
+            idx.extend([a, b, b + 1, a, b + 1, a + 1]);
+        }
+    }
+    let mesh = DynamicMesh::new(&v, &idx).textured(white);
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut blob).unwrap();
+    r.upload_mesh(GRID, blob);
+    r.precompile(
+        &PrecompileRequest::EVERYTHING
+            .with_linear(LinearPasses::default())
+            .with_surfaces()
+            .with_cascades()
+            .blocking(),
+    );
+    let shadows = settings(3);
+    let mapped = |normal| {
+        Surface::of(SurfaceMaps {
+            normal,
+            ..SurfaceMaps::NONE
+        })
+    };
+    let shot = |r: &mut PcRenderer, linear: bool, surface: Surface| {
+        r.begin_frame(Color::rgb(140, 175, 220));
+        r.set_camera(&CAMERA);
+        r.set_light(&sun(SUN));
+        r.set_shadows(Some(&shadows));
+        if linear {
+            r.set_linear_light(Some(&LinearLight::DEFAULT));
+        }
+        let params = surface.over(r, &ModelParams::DEFAULT);
+        r.draw_model(GRID, &Transform3::default(), Material::VertexLit, &params);
+        for (i, b) in blocks.iter().enumerate().skip(1) {
+            let shadow = if b.casts {
+                ShadowCast::Mesh
+            } else {
+                ShadowCast::None
+            };
+            let at = Transform3 {
+                position: b.center(),
+                ..Default::default()
+            };
+            let params = ModelParams {
+                shadow,
+                ..ModelParams::DEFAULT
+            };
+            r.draw_model(model(i), &at, Material::VertexLit, &params);
+        }
+        r.end_frame();
+        (r.read_offscreen(), r.frame_times())
+    };
+    for linear in [false, true] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            shot(&mut r, linear, Surface::NONE);
+            let (plain, _) = shot(&mut r, linear, Surface::NONE);
+            let (got, times) = shot(&mut r, linear, mapped(flat));
+            assert_eq!(times.cascades_drawn, 0, "kept");
+            assert_eq!(times.pipelines, 0, "linear {linear}, hw {hw}");
+            let worst = plain.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst <= Some(1), "linear {linear}, hw {hw}: {worst:?}");
+            let (bent, _) = shot(&mut r, linear, mapped(tilted));
+            let far = plain.iter().zip(&bent).filter(|(a, b)| a.abs_diff(**b) > 8);
+            assert!(far.count() > 1000, "linear {linear}, hw {hw}: map unread");
+        }
+    }
 }
 
 /// A game whose cascades are the preset's, on a preset of one map, then

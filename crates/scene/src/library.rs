@@ -18,6 +18,17 @@ pub const PREFAB_EXT: &str = ".prefab.ron";
 /// [`Library::load`] leaves it empty.
 pub type ModelBounds = ([f32; 3], [f32; 3]);
 
+/// A level of detail the bake made of a model (the manifest's `lods`, issue
+/// #376): what `lod: Auto` draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelLod {
+    /// `models/<name>.lod1`.
+    pub path: String,
+    /// How far it is from the full mesh, in the model's metres.
+    pub error: f32,
+    pub tris: usize,
+}
+
 /// What is known of a prefab that is another one plus overrides (issue #334),
 /// besides its tree.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +49,9 @@ pub struct Library {
     pub prefabs: BTreeMap<String, Prefab>,
     /// The prefabs that are variants ([`Library::derive_variants`]).
     pub variants: BTreeMap<String, PrefabVariant>,
+    /// `kits/<name>` -> the modular kit (issue #370): what a scene's runs
+    /// and loosened parts are read with.
+    pub kits: BTreeMap<String, crate::kit::Kit>,
     /// `models/<name>` -> local AABB (see [`ModelBounds`]).
     pub model_bounds: BTreeMap<String, ModelBounds>,
     /// `models/<name>` -> how many submeshes it has (TMDL `SUBM`, issue
@@ -45,6 +59,20 @@ pub struct Library {
     /// models; with no bounds known the check that an entity's `materials` has one
     /// entry per submesh is skipped.
     pub model_submeshes: BTreeMap<String, usize>,
+    /// `models/<name>` -> the levels of detail the bake made of it, nearest
+    /// first (issue #376). Filled with `model_bounds`; with no bounds known an
+    /// `Auto` chain is not checked and has no level.
+    pub model_lods: BTreeMap<String, Vec<ModelLod>>,
+    /// The same of the models a platform ([`crate::Target::index`]) makes
+    /// other levels of, from a master of its own; they go before `model_lods`
+    /// there. For a tool that resolves one library for every platform (the
+    /// editor): one that fills a library for each leaves it empty.
+    pub own_lods: [BTreeMap<String, Vec<ModelLod>>; 4],
+    /// `models/<name>` -> what each of its submeshes is shaded by when the
+    /// entity gives the model no material (the manifest's `[models.x] maps`,
+    /// issue #365), one entry for a model without submeshes. Filled like
+    /// `model_submeshes`; only models that have maps are in it.
+    pub model_maps: BTreeMap<String, Vec<Option<trino_core::Surface>>>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the
@@ -133,6 +161,15 @@ impl Library {
             }
         }
         lib.derive_variants();
+        for (name, path) in crate::kit::kit_files(root) {
+            match crate::kit::Kit::load(&path) {
+                Ok(k) => {
+                    lib.kits
+                        .insert(format!("{}/{name}", crate::kit::KITS_DIR), k);
+                }
+                Err(e) => lib.errors.push(e),
+            }
+        }
         lib
     }
 
@@ -149,7 +186,7 @@ impl Library {
         root.join(PREFABS_DIR).join(format!("{rel}{PREFAB_EXT}"))
     }
 
-    /// Logical path for a file on disk, if it is a material or prefab.
+    /// Logical path for a file on disk, if it is a material, prefab or kit.
     /// `./` components are ignored on both sides (`./prefabs/a` and
     /// `prefabs/a` are the same file to a watcher).
     pub fn logical_for_file(root: &Path, file: &Path) -> Option<String> {
@@ -163,6 +200,13 @@ impl Library {
         };
         rel(MATERIALS_DIR, MATERIAL_EXT, "materials")
             .or_else(|| rel(PREFABS_DIR, PREFAB_EXT, "prefabs"))
+            .or_else(|| {
+                rel(
+                    crate::kit::KITS_DIR,
+                    crate::kit::KIT_EXT,
+                    crate::kit::KITS_DIR,
+                )
+            })
     }
 
     /// (Re)load one file into the library; Err keeps the previous entry.
@@ -172,6 +216,7 @@ impl Library {
         };
         if !file.exists() {
             self.materials.remove(&logical);
+            self.kits.remove(&logical);
             if self.prefabs.remove(&logical).is_some() {
                 self.derive_from(&logical);
             }
@@ -180,6 +225,9 @@ impl Library {
         if logical.starts_with("materials/") {
             self.materials
                 .insert(logical.clone(), MaterialDef::load(file)?);
+        } else if logical.starts_with("kits/") {
+            self.kits
+                .insert(logical.clone(), crate::kit::Kit::load(file)?);
         } else {
             self.insert_prefab(logical.clone(), Prefab::load(file)?);
         }

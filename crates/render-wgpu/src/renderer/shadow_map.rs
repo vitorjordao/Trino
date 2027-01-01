@@ -16,6 +16,7 @@ use trino_core::{Color, ShadowSetting};
 
 use super::batch::TexKey;
 use super::cascades::CascadeFrame;
+use super::cut::Cut;
 
 pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -273,8 +274,11 @@ fn vs_light(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
 ";
 
 /// The light pass of a caster cut by the game's alpha cutoff (ADR 0085): a
-/// leaf's holes let the light through where the scene shows them.
-pub(crate) const LIGHT_CUT_WGSL: &str = "
+/// leaf's holes let the light through where the scene shows them. And of one
+/// that changes its level of detail: the two share the map's texels out.
+pub(crate) const LIGHT_CUT_WGSL: &str = concat!(
+    include_str!("cut.wgsl"),
+    "
 struct Light { row0: vec4<f32>, row1: vec4<f32>, row2: vec4<f32> };
 @group(0) @binding(0) var<uniform> L: Light;
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
@@ -304,35 +308,13 @@ fn vs_light_cut(in: CutIn) -> CutOut {
 
 @fragment
 fn fs_light_cut(in: CutOut) {
-    if textureSample(t_sprite, s_sprite, in.uv).a < in.cutoff {
+    let a = textureSample(t_sprite, s_sprite, in.uv).a;
+    if cut_out(a, u32(in.cutoff + 0.5), in.clip.xy) {
         discard;
     }
 }
-";
-
-/// The first alpha a texture cut at one half keeps, the cut of a mask with
-/// no cutoff asked for.
-pub(super) const HALF: u8 = 128;
-
-/// The first alpha (0..=255) that `cutoff` keeps: 0 keeps every one, and one
-/// that is no number is a half.
-pub(super) fn first_kept(cutoff: f32) -> u8 {
-    if cutoff.is_nan() {
-        return HALF;
-    }
-    // (An alpha a game names as `n / 255` keeps `n`, whatever the division
-    // rounded to.)
-    (cutoff.clamp(0.0, 1.0) * 255.0 - 1e-3).ceil() as u8
-}
-
-/// The shaders' `cut_at`: halfway below the first alpha kept.
-pub(super) fn cut_at(first: u8) -> f32 {
-    if first == HALF {
-        0.5
-    } else {
-        (first as f32 - 0.5) / 255.0
-    }
-}
+"
+);
 
 /// One vertex of a caster its texture cuts (`CutIn`).
 #[repr(C)]
@@ -340,7 +322,7 @@ pub(super) fn cut_at(first: u8) -> f32 {
 pub(super) struct CutShadowVert {
     pub pos: [f32; 3],
     pub uv: [f32; 2],
-    /// [`cut_at`].
+    /// [`Cut::bits`].
     pub cutoff: f32,
 }
 
@@ -352,15 +334,15 @@ pub(super) struct Draws<'a> {
     pub cut: Vec<(&'a wgpu::BindGroup, &'a wgpu::Buffer, std::ops::Range<u32>)>,
 }
 
-/// A part of a caster its texture cuts (`Renderer::set_alpha_cutoff`).
+/// A part of a caster with pixels left out: its texture cuts it
+/// (`Renderer::set_alpha_cutoff`), or its level of detail is changing.
 pub(super) struct CasterCut {
     /// As [`trino_core::ModelParams::submesh`].
     pub submesh: u8,
     pub texture: TexKey,
     /// The draw's texture scroll, in repeats.
     pub shift: [f32; 2],
-    /// [`cut_at`].
-    pub cutoff: f32,
+    pub cut: Cut,
 }
 
 impl CasterCut {
@@ -373,7 +355,7 @@ impl CasterCut {
             t.id,
             self.shift[0].to_bits(),
             self.shift[1].to_bits(),
-            self.cutoff.to_bits(),
+            self.cut.bits() as u32,
         ]
     }
 }
@@ -404,7 +386,7 @@ impl CasterTris {
         self.cut.extend(corners.map(|(pos, uv)| CutShadowVert {
             pos,
             uv: [uv[0] + part.shift[0], uv[1] + part.shift[1]],
-            cutoff: part.cutoff,
+            cutoff: part.cut.bits() as f32,
         }));
         let end = self.cut.len() as u32;
         match self.runs.last_mut() {
@@ -1241,22 +1223,6 @@ fn composite_pass(
 mod tests {
     use super::*;
     use trino_core::Vec3;
-
-    #[test]
-    fn a_cutoff_keeps_the_alphas_it_says() {
-        assert_eq!(first_kept(0.5), HALF);
-        assert_eq!((first_kept(0.0), first_kept(-3.0)), (0, 0));
-        assert_eq!((first_kept(1.0), first_kept(7.0)), (255, 255));
-        assert_eq!(first_kept(f32::NAN), HALF);
-        for n in 0..=255u8 {
-            // An alpha said as it is kept, and the cut between it and the
-            // one below.
-            assert_eq!(first_kept(n as f32 / 255.0), n);
-            let cut = cut_at(n);
-            assert!(n as f32 / 255.0 > cut);
-            assert!(n == 0 || (n - 1) as f32 / 255.0 < cut);
-        }
-    }
 
     #[test]
     fn sizes_and_taps_follow_the_quality_preset() {

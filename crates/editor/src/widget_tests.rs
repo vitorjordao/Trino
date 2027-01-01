@@ -10,7 +10,9 @@ use trino_scene::{MaterialDef, ShadingDef};
 
 use crate::log::{Level, Log};
 use crate::panels::hierarchy::shape_glyph;
-use crate::panels::inspector::{liquid_editor, material_editor, primitive_editor, water_editor};
+use crate::panels::inspector::{
+    liquid_editor, material_editor, material_editor_on, primitive_editor, water_editor,
+};
 use crate::theme::icon;
 
 struct MatState {
@@ -202,6 +204,131 @@ fn material_editor_sets_shading_sides_and_texture() {
     assert!(h.state().changes >= 8, "every edit reports a change");
     // The edited definition still round-trips through its file format.
     let def = &h.state().def;
+    assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
+}
+
+/// A sheet picked as a material's `Texture` takes its maps along, and only
+/// `Texture` is held to the layout's sheets (issue #369).
+#[test]
+fn a_sheet_picked_as_texture_takes_its_maps() {
+    let layout = r#"(size: (64, 64), density: 64, maps: [normal, orm],
+        strips: [(name: "a", y: 0, h: 32, pad: 4)],
+        sheets: [
+            (color: "sprites/stone", normal: "sprites/stone_n", orm: "sprites/stone_orm"),
+            (color: "sprites/wood", normal: "sprites/wood_n", orm: "sprites/wood_orm"),
+        ])"#;
+    let layouts = vec![(
+        "kit".to_string(),
+        trino_scene::trim::TrimLayout::parse(layout).unwrap(),
+    )];
+    let textures: Vec<String> = ["sprites/grain", "sprites/stone", "sprites/wood"]
+        .map(String::from)
+        .into();
+    let worn = |sheet: &str| MaterialDef {
+        texture: Some(format!("sprites/{sheet}")),
+        maps: Some(trino_scene::MapsDef {
+            normal: format!("sprites/{sheet}_n"),
+            orm: format!("sprites/{sheet}_orm"),
+            ..Default::default()
+        }),
+        ..MaterialDef::default()
+    };
+    let size = eframe::egui::vec2(420.0, 2000.0);
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        move |ui, s: &mut MatState| {
+            let sheets = crate::trim_swap::Sheets { layouts: &layouts };
+            if material_editor_on(ui, &mut s.def, &textures, sheets) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: worn("stone"),
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_all_by_role(Role::ComboBox).next().unwrap().click();
+    h.run();
+    assert!(h.query_by_label("sprites/grain").is_none(), "not a sheet");
+    h.get_by_label("sprites/wood").click();
+    h.run();
+    assert_eq!(h.state().def, worn("wood"));
+    // The detail layer is still any texture.
+    h.get_all_by_role(Role::ComboBox).nth(1).unwrap().click();
+    h.run();
+    h.get_by_label("sprites/grain").click();
+    h.run();
+    let detail = h.state().def.detail.clone().expect("a detail layer");
+    assert_eq!(detail.texture, "sprites/grain");
+    assert_eq!(h.state().changes, 2);
+}
+
+/// The set of a texture by its siblings' names, each map on its own switch,
+/// and the layers (issue #365).
+#[test]
+fn the_material_editor_takes_a_set_and_switches_each_map() {
+    let textures: Vec<String> = ["sprites/brick", "sprites/brick_n", "sprites/brick_orm"]
+        .map(String::from)
+        .into();
+    // (Tall: nothing scrolls here, and a click below the window is lost.)
+    let size = eframe::egui::vec2(420.0, 2000.0);
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, s: &mut MatState| {
+            if material_editor(ui, &mut s.def, &textures) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: MaterialDef {
+                texture: Some("sprites/brick".into()),
+                ..MaterialDef::default()
+            },
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_by_label("Take the set").click();
+    h.run();
+    let maps = h.state().def.maps.clone().expect("the set");
+    assert_eq!(
+        (
+            maps.normal.as_str(),
+            maps.orm.as_str(),
+            maps.height.as_str()
+        ),
+        ("sprites/brick_n", "sprites/brick_orm", "")
+    );
+    assert_eq!(h.state().changes, 1);
+
+    // Each map goes off and comes back; the last one takes the block away.
+    h.get_by_label("Normal map").click();
+    h.run();
+    assert_eq!(h.state().def.maps.as_ref().unwrap().normal, "");
+    h.get_by_label("Occlusion, roughness, metal").click();
+    h.run();
+    assert_eq!(h.state().def.maps, None);
+    h.get_by_label("Normal map").click();
+    h.run();
+    h.get_by_label("Occlusion, roughness, metal").click();
+    h.run();
+    assert_eq!(h.state().def.maps, Some(maps));
+
+    h.get_by_label("Textures over the base").click();
+    h.run();
+    let layers = h.state().def.layers.clone().expect("layers");
+    assert_eq!(layers.slots.len(), 1, "one to fill in");
+    h.get_by_label("Layer 1 texture").click();
+    h.run();
+    h.get_all_by_label("sprites/brick").last().unwrap().click();
+    h.run();
+    h.get_by_label("Add a layer").click();
+    h.run();
+    h.get_by_label("Remove layer 2").click();
+    h.run();
+    let def = &h.state().def;
+    let slots = &def.layers.as_ref().unwrap().slots;
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].texture, "sprites/brick");
     assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
 }
 
@@ -571,10 +698,14 @@ fn platform_tier_columns_fit_wide_and_narrow_inspectors() {
 }
 
 struct LodState {
-    lod: Vec<trino_scene::LodDef>,
+    lod: trino_scene::art::LodChain,
     preview: Option<f32>,
     changes: usize,
     fonts: bool,
+    /// What the bake made of the tree.
+    made: Vec<trino_asset_pipeline::lods::LevelReport>,
+    /// The chain as the view draws it.
+    drawn: Vec<trino_scene::LodItem>,
 }
 
 fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, LodState> {
@@ -605,20 +736,93 @@ fn lod_harness(width: f32, lod: Vec<trino_scene::LodDef>) -> Harness<'static, Lo
                     models,
                     impostors,
                     base: models.first(),
+                    made: &s.made,
+                    scale: 2.0,
+                    drawn: &s.drawn,
                 };
-                if crate::panels::lod::ui(ui, &mut s.lod, &choices, &mut s.preview) {
+                if crate::panels::lod::chain(ui, &mut s.lod, &choices, &mut s.preview) {
                     s.changes += 1;
                 }
             },
             LodState {
-                lod,
+                lod: lod.into(),
                 preview: None,
                 changes: 0,
                 fonts: false,
+                made: Vec::new(),
+                drawn: Vec::new(),
             },
         );
     h.run();
     h
+}
+
+/// The levels the bake made stand beside the ones written by hand; an empty
+/// chain becomes `Auto`, and `Auto` a list of them (issue #376).
+#[test]
+fn the_levels_the_bake_made_are_shown_and_become_a_chain() {
+    use trino_asset_pipeline::lods::{LevelReport, starts};
+    use trino_scene::art::LodChain;
+    use trino_scene::{LodDraw, LodItem};
+    let made = |k: usize, error: f32, tris: usize| LevelReport {
+        path: format!("models/tree.lod{k}"),
+        allowed: error,
+        error,
+        tris,
+        verts: tris,
+        bytes: tris * 20,
+        drawn: true,
+        errors: [error; 4],
+        starts: starts(error, &([-1.0, 0.0, 0.0], [0.0; 3])),
+    };
+    for width in [260.0, 480.0] {
+        let mut h = lod_harness(width, Vec::new());
+        assert!(h.query_by_label_contains("Use the made levels").is_none());
+        h.state_mut().made = vec![made(1, 0.01, 300), made(2, 0.04, 90)];
+        h.run();
+        assert!(h.query_by_label_contains("lod1: 300 tris (50 %)").is_some());
+        assert!(h.query_by_label_contains("lod2: 90 tris (15 %)").is_some());
+        let size = eframe::egui::vec2(width, 700.0);
+        crate::layout_audit::assert_clean(&mut h, size, false, "the made levels");
+        h.get_by_label_contains("Use the made levels").click();
+        h.run();
+        let plain = trino_scene::art::AutoLod::default();
+        assert_eq!(h.state().lod, LodChain::Auto(plain));
+        assert_eq!(h.state().changes, 1);
+        // What it draws at a distance is what the view was given.
+        let level = |at: f32, k: usize| LodItem {
+            distance: at,
+            reach: 2.0,
+            draw: LodDraw::Model(trino_core::ModelId(k as u32), format!("models/tree.lod{k}")),
+        };
+        let cull = LodItem::at(300.0, LodDraw::Cull);
+        h.state_mut().drawn = vec![level(18.7, 1), level(74.8, 2), cull];
+        for (at, says) in [(20.0, "the full mesh"), (21.0, "LOD 1"), (301.0, "LOD 3")] {
+            h.state_mut().preview = Some(at);
+            h.run();
+            let says = format!("at {at:.1} m: {says}");
+            assert!(h.query_by_label_contains(&says).is_some(), "{says}");
+        }
+        crate::layout_audit::assert_clean(&mut h, size, false, "`lod: Auto`");
+        assert_eq!(h.state().changes, 1, "looking at it changes nothing");
+        // Two pixels allowed: the list starts where `Auto` does.
+        let LodChain::Auto(a) = &mut h.state_mut().lod else {
+            panic!("still `Auto`");
+        };
+        a.pixels = 2.0;
+        h.state_mut().preview = None;
+        h.run();
+        h.get_by_label_contains("Levels by hand").click();
+        h.run();
+        let s = h.state();
+        assert_eq!((s.lod.len(), s.changes), (2, 2));
+        assert_eq!(s.lod[1].path.as_deref(), Some("models/tree.lod2"));
+        // Twice the size, twice as far (`beside` says the same).
+        assert!((s.lod[0].distance - 2.0 * (9.353 / 2.0 + 1.0)).abs() < 0.11);
+        // A chain of its own stays as it is: they are only shown.
+        assert!(h.query_by_label_contains("Use the made levels").is_none());
+        assert!(h.query_by_label_contains("lod1: 300 tris").is_some());
+    }
 }
 
 /// The LOD chain editor: add levels, make one an impostor, skip it on the
@@ -688,7 +892,7 @@ fn lod_panel_builds_a_chain_with_per_platform_distances() {
     );
     // The edited chain is what the scene file stores.
     let text = ron::to_string(&h.state().lod).unwrap();
-    let back: Vec<trino_scene::LodDef> = ron::from_str(&text).unwrap();
+    let back: trino_scene::art::LodChain = ron::from_str(&text).unwrap();
     assert_eq!(back, h.state().lod);
     assert!(h.state().changes >= 5);
 }

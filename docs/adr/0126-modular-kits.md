@@ -28,8 +28,9 @@ socket's type is its name (`snap.side`, `snap.side.001`), its facing the marker'
 glTF (Blender's -Y). Side sockets mate turning the part so they face each other; `top` meets
 `bottom` without turning. Which pairs may meet is the kit's `joins`, by part name or kind. A part
 whose two ends differ (a roof's verge to the left or to the right) names its sockets by two types
-(`snap.left`, `snap.right`): one type for both would let the ends be swapped. An end piece of
-such a lateral join has one of the two sockets only, and that is not said as missing.
+(`snap.left`, `snap.right`): one type for both would let the ends be swapped. A part declared
+`end_piece: true` has one of the two sockets only, and that is not said as missing; any other
+part that lacks one is an error.
 
 ### 3. The checks are pure functions over the baked TMDL, per platform
 

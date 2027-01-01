@@ -302,9 +302,10 @@ fn joins(kit: &Kit, made: &[Made], tag: &str, report: &mut Report) {
                 if !parts.iter().any(|p| p.name == m.part.name) {
                     continue;
                 }
-                // An end piece of a lateral join of two socket types (a roof
-                // with a verge) takes part from its one end only.
-                let end_piece = other != kind
+                // A declared end piece of a lateral join of two socket types (a
+                // roof's verge) takes part from its one end only.
+                let end_piece = m.part.end_piece
+                    && other != kind
                     && others.iter().any(|p| p.name == m.part.name)
                     && m.geom.sockets.iter().any(|s| s.kind == other && is_side(s));
                 if m.geom.sockets.iter().any(|s| s.kind == kind) {
@@ -797,11 +798,12 @@ mod tests {
     }
 
     #[test]
-    fn an_end_piece_needs_the_socket_of_its_one_end_only() {
+    fn only_a_declared_end_piece_may_lack_the_socket_of_one_end() {
         let kit = Kit::from_ron(
             "(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0, parts: [\
              (name: \"roof\", kind: \"roof\", prefabs: [\"p\"]), \
-             (name: \"verge\", kind: \"roof\", prefabs: [\"q\"])], \
+             (name: \"verge\", kind: \"roof\", prefabs: [\"q\"], end_piece: true), \
+             (name: \"broken\", kind: \"roof\", prefabs: [\"r\"])], \
              joins: [(\"roof.right\", \"roof.left\"), (\"roof.top\", \"roof.bottom\")])",
         )
         .unwrap();
@@ -840,6 +842,12 @@ mod tests {
                 prefab: "q",
                 geom: geom(vec![both[1].clone(), both[3].clone()]),
             },
+            // A middle part that lost `snap.right`: no end piece, so said.
+            Made {
+                part: &kit.parts[2],
+                prefab: "r",
+                geom: geom(vec![both[1].clone(), both[2].clone(), both[3].clone()]),
+            },
         ];
         let mut report = Report::default();
         joins(&kit, &made, "", &mut report);
@@ -849,9 +857,16 @@ mod tests {
             .filter(|p| p.message.contains("needs a socket"))
             .map(|p| p.message.as_str())
             .collect();
-        // The side it lacks is an end; the top it lacks is a mistake.
-        assert_eq!(missing.len(), 1, "{missing:#?}");
-        assert!(missing[0].contains("`snap.top`") && missing[0].contains("verge"));
+        // The side the verge lacks is its end; the top it lacks is a mistake, and
+        // so is the side the middle part lacks.
+        let of = |part: &str, socket: &str| {
+            missing
+                .iter()
+                .any(|m| m.contains(part) && m.contains(socket))
+        };
+        assert_eq!(missing.len(), 2, "{missing:#?}");
+        assert!(of("verge", "`snap.top`"), "{missing:#?}");
+        assert!(of("broken", "`snap.right`"), "{missing:#?}");
     }
 
     #[test]

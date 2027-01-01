@@ -342,6 +342,45 @@ fn a_hundred_decals_one_sheet_few_draws() {
 }
 
 #[test]
+fn a_fade_takes_only_the_ends_of_the_depth() {
+    let dir = project();
+    // At 45 degrees to the wall, which crosses the box's whole depth (0.3):
+    // its cut corners are all on the two ends.
+    let slant = decal(
+        "slant",
+        [2.0, 2.0, 0.0],
+        [0.0, 45.0],
+        [1.0, 0.5, 0.3],
+        ", fade: 0.1",
+    );
+    let m = made(dir.path(), &format!("{ROOM}{slant}"));
+    assert_eq!(said(&m), [""; 0]);
+    let mesh = placed(&m, decals(&m.out)[0]);
+    let depth = |i: u32| (mesh.positions[i as usize][0] - 2.0) * std::f32::consts::FRAC_1_SQRT_2;
+    let mut whole = 0;
+    for i in 0..mesh.positions.len() as u32 {
+        let want = ((0.15 - depth(i).abs()) / 0.03).clamp(0.0, 1.0) * 255.0;
+        let alpha = mesh.colors[i as usize][3];
+        assert!(
+            (alpha as f32 - want).abs() <= 2.0,
+            "{alpha} at {}",
+            depth(i)
+        );
+        whole += (alpha == 255) as usize;
+    }
+    assert!(whole >= 4, "the middle is whole: {whole}");
+    // No triangle reaches across a bend, where its alpha would not be linear.
+    for t in mesh.indices.chunks(3) {
+        let z: Vec<f32> = t.iter().map(|&i| depth(i)).collect();
+        for bend in [-0.12, 0.12] {
+            let under = z.iter().any(|&z| z < bend - 1e-3);
+            let over = z.iter().any(|&z| z > bend + 1e-3);
+            assert!(!(under && over), "{z:?} across {bend}");
+        }
+    }
+}
+
+#[test]
 fn a_decal_lands_only_where_it_is_asked() {
     let dir = project();
     let at = [2.0, 2.0, 0.0];

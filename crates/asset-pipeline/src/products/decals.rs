@@ -129,6 +129,18 @@ impl Projector {
         let band = self.fade * 2.0 * self.half[2];
         ((self.half[2] - l[2].abs()) / band).clamp(0.0, 1.0)
     }
+
+    /// The local `z` the fade bends at: a face is cut there too, or one that
+    /// crosses the box's depth takes every alpha from its two ends.
+    fn bends(&self) -> impl Iterator<Item = f32> {
+        let inner = self.half[2] * (1.0 - 2.0 * self.fade);
+        let [a, b] = match (self.fade > 0.0, inner > 0.0) {
+            (false, _) => [None, None],
+            (true, false) => [Some(0.0), None],
+            (true, true) => [Some(-inner), Some(inner)],
+        };
+        a.into_iter().chain(b)
+    }
 }
 
 /// A corner of a polygon being clipped.
@@ -171,6 +183,21 @@ fn clip(poly: &[Corner], axis: usize, sign: f32, half: f32, out: &mut Vec<Corner
             cut.local[axis] = sign * half;
             out.push(cut);
         }
+    }
+}
+
+/// Cut every piece that reaches both sides of `local[2] == z` in two there.
+fn split(pieces: &mut Vec<Vec<Corner>>, z: f32) {
+    for k in 0..pieces.len() {
+        let piece = &pieces[k];
+        if !(piece.iter().any(|c| c.local[2] < z) && piece.iter().any(|c| c.local[2] > z)) {
+            continue;
+        }
+        let (mut under, mut over) = (Vec::new(), Vec::new());
+        clip(piece, 2, 1.0, z, &mut under);
+        clip(piece, 2, -1.0, -z, &mut over);
+        pieces[k] = under;
+        pieces.push(over);
     }
 }
 
@@ -308,32 +335,38 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                     }
                 }
             }
-            // (Welded before the slivers are told apart.)
-            let points: Vec<Vec3> = poly.iter().map(|c| weld.point(c.at)).collect();
-            let mut ids = Vec::new();
-            for i in 1..poly.len() - 1 {
-                let corners = [0, i, i + 1];
-                let [a, b, c] = corners.map(|k| points[k]);
-                let area = (b - a).cross(c - a);
-                if area.dot(area) <= 1.0e-10 {
-                    continue;
-                }
-                hit = true;
-                if !stands {
-                    return;
-                }
-                if ids.is_empty() {
-                    ids.resize(poly.len(), None);
-                }
-                for k in corners {
-                    let id = *ids[k].get_or_insert_with(|| {
-                        let v = &poly[k];
-                        let mut color = v.color.map(|c| (c + 0.5) as u8);
-                        color[3] = (v.color[3] * at.faded(v.local) + 0.5) as u8;
-                        let normal = v.normal.normalized();
-                        weld.vertex(&mut out.mesh, points[k], normal, color, at.uv(v.local))
-                    });
-                    out.mesh.indices.push(id);
+            let mut pieces = vec![poly.clone()];
+            for z in at.bends() {
+                split(&mut pieces, z);
+            }
+            for poly in &pieces {
+                // (Welded before the slivers are told apart.)
+                let points: Vec<Vec3> = poly.iter().map(|c| weld.point(c.at)).collect();
+                let mut ids = Vec::new();
+                for i in 1..poly.len().saturating_sub(1) {
+                    let corners = [0, i, i + 1];
+                    let [a, b, c] = corners.map(|k| points[k]);
+                    let area = (b - a).cross(c - a);
+                    if area.dot(area) <= 1.0e-10 {
+                        continue;
+                    }
+                    hit = true;
+                    if !stands {
+                        return;
+                    }
+                    if ids.is_empty() {
+                        ids.resize(poly.len(), None);
+                    }
+                    for k in corners {
+                        let id = *ids[k].get_or_insert_with(|| {
+                            let v = &poly[k];
+                            let mut color = v.color.map(|c| (c + 0.5) as u8);
+                            color[3] = (v.color[3] * at.faded(v.local) + 0.5) as u8;
+                            let normal = v.normal.normalized();
+                            weld.vertex(&mut out.mesh, points[k], normal, color, at.uv(v.local))
+                        });
+                        out.mesh.indices.push(id);
+                    }
                 }
             }
         });

@@ -1,0 +1,538 @@
+//! The scene products' plumbing (issue #381): nothing changes for a scene
+//! without the new fields, the edits keep what the props refer to, and the
+//! key follows every input.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::products::{
+    self, Edit, GenBlob, GenModel, GenNode, Kind, MapMeshes, Problem, Products, Request,
+    StageReport, Stages, World,
+};
+use trino_core::physics::Aabb;
+use trino_core::{HwTier, Mat34, ModelId, ModelParams, Vec3, asset_id};
+use trino_scene::bake::{Chunks, to_tscn_for, to_tscn_of};
+use trino_scene::{
+    Library, LodDraw, LodItem, NodeProps, PropField, PropValue, Resolved, Scene, Target, codegen,
+    resolve_for,
+};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn manifest() -> Manifest {
+    Manifest::load(&repo().join("assets/manifest.toml")).unwrap()
+}
+
+const SCENE: &str = r#"(version: 18, name: "s", entities: [
+    (name: "a", model: Some((path: "models/a"))),
+    (name: "b", static: true, model: Some((path: "models/b"))),
+    (name: "c", model: Some((path: "models/c"))),
+])"#;
+
+fn request<'a>(
+    manifest: &'a Manifest,
+    lib: &'a Library,
+    meshes: &'a MapMeshes<'a>,
+    target: Target,
+) -> Request<'a> {
+    Request {
+        scene: "s",
+        target,
+        lib,
+        manifest,
+        meshes,
+        stages: Stages::ALL,
+        cancel: None,
+    }
+}
+
+fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| {
+        (h ^ x as u64).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// What main (88fe6c0c), before issue #381, bakes of
+/// `fixtures/products_main.scene.ron`: `(target, TSCN, exported Rust)`, FNV-1a.
+/// (A format change of TSCN or of the export moves them on purpose: print the
+/// new ones from the failure and say so.)
+const MAIN_BAKES: [(Target, u64, u64); 6] = [
+    (Target::Pc, 0x50bca575c05fe8af, 0xe5664673e0992bd3),
+    (Target::N64, 0xc0910bab75b63edd, 0xb44855544c7c9831),
+    (Target::N3ds, 0x3d828ddca1832fed, 0x634d63ef18c7e9da),
+    (Target::Web, 0xf36cbeeffaae5da4, 0xf86f91d14dc32e6d),
+    (Target::N64Expanded, 0xc0910bab75b63edd, 0x02b254e03904a7db),
+    (Target::N3dsNew, 0x3d828ddca1832fed, 0x0e26e2c4a9458aaf),
+];
+
+#[test]
+fn a_scene_without_products_bakes_the_same_bytes() {
+    let scene = Scene::from_ron(include_str!("fixtures/products_main.scene.ron")).unwrap();
+    let lib = Library::default();
+    let manifest = manifest();
+    let root = repo();
+    let models = BTreeMap::new();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &root,
+    };
+    assert_eq!(MAIN_BAKES.map(|b| b.0), Target::EVERY);
+    for (target, tscn, rust) in MAIN_BAKES {
+        let resolved = resolve_for(&scene, &lib, 0.0, target);
+        let made = products::generate(&resolved, &request(&manifest, &lib, &meshes, target));
+        assert_eq!(made, Products::default());
+        let mut applied = resolved;
+        products::apply(&mut applied, &made);
+        let baked = to_tscn_of(&scene, &applied, &Chunks::default());
+        assert_eq!(fnv(&baked.0), tscn, "{target:?}: TSCN");
+        assert_eq!(baked, to_tscn_for(&scene, &lib, target));
+        let text = codegen::to_rust_of(&scene, &lib, &applied, target);
+        assert_eq!(fnv(text.0.as_bytes()), rust, "{target:?}: exported Rust");
+    }
+}
+
+/// None of the repository's scenes asks for products.
+#[test]
+fn a_scene_without_the_fields_wants_no_products() {
+    let root = repo();
+    let lib = Library::load(&root);
+    let files = trino_asset_pipeline::scene_check::scene_files(&root);
+    assert!(!files.is_empty());
+    for file in files {
+        let scene = Scene::load(&file).unwrap();
+        for target in Target::EVERY {
+            let resolved = resolve_for(&scene, &lib, 0.0, target);
+            assert!(!products::wanted(&resolved), "{}", file.display());
+        }
+    }
+}
+
+/// A product of one node and one mesh, dropping item `drop`.
+fn made(drop: u32) -> Products {
+    let name = "scenes/s/gen/cluster-00000001".to_string();
+    Products {
+        models: vec![GenModel {
+            id: ModelId(asset_id(&name)),
+            name: name.clone(),
+            kind: Kind::Cluster,
+            tmdl: Vec::new(),
+            hash: 0,
+            groups: Vec::new(),
+            tris: 0,
+            from: 1,
+        }],
+        edits: vec![(drop, Edit::Drop)],
+        nodes: vec![GenNode {
+            name,
+            matrix: Mat34::IDENTITY,
+            model: 0,
+            cell: trino_core::NO_CELL,
+            material: None,
+            params: ModelParams::DEFAULT,
+            lod: Vec::new(),
+            blob: None,
+        }],
+        ..Products::default()
+    }
+}
+
+#[test]
+fn apply_keeps_prop_indices() {
+    let scene = Scene::from_ron(SCENE).unwrap();
+    let lib = Library::default();
+    let mut resolved: Resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    let refers = |node: u32, to: u32| NodeProps {
+        node,
+        kind: "k".into(),
+        enabled: true,
+        fields: vec![PropField {
+            key: "to".into(),
+            value: PropValue::Entity(to),
+        }],
+    };
+    // `a` refers to `c`, `c` to `a`, `b` (dropped) to `a`.
+    resolved.props = vec![refers(0, 2), refers(1, 0), refers(2, 0)];
+    products::apply(&mut resolved, &made(1));
+    let names: Vec<&str> = resolved.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["a", "c", "scenes/s/gen/cluster-00000001"]);
+    assert_eq!(resolved.props, vec![refers(0, 1), refers(1, 0)]);
+    let node = &resolved.items[2];
+    assert!(node.owner.is_empty() && node.art.is_none());
+    assert_eq!(
+        node.model.as_ref().unwrap().1,
+        "scenes/s/gen/cluster-00000001"
+    );
+}
+
+#[test]
+fn the_key_changes_with_each_input() {
+    let manifest = manifest();
+    let lib = Library::default();
+    let root = repo();
+    let models = BTreeMap::from([("models/b".to_string(), vec![1u8, 2, 3])]);
+    let meshes = MapMeshes {
+        models: &models,
+        project: &root,
+    };
+    let key = |text: &str, target: Target, meshes: &MapMeshes| {
+        let resolved = resolve_for(&Scene::from_ron(text).unwrap(), &lib, 0.0, target);
+        products::key(&resolved, &request(&manifest, &lib, meshes, target))
+    };
+    let base = key(SCENE, Target::Pc, &meshes);
+    assert_eq!(key(SCENE, Target::Pc, &meshes), base);
+    assert_ne!(key(SCENE, Target::N64, &meshes), base);
+    let moved = SCENE.replace(
+        r#"(name: "b","#,
+        r#"(name: "b", transform: (pos: (1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),"#,
+    );
+    assert_ne!(key(&moved, Target::Pc, &meshes), base);
+    let other = BTreeMap::from([("models/b".to_string(), vec![1u8, 2, 4])]);
+    let other = MapMeshes {
+        models: &other,
+        project: &root,
+    };
+    assert_ne!(key(SCENE, Target::Pc, &other), base);
+    let mut stages = request(&manifest, &lib, &meshes, Target::Pc);
+    stages.stages = Stages::DECALS;
+    let resolved = resolve_for(&Scene::from_ron(SCENE).unwrap(), &lib, 0.0, Target::Pc);
+    assert_ne!(products::key(&resolved, &stages), base);
+}
+
+#[test]
+fn the_key_follows_every_model_and_file_the_fields_name() {
+    const NAMED: &str = r#"(version: 18, name: "s", entities: [
+        (name: "a", static: true, model: Some((path: "models/a",
+            lod: [(distance: 5.0, path: Some("models/far"))]))),
+        (name: "b", static: true, proxy: Model("models/stand_in", 30.0)),
+        (name: "c", foliage: Some((rules: "foliage/lawn", area: Mesh("models/hill")))),
+    ])"#;
+    const RULES: &str = r#"(species: [(model: "models/grass", per_m2: 6.0)])"#;
+    let manifest = manifest();
+    let lib = Library::default();
+    let dir = tempfile::tempdir().unwrap();
+    let rules = dir.path().join("assets/foliage/lawn.foliage.ron");
+    std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+    std::fs::write(&rules, RULES).unwrap();
+    let scene = Scene::from_ron(NAMED).unwrap();
+    let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    let mut models: BTreeMap<String, Vec<u8>> = ["a", "far", "stand_in", "hill", "grass"]
+        .map(|n| (format!("models/{n}"), vec![1u8]))
+        .into();
+    let key = |models: &BTreeMap<String, Vec<u8>>, scene_name: &str| {
+        let meshes = MapMeshes {
+            models,
+            project: dir.path(),
+        };
+        let mut req = request(&manifest, &lib, &meshes, Target::Pc);
+        req.scene = scene_name;
+        products::key(&resolved, &req)
+    };
+    let mut last = key(&models, "s");
+    // A scene and its copy are named apart.
+    assert_ne!(key(&models, "t"), last);
+    // A LOD level's model, an authored proxy, the area and a species.
+    for name in ["far", "stand_in", "hill", "grass"] {
+        models.insert(format!("models/{name}"), vec![2]);
+        let now = key(&models, "s");
+        assert_ne!(now, last, "{name}");
+        last = now;
+    }
+    std::fs::write(&rules, RULES.replace("6.0", "7.0")).unwrap();
+    assert_ne!(key(&models, "s"), last, "the rules file");
+}
+
+#[test]
+fn the_key_follows_what_an_item_is_drawn_as() {
+    let manifest = manifest();
+    let lib = Library::default();
+    let root = repo();
+    let models = BTreeMap::new();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &root,
+    };
+    let req = request(&manifest, &lib, &meshes, Target::Pc);
+    let resolved = resolve_for(&Scene::from_ron(SCENE).unwrap(), &lib, 0.0, Target::Pc);
+    let base = products::key(&resolved, &req);
+    let changed = |change: &dyn Fn(&mut trino_scene::DrawItem)| {
+        let mut other = resolved.clone();
+        // (`b` is the static one.)
+        change(&mut other.items[1]);
+        products::key(&other, &req)
+    };
+    assert_ne!(changed(&|i| i.toon = Some(Default::default())), base);
+    assert_ne!(changed(&|i| i.semantic = [7, 0, 0, 0]), base);
+    let outline = trino_core::scene::NodeOutline {
+        color: trino_core::Color::WHITE,
+        center: trino_core::Vec3::ZERO,
+        radius: 1.0,
+        pixels: 2.0,
+    };
+    assert_ne!(changed(&|i| i.outline = Some(outline)), base);
+}
+
+/// Every kind of edit, a node, a blob, a chunk and an impostor level.
+#[test]
+fn a_side_file_gives_back_every_part() {
+    let scene = Scene::from_ron(SCENE).unwrap();
+    let lib = Library::default();
+    let mut resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    let impostor = trino_core::Impostor {
+        sprite: trino_core::SpriteId(1),
+        views: 8,
+        cols: 4,
+        tile: 32,
+        size: 2.0,
+        center: trino_core::Vec3::ZERO,
+    };
+    let far = LodItem {
+        distance: 9.0,
+        draw: LodDraw::Impostor("impostors/c".into(), impostor),
+    };
+    resolved.items[2].lod = vec![far.clone()];
+    let mut p = made(0);
+    p.key = 7;
+    p.blobs = vec![GenBlob {
+        name: "scenes/s/gen/paint-00000002".into(),
+        id: 2,
+        format: "TPNM",
+        bytes: Vec::new(),
+        groups: vec!["level1".into()],
+    }];
+    let near = LodItem {
+        distance: 4.0,
+        draw: LodDraw::Model(ModelId(3), "models/near".into()),
+    };
+    let gone = LodItem {
+        distance: 20.0,
+        draw: LodDraw::Cull,
+    };
+    p.edits = vec![
+        (0, Edit::Drop),
+        (1, Edit::NoModel),
+        (
+            2,
+            Edit::Model {
+                model: 0,
+                lod: vec![near, far, gone],
+            },
+        ),
+        (3, Edit::Mask { blob: 0 }),
+    ];
+    p.nodes[0].blob = Some(0);
+    p.nodes[0].lod = vec![(5.0, Some(0)), (30.0, None)];
+    p.chunks = Chunks(vec![(*b"PNTM", vec![1, 2, 3])]);
+    p.report.stages = vec![StageReport {
+        stage: "merge".into(),
+        inputs: 2,
+        decisions: vec!["one cluster".into()],
+        ..StageReport::default()
+    }];
+    p.problems = vec![Problem {
+        owner: vec![1, 2],
+        message: "why".into(),
+    }];
+    let text = products::save_text(&p).unwrap();
+    assert_eq!(products::load_saved(&text, &resolved).unwrap(), p);
+}
+
+#[test]
+fn products_are_the_same_on_two_runs_and_thread_counts() {
+    let manifest = manifest();
+    let lib = Library::default();
+    let root = repo();
+    let models = BTreeMap::new();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &root,
+    };
+    let resolved = resolve_for(&Scene::from_ron(SCENE).unwrap(), &lib, 0.0, Target::Pc);
+    assert!(products::wanted(&resolved));
+    let req = request(&manifest, &lib, &meshes, Target::Pc);
+    let first = products::generate(&resolved, &req);
+    assert_eq!(products::generate(&resolved, &req), first);
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (0..4)
+            .map(|_| {
+                s.spawn(|| {
+                    let meshes = MapMeshes {
+                        models: &models,
+                        project: &root,
+                    };
+                    let req = request(&manifest, &lib, &meshes, Target::Pc);
+                    products::generate(&resolved, &req)
+                })
+            })
+            .collect();
+        for run in runs {
+            assert_eq!(run.join().unwrap(), first);
+        }
+    });
+    // A stored side file gives back what it holds.
+    let text = products::save_text(&first).unwrap();
+    assert_eq!(products::load_saved(&text, &resolved).unwrap(), first);
+}
+
+const CRATE: &str = r#"(shape: Box(size: (1.0, 1.0, 1.0)), color: (200, 180, 90, 255))"#;
+
+/// A project with one model and one scene that asks for a merge.
+fn project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "assets/manifest.toml",
+        "version = 1\n\n[models.crate]\nfile = \"crate.prim.ron\"\n\n\
+         [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n",
+    );
+    write("assets/shared/crate.prim.ron", CRATE);
+    write(
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "a", static: true, model: Some((path: "models/crate"))),
+        ])"#,
+    );
+    dir
+}
+
+#[test]
+fn a_bake_with_products_records_them_and_reuses_the_unit() {
+    use trino_asset_pipeline::{Platform, bake_recorded, record::BakeMode};
+    let dir = project();
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("target/assets/pc");
+    let bake = || bake_recorded(&assets, Platform::Pc, &out, 1, BakeMode::Changed).unwrap();
+    let first = bake();
+    let scene = first
+        .entries
+        .iter()
+        .find(|e| e.logical == "scenes/yard")
+        .unwrap();
+    assert_eq!(scene.format, "TSCN");
+    let side = out.join(format!("{:08x}.products", scene.id));
+    assert!(side.is_file(), "the unit keeps what apply needs");
+    let blob = std::fs::read(out.join(&scene.file)).unwrap();
+    // The second bake reuses the unit and writes the same files.
+    let second = bake();
+    assert!(side.is_file(), "the sweep keeps it");
+    assert_eq!(std::fs::read(out.join(&scene.file)).unwrap(), blob);
+    assert!(second.entries.iter().all(|e| !e.changed));
+    let unit = "gen:scenes/yard".to_string();
+    assert!(first.rebaked.contains(&unit), "{:?}", first.rebaked);
+    assert!(!second.rebaked.contains(&unit), "{:?}", second.rebaked);
+}
+
+/// A bake that keeps no record (a package's) leaves no side file in the folder.
+#[test]
+fn a_bake_without_a_record_writes_no_side_file() {
+    use trino_asset_pipeline::{BakeOptions, Platform, bake_with_options};
+    let dir = project();
+    let out = dir.path().join("package/assets/pc");
+    let opts = BakeOptions::for_pc_package("native", 1);
+    let report = bake_with_options(&dir.path().join("assets"), Platform::Pc, &out, opts).unwrap();
+    assert!(report.entries.iter().any(|e| e.logical == "scenes/yard"));
+    for file in std::fs::read_dir(&out).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        assert!(!name.ends_with(".products"), "{name}");
+    }
+}
+
+#[test]
+fn a_console_scene_has_one_blob_a_tier_only_where_they_differ() {
+    use trino_asset_pipeline::Platform;
+    let dir = project();
+    let assets = dir.path().join("assets");
+    let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    let models = BTreeMap::new();
+    let bake = || {
+        let decl = &manifest.scenes["yard"];
+        products::console_scene(&assets, &manifest, decl, Platform::N64, &models).unwrap()
+    };
+    let one = bake();
+    assert_eq!(one.tscn.len(), 1);
+    assert_eq!(one.tscn[0].tier, None);
+    assert!(one.files.is_empty());
+    std::fs::write(
+        dir.path().join("scenes/yard.scene.ron"),
+        r#"(version: 18, name: "yard", entities: [
+            (name: "a", static: true, model: Some((path: "models/crate")),
+                platforms: (n64_expanded: Some((scale: Some((2.0, 2.0, 2.0)))))),
+        ])"#,
+    )
+    .unwrap();
+    let two = bake();
+    let tiers: Vec<_> = two.tscn.iter().map(|t| t.tier).collect();
+    assert_eq!(tiers, [Some(HwTier::Base), Some(HwTier::Expanded)]);
+    assert_ne!(two.tscn[0].bytes, two.tscn[1].bytes);
+    assert!(two.files.is_empty());
+}
+
+/// A mesh wider than the grid holds (a sea, a sky) is still found at its edges.
+#[test]
+fn the_world_finds_a_mesh_over_a_kilometre_wide() {
+    use trino_asset_pipeline::{Platform, bake_model};
+    let dir = tempfile::tempdir().unwrap();
+    let prim = dir.path().join("sea.prim.ron");
+    std::fs::write(
+        &prim,
+        CRATE.replace("(1.0, 1.0, 1.0)", "(3000.0, 1.0, 3000.0)"),
+    )
+    .unwrap();
+    let manifest = manifest();
+    let opts = manifest.models.values().next().unwrap();
+    let mut plain = opts.options_for(Platform::Pc, "sea");
+    plain.texture = None;
+    plain.grading = None;
+    plain.ao = None;
+    let sea = bake_model(&prim, &plain).unwrap();
+    let models = BTreeMap::from([("models/sea".to_string(), sea)]);
+    let meshes = MapMeshes {
+        models: &models,
+        project: dir.path(),
+    };
+    let scene = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [(name: "sea", model: Some((path: "models/sea")))])"#,
+    )
+    .unwrap();
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let world = World::new(&resolved, &meshes);
+    let near = |x: f32| {
+        let mut out = Vec::new();
+        let at = Vec3::new(x, 0.0, x);
+        world.in_box(&Aabb { min: at, max: at }, &mut out);
+        out
+    };
+    assert_eq!(near(1400.0), [0]);
+    assert_eq!(near(0.0), [0]);
+    assert!(near(1600.0).is_empty());
+    // A box past any cell number asks, and does not overflow.
+    assert!(near(-1.0e30).is_empty());
+}
+
+/// A console's meshes are its own, baked when asked.
+#[test]
+fn a_platforms_meshes_come_from_its_own_masters() {
+    use trino_asset_pipeline::Platform;
+    use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
+    let dir = project();
+    let assets = dir.path().join("assets");
+    std::fs::create_dir_all(assets.join("n64")).unwrap();
+    std::fs::write(
+        assets.join("n64/crate.prim.ron"),
+        CRATE.replace("(1.0, 1.0, 1.0)", "(2.0, 2.0, 2.0)"),
+    )
+    .unwrap();
+    let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    let pc = SourceMeshes::new(&assets, Platform::Pc, &manifest);
+    let n64 = SourceMeshes::new(&assets, Platform::N64, &manifest);
+    assert!(pc.hash("models/crate").is_some());
+    assert_ne!(pc.hash("models/crate"), n64.hash("models/crate"));
+    assert_ne!(pc.tmdl("models/crate"), n64.tmdl("models/crate"));
+    assert_eq!(pc.tmdl("models/none"), None);
+}

@@ -381,6 +381,8 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
             None => index.push_str(&line),
         }
     }
+    // What the scenes' products are made from (issue #381).
+    let mut baked_models = std::collections::BTreeMap::new();
     for (name, decl) in &manifest.models {
         // A model only the expanded tier names is in the image too, loaded
         // on that hardware only (issue #54).
@@ -400,7 +402,8 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         )?;
         let blob = trino_asset_pipeline::bake_model(&source, &opts)?;
         let file = format!("{id:08x}.tmdl");
-        std::fs::write(fsdir.join(&file), blob).map_err(|e| e.to_string())?;
+        std::fs::write(fsdir.join(&file), &blob).map_err(|e| e.to_string())?;
+        baked_models.insert(logical.clone(), blob);
         let line = trino_asset_pipeline::tier::index_line(id, "model", &file, tier);
         groups.route(&manifest, &logical, &line, &mut index)?;
     }
@@ -490,17 +493,16 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         let logical = format!("scenes/{name}");
         let id = trino_core::asset_id(&logical);
         // TSCN is portable; the variants resolve per hardware tier (a
-        // `base` and an `expanded` copy when they differ, issue #54).
-        let twins = trino_asset_pipeline::tier_twins(Platform::N64, |t| {
-            trino_asset_pipeline::model::bake_console_scene(
-                &root.join("assets"),
-                &manifest,
-                decl,
-                Platform::N64,
-                t,
-            )
-        })?;
-        for twin in twins {
+        // `base` and an `expanded` copy when they differ, issue #54), and
+        // so do the scene's products (issue #381).
+        let made = trino_asset_pipeline::products::console_scene(
+            &root.join("assets"),
+            &manifest,
+            decl,
+            Platform::N64,
+            &baked_models,
+        )?;
+        for twin in made.tscn.into_iter().filter(|_| decl.blob) {
             std::fs::write(fsdir.join(twin.file(id, "blob")), &twin.bytes)
                 .map_err(|e| e.to_string())?;
             groups.route(
@@ -509,6 +511,17 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
                 &twin.index_line(id, "blob", "blob"),
                 &mut index,
             )?;
+        }
+        for f in made.files {
+            let ext = if f.kind == "model" { "tmdl" } else { "blob" };
+            let twin = trino_asset_pipeline::TierBlob {
+                tier: f.tier,
+                bytes: f.bytes,
+            };
+            std::fs::write(fsdir.join(twin.file(f.id, ext)), &twin.bytes)
+                .map_err(|e| e.to_string())?;
+            let line = twin.index_line(f.id, f.kind, ext);
+            groups.route_to(&manifest, &f.groups, &f.logical, &line, &mut index)?;
         }
     }
 

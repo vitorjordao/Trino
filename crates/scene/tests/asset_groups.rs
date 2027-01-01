@@ -128,7 +128,7 @@ fn asset_refs_list_every_asset_once() {
     // A second pot and a far LOD level and an N64 variant.
     let mut pot2 = Entity::new("pot2").with_model(ModelComponent::new("models/pot"));
     let mut m = pot2.model.take().unwrap();
-    m.lod.push(trino_scene::LodDef {
+    m.lod.levels_mut().push(trino_scene::LodDef {
         distance: 20.0,
         path: Some("models/pot-far".into()),
         ..Default::default()

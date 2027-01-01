@@ -1706,10 +1706,10 @@ fn audit_pc_dir(
             }
             continue;
         }
-        if name.ends_with(".graded.model") {
+        if name.ends_with(".graded.model") || name.ends_with(".graded.sprite") {
             if !opts.console_grading {
                 return Err(format!(
-                    "PC package assets: console-graded model `{rel}` is not read by a native PC \
+                    "PC package assets: console-graded `{rel}` is not read by a native PC \
                      package (re-package cleanly, or set `[pc] profile = \"n64\"|\"3ds\"` in trino.toml)"
                 ));
             }
@@ -1843,6 +1843,7 @@ mod tests {
         for bad in [
             "00000001.3ds.sprite",
             "00000002.graded.model",
+            "00000001.graded.sprite",
             "00000001.t3x",
             "00000003.wav64",
             "00000001.ktx2",
@@ -1859,7 +1860,9 @@ mod tests {
         audit_pc_assets(root, "3ds").unwrap();
         assert!(audit_pc_assets(root, "n64").is_err());
         std::fs::remove_file(root.join("00000001.3ds.sprite")).unwrap();
+        std::fs::write(root.join("00000001.graded.sprite"), b"x").unwrap();
         audit_pc_assets(root, "n64").unwrap();
+        std::fs::remove_file(root.join("00000001.graded.sprite")).unwrap();
         std::fs::remove_file(root.join("00000002.graded.model")).unwrap();
 
         // A duplicate loose copy of a grouped asset (even in two groups) is rejected.

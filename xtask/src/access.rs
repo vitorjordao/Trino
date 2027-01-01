@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 use trino_core::ui::UiAccess;
-use trino_core::{Color, CvdMode, Family, Material, ModelId, Renderer};
+use trino_core::{Color, CvdMode, Family, ModelId, Renderer};
 use trino_render_wgpu::PcRenderer;
 
 use crate::project::Project;
@@ -292,7 +292,7 @@ fn scene_shot(
         r.set_internal_size(w, h);
     }
     for s in assets.sprites {
-        r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, &s.rgba);
+        crate::post::upload_sprite(&mut r, &s);
     }
     for m in assets.models {
         r.upload_mesh(ModelId(m.id), m.tmdl);
@@ -302,7 +302,7 @@ fn scene_shot(
     }
     let scene = trino_scene::Scene::load(file)?;
     let mut lib = trino_scene::Library::load(root);
-    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
     let env = &scene.environment;
     let target = match family {
         Family::N64 => trino_scene::Target::N64,
@@ -318,8 +318,10 @@ fn scene_shot(
         r.set_camera(&camera);
         r.set_light(&env.core_light());
         for item in &resolved.items {
-            if let Some(id) = item.model_from(camera.eye) {
-                r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
+            let scales = (r.lod_bias(), r.lod_view());
+            if let Some(id) = item.lod_in(camera.eye, scales).model() {
+                let access = trino_core::scene::NodeAccess::NONE;
+                item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
             }
         }
         r.end_frame();

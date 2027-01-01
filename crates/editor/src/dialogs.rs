@@ -26,7 +26,7 @@ pub enum Dialog {
     },
     NewMaterial {
         name: String,
-        def: MaterialDef,
+        def: Box<MaterialDef>,
         /// The entity whose model takes the new material (the Inspector's
         /// "+" beside Material); `None` from the Assets panel and the menus.
         assign: Option<Vec<usize>>,
@@ -131,7 +131,7 @@ impl Dialog {
                 "" => String::new(),
                 _ => format!("{folder}/"),
             },
-            def: MaterialDef::default(),
+            def: Box::default(),
             assign: None,
         }
     }
@@ -139,7 +139,7 @@ impl Dialog {
     pub fn new_material_from(def: MaterialDef) -> Self {
         Dialog::NewMaterial {
             name: String::new(),
-            def,
+            def: Box::new(def),
             assign: None,
         }
     }
@@ -149,7 +149,7 @@ impl Dialog {
     pub fn new_material_for(path: Vec<usize>) -> Self {
         Dialog::NewMaterial {
             name: String::new(),
-            def: MaterialDef::default(),
+            def: Box::default(),
             assign: Some(path),
         }
     }

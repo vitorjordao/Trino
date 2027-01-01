@@ -509,7 +509,7 @@ fn a_material_made_from_the_inspector_goes_on_the_entity() {
     assert!(h.state().doc.scene.get(&empty).unwrap().model.is_none());
     h.state_mut().cmds.push(Cmd::NewMaterial(
         "no-model".into(),
-        trino_scene::MaterialDef::default(),
+        Box::default(),
         Some(empty),
     ));
     h.run_steps(3);

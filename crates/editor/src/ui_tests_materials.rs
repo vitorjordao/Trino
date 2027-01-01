@@ -425,7 +425,7 @@ fn the_asset_browser_follows_the_folders() {
     }
     h.state_mut().cmds.push(Cmd::NewMaterial(
         "props/metal/gold".into(),
-        MaterialDef::default(),
+        Box::default(),
         None,
     ));
     h.run_steps(12);
@@ -1090,6 +1090,51 @@ fn a_thumbnail_has_the_materials_of_its_submeshes() {
     let red = count(|p| p.r() > 170 && p.b() < 90);
     let blue = count(|p| p.b() > 170 && p.r() < 90);
     assert!(red > 100 && blue > 100, "{red} red, {blue} blue");
+    leave_temp_project(&repo);
+}
+
+/// `[models.x] maps` (issue #365) shows as its text says, though a line
+/// changed there may bake no other byte of the model.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_maps_of_a_model_follow_the_manifest() {
+    let Some((mut h, tmp, repo)) = slab_app() else {
+        return;
+    };
+    let assets = tmp.path().join("assets");
+    let flat = [128, 128, 255, 255].repeat(8 * 8);
+    for name in ["wall_n", "tile_n"] {
+        let png = trino_asset_pipeline::font::encode_png(8, 8, &flat).unwrap();
+        std::fs::write(assets.join(format!("shared/sprites/{name}.png")), png).unwrap();
+    }
+    let file = assets.join("manifest.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let mut shown = |maps: &str| {
+        let slab = "file = \"models/slab.gltf\"\n";
+        let text = before.replace(slab, &format!("{slab}{maps}"));
+        let sprites = ["wall_n", "tile_n"]
+            .map(|n| format!("\n[sprites.{n}]\nfile = \"sprites/{n}.png\"\nkind = \"normal\"\n"));
+        std::fs::write(&file, text + &sprites.concat()).unwrap();
+        h.run_steps(3);
+        let app = h.state();
+        let items = app.resolved.items.iter().filter(|i| i.name == "slab");
+        let sets = items.map(|i| i.sets.clone()).next().unwrap();
+        let normal = |s: Option<trino_core::Surface>| s.map(|s| s.maps.normal);
+        let known = app.lib.model_maps.contains_key("models/slab");
+        (known, sets.into_iter().map(normal).collect::<Vec<_>>())
+    };
+    let id = trino_core::SpriteId::from_path;
+    assert_eq!(shown(""), (false, vec![]));
+    let maps = "maps = { left = { normal = \"sprites/wall_n\" } }\n";
+    let wall = vec![Some(id("sprites/wall_n")), None];
+    assert_eq!(shown(maps), (true, wall));
+    // By the material's place in the file, and another picture.
+    let maps = "maps = { \"#1\" = { normal = \"sprites/tile_n\" } }\n";
+    let tile = vec![None, Some(id("sprites/tile_n"))];
+    assert_eq!(shown(maps), (true, tile.clone()));
+    // A line half typed changes nothing.
+    assert_eq!(shown("maps = { left = \n"), (true, tile));
+    assert_eq!(shown(""), (false, vec![]));
     leave_temp_project(&repo);
 }
 

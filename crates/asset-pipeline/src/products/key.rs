@@ -124,11 +124,13 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     let moves = params.anim.take().is_some();
     let _ = write!(
         h,
-        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
         item.toon,
         item.outline,
         item.semantic,
         item.surfaces,
+        item.surface,
+        item.sets,
         item.alpha_cutoff,
         item.lod,
         item.tags,

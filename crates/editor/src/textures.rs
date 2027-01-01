@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use eframe::egui;
 use trino_asset_pipeline::Platform;
 use trino_asset_pipeline::texture::{
-    self, BcFormat, N3dsFormat, N64Format, Source, TextureReport, TextureSettings,
+    self, BcFormat, N3dsFormat, N64Format, Source, TexKind, TextureReport, TextureSettings,
 };
 
 /// What the content is measured at: the project generation and a hash of
@@ -50,6 +50,8 @@ pub struct Inspection {
     pub quality: Option<String>,
     /// A sprite's mipmap chain (`None`: a font, which takes none).
     pub mipmaps: Option<Option<trino_core::mip::MipAlpha>>,
+    /// The manifest's `flip_green` (a normal map).
+    pub flip_green: bool,
     pub columns: Vec<Column>,
 }
 
@@ -74,8 +76,73 @@ pub struct Totals {
     pub errors: [usize; 4],
 }
 
+/// What of a data map (issue #365) the preview shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MapView {
+    /// The texels: a normal map with its blue rebuilt, one channel as gray.
+    #[default]
+    Map,
+    /// A normal map under a light from the upper left: bumps stand out, and a
+    /// map with its green turned shows them as dents.
+    Lit,
+    /// One channel as gray.
+    Channel(usize),
+}
+
+impl MapView {
+    /// The views of a kind, each with its name; empty for a color.
+    pub fn of(kind: TexKind) -> &'static [(&'static str, MapView)] {
+        use MapView::{Channel, Lit, Map};
+        match kind {
+            TexKind::Color | TexKind::Height | TexKind::Mask => &[],
+            TexKind::Normal => &[("Directions", Map), ("Lit", Lit)],
+            TexKind::Orm => &[
+                ("All", Map),
+                ("Occlusion", Channel(0)),
+                ("Roughness", Channel(1)),
+                ("Metal", Channel(2)),
+            ],
+            TexKind::Nrh => &[
+                ("Directions", Map),
+                ("Lit", Lit),
+                ("Roughness", Channel(2)),
+                ("Height", Channel(3)),
+            ],
+        }
+    }
+
+    /// `rgba` of a `kind`, as this view shows it. (A color as it is.)
+    pub fn picture(self, kind: TexKind, rgba: &[u8]) -> Vec<u8> {
+        if !kind.is_data() {
+            return rgba.to_vec();
+        }
+        let px = rgba.as_chunks::<4>().0;
+        let one = matches!(kind, TexKind::Height)
+            || (kind == TexKind::Mask && px.iter().all(|p| p[1] == p[2] && p[1] == 0));
+        let show = |p: &[u8; 4]| -> [u8; 3] {
+            let n = || trino_core::mip::decode_normal([p[0], p[1]]);
+            let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            match self {
+                MapView::Channel(c) => [p[c.min(3)]; 3],
+                MapView::Lit if kind.has_normal() => {
+                    let [x, y, z] = n();
+                    let light = (-0.5 * x + 0.6 * y + 0.62 * z).max(0.0);
+                    [byte(0.15 + 0.85 * light); 3]
+                }
+                _ if kind.has_normal() => [p[0], p[1], byte(0.5 + 0.5 * n()[2])],
+                _ if one => [p[0]; 3],
+                _ => [p[0], p[1], p[2]],
+            }
+        };
+        let shown = px.iter().map(show);
+        shown.flat_map(|[r, g, b]| [r, g, b, 255]).collect()
+    }
+}
+
 /// Previews uploaded to egui (master, decoded per column).
 pub struct Shown {
+    /// What of a data map they show.
+    view: MapView,
     pub master: Vec<egui::TextureHandle>,
     pub decoded: Vec<Option<egui::TextureHandle>>,
 }
@@ -93,6 +160,8 @@ pub struct Textures {
     /// The preview's platform (index into `Platform::ALL`) and zoom.
     pub preview: usize,
     pub zoom: f32,
+    /// What of a data map the preview shows.
+    pub view: MapView,
     /// `min_psnr` being typed, before it is written.
     pub min_psnr_edit: Option<f64>,
     /// Errors already written to the Console.
@@ -172,7 +241,7 @@ impl Textures {
             if let Some((_, (k, rx))) = &self.pending {
                 match rx.try_recv() {
                     Ok(insp) => {
-                        let shown = upload(ctx, &insp);
+                        let shown = upload(ctx, &insp, self.view);
                         for c in &insp.columns {
                             if let Err(e) = &c.report
                                 && self.logged.insert(e.clone())
@@ -188,6 +257,11 @@ impl Textures {
                     Err(TryRecvError::Disconnected) => self.pending = None,
                 }
             }
+        }
+        if let Some((_, insp, shown)) = &mut self.current
+            && shown.view != self.view
+        {
+            *shown = upload(ctx, insp, self.view);
         }
         let shown = self
             .current
@@ -246,8 +320,21 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
         let name = logical.strip_prefix("sprites/")?;
         Some(m.sprites.get(name)?.chain())
     });
+    let flip_green = manifest.as_ref().is_ok_and(|m| {
+        logical
+            .strip_prefix("sprites/")
+            .and_then(|n| m.sprites.get(n))
+            .is_some_and(|d| d.flip_green)
+    });
+    // (A data map has columns where it is baked: the PC and the Web.)
+    let baked = |p: &Platform| {
+        manifest
+            .as_ref()
+            .is_ok_and(|m| texture::bakes_on(m, logical, *p))
+    };
     let columns = Platform::ALL
         .into_iter()
+        .filter(|p| manifest.is_err() || baked(p))
         .map(|platform| {
             let failed = |e: String| Column {
                 platform,
@@ -284,14 +371,18 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
             let report = texture::choose(
                 platform, logical, m.source, &s, m.width, m.height, &m.rgba,
             )
-            .map(|c| texture::report(platform, c, m.width, m.height).with_mipmaps(m.mipmaps));
+            .map(|c| {
+                let mut r = texture::report(platform, c, m.width, m.height);
+                r.normal = r.kind.has_normal().then(|| m.check_normal(r.kind));
+                r
+            });
             // A failing declared format still shows what it would sample.
             let shown = match &report {
                 Ok(r) => Some(r.format.clone()),
                 Err(_) => s.format.clone().filter(|f| f != "auto"),
             };
             let decoded = match shown {
-                Some(f) => decode(platform, m.source, &f, m.width, m.height, &m.rgba),
+                Some(f) => decode(platform, (m.source, s.kind), &f, m.width, m.height, &m.rgba),
                 None => Err("no format to preview".into()),
             };
             Column {
@@ -310,6 +401,7 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
         settings,
         quality,
         mipmaps,
+        flip_green,
         columns,
     }
 }
@@ -317,7 +409,7 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
 /// What `platform` samples from `rgba` in `format` (staged like the bake).
 pub fn decode(
     platform: Platform,
-    source: Source,
+    (source, kind): (Source, TexKind),
     format: &str,
     width: u32,
     height: u32,
@@ -346,7 +438,11 @@ pub fn decode(
             if !BcFormat::fits(width, height) {
                 return Err(format!("{width}x{height} is not whole 4x4 blocks"));
             }
-            Ok(texture::ktx2::encode_cached(mode, width, height, rgba)?.decoded)
+            let encoded = match kind.mip() {
+                Some(mean) => texture::ktx2::encode_mipmapped(mode, width, height, rgba, mean)?,
+                None => texture::ktx2::encode_cached(mode, width, height, rgba)?,
+            };
+            Ok(encoded.decoded)
         }
     }
 }
@@ -406,17 +502,22 @@ pub fn max_side(ctx: &egui::Context) -> usize {
     ctx.input(|i| i.max_texture_side)
 }
 
-fn upload(ctx: &egui::Context, insp: &Inspection) -> Shown {
+fn upload(ctx: &egui::Context, insp: &Inspection, view: MapView) -> Shown {
     let max = max_side(ctx);
+    let kind = insp.settings.kind;
+    // (What another kind's view was is this one's first.)
+    let known = MapView::of(kind).iter().any(|(_, v)| *v == view);
+    let drawn = if known { view } else { MapView::Map };
     let image = |name: String, w: u32, h: u32, rgba: &[u8]| {
         ctx.load_texture(
             name,
-            fit(max, w as usize, h as usize, rgba),
+            fit(max, w as usize, h as usize, &drawn.picture(kind, rgba)),
             egui::TextureOptions::NEAREST,
         )
     };
     let tag = |p: Platform| p.key();
     Shown {
+        view,
         master: insp
             .columns
             .iter()
@@ -462,15 +563,16 @@ pub fn totals(assets: &Path) -> Totals {
     };
     t.textures = entries.len();
     for e in entries {
-        for (i, (platform, r)) in e.platforms.iter().enumerate() {
+        for (platform, r) in &e.platforms {
             let Ok(r) = r else {
-                t.errors[i] += 1;
+                let i = Platform::ALL.iter().position(|p| p == platform);
+                t.errors[i.unwrap_or_default()] += 1;
                 continue;
             };
             match platform {
                 Platform::Pc => {
                     t.pc_bytes += r.bytes;
-                    t.pc_rgba8 += r.width as u64 * r.height as u64 * 4;
+                    t.pc_rgba8 += r.rgba8_bytes();
                 }
                 Platform::N3ds => t.n3ds_bytes += r.memory_bytes,
                 Platform::N64 => {

@@ -1127,6 +1127,8 @@ pub struct PcRenderer {
     follow_ups: u8,
     /// The linear blend some frame drew under, so far.
     blend_drawn: Option<trino_core::lit::LinearBlend>,
+    /// Whether the last frame was lit in linear light; `None` before one.
+    linear_drawn: Option<bool>,
     /// Its threads ([`trino_core::ThreadSetting`], `TRINO_THREADS`).
     precompile_threads: u32,
     /// A warm-up ran since the pipeline cache was last saved.
@@ -3838,6 +3840,7 @@ impl PcRenderer {
             paced: cfg!(target_arch = "wasm32"),
             follow_ups: 0,
             blend_drawn: None,
+            linear_drawn: None,
             precompile_threads: precompile_threads_from_env(),
             pipes_at_begin: pipes_at_start,
             cache_unsaved: false,
@@ -4315,6 +4318,11 @@ impl PcRenderer {
             return;
         }
         self.ask_surfaces();
+        self.finish_if_blocking();
+    }
+
+    /// Wait for the jobs where a warm-up asked for was blocking.
+    fn finish_if_blocking(&mut self) {
         let blocking = trino_core::PrecompileMode::Blocking;
         if self.asked.iter().any(|a| a.mode == blocking) {
             self.warm_finish();
@@ -4964,12 +4972,15 @@ impl PcRenderer {
             // palettes' pipelines are built for what frames draw with now,
             // not for every setting it names (ADR 0123). Others build at
             // their first use.
-            let narrow = self.before_palette.contains(asked);
+            // (Before a first frame nothing says what frames draw with.)
+            let narrow = self.linear_drawn.is_some() && self.before_palette.contains(asked);
+            let lit = self.linear.is_some() || self.linear_drawn == Some(true);
+            let blended = self.linear_blend.scene || self.blend_drawn.is_some_and(|b| b.scene);
             let now = |v: surface::Variant| {
                 v.ms == (self.msaa > 1)
                     && v.hdr == self.post_targets
-                    && v.blend == self.linear_blend.scene
-                    && v.linear.is_some() == self.linear.is_some()
+                    && v.blend == blended
+                    && v.linear.is_some() == lit
             };
             for v in surface::Variant::all().filter(|v| !v.depth || deep[v.palette as usize]) {
                 if v.palette && narrow && !now(v) {
@@ -7004,6 +7015,7 @@ impl PcRenderer {
             }
             self.before_palette = self.asked.clone();
             self.ask_surfaces();
+            self.finish_if_blocking();
         }
         Ok(())
     }
@@ -11670,6 +11682,7 @@ impl Renderer for PcRenderer {
         self.pending_surf.clear();
         self.palettes.begin_frame();
         self.locals = LightList::EMPTY;
+        self.linear_drawn = Some(self.linear.is_some());
         self.linear = None;
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
         self.scene_asked = false;

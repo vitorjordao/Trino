@@ -82,6 +82,7 @@ impl PcRenderer {
             // Looked for again once the new renderer's frames compile.
             follow_ups: _,
             blend_drawn,
+            linear_drawn,
             shadow_pipes: _,
             shadow_pipes_ms: _,
             blob_softness: _,
@@ -377,6 +378,7 @@ impl PcRenderer {
         // frames go on meanwhile.
         self.paced = *paced;
         self.blend_drawn = *blend_drawn;
+        self.linear_drawn = *linear_drawn;
         for mut request in take(asked) {
             request.mode = PrecompileMode::Background;
             self.precompile(&request);

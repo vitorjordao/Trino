@@ -129,7 +129,8 @@ parallax.
 A warm-up asked before the first palette was loaded does not promise its pipelines. When one
 comes, those requests build the palette's pipelines for what frames draw with then (samples,
 scene format, linear light or not, blend format), not for every setting they name; another
-builds at its first use. A warm-up asked with a palette loaded builds all it names. In a
+builds at its first use. A warm-up asked with a palette loaded, or before the first frame,
+builds all it names. In a
 browser on software WebGPU the whole set cost the frames after a level's first palette
 upload about 100 s.
 

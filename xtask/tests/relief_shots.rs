@@ -224,7 +224,9 @@ fn spread(rows: &[u32]) -> u32 {
 }
 
 fn differing(a: &(u32, u32, Vec<u8>), b: &(u32, u32, Vec<u8>)) -> usize {
-    a.2.as_chunks::<4>().0.iter()
+    a.2.as_chunks::<4>()
+        .0
+        .iter()
         .zip(b.2.as_chunks::<4>().0)
         .filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 12))
         .count()

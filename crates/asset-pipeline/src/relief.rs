@@ -1234,7 +1234,7 @@ fn halfway_joints(mesh: &mut MeshData, a: usize, b: usize, n: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::MarkerData;
+    use crate::model::{MarkerData, SkeletonData};
 
     /// A wall's front and top from `x0` to `x0 + 1`, open at both ends, its
     /// UVs in meters. Normals flat.
@@ -1376,6 +1376,43 @@ mod tests {
             let looks = m.normals[t[0] as usize].map(f64::from);
             assert!(dot(face, looks) >= -1e-9, "folded at {a:?} {b:?} {c:?}");
         }
+    }
+
+    #[test]
+    fn a_new_vertex_carries_everything_its_edge_ends_did() {
+        let mut m = wall(0.0);
+        let n = m.positions.len();
+        m.slots = vec![2; n];
+        m.toon_attrs = vec![[40, 80]; n];
+        m.toon_normals = vec![[0, 0, 127]; n];
+        m.lod_priority = vec![0.5; n];
+        m.skeleton = Some(SkeletonData {
+            joint_of_vertex: vec![3; n],
+            joints: Vec::new(),
+            clips: Vec::new(),
+        });
+        m.blend = vec![[5, 100]; n];
+        relieve(&mut m, &strip(ReliefLock::Borders), &black(), 0.04).unwrap();
+        let n = m.positions.len();
+        assert!(n > 8, "nothing was cut");
+        let skeleton = m.skeleton.unwrap();
+        for len in [
+            m.normals.len(),
+            m.colors.len(),
+            m.uvs.len(),
+            m.slots.len(),
+            m.toon_attrs.len(),
+            m.toon_normals.len(),
+            m.lod_priority.len(),
+            m.blend.len(),
+            skeleton.joint_of_vertex.len(),
+        ] {
+            assert_eq!(len, n);
+        }
+        assert!(m.slots.iter().all(|&s| s == 2));
+        assert!(m.toon_attrs.iter().all(|&a| a == [40, 80]));
+        assert!(skeleton.joint_of_vertex.iter().all(|&j| j == 3));
+        assert!(m.blend.iter().all(|&b| b == [5, 100]), "{:?}", m.blend);
     }
 
     #[test]

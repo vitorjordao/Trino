@@ -52,7 +52,7 @@ them. The shift is split over the surface's two texture directions by their dual
 sheared picture reads the right place.
 
 On smooth hills at 75 degrees, 48 steps are within 2 % of the pixels of a 1024-sample march; on
-cliffs 1.7 to 2.5 % of the pixels differ (a march can step over a thin top).
+cliffs 1.8 to 2.8 % of the pixels differ (a march can step over a thin top).
 
 ### 4. Offset limiting is the cheap level
 

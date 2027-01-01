@@ -4,7 +4,10 @@
 //   const VIEW: u32 = <the view's number in `DebugView`>;
 // with `debug_view_tri.wgsl` (the CPU T&L's triangles) or
 // `debug_view_mesh.wgsl` (the GPU T&L's meshes), which give the vertex stage
-// and `view_texel`, `view_detail`: how that path reads the draw's textures.
+// and `view_texel`, `view_detail`: how that path reads the draw's textures,
+// and with `debug_view_plain.wgsl` or `debug_view_maps.wgsl`, which give
+// `view_read`: what the textures make of the surface, without maps (issue
+// #365) and with them.
 // The four floats go to a target of their own; `debug_view_show.wgsl` turns
 // them into the picture.
 //
@@ -30,6 +33,23 @@ struct ViewVary {
     @location(8) corner: vec3<f32>,
     // The tint of a draw in linear light, else white.
     @location(9) @interpolate(flat) tint: vec3<f32>,
+    // Where the camera is (a parallax is looked at from there).
+    @location(10) @interpolate(flat) eye: vec3<f32>,
+};
+
+// What a draw's textures say of a pixel (`view_read`).
+struct ViewRead {
+    // The color under the layers, the texture's own alpha beside it.
+    color: vec3<f32>,
+    alpha: f32,
+    detail: vec3<f32>,
+    // The direction under every slope on it, of any length.
+    normal: vec3<f32>,
+    gloss: f32,
+    metal: f32,
+    occlusion: f32,
+    // Where the textures were read.
+    uv: vec2<f32>,
 };
 
 // The surface at a pixel: what the views choose from.
@@ -68,16 +88,13 @@ fn view_surface(in: ViewVary) -> ViewSurface {
     let water = (in.tag.x & 0x100000u) != 0u;
     let scale = in.tex.x;
     let mode = u32(in.tex.y + 0.5);
-    let texel = view_texel(in.uv, mode);
-    let detail = view_detail(in.uv, scale, mode);
     let paint = select(vec4<f32>(1.0), in.raw, painted);
-    let surf = layered(in.uv, texel, paint, in.world);
-    let relief = layer_relief(in.normal, in.world, surf.w);
+    let r = view_read(in, paint, scale, mode);
     let fp = max(length(dpdx(in.world.xz)), length(dpdy(in.world.xz)));
     let control = textureSample(
         t_layer_mask,
         s_layer,
-        in.uv * layer_params.head.y + layer_params.shift.xy,
+        r.uv * layer_params.head.y + layer_params.shift.xy,
     );
     let along_x = dpdx(in.uv);
     let along_y = dpdy(in.uv);
@@ -86,26 +103,26 @@ fn view_surface(in: ViewVary) -> ViewSurface {
     let off = in.corner / wide;
 
     var s: ViewSurface;
-    s.base = surf.rgb * detail.rgb * in.base.rgb;
+    s.base = r.color * r.detail * in.base.rgb;
     if (in.tag.x & 0x1000000u) != 0u {
         // `debug_view::base_color`: what the linear light multiplies.
         let paint_light = view_decode(in.base.rgb) * view_decode(in.tint);
-        s.base = view_encode(paint_light * view_decode(surf.rgb) * view_decode(detail.rgb));
+        s.base = view_encode(paint_light * view_decode(r.color) * view_decode(r.detail));
     }
-    s.alpha = texel.a * in.base.a * liquid_whole;
+    s.alpha = r.alpha * in.base.a * liquid_whole;
     if (mode & 4u) != 0u {
         // A card is cut by its texture alone.
-        s.alpha = texel.a;
+        s.alpha = r.alpha;
     }
-    s.normal = relief;
+    s.normal = r.normal;
     s.masks = in.raw.rgb;
     if layer_params.head.x > 0.5 && layer_params.head.x < 2.5 {
         s.masks = control.rgb * paint.rgb;
     }
     s.depth = in.view_z;
-    s.gloss = liquid_gloss(f32(in.tag.x & 255u) / 255.0);
-    s.metal = f32((in.tag.x >> 8u) & 255u) / 255.0;
-    s.occlusion = 1.0;
+    s.gloss = r.gloss;
+    s.metal = r.metal;
+    s.occlusion = r.occlusion;
     s.lod = f32((in.tag.x >> 16u) & 7u);
     s.draw_call = in.tag.y & 0xFFFFFFu;
     s.edge = 1.0 - clamp(min(off.x, min(off.y, off.z)) - 0.25, 0.0, 1.0);
@@ -121,7 +138,7 @@ fn view_surface(in: ViewVary) -> ViewSurface {
             along_x * scale,
             along_y * scale,
         );
-        s.base = in.base.rgb * select(texel.rgb, mix(texel.rgb, over.rgb, 0.5), scale > 0.0);
+        s.base = in.base.rgb * select(r.color, mix(r.color, over.rgb, 0.5), scale > 0.0);
         s.alpha = 1.0;
         s.gloss = (*ws).amp.w;
         let g = water_gradient(si, in.world.xz, fp);

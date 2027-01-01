@@ -14,6 +14,7 @@ struct ViewTriIn {
     // The texture's mode bits, the detail layer's UV scale.
     @location(8) tex: vec2<u32>,
     @location(9) tint: vec4<f32>,
+    @location(10) eye: vec3<f32>,
 };
 
 @vertex
@@ -36,6 +37,7 @@ fn vs_view(in: ViewTriIn, @builtin(vertex_index) index: u32) -> ViewVary {
     out.tex = vec2<f32>(f32(in.tex.y), f32(in.tex.x));
     out.corner = view_corner(index);
     out.tint = in.tint.rgb;
+    out.eye = in.eye;
     return out;
 }
 

@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use common::{headless, model, sprite, write_png};
 use surface_ref::{Panel, Picture, RefScene, blob_of, compare};
 use trino_asset_pipeline::rig::{Binding, chain};
+use trino_core::debug_view::{DebugProbe, DebugView, depth_of, sample_value};
 use trino_core::lit::{Ambient, LinearLight, Reflection};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
@@ -311,6 +312,185 @@ fn the_gpu_matches_the_reference() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The views whose value is the surface's own, with what each may be off by.
+const VIEWS: [(DebugView, f32); 7] = [
+    (DebugView::Base, 2.0 / 255.0),
+    (DebugView::Normals, 0.012),
+    (DebugView::Depth, 0.004),
+    (DebugView::Gloss, 2.0 / 255.0),
+    (DebugView::Metal, 2.0 / 255.0),
+    (DebugView::Occlusion, 2.0 / 255.0),
+    (DebugView::Masks, 2.0 / 255.0),
+];
+
+/// Every third pixel of the last frame against what the core says `view` has
+/// of the reference's surface there: how many were read, those past `most`,
+/// and the worst difference.
+fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize, usize, f32) {
+    let size = r.internal_size();
+    let values = r.read_view_values().unwrap();
+    let (mut seen, mut over, mut worst) = (0, 0, 0.0f32);
+    for y in (1..size.1 - 1).step_by(3) {
+        for x in (1..size.0 - 1).step_by(3) {
+            let Some(sample) = scene.sample(size, (x, y)) else {
+                continue;
+            };
+            let got = values[(y * size.0 + x) as usize];
+            let want = sample_value(view, &sample);
+            assert_eq!(got[3], want[3], "{} at {x},{y}", view.key());
+            let off = if view == DebugView::Depth {
+                let meters = |v: [f32; 4]| depth_of([v[0], v[1], v[2]]);
+                (meters(got) - meters(want)).abs()
+            } else {
+                (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f))
+            };
+            seen += 1;
+            over += (off > most) as usize;
+            worst = worst.max(off);
+        }
+    }
+    (seen, over, worst)
+}
+
+/// A debug view (ADR 0119) reads the maps as the light does: each value over
+/// a mapped wall is the core's, and the views that read no map draw it too.
+#[test]
+fn every_view_reads_a_mapped_wall() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    eprintln!("drawn with {}", r.adapter_info());
+    let mut failed = Vec::new();
+    for (name, surface) in surfaces() {
+        let mut scene = one(surface, UPRIGHT);
+        scene.panels[0].params.metal = 60;
+        scene.panels[0].params.tint = Color::rgb(240, 225, 250);
+        scene.upload(&mut r);
+        for linear in [None, Some(linear())] {
+            scene.linear = linear;
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                for (view, most) in VIEWS {
+                    assert!(r.set_debug_view(view));
+                    scene.draw(&mut r);
+                    assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw, "{name}");
+                    let (seen, over, worst) = held(&r, &scene, view, most);
+                    let tier = if scene.linear.is_some() {
+                        "linear"
+                    } else {
+                        "base"
+                    };
+                    let what = format!(
+                        "{name}, {}, {tier}, gpu {hw}: {over} of {seen}, worst {worst:.4}",
+                        view.key()
+                    );
+                    eprintln!("{what}");
+                    assert!(seen > 2_000, "{what}");
+                    if over as f32 > FEW * seen as f32 || worst > 2.0 * most {
+                        failed.push(what);
+                    }
+                }
+                for view in DebugView::active() {
+                    r.set_debug_view(view);
+                    let frame = scene.draw(&mut r);
+                    let at = r.read_view(SIZE.0 / 2, SIZE.1 / 2);
+                    assert_ne!(at, Some(DebugProbe::Background), "{name}, {}", view.key());
+                    if name == "maps, layers and a detail" && hw && scene.linear.is_none() {
+                        save(&format!("view {}.png", view.key()), &frame);
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The same through wgpu's GL backend, whose shaders are GLSL as a browser's
+/// on WebGL2 are (`native_gl.rs` says why a child process and why Linux).
+#[test]
+#[cfg(target_os = "linux")]
+fn every_view_reads_a_mapped_wall_through_opengl() {
+    let _g = gpu();
+    if renderer().is_none() {
+        return;
+    }
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "every_view_reads_a_mapped_wall", "--nocapture"])
+        .env("VK_DRIVER_FILES", "/dev/null")
+        .env("VK_ICD_FILENAMES", "/dev/null")
+        .env_remove("TRINO_REQUIRE_GPU")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "through OpenGL:\n{text}");
+    if text.contains("skipping GPU test") {
+        assert!(
+            std::env::var("TRINO_REQUIRE_GPU").is_err(),
+            "TRINO_REQUIRE_GPU set but there is no GL adapter (Mesa's EGL)"
+        );
+        return;
+    }
+    let with = text.lines().find(|l| l.contains("drawn with"));
+    assert!(with.is_some_and(|l| l.contains("Gl")), "{text}");
+}
+
+/// Draws with maps and without in one frame, whole, blended and cut: each
+/// takes its own group of textures.
+#[test]
+fn a_view_draws_mapped_and_plain_walls_together() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let plain = Surface::of(SurfaceMaps::NONE).with_layers(layers().with_relief(25));
+    let at = |x: f32| Vec3::new(x, 0.0, 1.2);
+    let mut scene = one(Surface::of(maps()), UPRIGHT);
+    scene.panels = vec![
+        panel(
+            "models/left",
+            at(-1.05),
+            0.1,
+            0.0,
+            UPRIGHT,
+            Surface::of(maps()),
+        ),
+        panel("models/right", at(1.05), -0.1, 0.0, UPRIGHT, plain),
+    ];
+    scene.upload(&mut r);
+    for linear in [None, Some(linear())] {
+        scene.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for way in ["whole", "blended", "cut"] {
+                for (view, most) in VIEWS {
+                    r.set_debug_view(view);
+                    scene.draw_by(&mut r, |r| {
+                        r.set_alpha_cutoff((way == "cut").then_some(0.5));
+                        for p in &scene.panels {
+                            let mut params = p.params_in(r);
+                            if way == "blended" {
+                                params.flags = params.flags.with(DrawFlags::BLEND);
+                            }
+                            let lit = Material::VertexLit;
+                            r.draw_model_matrix(p.model, &Mat34::IDENTITY, lit, &params);
+                        }
+                    });
+                    let (seen, over, worst) = held(&r, &scene, view, most);
+                    let what = format!(
+                        "{way}, {}, linear {}, gpu {hw}: {over} of {seen}, worst {worst:.4}",
+                        view.key(),
+                        scene.linear.is_some()
+                    );
+                    assert!(seen > 1_000, "{what}");
+                    let few = over as f32 <= 0.002 * seen as f32;
+                    assert!(few && worst <= 3.0 * most, "{what}");
+                }
+            }
+        }
+    }
 }
 
 /// The wall as a skin of two joints that `place` puts where the panel is.

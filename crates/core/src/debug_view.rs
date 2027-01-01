@@ -11,9 +11,23 @@
 //! So a pixel under the pointer is read as a number ([`read_value`]) and
 //! never guessed back from a color.
 //!
-//! **A new view** is one entry of [`DebugView`], one row of [`VIEW_INFO`]
-//! (its [`ViewKind`] says how its value is shown and read) and one function of
-//! `debug_view.wgsl`, plus its arm in [`sample_value`].
+//! **A new view** of something the surface already knows is:
+//! - here: an entry of [`DebugView`], a row of [`VIEW_INFO`] (its
+//!   [`ViewKind`] says how its value is shown and read) and that table's
+//!   length, and an arm of [`sample_value`];
+//! - in `debug_view.wgsl`: a function `view_<key>` and its case in
+//!   `view_value`;
+//! - an arm of the match in `xtask/tests/view_cli.rs`, the golden
+//!   `view_<key>.png` (and a console look's, where it has the view), and the
+//!   lists in `docs/PLATFORMS.md` and ADR 0119.
+//!
+//! The command line, the variables, the editor's menus and the legends come
+//! from the table. A view of something new also needs a field of
+//! [`DebugSample`] and of the shader's `ViewSurface`, filled by both of its
+//! `view_read` (a surface with maps and one without); what only the draw
+//! knows travels in `ViewVertex` on the CPU path and in `view_misc` on the
+//! GPU's. A new kind of value also needs [`ViewKind::id`], [`view_color`],
+//! [`read_value`], [`legend`], [`DebugProbe`] and `debug_view_show.wgsl`.
 
 use crate::math::Vec3;
 use crate::math3d::sqrt;

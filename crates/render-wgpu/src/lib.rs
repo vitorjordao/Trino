@@ -22,7 +22,9 @@ pub mod trace_host;
 pub mod tracy;
 
 pub use frame_report::{FrameLog, FrameMeter, FrameSample, QualityNote};
-pub use renderer::debug_view::{parse_range as parse_view_range, parse_view, view_named};
+pub use renderer::debug_view::{
+    parse_range as parse_view_range, parse_view, view_named, view_says,
+};
 pub use renderer::{
     AoView, Bench, Calibration, CompressedFormat, MSAA_SAMPLES, MemoryPolicy, MeshUpload,
     N64Estimate, PcFrameTimes, PcRenderer, PendingRead, PostView, RendererError, ShadowView,

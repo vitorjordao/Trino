@@ -12,13 +12,15 @@ mod common;
 use std::path::PathBuf;
 
 use trino_core::debug_view::{self as reference, DebugProbe, DebugSample, DebugView, LodTag};
+use trino_core::layers::{self, Texel};
 use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Light};
+use trino_core::water::{Ripple, WaveSet};
 use trino_core::{
     AmbientOcclusion, BillboardParams, Blend, Color, DetailTexture, DrawFlags, DynVertex,
-    DynamicMesh, LocalLight, Mat34, Material, ModelId, ModelParams, Rect, RenderTarget, Renderer,
-    Shading, ShadowCast, ShadowPlane, ShadowSettings, SpriteId, StereoSettings, SurfaceLayers,
-    TexFilter, Vec2, Vec3, Water,
+    DynamicMesh, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams, Rect, RenderTarget,
+    Renderer, Shading, ShadowCast, ShadowPlane, ShadowSettings, SpriteId, StereoSettings,
+    SurfaceLayer, SurfaceLayers, TexFilter, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -336,17 +338,23 @@ struct Hit {
     place: (usize, usize, u32),
 }
 
-/// The nearest surface through the point (`x`, `y`) of the picture, in
-/// pixels.
-fn cast(items: &[Item], x: f32, y: f32) -> Option<Hit> {
-    let front = (CAMERA.target - CAMERA.eye).normalized();
+/// From the eye through the point (`x`, `y`) of the picture, in pixels: one
+/// meter deep.
+fn ray(camera: &Camera3, x: f32, y: f32) -> Vec3 {
+    let front = (camera.target - camera.eye).normalized();
     let right = Vec3::new(0.0, 1.0, 0.0).cross(front).normalized();
     let up = front.cross(right);
-    let half = CAMERA.fov_y * 0.5;
+    let half = camera.fov_y * 0.5;
     // (The core's own sine and cosine: they set the focal length.)
     let tan = trino_core::math3d::sin(half) / trino_core::math3d::cos(half);
     let (sx, sy) = (x / W as f32 * 2.0 - 1.0, 1.0 - y / H as f32 * 2.0);
-    let ray = front + right * (sx * tan * W as f32 / H as f32) + up * (sy * tan);
+    front + right * (sx * tan * W as f32 / H as f32) + up * (sy * tan)
+}
+
+/// The nearest surface through the point (`x`, `y`) of the picture, in
+/// pixels.
+fn cast(items: &[Item], x: f32, y: f32) -> Option<Hit> {
+    let ray = ray(&CAMERA, x, y);
     let mut best: Option<Hit> = None;
     for (i, it) in items.iter().enumerate() {
         for (t, tri) in tris(it.model).iter().enumerate() {
@@ -784,26 +792,200 @@ fn a_split_river_is_all_river_in_a_consoles_look() {
         };
         for view in [DebugView::Lod, DebugView::Masks] {
             r.set_debug_view(view);
-            begin(&mut r, Tier::Base);
-            r.set_water(0.5, &[]);
-            draw(&mut r, &[river()]);
-            r.end_frame();
-            assert!(r.stats().tnl.emitted > 10, "split: {:?}", r.stats().tnl);
-            let blue = [40, 130, 220].map(|c| c as f32 / 255.0);
-            let sample = DebugSample {
-                masks: blue,
-                lod: LodTag::level(2),
-                ..DebugSample::default()
-            };
-            let want = reference::sample_value(view, &sample);
-            let values = r.read_view_values().unwrap();
-            let mut pixels = 0;
-            for got in values.iter().filter(|v| v[3] > 0.0) {
-                pixels += 1;
-                let off = (0..3).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
-                assert!(off <= 2.0 / 255.0, "{profile:?} {}: {got:?}", view.key());
+            // The rings of a ripple lie over it: the water is still what is
+            // looked at.
+            let mut calm = 0;
+            for rippled in [false, true] {
+                begin(&mut r, Tier::Base);
+                let ripples = [Ripple {
+                    pos: Vec2::new(0.0, 2.0),
+                    age: 0.5,
+                    strength: 0.1,
+                }];
+                r.set_water(0.5, &ripples[..rippled as usize]);
+                draw(&mut r, &[river()]);
+                r.end_frame();
+                let emitted = r.stats().tnl.emitted;
+                assert!(emitted > 10, "split: {:?}", r.stats().tnl);
+                if rippled {
+                    assert!(emitted > calm + 10, "no ring: {emitted} after {calm}");
+                }
+                calm = emitted;
+                let blue = [40, 130, 220].map(|c| c as f32 / 255.0);
+                let sample = DebugSample {
+                    masks: blue,
+                    lod: LodTag::level(2),
+                    ..DebugSample::default()
+                };
+                let want = reference::sample_value(view, &sample);
+                let values = r.read_view_values().unwrap();
+                let mut pixels = 0;
+                for got in values.iter().filter(|v| v[3] > 0.0) {
+                    pixels += 1;
+                    let off = (0..3).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+                    assert!(off <= 2.0 / 255.0, "{profile:?} {}: {got:?}", view.key());
+                }
+                assert!(pixels > 2000, "{pixels} pixels of river");
             }
-            assert!(pixels > 2000, "{pixels} pixels of river");
+        }
+    }
+}
+
+/// The normals of water are the swell's, the ripples' and the short waves'
+/// (`water.wgsl`), worked out here by the core's functions.
+#[test]
+fn water_has_the_normals_its_light_reads() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    // Near enough that no wave is finer than a pixel can show.
+    let camera = Camera3 {
+        eye: Vec3::new(0.1, 1.5, -1.1),
+        target: Vec3::new(0.0, 0.0, 0.0),
+        ..CAMERA
+    };
+    let water = Water {
+        wave_amplitude: 0.06,
+        wave_frequency: 0.8,
+        ..Water::DEFAULT
+    };
+    let time = 0.7;
+    let ripples = [Ripple {
+        pos: Vec2::new(0.3, 0.1),
+        age: 0.4,
+        strength: 0.05,
+    }];
+    let waves = WaveSet::new(&water, time);
+    let response = water.ripple_responsiveness;
+    let lift = |x: f32, z: f32| {
+        waves.sample(x, z).0 + trino_core::water::ripple_sample(&ripples, response, x, z).0
+    };
+    let normal = |x: f32, z: f32| {
+        let swell = waves.sample(x, z).1;
+        let rings = trino_core::water::ripple_sample(&ripples, response, x, z).1;
+        let fine = |d: Vec2, a: f32, k: f32, hz: f32| {
+            let t = std::f32::consts::TAU;
+            d * (a * t * k * (t * (k * (d.x * x + d.y * z) - hz * time)).cos())
+        };
+        let g = swell
+            + rings
+            + fine(Vec2::new(0.83, 0.56), 0.012, 2.3, 1.3)
+            + fine(Vec2::new(-0.42, 0.91), 0.008, 3.7, 1.7);
+        trino_core::water::normal_of(g)
+    };
+    let pool: Vec<[Vec3; 3]> = tris(POOL)
+        .iter()
+        .map(|t| t.map(|c| c.0 + Vec3::new(0.0, lift(c.0.x, c.0.z), 0.0)))
+        .collect();
+    // Where a pixel's ray meets the lifted triangles.
+    let meets = |x: u32, y: u32| {
+        let ray = ray(&camera, x as f32 + 0.5, y as f32 + 0.5);
+        pool.iter().find_map(|p| {
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            let q = camera.eye + ray * ((p[0] - camera.eye).dot(n) / ray.dot(n));
+            let inside = |a: Vec3, b: Vec3| (b - a).cross(q - a).dot(n) > 0.0;
+            (inside(p[0], p[1]) && inside(p[1], p[2]) && inside(p[2], p[0])).then_some(q)
+        })
+    };
+    r.set_debug_view(DebugView::Normals);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        begin(&mut r, Tier::Base);
+        r.set_camera(&camera);
+        r.set_water(time, &ripples);
+        let params = ModelParams {
+            water: Some(water),
+            ..ModelParams::DEFAULT
+        };
+        draw(&mut r, &[item(POOL, [0.0; 3], 0.0, [1.0; 3], params)]);
+        r.end_frame();
+        let values = r.read_view_values().unwrap();
+        let (mut seen, mut worst, mut steep) = (0, 0.0f32, 0.0f32);
+        for y in (2..H).step_by(5) {
+            for x in (2..W).step_by(5) {
+                let Some(q) = meets(x, y) else { continue };
+                let got = values[(y * W + x) as usize];
+                let n = normal(q.x, q.z);
+                let want = reference::sample_value(
+                    DebugView::Normals,
+                    &DebugSample {
+                        normal: n,
+                        ..DebugSample::default()
+                    },
+                );
+                let off = (0..4).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+                assert!(off < 0.02, "{x},{y} (gpu {hw}): {got:?}, not {want:?}");
+                seen += 1;
+                worst = worst.max(off);
+                steep = steep.max(1.0 - n.y);
+            }
+        }
+        eprintln!("water, gpu {hw}: {seen} probes, worst {worst:.4}");
+        assert!(seen > 500 && steep > 0.05, "{seen} probes, {steep}");
+    }
+}
+
+/// The floor's vertices weigh two layers of one color each: its base is the
+/// blend the core works out, and its masks are the weights.
+#[test]
+fn a_layered_floor_shows_the_blend_and_its_weights() {
+    const SAND: SpriteId = SpriteId(0x3635);
+    const MOSS: SpriteId = SpriteId(0x3636);
+    const WHITE: SpriteId = SpriteId(0x3637);
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let (sand, moss) = ([210, 170, 110, 200], [60, 110, 50, 140]);
+    r.upload_sprite(WHITE, TEX, TEX, &common::solid(TEX, TEX, [255; 4]));
+    r.upload_sprite(SAND, TEX, TEX, &common::solid(TEX, TEX, sand));
+    r.upload_sprite(MOSS, TEX, TEX, &common::solid(TEX, TEX, moss));
+    let set = SurfaceLayers::painted()
+        .with(
+            0,
+            SurfaceLayer::new(SAND, 1.0, LayerBlend::Height { sharpness: 60 }),
+        )
+        .with(1, SurfaceLayer::new(MOSS, 1.0, LayerBlend::Overlay));
+    let texel = |c: [u8; 4]| {
+        let [r, g, b, a] = c.map(|v| v as f32 / 255.0);
+        Texel::new(r, g, b, a)
+    };
+    let (white, none) = (texel([255; 4]), texel([0; 4]));
+    for tier in [Tier::Base, Tier::Linear] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for view in [DebugView::Base, DebugView::Masks] {
+                r.set_debug_view(view);
+                begin(&mut r, tier);
+                let mut items = items();
+                // (Layers lie over a texture: a draw without one has none.)
+                items[0].params.texture = Some(WHITE);
+                items[0].params.layers = r.surface_layers(&set);
+                draw(&mut r, &items);
+                r.end_frame();
+                let (mut seen, mut low, mut high) = (0, 1.0f32, 0.0f32);
+                for (x, y, hit) in probes(&items) {
+                    let Some(hit) = hit.filter(|h| h.place.0 == 0) else {
+                        continue;
+                    };
+                    let weights = hit.sample.masks;
+                    let texels = [texel(sand), texel(moss), none];
+                    let blend = layers::shade_weighted(&set, white, white, none, weights, texels);
+                    let sample = DebugSample {
+                        base: blend.rgb,
+                        ..hit.sample
+                    };
+                    let want = reference::sample_value(view, &sample);
+                    let got = r.read_view_value(x, y).unwrap();
+                    let off = (0..4).fold(0.0f32, |f, i| (got[i] - want[i]).abs().max(f));
+                    let what = format!("{} at {x},{y} ({tier:?}, gpu {hw})", view.key());
+                    assert!(off <= 2.0 / 255.0, "{what}: {got:?}, not {want:?}");
+                    seen += 1;
+                    (low, high) = (low.min(got[0]), high.max(got[0]));
+                }
+                assert!(seen > 100 && high - low > 0.1, "{seen}: {low} to {high}");
+            }
         }
     }
 }
@@ -1254,7 +1436,9 @@ fn a_view_has_one_eye() {
 
 /// What a view adds to the lit frame, which is drawn with one too: the scene
 /// above with 2,000 boxes more, at 1080p with 4x MSAA. Blocks of frames with
-/// and without the view in turn, the median of the pairs. Run it alone:
+/// and without the view in turn, in both orders, the median of the pairs. A
+/// graphics card slows its clock when it has little to do, so it is drawn warm
+/// first and the clock is said beside the times. Run it alone:
 ///
 /// ```sh
 /// cargo test -p trino-platform-pc --test debug_view -- --ignored --nocapture what_a_view_costs
@@ -1264,6 +1448,16 @@ fn a_view_has_one_eye() {
 #[test]
 #[ignore = "a measurement: run alone with --ignored --nocapture"]
 fn what_a_view_costs_at_1080p() {
+    /// The clock an AMD card runs at now, in MHz (`None`: another system).
+    fn clock() -> Option<u32> {
+        let cards = std::fs::read_dir("/sys/class/drm").ok()?;
+        let table = cards
+            .flatten()
+            .find_map(|c| std::fs::read_to_string(c.path().join("device/pp_dpm_sclk")).ok())?;
+        let now = table.lines().find(|l| l.trim_end().ends_with('*'))?;
+        let mhz = now.split_whitespace().nth(1)?;
+        mhz.to_lowercase().trim_end_matches("mhz").parse().ok()
+    }
     const BLOCK: usize = 6;
     const PAIRS: usize = 8;
     let _one = gpu();
@@ -1298,17 +1492,33 @@ fn what_a_view_costs_at_1080p() {
         v[v.len() / 2]
     };
     println!("{}", r.adapter_info());
+    let started = std::time::Instant::now();
+    while started.elapsed().as_secs_f32() < 5.0 {
+        run(&mut r, DebugView::Normals, BLOCK);
+    }
+    println!("warm: {:?} MHz", clock());
+    let mut clocks = Vec::new();
     println!("| T&L | view | lit frame ms | with the view ms | added ms |\n|---|---|---|---|---|");
     for gpu_path in [true, false] {
         r.set_hw_tnl(gpu_path);
         for view in DebugView::active() {
-            run(&mut r, DebugView::Off, 3);
             let (mut off, mut on, mut added) = (Vec::new(), Vec::new(), Vec::new());
-            for _ in 0..PAIRS {
-                let a = run(&mut r, DebugView::Off, BLOCK);
-                // (Its first frame builds its pipelines.)
-                run(&mut r, view, 2);
-                let b = run(&mut r, view, BLOCK);
+            // (A view's first frame builds its pipelines.)
+            run(&mut r, view, 2);
+            for pair in 0..PAIRS {
+                let mut of = |view| {
+                    run(&mut r, view, 2);
+                    let ms = run(&mut r, view, BLOCK);
+                    clocks.extend(clock());
+                    ms
+                };
+                let (a, b) = if pair % 2 == 0 {
+                    let a = of(DebugView::Off);
+                    (a, of(view))
+                } else {
+                    let b = of(view);
+                    (of(DebugView::Off), b)
+                };
                 off.push(a);
                 on.push(b);
                 added.push(b - a);
@@ -1323,4 +1533,11 @@ fn what_a_view_costs_at_1080p() {
             );
         }
     }
+    clocks.sort_unstable();
+    println!(
+        "clock while measuring: {:?} to {:?} MHz, median {:?}",
+        clocks.first(),
+        clocks.last(),
+        clocks.get(clocks.len() / 2)
+    );
 }

@@ -794,9 +794,10 @@ pub struct GpuTnl {
     /// The last draw's [`DrawKey::view`]: every draw of a frame has one, or
     /// none has.
     view: Option<ViewNote>,
-    /// Beside the instances, `vs_view`'s tags: empty without a view.
-    tags: Vec<[u32; 2]>,
-    pending_tags: Vec<[u32; 2]>,
+    /// Beside the instances, the `misc` that `vs_view` reads in their place
+    /// ([`view_misc`]): empty without a view.
+    tags: Vec<[u32; 4]>,
+    pending_tags: Vec<[u32; 4]>,
 }
 
 /// What a debug view needs to know of a draw call ([`GpuTnl::view_call`]).
@@ -804,6 +805,8 @@ pub(super) struct ViewCall {
     /// It writes depth.
     pub opaque: bool,
     pub cutout: bool,
+    /// Its surface has maps.
+    pub maps: bool,
     pub faces: Faces,
 }
 
@@ -1524,9 +1527,10 @@ impl GpuTnl {
             let mut shape = pose.under(key.mesh, &Mat34 { m: inst.model });
             shape.mirrored = shape.mirrored != behind;
             let at = self.pending_inst.len() as u32;
-            self.pending_inst.push(shaped_instance(*inst, shape));
+            let inst = shaped_instance(*inst, shape);
+            self.pending_inst.push(inst);
             if let Some(note) = key.view {
-                self.pending_tags.push(view_tag(&key, inst, note));
+                self.pending_tags.push(view_misc(&key, &inst, note));
             }
             if key.pass == MeshPass::Opaque {
                 if run.mirrored != shape.mirrored && run.count > 0 {
@@ -2065,11 +2069,12 @@ impl GpuTnl {
         Some(ViewCall {
             opaque: pass == MeshPass::Opaque,
             cutout,
+            maps: b.texture.is_some_and(|t| t.has_maps()),
             faces,
         })
     }
 
-    /// The tags of the frame's instances, for vertex buffer 2.
+    /// The [`view_misc`] of the frame's instances, for vertex buffer 2.
     pub(super) fn view_tags(&self) -> &[u8] {
         bytemuck::cast_slice(&self.tags)
     }
@@ -2089,19 +2094,28 @@ impl GpuTnl {
     }
 }
 
-/// `vs_view`'s tag of a copy of `key`'s draw.
-fn view_tag(key: &DrawKey<'_>, inst: &GpuInstance, note: ViewNote) -> [u32; 2] {
-    let water = (key.pass == MeshPass::Water).then_some(inst.misc[2] >> 16 & 7);
-    let painted = inst.misc[2] & FLAG_PAINTED != 0;
+/// The `misc` that `vs_view` reads of a copy of `key`'s draw in its
+/// instance's place: the same but for what no view shows, where the draw's
+/// tag goes ([`debug_view::tag`], [`debug_view::cut_tag`]; `debug_view_mesh.wgsl`
+/// puts it together again). `y`, the emissive: the draw call and the cut. In
+/// `z`, over the light set, the lamps and a gloss only a lit draw has: 8..16
+/// the gloss, 16..19 the water set, 19..22 the LOD's slot, 22 water, 23 the
+/// linear light. The metal is in the palette already, `FLAG_PAINTED` in `z`.
+fn view_misc(key: &DrawKey<'_>, inst: &GpuInstance, note: ViewNote) -> [u32; 4] {
+    let [x, _, z, w] = inst.misc;
+    let water = (key.pass == MeshPass::Water).then_some(z >> 16 & 7);
     let cut = key.cutout.then_some(inst.palette[3] >> 24);
-    let linear = if key.linear.is_some() {
-        debug_view::LINEAR
-    } else {
-        0
-    };
+    let tag = debug_view::tag(key.params, note, false, water);
+    let held = (tag & 255) << 8
+        | (tag >> 21 & 7) << 16
+        | (tag >> 16 & 7) << 19
+        | (water.is_some() as u32) << 22
+        | (key.linear.is_some() as u32) << 23;
     [
-        debug_view::tag(key.params, note, painted, water) | linear,
+        x,
         debug_view::cut_tag(key.pass == MeshPass::Opaque, cut),
+        z & !0x0FFF_FF00 | held,
+        w,
     ]
 }
 
@@ -2609,7 +2623,12 @@ const INSTANCE_ATTRS: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
     13 => Uint32x4,
     14 => Uint32x4,
 ];
-const TAG_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![15 => Uint32x2];
+/// The same without `misc`, which a view reads from a buffer of its own.
+const VIEW_INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = {
+    let [a, b, c, d, e, f, _, palette] = INSTANCE_ATTRS;
+    [a, b, c, d, e, f, palette]
+};
+const VIEW_MISC_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![13 => Uint32x4];
 
 /// The mesh and instance streams.
 const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] = [
@@ -2625,15 +2644,22 @@ const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] = [
     },
 ];
 
-/// The same with the debug views' tags ([`GpuTnl::view_tags`]).
+/// The debug views': `misc` comes from [`GpuTnl::view_tags`]. No location
+/// past the instances' own is taken: 15, WebGL2's last, is free for a stream
+/// of the mesh's.
 pub(super) const VIEW_BUFFERS: [wgpu::VertexBufferLayout<'static>; 3] = {
-    let [vertices, instances] = MESH_BUFFERS;
-    let tags = wgpu::VertexBufferLayout {
-        array_stride: 8,
+    let [vertices, _] = MESH_BUFFERS;
+    let instances = wgpu::VertexBufferLayout {
+        array_stride: INSTANCE_STRIDE,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &TAG_ATTRS,
+        attributes: &VIEW_INSTANCE_ATTRS,
     };
-    [vertices, instances, tags]
+    let misc = wgpu::VertexBufferLayout {
+        array_stride: 16,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &VIEW_MISC_ATTRS,
+    };
+    [vertices, instances, misc]
 };
 
 /// Front faces are counter-clockwise in the engine's Y-down screen space

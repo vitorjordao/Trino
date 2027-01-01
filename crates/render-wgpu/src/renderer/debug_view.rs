@@ -22,13 +22,15 @@ use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 
 use super::batch::{Segment, TexKey, TriKind};
 use super::gpu_tnl::{self, Faces};
-use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes};
+use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface};
 
 const VALUES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 const COMMON: &str = include_str!("debug_view.wgsl");
 const TRI: &str = include_str!("debug_view_tri.wgsl");
 const MESH: &str = include_str!("debug_view_mesh.wgsl");
+const PLAIN: &str = include_str!("debug_view_plain.wgsl");
+const MAPS: &str = include_str!("debug_view_maps.wgsl");
 
 /// The first alpha a blended draw shows in a view: a tenth.
 const SHOWS: u32 = 26;
@@ -74,13 +76,25 @@ pub struct ViewTri {
     tag: u32,
     /// Under the linear light, whose shader multiplies it in; else white.
     tint: Color,
-    /// A toon outline's hull: no surface to look at.
-    hidden: bool,
+    /// The camera's place.
+    eye: Vec3,
+    what: What,
+}
+
+/// What a triangle is to the views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    Surface,
+    /// Light on the surface under it, which the views read instead: a
+    /// ripple's ring. It was shaded and has edges all the same.
+    Overlay,
+    /// A toon outline's hull: in no view.
+    Nothing,
 }
 
 impl ViewTri {
-    /// A triangle that no model's surface is behind (a billboard, a ripple's
-    /// ring): its color, and no light.
+    /// A triangle that no model's surface is behind (a billboard): its color,
+    /// and no light.
     fn of(tri: &ScreenTri) -> ViewTri {
         ViewTri {
             world: [Vec3::ZERO; 3],
@@ -89,7 +103,8 @@ impl ViewTri {
             raw: [[255; 4]; 3],
             tag: 0,
             tint: Color::WHITE,
-            hidden: false,
+            eye: Vec3::ZERO,
+            what: What::Surface,
         }
     }
 
@@ -102,7 +117,20 @@ impl ViewTri {
 
     pub fn hull(tri: &ScreenTri) -> ViewTri {
         ViewTri {
-            hidden: true,
+            what: What::Nothing,
+            ..ViewTri::of(tri)
+        }
+    }
+
+    /// The weights its draw has (`ChunkOut::paint`), a liquid's border among
+    /// them.
+    pub fn painted(&mut self, paint: &super::cpu_tnl::TriPaint) {
+        self.raw = *paint;
+    }
+
+    fn overlay(tri: &ScreenTri) -> ViewTri {
+        ViewTri {
+            what: What::Overlay,
             ..ViewTri::of(tri)
         }
     }
@@ -156,6 +184,7 @@ pub fn trace(ctx: &TnlContext, scratch: &mut SurfaceScratch, d: &Traced, out: &m
             base,
             tag,
             tint: if d.linear { p.tint } else { Color::WHITE },
+            eye: ctx.camera().eye,
             ..ViewTri::of(&tri)
         });
     });
@@ -189,6 +218,7 @@ struct ViewVertex {
     tag: [u32; 2],
     tex: [u16; 2],
     tint: [u8; 4],
+    eye: [f32; 3],
 }
 
 impl ViewVertex {
@@ -204,6 +234,7 @@ impl ViewVertex {
         tag: [0; 2],
         tex: [0; 2],
         tint: [255; 4],
+        eye: [0.0; 3],
     };
 
     /// Of a vertex the batches did not push: a shadow's.
@@ -339,6 +370,9 @@ impl Views {
             note,
         };
         trace(ctx, scratch, &draw, &mut self.pending);
+        // What the draw made past its surface: the rings of its ripples.
+        let rings = all.get(self.pending.len()..).unwrap_or_default();
+        self.pending.extend(rings.iter().map(ViewTri::overlay));
     }
 
     /// And for a billboard.
@@ -378,7 +412,8 @@ impl Views {
             .get(index)
             .copied()
             .unwrap_or_else(|| ViewTri::of(tri));
-        if t.hidden {
+        let edges = matches!(self.now, DebugView::Overdraw | DebugView::Wire);
+        if t.what == What::Nothing || t.what == What::Overlay && !edges {
             self.verts.extend([ViewVertex::NOWHERE; 3]);
             return;
         }
@@ -405,6 +440,7 @@ impl Views {
                 tag: [t.tag, cut],
                 tex,
                 tint: [t.tint.r, t.tint.g, t.tint.b, 255],
+                eye: [t.eye.x, t.eye.y, t.eye.z],
             });
         }
     }
@@ -463,6 +499,9 @@ struct PipeKey {
     view: DebugView,
     /// The GPU T&L's meshes; else the CPU's triangles.
     mesh: bool,
+    /// Its surface has maps (`TexKey::has_maps`): a larger group of textures
+    /// and a module that reads them.
+    maps: bool,
     faces: Faces,
     role: Role,
 }
@@ -476,10 +515,10 @@ struct ViewGpu {
     verts: wgpu::Buffer,
     tags: wgpu::Buffer,
     pipes: HashMap<PipeKey, wgpu::RenderPipeline>,
-    /// The module of a view on each path.
-    modules: HashMap<(DebugView, bool), wgpu::ShaderModule>,
-    /// The CPU path's layout and the GPU path's.
-    layouts: [wgpu::PipelineLayout; 2],
+    /// The module of a view on each path, without maps and with them.
+    modules: HashMap<(DebugView, bool, bool), wgpu::ShaderModule>,
+    /// By `PipeKey::maps`, the CPU path's layout and the GPU path's.
+    layouts: [[wgpu::PipelineLayout; 2]; 2],
     show: wgpu::RenderPipeline,
     show_bgl: wgpu::BindGroupLayout,
     show_params: wgpu::Buffer,
@@ -487,15 +526,20 @@ struct ViewGpu {
     ao: Option<ao::AoPass>,
 }
 
-/// The module that draws `view` on a path.
-pub(crate) fn wgsl(view: DebugView, mesh: bool, webgl2: bool) -> String {
+/// The module that draws `view` on a path, of draws with maps or without.
+pub(crate) fn wgsl(view: DebugView, mesh: bool, maps: bool, webgl2: bool) -> String {
     let (base, path) = if mesh {
         (gpu_tnl::MESH_WATER_WGSL, MESH)
     } else {
         (super::SCENE_WGSL, TRI)
     };
     let number = view as u32;
-    let source = format!("{base}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}");
+    let (surf, read) = if maps {
+        (surface::WGSL, MAPS)
+    } else {
+        ("", PLAIN)
+    };
+    let source = format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}");
     if webgl2 {
         depth_as_float(&source)
     } else {
@@ -566,17 +610,20 @@ impl ViewGpu {
     ) -> ViewGpu {
         let [globals, textures, lights, water] = groups;
         let tnl = gpu_tnl::tnl_bgl(device);
-        let layout = |label, third| {
+        let mapped = surface::surf_bgl(device);
+        let layout = |label, textures, third| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(globals), Some(textures), Some(third), Some(water)],
                 immediate_size: 0,
             })
         };
-        let layouts = [
-            layout("trino-view-tri-layout", lights),
-            layout("trino-view-mesh-layout", &tnl),
-        ];
+        let layouts = [textures, &mapped].map(|textures| {
+            [
+                layout("trino-view-tri-layout", textures, lights),
+                layout("trino-view-mesh-layout", textures, &tnl),
+            ]
+        });
         let show_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-view-show-bgl"),
             entries: &[
@@ -717,10 +764,12 @@ impl ViewGpu {
         if self.pipes.contains_key(&key) {
             return;
         }
-        let module = self.modules.entry((key.view, key.mesh)).or_insert_with(|| {
+        let which = (key.view, key.mesh, key.maps);
+        let module = self.modules.entry(which).or_insert_with(|| {
+            let source = wgsl(key.view, key.mesh, key.maps, webgl2);
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("debug_view.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(wgsl(key.view, key.mesh, webgl2).into()),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         });
         let tri_attrs = wgpu::vertex_attr_array![
@@ -734,6 +783,7 @@ impl ViewGpu {
             7 => Uint32x2,
             8 => Uint16x2,
             9 => Unorm8x4,
+            10 => Float32x3,
         ];
         let tri_buffers = [wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ViewVertex>() as u64,
@@ -768,7 +818,7 @@ impl ViewGpu {
                 device,
                 wgpu::RenderPipelineDescriptor {
                     label: Some("trino-view-pipeline"),
-                    layout: Some(&self.layouts[key.mesh as usize]),
+                    layout: Some(&self.layouts[key.maps as usize][key.mesh as usize]),
                     vertex: wgpu::VertexState {
                         module,
                         entry_point: Some("vs_view"),
@@ -956,6 +1006,8 @@ impl PcRenderer {
         }
         if !self.set_debug_view(view) {
             eprintln!("TRINO_VIEW: this look has no view `{}`", view.key());
+        } else if view.is_active() {
+            eprintln!("TRINO_VIEW: {}", view_says(view, self.view.range));
         }
     }
 
@@ -1003,6 +1055,7 @@ impl PcRenderer {
                         let key = PipeKey {
                             view,
                             mesh: false,
+                            maps: texture.is_some_and(|t| t.has_maps()),
                             faces: Faces::Both,
                             role,
                         };
@@ -1023,6 +1076,7 @@ impl PcRenderer {
                             let key = PipeKey {
                                 view,
                                 mesh: true,
+                                maps: b.maps,
                                 faces: b.faces,
                                 role,
                             };
@@ -1180,6 +1234,19 @@ pub fn view_named(text: &str) -> Result<(DebugView, Option<(f32, f32)>), String>
     })
 }
 
+/// What a log says when a variable or an address turns `view` on.
+pub fn view_says(view: DebugView, (near, far): (f32, f32)) -> String {
+    let range = match view {
+        DebugView::Depth => format!(", {near} to {far} m"),
+        _ => String::new(),
+    };
+    let place = match view.kind() {
+        ViewKind::Edge => "over the lit frame",
+        _ => "in the lit frame's place",
+    };
+    format!("debug view `{}`{range}, {place}", view.key())
+}
+
 /// `near,far` in meters, the far one farther.
 pub fn parse_range(text: &str) -> Option<(f32, f32)> {
     let (near, far) = text.split_once(',')?;
@@ -1232,6 +1299,19 @@ mod tests {
             let why = view_named(bad).unwrap_err();
             assert!(why.contains("overdraw"), "{why}");
         }
+    }
+
+    #[test]
+    fn a_log_says_which_view_is_on() {
+        let says = |v| view_says(v, (0.5, 200.0));
+        assert_eq!(
+            says(DebugView::Depth),
+            "debug view `depth`, 0.5 to 200 m, in the lit frame's place"
+        );
+        assert_eq!(
+            says(DebugView::Wire),
+            "debug view `wire`, over the lit frame"
+        );
     }
 
     #[test]

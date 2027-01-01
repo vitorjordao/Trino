@@ -24,7 +24,7 @@ use super::linear::{self, Terms};
 use super::{MSAA_SAMPLES, OFFSCREEN_FORMAT, gpu_tnl};
 
 /// The maps and what reads them, appended to each module.
-const WGSL: &str = include_str!("surface.wgsl");
+pub(super) const WGSL: &str = include_str!("surface.wgsl");
 
 /// `source` with pieces of its function `name` replaced. Each is there once,
 /// or the module it copies changed and this one has to follow.

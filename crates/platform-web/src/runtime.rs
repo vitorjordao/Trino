@@ -1419,6 +1419,9 @@ fn set_up(renderer: &mut PcRenderer, config: &WebConfig) {
         if !renderer.set_debug_view(view) {
             let key = view.key();
             crate::js::log(&format!("warning: ?view=: no view `{key}` on this GPU"));
+        } else if view.is_active() {
+            let says = trino_render_wgpu::view_says(view, renderer.debug_view_range());
+            crate::js::log(&format!("?view=: {says}"));
         }
     }
 }

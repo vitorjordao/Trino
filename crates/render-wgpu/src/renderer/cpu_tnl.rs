@@ -637,7 +637,15 @@ fn run_job(
             linear,
             note,
         };
+        let traced_from = out.view.len();
         debug_view::trace(ctx, &mut scratch.surf, &traced, &mut out.view);
+        if job.whole {
+            // The border is in the weights' alpha, which the mesh above lost.
+            let paint = out.paint.iter().skip(first);
+            for (t, paint) in out.view[traced_from..].iter_mut().zip(paint) {
+                t.painted(paint);
+            }
+        }
         debug_assert_eq!(out.view.len(), out.tris.len(), "a surface per triangle");
     }
     stats

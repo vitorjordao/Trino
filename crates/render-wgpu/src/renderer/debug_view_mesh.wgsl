@@ -1,14 +1,24 @@
 // The views over the GPU T&L's meshes (debug_view.wgsl): the vertex stage of
-// every other draw (`mesh_vertex`), with the draw's tag beside its instance.
+// every other draw (`mesh_vertex`). `inst.misc` is a copy of the instance's
+// with the draw's tag in the bits no view reads (`gpu_tnl.rs::view_misc`),
+// so that a view takes no vertex attribute of its own.
+
+// `ViewVary::tag` from where `view_misc` put it.
+fn view_tag(inst: InstIn) -> vec2<u32> {
+    let z = inst.misc.z;
+    let painted = select(0u, 1u, (z & FLAG_PAINTED) != 0u);
+    return vec2<u32>(
+        ((z >> 8u) & 255u) | ((inst.palette.x >> 24u) << 8u) | (((z >> 19u) & 7u) << 16u)
+            | (painted << 19u) | (((z >> 22u) & 1u) << 20u) | (((z >> 16u) & 7u) << 21u)
+            | (((z >> 23u) & 1u) << 24u),
+        inst.misc.y,
+    );
+}
 
 @vertex
-fn vs_view(
-    v: MeshIn,
-    inst: InstIn,
-    @location(15) tag: vec2<u32>,
-    @builtin(vertex_index) index: u32,
-) -> ViewVary {
+fn vs_view(v: MeshIn, inst: InstIn, @builtin(vertex_index) index: u32) -> ViewVary {
     let m = mesh_vertex(v, inst);
+    let tag = view_tag(inst);
     var out: ViewVary;
     out.clip = m.out.clip;
     out.uv = m.out.uv;
@@ -35,6 +45,7 @@ fn vs_view(
     out.tag = tag;
     out.tex = vec2<f32>(m.out.params.y, 0.0);
     out.corner = view_corner(index);
+    out.eye = ctx.eye.xyz;
     return out;
 }
 

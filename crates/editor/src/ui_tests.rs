@@ -152,11 +152,18 @@ fn engine_content(repo: &std::path::Path) -> &'static std::path::Path {
         let (assets, baked) = (content.join("assets"), content.join("target/assets/pc"));
         let pc = trino_asset_pipeline::Platform::Pc;
         trino_asset_pipeline::bake_and_stamp(&assets, pc, &baked).unwrap();
-        // (A project's first opening goes by the record, on every system: the
-        // stamp would match where a copy keeps the files' times.)
-        std::fs::remove_file(trino_asset_pipeline::stamp::stamp_path(&baked)).unwrap();
         content
     })
+}
+
+/// A project of a test's own in `dst`: a copy of [`engine_content`] without its
+/// stamp, so that its first opening goes by the record on every system. (A
+/// test that opens the editor in the shared folder leaves one there, and it
+/// matches the copy where a copy keeps the files' times: macOS.)
+fn copy_engine_content(repo: &std::path::Path, dst: &std::path::Path) {
+    copy_tree(engine_content(repo), dst);
+    let stamp = trino_asset_pipeline::stamp::stamp_path(&dst.join("target/assets/pc"));
+    std::fs::remove_file(stamp).unwrap();
 }
 
 pub(crate) fn find(scene: &trino_scene::Scene, name: &str) -> Vec<usize> {
@@ -186,7 +193,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         .unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    copy_tree(engine_content(&repo), root);
+    copy_engine_content(&repo, root);
     std::env::set_current_dir(root).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", "scenes/showcase.scene.ron") };
@@ -523,7 +530,7 @@ pub(crate) fn temp_project_app_timed(
     let base = repo.join("target/test-projects");
     std::fs::create_dir_all(&base).unwrap();
     let tmp = tempfile::tempdir_in(&base).unwrap();
-    copy_tree(engine_content(&repo), tmp.path());
+    copy_engine_content(&repo, tmp.path());
     setup(&repo, tmp.path());
     std::env::set_current_dir(tmp.path()).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).

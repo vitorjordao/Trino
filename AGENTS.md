@@ -2280,6 +2280,23 @@ since #122.
     `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
     `crates/asset-pipeline/tests/data_textures.rs`.
 
+- **Surface palettes and ground layers (2027-01-01, ADR 0123, issues #367 and #188, `add-asset`
+  › Surface palettes):** one material, and the vertex chooses among up to 16 surfaces.
+  - **Files:** `assets/surfaces/<name>.palette.ron` (`[palettes.<name>]`, sprites with
+    `palette_only = true`), `palette = "surfaces/<name>"` on `[models.*]`, `palette: (set:)` in
+    a material, `palette_tint: [(tint:, color:)]` on a model in a scene. Vertices: `_ENTRY`,
+    `_DIRT`, `_OCCL`, `_WET`, `_SURF` or `COLOR_1` (`surf = "color1"`) → TMDL `SURF`.
+  - **PC and Web:** `trino_core::palette` is the reference; `renderer/palette.rs` + `palette.wgsl`
+    (two texture arrays, height blend, tint sets of `ModelParams::palette`, location 15 per
+    corner). The host uploads with `trino_runner_pc::upload_palettes`.
+  - **Consoles:** mean colors in the vertex colors, `SLOT` = tint group, no new runtime code.
+  - **#188:** a fourth slot, world and triplanar slots, `waterline: true` +
+    `Renderer::set_waterline`; `layers::shade` is the reference.
+  - **Tools:** `cargo xtask palette check|inspect|list [--json]`, `model inspect`, `scene check`,
+    Assets › Materials (a palette's surfaces and ball), Inspector › Model › Palette tints.
+  - Tests: `crates/platform-pc/tests/{palette,layers2}.rs`, `crates/core/tests/palette.rs`,
+    `crates/asset-pipeline/tests/palette_bake.rs`, the `surface palette` self-test step.
+
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and

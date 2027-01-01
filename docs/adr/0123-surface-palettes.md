@@ -1,9 +1,7 @@
 # ADR 0123: Surface palettes — one material, the vertex chooses the surface
 
-Status: accepted for the asset side (January 2027). Issue #367. Formats: `TPAL` v1
-(`surfaces/<name>`), TMDL section `SURF`. The PC and Web shading is the next part of the
-issue and is not in the code yet: until it is, a palette model draws on the PC and the Web
-with its vertex colors and base texture alone.
+Status: accepted (January 2027). Issues #367 and #188 (ground layers). Formats: `TPAL`
+v1 (`surfaces/<name>`), TMDL section `SURF`, `TSCN` 24.
 
 ## Context
 
@@ -81,6 +79,51 @@ entry's tint group, so the console's existing palette draw recolors the model. T
 not baked in: a draw that should show the palette's own colors passes them in
 `ModelParams::palette`. The PC bake writes the same mesh as the twin its console profiles
 draw (the `graded` column of the index, ADR 0033).
+
+
+### 5. PC and Web: one shading family with the surfaces
+
+A palette draw is a pipeline variant of the surface family (ADR 0121) with its own group 1
+layout: the arrays, the dirt and the palette's numbers stand where a surface's maps do. A
+game without palettes builds no pipeline it did not build before.
+
+Each triangle names its three surfaces flat, so entries 0 and 3 meet without 1 and 2
+between them. On the GPU T&L path they ride a vertex stream of their own (location 15, 8
+bytes per corner: the three indices, the tint set, the corner's weights, dirt and
+occlusion); WebGL2 has no seventeenth attribute, so a palette receiver takes no second UV
+set. The CPU path draws a per-corner copy of the mesh with two extra passes for the
+weights and carries the flat number where the draw's gloss was: a palette draw has no
+detail layer, alpha cutoff or emissive. A mesh past 21 845 triangles is refused.
+
+The blend is by height: a surface's score is its share plus its height times `blend`,
+faded out where the share is small, so a surface that has no share never shows.
+
+Tints are `ModelParams::palette`, interned into 32 sets a frame; set 0 is the file's own.
+A 33rd set draws as set 0, is counted (`PcFrameTimes::palette_tints_refused`) and panics in
+strict mode.
+
+## Ground layers (#188)
+
+- A fourth slot, weighed by the control's alpha (1 where `untile` takes it, or without a
+  control) times the vertex alpha with `vertex_weights`; that alpha is then no opacity. Its
+  numbers ride the rows of the layers' uniform that only a liquid used.
+- A slot lies on the UVs, on the world seen from above (`World(tile_m:)`) or on three
+  planes weighed by the fourth power of the normal (`Triplanar(tile_m:)`). A projected slot
+  does not scroll.
+- `waterline: true` in `layers:` with `Renderer::set_waterline(Some(y))`: below `y` the
+  surface keeps 0.55 of its color and shines at least 0.8, over a 5 cm edge. It is opt-in
+  per set, so a game's other layered draws keep their pipelines.
+- A set with any of the three takes the surface path (`SurfaceLayers::is_extended`): lit
+  draws only. An unlit draw, or quality `surface: Off`, draws the three UV slots alone.
+- `TSCN` 24, v23's layout: written when a set has a palette or one of these.
+
+## Limits
+
+- A palette draw does not dither while a level of detail changes (ADR 0132): the cut rides
+  the number the palette uses. It changes at once.
+- The consoles and the PC's console profiles draw the mean colors: no blend between
+  surfaces beyond the vertex colors', no dirt pattern, no maps.
+
 
 ## What was rejected
 

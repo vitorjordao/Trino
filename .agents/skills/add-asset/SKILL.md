@@ -536,8 +536,8 @@ Scenes/prefabs reference materials by logical path; games use the equivalent
 ## Surface palettes (issue #367, ADR 0123)
 
 One material for many surfaces: a palette holds up to 16 of them and the vertex names one.
-The PC and Web shading is not in the engine yet (they draw vertex colors and the base
-texture); the consoles' mean colors are.
+The PC and the Web blend the surfaces per pixel by their heights; the consoles draw each
+surface's mean color.
 
 - `assets/surfaces/<name>.palette.ron`, declared `[palettes.<name>]
   file = "surfaces/<name>.palette.ron"`, logical `surfaces/<name>`:
@@ -549,6 +549,10 @@ texture); the consoles' mean colors are.
            untile: true),
       ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt")
 
+- The model says `palette = "surfaces/<name>"`, its material `palette: (set:
+  "surfaces/<name>")`, and an entity may tint a group: `palette_tint: [(tint: "walls",
+  color: "#c0a080")]`. `cargo xtask palette check` and `scene check` name what is wrong.
+- A palette draw has no detail layer, alpha cutoff or emissive, and no second UV set.
 - `index` (0..15, unique, gaps allowed) is what a vertex holds: never renumber one that a
   model names. Reordering and renaming entries change nothing.
 - `untile: true` hides a surface's repeat; `project: true` reads it on the nearest axis

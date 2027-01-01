@@ -49,10 +49,9 @@ shipping a 3D game first**, then by cost:
 
 ### P1 — the next quality and reach jump
 
-- **Surface palettes, the rest (#367, ADR 0123)** (L). The asset side is done. Left: the
-  PC and Web shading (the `SURF` vertex stream, both T&L paths, the CPU reference), tint
-  sets per entity and in materials, `scene check` and the editor, and asset groups for a
-  palette's layers (they are in `boot` only until a scene can require them).
+- **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
+  (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
+  level-of-detail change, editing a palette in the editor.
 
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's
@@ -244,7 +243,7 @@ shipping a 3D game first**, then by cost:
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
+  - Parallax (#366) has its fields in the set and no shader yet.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call

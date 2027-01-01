@@ -2314,9 +2314,11 @@ since #122.
   `ShadowSettings::{cascades, cascade_split}` (1 by default: the old path, byte for byte; 0
   the preset's), capped by `QualitySettings::shadow_cascades` (Low 1 to Ultra 4); scene v18
   `environment.shadows`. The core's `shadow_cascades` holds the splits and the CPU reference
-  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (standing still none
-  is drawn; a changed caster near a map's slice draws it at once, at most one stale map a
-  frame) and the casters per map. Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
+  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (every map, the first
+  too, 20 % wider than its slice: standing still none is drawn; a changed caster near the
+  first or second slice draws its map at once, at most one stale map a frame, any turn of
+  the sun is stale) and the casters per map. A baked scene keeps one map (`scene check`
+  says so; Play here copies the count). Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
   `cascades_kept`. A warm-up builds them when asked (`PrecompileRequest::with_cascades`, the runner's
   `RunConfig::warm_cascades`) or once a frame asked for cascades. The `cascades` self-test
   step runs on the PC and in the browsers (not in the consoles' images).
@@ -3573,9 +3575,15 @@ cargo test --workspace
   every model at boot: animated rigs once made the N64 fail `display_init` (allocation
   failed).
 - **A kept shadow map is only as fresh as its casters' state.** A draw the sun's map does not
-  see through `SunCasters` (`add` or `see`) leaves a far cascade with its old shadow. And a
+  see through `SunCasters` (`add` or `see`) leaves a cascade with its old shadow. And a
   frame planned but not encoded (no 3D drawn) must call `Atlas::forget`, or the plan thinks
   the maps hold what was never drawn (ADR 0135).
+- **A moving caster changes its state every frame.** Any rule over "how many casters
+  changed" must look for the successor (same model, nearby), or a crowd reads as another
+  level and every kept map is drawn every frame (ADR 0135 §5).
+- **A bake takes any `to_tscn` warning for a refusal** (`write_tscn`, `bake_scene_for`,
+  Play here). A note about what a baked scene leaves out goes in `scene check`
+  (`scene_check.rs`), not in the bake's warnings.
 - **A pipeline-side variant of the sun's map is a new dimension, not a branch** (ADR 0135):
   one map's shaders stay the same source (`linear::Maps`, `cascades_on`); the rewrite asserts
   each line it replaces, so a change to `sun_visible` or `SunMap` fails loudly there.

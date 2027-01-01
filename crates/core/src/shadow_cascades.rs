@@ -24,9 +24,10 @@ pub const MAX_CASCADES: usize = 4;
 /// one is mixed in.
 pub const BLEND: f32 = 0.15;
 
-/// How much wider than its part of the view a far cascade's box is, so the
-/// renderer can keep it while the camera moves inside the margin.
-pub const FAR_MARGIN: f32 = 1.2;
+/// How much wider than its part of the view a cascade's box is, where there
+/// are two or more, so the renderer can keep it while the camera moves inside
+/// the margin.
+pub const KEEP_MARGIN: f32 = 1.2;
 
 /// Where each cascade's part of the view starts and ends, view depths.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -99,9 +100,10 @@ impl Splits {
         (camera.eye + forward * t, radius)
     }
 
-    /// How much wider than its sphere cascade `i`'s box is drawn.
-    pub fn margin(&self, i: usize) -> f32 {
-        if i == 0 { 1.0 } else { FAR_MARGIN }
+    /// How much wider than its sphere each cascade's box is drawn: one map is
+    /// [`crate::shadow::map_fit`]'s, with none.
+    pub fn margin(&self) -> f32 {
+        if self.count <= 1 { 1.0 } else { KEEP_MARGIN }
     }
 
     /// Cascade `i`'s box from `light` for a `size`² map
@@ -121,13 +123,7 @@ impl Splits {
             return None;
         }
         let (center, radius) = self.sphere(camera, aspect, i);
-        Some(box_fit(
-            axes,
-            center,
-            radius * self.margin(i),
-            size,
-            casters,
-        ))
+        Some(box_fit(axes, center, radius * self.margin(), size, casters))
     }
 
     /// One texel of each cascade's map of `size`², world units (0 past
@@ -137,7 +133,7 @@ impl Splits {
         let mut out = [0.0; MAX_CASCADES];
         for (i, texel) in out.iter_mut().enumerate().take(self.count) {
             let (_, radius) = slice_sphere(fov_y, aspect, self.start[i], self.end[i]);
-            *texel = 2.0 * radius * self.margin(i) / size.max(1) as f32;
+            *texel = 2.0 * radius * self.margin() / size.max(1) as f32;
         }
         out
     }
@@ -261,7 +257,7 @@ mod tests {
     }
 
     /// Every point of the view a cascade is asked about is inside its box,
-    /// with the margin of a far cascade left over.
+    /// with its margin left over.
     #[test]
     fn a_cascade_box_holds_what_reads_it() {
         let lights = [
@@ -289,7 +285,7 @@ mod tests {
                         let m = fits[c].matrix.transform_point(p);
                         let edge = m.x.abs().max(m.y.abs());
                         // A texel of the snap, no more.
-                        let most = 1.0 / s.margin(c) + 2.0 / 2048.0;
+                        let most = 1.0 / s.margin() + 2.0 / 2048.0;
                         assert!(edge <= most, "cascade {c} at {z}: {edge}");
                     }
                 }

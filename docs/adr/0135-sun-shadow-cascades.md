@@ -57,31 +57,44 @@ One `Depth32Float` texture holds the maps as tiles: 2 side by side, 3 or 4 in a 
 No new bind group, no new binding in the linear tier, and no texture array (WebGL2's
 cube trap, ADR 0084 §2). A tile is the map size, clamped so the atlas fits the device.
 
-### 5. Far cascades are kept
+### 5. The maps are kept
 
-- The first cascade follows the view: it is kept only while its box, the sun and what
-  casts into it are exactly the last frame's. Standing still with nothing moving near,
-  no map is drawn.
-- A far cascade's box is 20 % wider than its slice needs (`FAR_MARGIN`), and the map is
-  kept while it stays valid.
-- It is **lost**, and drawn at once, when the box no longer holds the slice, the sun
-  turned about 3 degrees, or the settings changed. Every map is lost when more than half
-  of the casters changed (another level) or the frame before planned no cascades.
-- It is **drawn at once** as well when a changed caster casts into its box and lies in or
-  near its slice (within two radii of it, along the view): a runner's shadow stays under
-  its feet.
-- It is **stale** when the camera used half the margin, the sun turned about 0.1 degree,
-  or a caster over its box changed (the casters' state hash, as the lamps' maps do).
-  At most one stale map is drawn a frame, the oldest first; none in the frame of a lost
-  one, and beside one drawn for a moving caster only every other frame.
+- With two cascades or more, every box is 20 % wider than its slice needs (`KEEP_MARGIN`),
+  and the map is kept while it stays valid. With one cascade there is no margin (the old
+  path).
+- It is **lost**, and drawn at once, when the box no longer holds the slice, the sun turned
+  about 3 degrees, or the settings changed. Every map is lost when the frame before planned
+  no cascades, or when more than half of the casters are gone with no successor: one of the
+  same model within two radii of where it was. A caster that moves or animates has one, so
+  a crowd does not read as another level.
+- The first two maps are **drawn at once** as well when a changed caster casts into their
+  box and lies in or near their slice (within two radii of it, along the view): a runner's
+  shadow stays under its feet. Farther maps wait their turn: there a walker moves less than
+  a texel a frame.
+- A map is **stale** when the camera used half the margin, the sun turned at all, or a
+  caster over its box changed (the casters' state hash, as the lamps' maps do). At most one
+  stale map is drawn a frame, the oldest first; none in the frame of a lost far one, and
+  beside a far one drawn for a moving caster only every other frame. Standing still with
+  nothing moving near, no map is drawn.
+- Any turn of the sun is stale: a low sun moves a shadow's tip by `h / sin²(elevation)`
+  for each radian, so a tenth of a degree at 15 degrees is 0.3 m for a 10 m house. While
+  the sun moves, one map a frame is drawn, in turn, and each lags by up to two frames with
+  three maps (three with four).
 - `PcFrameTimes::cascades_drawn` and `cascades_kept` count them. Each map has its own GPU
   zone (`cascade 0` to `cascade 3`).
 
-A moving caster therefore updates at once the shadow that falls in its own part of the
-view; a shadow it throws far past that part may follow a frame later. The rule was added
-in review: the first version let a runner 6 to 10 m away trail 10 to 20 cm
+A moving caster therefore updates at once the shadow that falls in the first two slices; a
+shadow it throws far past them may follow a frame or two later. The first rule was added in
+review: the first version let a runner 6 to 10 m away trail 10 to 20 cm
 (`a_runner_keeps_its_shadow_at_its_feet`: 4310 pixels past 8/255 without the rule, 0 with
-it).
+it). The first map was redrawn whenever its box moved until the second review: any step
+moved it, so walking drew it every frame.
+
+**The last cascade is coarser than one map.** Its slice is the sphere around the whole
+view, and the margin adds 20 %: at 60 m with 2048² maps a texel is 8.3 cm against one map's
+6.9 cm, from about 15 m outward; at 150 m, 20.7 against 17.3 cm. A smaller margin for it
+alone would draw it more often as the camera turns, so it is kept. The first map's texel
+is 20 % larger for the same margin, still far below one map's.
 
 ### 6. Casters
 

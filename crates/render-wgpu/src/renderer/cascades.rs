@@ -1,20 +1,19 @@
 //! The sun's cascades on the GPU (ADR 0135): which boxes are drawn again
 //! this frame ([`Cache::plan`]) and the atlas they live in ([`Atlas`]).
 //!
-//! The first cascade is drawn when its box, the sun or a caster in it is not
-//! what the last frame's was: standing still, no map is drawn. The others are
-//! **kept**: their box
-//! is [`trino_core::shadow_cascades::FAR_MARGIN`] wider than their part of
-//! the view, so the camera moves inside it for a while. A kept map is *stale*
-//! when the camera used half of that margin, the sun turned, or a caster in
-//! its box changed; one stale map is drawn a frame, the one drawn longest
-//! ago.
+//! Every map is **kept**: its box is [`trino_core::shadow_cascades::KEEP_MARGIN`]
+//! wider than its part of the view, so the camera moves inside it for a
+//! while. A kept map is *stale* when the camera used half of that margin, the
+//! sun turned at all, or a caster in its box changed; one stale map is drawn a
+//! frame, the one drawn longest ago, so standing still draws none.
 //!
 //! What would show a wrong shadow is drawn at once: a map whose box no longer
 //! holds its part of the view (a jump of the camera, a new setting), and one
-//! over a changed caster that is in or near its own part (a runner's shadow
-//! stays under its feet). Every map is drawn when most casters changed
-//! (another level) or the frame before planned none.
+//! of the first two over a changed caster that is in or near its own part (a
+//! runner's shadow stays under its feet; farther away it moves less than a
+//! texel a frame). A stale map waits a frame after the last one beside such a
+//! draw. Every map is drawn when most casters are gone, none of their model
+//! near where they were (another level), or the frame before planned none.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -27,9 +26,7 @@ use trino_core::shadow_cascades::{MAX_CASCADES, Splits};
 use super::shadow_map::{Draws, LightPass, MAP_FORMAT, MapUniform};
 use super::{MapCaster, PcRenderer, Pull, geometry_state, own_triangles, world_triangles};
 
-/// A turn of the sun a kept map may show (1 - cos of about 0.1 degree).
-const TURN_STALE: f32 = 2e-6;
-/// A turn it may not show at all (about 3 degrees): drawn at once.
+/// A turn of the sun a kept map may not show at all (about 3 degrees): drawn at once.
 const TURN_LOST: f32 = 1.5e-3;
 
 /// A caster as the plan sees it: its world sphere and a hash of all that its
@@ -37,6 +34,8 @@ const TURN_LOST: f32 = 1.5e-3;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Seen {
     pub sphere: (Vec3, f32),
+    /// What it is a copy of, for finding where it went.
+    pub model: u32,
     pub state: u64,
 }
 
@@ -100,16 +99,17 @@ pub(super) struct Cache {
     frame: u64,
     /// The renderer's frame the last plan was for.
     planned: u64,
+    /// The plan that last drew a stale map.
+    rotated: u64,
     /// That plan's casters, by state.
     last: Vec<Seen>,
 }
 
 /// The casters that are in one list and not in the other (both sorted by
-/// state): their spheres, where they were and where they are, and how many
-/// left and came.
-fn changes(last: &[Seen], now: &[Seen]) -> (Vec<(Vec3, f32)>, usize, usize) {
-    let (mut i, mut j, mut left, mut came) = (0, 0, 0, 0);
-    let mut out = Vec::new();
+/// state): those that left, as they were, and those that came.
+fn changes(last: &[Seen], now: &[Seen]) -> (Vec<Seen>, Vec<Seen>) {
+    let (mut i, mut j) = (0, 0);
+    let (mut left, mut came) = (Vec::new(), Vec::new());
     while i < last.len() || j < now.len() {
         match (last.get(i), now.get(j)) {
             (Some(a), Some(b)) if a.state == b.state => {
@@ -117,19 +117,45 @@ fn changes(last: &[Seen], now: &[Seen]) -> (Vec<(Vec3, f32)>, usize, usize) {
                 j += 1;
             }
             (Some(a), b) if b.is_none_or(|b| a.state < b.state) => {
-                out.push(a.sphere);
-                left += 1;
+                left.push(*a);
                 i += 1;
             }
             (_, Some(b)) => {
-                out.push(b.sphere);
-                came += 1;
+                came.push(*b);
                 j += 1;
             }
             _ => break,
         }
     }
-    (out, left, came)
+    (left, came)
+}
+
+/// How many of `left` and of `came` have no successor: one of the same model
+/// within two radii of it. A caster that moved or animated has one, a
+/// level's does not.
+fn unpaired(left: &[Seen], came: &mut [Seen]) -> (usize, usize) {
+    let at = |s: &Seen| (s.model, s.sphere.0.x);
+    came.sort_unstable_by(|a, b| a.model.cmp(&b.model).then(at(a).1.total_cmp(&at(b).1)));
+    let mut used = vec![false; came.len()];
+    let mut alone = 0;
+    for l in left {
+        let (p, reach) = (l.sphere.0, 2.0 * l.sphere.1);
+        let from = came.partition_point(|c| {
+            let (model, x) = at(c);
+            model < l.model || (model == l.model && x < p.x - reach)
+        });
+        let found = (from..came.len())
+            .take_while(|&i| at(&came[i]).0 == l.model && at(&came[i]).1 <= p.x + reach)
+            .find(|&i| {
+                let d = came[i].sphere.0 - p;
+                !used[i] && d.dot(d) <= reach * reach
+            });
+        match found {
+            Some(i) => used[i] = true,
+            None => alone += 1,
+        }
+    }
+    (alone, used.iter().filter(|u| !**u).count())
 }
 
 /// Whether a caster at view depth `z` of radius `r` is in or near cascade
@@ -158,7 +184,7 @@ fn casters_over(fit: &ShadowMapFit, seen: &[Seen]) -> (u64, u32) {
         .fold((0, 0), |(sum, n), s| (sum.wrapping_add(s.state), n + 1))
 }
 
-/// How much of a far map's margin the part of the view `(center, radius)`
+/// How much of a map's margin the part of the view `(center, radius)`
 /// has used: 0 in its middle, 1 at its edge, over 1 outside.
 fn used(fit: &ShadowMapFit, (center, radius): (Vec3, f32)) -> f32 {
     let m = fit.matrix.transform_point(center);
@@ -204,11 +230,13 @@ impl Cache {
         self.frame += 1;
         let mut now = seen.to_vec();
         now.sort_unstable_by_key(|s| s.state);
-        let (changed, left, came) = changes(&self.last, &now);
-        if 2 * left.max(came) > self.last.len().max(now.len()) {
+        let (left, mut came) = changes(&self.last, &now);
+        let (gone, new) = unpaired(&left, &mut came);
+        if 2 * gone.max(new) > self.last.len().max(now.len()) {
             self.kept = [None; MAX_CASCADES];
         }
         self.last = now;
+        let changed: Vec<_> = left.iter().chain(&came).map(|s| s.sphere).collect();
         let view = (camera.target - camera.eye).normalized();
         let spheres: Vec<_> = seen.iter().map(|s| s.sphere).collect();
         let splits = key.splits;
@@ -216,7 +244,7 @@ impl Cache {
         // The maps that no longer hold the view: costly frames, which the
         // stale ones stay out of.
         let mut lost = 0u8;
-        // Of the far maps that could wait, the one drawn longest ago.
+        // Of the stale maps, the one drawn longest ago.
         let mut waiting: Option<(u64, usize)> = None;
         for (i, kept) in self.kept.iter().enumerate().take(key.count) {
             let part = splits.sphere(camera, key.aspect, i);
@@ -227,31 +255,26 @@ impl Cache {
                 }
                 continue;
             };
-            // The first map follows the view: kept only while nothing of it
-            // would change.
-            if i == 0 {
-                let radius = part.1 * splits.margin(0);
-                let same = k.light == forward
-                    && box_fit(axes, part.0, radius, key.tile as u16, &spheres) == k.fit
-                    && casters_over(&k.fit, seen) == k.casters;
-                if !same {
-                    redraw |= 1;
-                }
-                continue;
-            }
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
             if spent > 1.0 || turned > TURN_LOST {
                 redraw |= 1 << i;
-                lost |= 1 << i;
-            } else if changed.iter().any(|&(p, r)| {
-                casts_into(&k.fit, (p, r)) && near_slice(&splits, i, view.dot(p - camera.eye), r)
-            }) {
+                if i > 0 {
+                    lost |= 1 << i;
+                }
+            } else if i <= 1
+                && changed.iter().any(|&(p, r)| {
+                    casts_into(&k.fit, (p, r))
+                        && near_slice(&splits, i, view.dot(p - camera.eye), r)
+                })
+            {
                 redraw |= 1 << i;
             } else if (spent > 0.5
                 // (A narrower view: the box is coarser than it needs.)
-                || part.1 * splits.margin(i) < 0.75 * k.fit.radius
-                || turned > TURN_STALE
+                || part.1 * splits.margin() < 0.75 * k.fit.radius
+                // (Any turn: a low sun moves a far shadow's tip by metres for
+                // a tenth of a degree.)
+                || k.light != forward
                 || casters_over(&k.fit, seen) != k.casters)
                 && waiting.is_none_or(|(at, _)| k.drawn < at)
             {
@@ -259,13 +282,14 @@ impl Cache {
             }
         }
         // One of them, if no far map is lost this frame. Beside a map drawn
-        // for a moving caster it waits a frame, so a runner costs two maps
-        // and a half, not three.
-        if let Some((at, i)) = waiting
-            && lost & !1 == 0
-            && (redraw & !1 == 0 || at + 1 < self.frame)
+        // for a moving caster the stale ones get every other frame, so a
+        // runner costs two maps and a half at most.
+        if let Some((_, i)) = waiting
+            && lost == 0
+            && (redraw & !1 == 0 || self.rotated + 1 < self.frame)
         {
             redraw |= 1 << i;
+            self.rotated = self.frame;
         }
         let mut fits = [None; MAX_CASCADES];
         for (i, fit) in fits.iter_mut().enumerate().take(key.count) {
@@ -277,7 +301,7 @@ impl Cache {
             let drawn = box_fit(
                 axes,
                 center,
-                radius * splits.margin(i),
+                radius * splits.margin(),
                 key.tile as u16,
                 &spheres,
             );
@@ -335,6 +359,7 @@ impl PcRenderer {
             ranges.push((at, from..states.len()));
             seen.push(Seen {
                 sphere: c.sphere,
+                model: c.model,
                 state: hasher.finish(),
             });
         }
@@ -708,6 +733,7 @@ mod tests {
     fn caster(x: f32, z: f32, state: u64) -> Seen {
         Seen {
             sphere: (Vec3::new(x, 2.0, z), 2.0),
+            model: 0,
             state,
         }
     }
@@ -745,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn walking_draws_at_most_one_far_map_a_frame() {
+    fn walking_draws_at_most_one_map_a_frame() {
         let mut cache = Cache::default();
         // 5 cm a frame: 3 m/s at 60 frames a second, for half a minute.
         let drawn = run(
@@ -754,15 +780,19 @@ mod tests {
             |f| camera(0.0, f as f32 * 0.05),
             |_| vec![caster(0.0, 8.0, 1), caster(3.0, 90.0, 2)],
         );
-        let far: Vec<u8> = drawn[1..].iter().map(|r| r & !1).collect();
         assert!(
-            far.iter().all(|r| r.count_ones() <= 1),
-            "one far map a frame"
+            drawn[1..].iter().all(|r| r.count_ones() <= 1),
+            "one a frame"
         );
-        let count = far.iter().filter(|r| **r != 0).count();
-        // Kept for many frames: far under one a frame.
-        assert!((3..200).contains(&count), "{count} far maps in 1800 frames");
-        assert!(far.contains(&0b100), "the farthest one too");
+        // The first map too is kept for several frames; the far ones longer.
+        let of = |bit: u8| drawn[1..].iter().filter(|r| **r == bit).count();
+        let (near, far) = (of(0b001), of(0b010) + of(0b100));
+        assert!(
+            (20..600).contains(&near),
+            "{near} first maps in 1800 frames"
+        );
+        assert!((3..200).contains(&far), "{far} far maps in 1800 frames");
+        assert!(of(0b100) > 0, "the farthest one too");
     }
 
     #[test]
@@ -824,11 +854,16 @@ mod tests {
             caster(3.0, 40.0, 2),
             caster(6.0, 90.0, 3),
         ];
+        // Other models in the same places: nothing went anywhere.
         let b = [
             caster(1.0, 9.0, 4),
             caster(2.0, 44.0, 5),
             caster(6.0, 90.0, 3),
-        ];
+        ]
+        .map(|s| Seen {
+            model: u32::from(s.state != 3),
+            ..s
+        });
         let cam = camera(0.0, 0.0);
         let mut plan = |seen: &[Seen], tick| {
             (cache.plan(key(3), &cam, LIGHT, seen, tick))
@@ -840,6 +875,56 @@ mod tests {
         assert_eq!(plan(&b, 3), 0b111, "most casters changed");
         assert_eq!(plan(&b, 4), 0);
         assert_eq!(plan(&b, 6), 0b111, "a frame planned nothing");
+    }
+
+    #[test]
+    fn a_moving_crowd_keeps_the_far_maps() {
+        let mut cache = Cache::default();
+        // Every caster moves 10 cm a frame: 8 m ahead, 30 m and 90 m.
+        let crowd = |f: usize| {
+            [(0.0, 8.0), (3.0, 30.0), (6.0, 90.0)]
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, z))| caster(x + f as f32 * 0.1, z, (100 * f + i) as u64))
+                .collect()
+        };
+        let drawn = run(&mut cache, 20, |_| camera(0.0, 0.0), crowd);
+        assert_eq!(drawn[0], 0b111);
+        // The first two at once, the far one every other frame at most.
+        assert!(drawn[1..].iter().all(|r| r & 0b011 == 0b011), "{drawn:?}");
+        assert!(
+            drawn[1..].windows(2).all(|w| w[0] & w[1] & 0b100 == 0),
+            "{drawn:?}"
+        );
+        // One that jumps across the level has no successor: all are gone.
+        let mut cache = Cache::default();
+        let one = |f: usize| vec![caster(if f < 2 { 0.0 } else { 90.0 }, 90.0, f as u64 / 2)];
+        let drawn = run(&mut cache, 3, |_| camera(0.0, 0.0), one);
+        assert_eq!(drawn[2], 0b111, "{drawn:?}");
+    }
+
+    #[test]
+    fn a_moving_sun_draws_one_map_a_frame() {
+        let mut cache = Cache::default();
+        let seen = [caster(0.0, 8.0, 1)];
+        let drawn: Vec<u8> = (0..31)
+            .map(|f| {
+                // A hundredth of a degree a frame.
+                let (sin, cos) = (f as f32 * 0.01f32.to_radians()).sin_cos();
+                let light = Vec3::new(
+                    LIGHT.x * cos + LIGHT.z * sin,
+                    LIGHT.y,
+                    LIGHT.z * cos - LIGHT.x * sin,
+                );
+                let plan = cache.plan(key(3), &camera(0.0, 0.0), light, &seen, f + 1);
+                plan.unwrap().redraw
+            })
+            .collect();
+        assert!(drawn[1..].iter().all(|r| r.count_ones() == 1), "{drawn:?}");
+        // In turn: each every third frame.
+        for bit in [1, 2, 4] {
+            assert_eq!(drawn[1..].iter().filter(|r| **r == bit).count(), 10);
+        }
     }
 
     #[test]
@@ -856,7 +941,7 @@ mod tests {
         assert_eq!(plan(55.0, 1), 0b111);
         assert_eq!(plan(55.5, 2) & !1, 0, "half a degree wider");
         assert_eq!(plan(85.0, 3), 0b111, "past the margin");
-        assert_eq!((plan(40.0, 4) & !1).count_ones(), 1, "coarser than needed");
+        assert_eq!(plan(40.0, 4).count_ones(), 1, "coarser than needed");
     }
 
     #[test]
@@ -872,7 +957,7 @@ mod tests {
         let sun = cache
             .plan(key(3), &camera(500.0, 0.0), turned, &seen, 3)
             .unwrap();
-        assert_eq!((sun.redraw & !1).count_ones(), 1, "{:b}", sun.redraw);
+        assert_eq!(sun.redraw.count_ones(), 1, "{:b}", sun.redraw);
         let night = Vec3::new(-0.8, -0.3, 0.45);
         let cold = cache
             .plan(key(3), &camera(500.0, 0.0), night, &seen, 4)

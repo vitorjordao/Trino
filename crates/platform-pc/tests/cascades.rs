@@ -406,7 +406,7 @@ fn reference(
     let fits: Vec<_> = (0..splits.count)
         .map(|i| {
             let (c, radius) = splits.sphere(camera, aspect, i);
-            box_fit(axes, c, radius * splits.margin(i), tile as u16, &spheres)
+            box_fit(axes, c, radius * splits.margin(), tile as u16, &spheres)
         })
         .collect();
     let look = CascadeLookup {
@@ -667,19 +667,21 @@ fn pan(r: &mut PcRenderer, s: &ShadowSettings, depth: f32) {
     upload(r, &blocks);
     let light = [0.15, -0.8, 0.55];
     let step = depth / focal(&camera(0.0), h);
+    let shot = |k: usize, shadows| Shot {
+        camera: camera(k as f32 * step),
+        sun: light,
+        shadows,
+        linear: false,
+        lamps: &[],
+    };
+    // Lit first, all of them: a frame without shadows drops the kept maps,
+    // and the pan is to move over them.
+    let lit: Vec<_> = (0..24).map(|k| frame(r, &blocks, shot(k, None))).collect();
     let mut masks: Vec<Vec<u8>> = Vec::new();
-    for k in 0..24 {
-        let c = camera(k as f32 * step);
-        let shot = |shadows| Shot {
-            camera: c,
-            sun: light,
-            shadows,
-            linear: false,
-            lamps: &[],
-        };
-        // (Lit first: the renderer keeps its far maps across it.)
-        let lit = frame(r, &blocks, shot(None));
-        let img = frame(r, &blocks, shot(Some(s)));
+    let mut drawn = 0;
+    for (k, lit) in lit.iter().enumerate() {
+        let img = frame(r, &blocks, shot(k, Some(s)));
+        drawn += r.frame_times().cascades_drawn;
         if k == 0 {
             shot_out(r, &img, &format!("cascades_pan_{depth:.0}m"));
         }
@@ -699,6 +701,8 @@ fn pan(r: &mut PcRenderer, s: &ShadowSettings, depth: f32) {
         .filter(|&i| masks[0][i] > 60)
         .count();
     assert!(shadowed > 200, "{shadowed} shadowed pixels on the wall");
+    // Fewer than fresh every frame.
+    assert!(drawn < 24 * 3, "{drawn} maps");
     // Which way the wall slides on screen as the camera moves.
     let on_wall = Vec3::new(0.0, 4.0 * k, depth);
     let first = project(&camera(0.0), (w, h), on_wall).0;
@@ -725,6 +729,58 @@ fn pan(r: &mut PcRenderer, s: &ShadowSettings, depth: f32) {
         worst.1,
         worst.0
     );
+}
+
+/// The sun low at 15 degrees and turning a fiftieth of a degree a frame
+/// (a day in five minutes), over kept maps: the picture is no further from
+/// maps drawn anew than maps drawn two frames before are.
+#[test]
+fn a_low_turning_sun_shows_what_fresh_maps_show() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let blocks = street();
+    for r in [&mut kept, &mut fresh] {
+        r.set_internal_size(960, 540);
+        upload(r, &blocks);
+    }
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    let (sin_e, cos_e) = 15f32.to_radians().sin_cos();
+    let shot = |f: u32, shadows| {
+        let (sin, cos) = (0.9 + f as f32 * 0.02f32.to_radians()).sin_cos();
+        Shot {
+            sun: [cos_e * sin, -sin_e, cos_e * cos],
+            ..Shot::with(shadows)
+        }
+    };
+    let (mut kept_off, mut late_off) = (0, 0);
+    let mut drawn = 0;
+    for f in 0..96u32 {
+        draw(&mut kept, &blocks, shot(f, Some(&s)));
+        drawn += kept.frame_times().cascades_drawn;
+        if f % 8 != 7 {
+            continue;
+        }
+        let a = kept.read_offscreen();
+        let mut anew = |at| {
+            frame(&mut fresh, &blocks, shot(at, Some(&one)));
+            frame(&mut fresh, &blocks, shot(at, Some(&s)))
+        };
+        let (b, late) = (anew(f), anew(f - 2));
+        kept_off += past_8(&a, &b);
+        late_off += past_8(&late, &b);
+        if f == 63 {
+            shot_out(&kept, &a, "cascades_low_sun");
+        }
+    }
+    eprintln!("low sun: {drawn} maps in 96 frames, past 8/255: kept {kept_off}, late {late_off}");
+    assert!(drawn <= 96 + 2, "{drawn} maps");
+    assert!(kept_off <= late_off, "{kept_off} pixels against {late_off}");
 }
 
 /// The camera turning on its heels, half a degree a frame, over kept maps:
@@ -868,7 +924,7 @@ fn far_maps_are_kept_and_drawn_one_a_frame() {
     for _ in 0..5 {
         assert_eq!(count(&mut r, &blocks, CAMERA), 0);
     }
-    // Walking: at most one far map a frame besides it.
+    // Walking: at most one map a frame.
     let mut most = 0;
     for i in 1..200 {
         let d = Vec3::new(0.0, 0.0, i as f32 * 0.12);
@@ -879,7 +935,7 @@ fn far_maps_are_kept_and_drawn_one_a_frame() {
         };
         most = most.max(count(&mut r, &blocks, camera));
     }
-    assert!(most <= 2, "{most} drawn in one frame");
+    assert!(most <= 1, "{most} drawn in one frame");
     // Back, then a caster far away moves: it is drawn again, then kept.
     for _ in 0..8 {
         count(&mut r, &blocks, CAMERA);

@@ -305,7 +305,7 @@ shipping a 3D game first**, then by cost:
       (key, mesh lookups, `rsp_check_mv`). A cheaper miss path would help every game
       with moving models.
     - ~~The PC's SSAO over the multisampled depth costs 4.5 ms against 2.7 single-sampled~~:
-      **done** (#310, ADR 0137: one copy of the depth for the gather and the blur). The
+      **done** (#310, ADR 0137: one copy of the depth for the occlusion's passes). The
       match's frame was not measured again.
     - The console heads show the hair on the top and the back only (one 14-triangle
       wedge); the PC's styles have no console counterpart beyond dark, light and shaved.

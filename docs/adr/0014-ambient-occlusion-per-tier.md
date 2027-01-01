@@ -2,7 +2,7 @@
 
 Status: accepted (October 2026, GitHub #42)
 
-Under MSAA the gather and the blur read a copy of the depth: [ADR 0137](0137-ambient-occlusion-under-msaa.md).
+Under MSAA its passes read a copy of the depth: [ADR 0137](0137-ambient-occlusion-under-msaa.md).
 
 ## Context
 

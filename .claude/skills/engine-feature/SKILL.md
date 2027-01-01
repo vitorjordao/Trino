@@ -334,8 +334,8 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   with a mirrored-center reference that must miss). Measure its cost with the post
   bench's paired blocks (`post_bench::speed_blur_cost_and_shots`).
 - **A pass that reads a multisampled depth many times per pixel** copies it once first (the
-  occlusion, ADR 0137: an `R32Float` of the size it works at; an integrated GPU
-  decompresses the target at every read). One read per pixel needs no copy. Whatever holds
+  occlusion, ADR 0137: an `R32Float` of the picture's size; an integrated GPU pays for
+  every read of the multisampled target). One read per pixel needs no copy. Whatever holds
   a bind group over that depth joins `PcRenderer::forget_msaa_depth`.
 - **A full-screen pass that reads the depth** (the atmosphere, ADR 0048) rides the AO's
   split (`keep_depth`, the multisampled depth's first sample, WebGL2's nearest sampler

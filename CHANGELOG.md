@@ -85,9 +85,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 ### Changed
 
 - **Ambient occlusion under MSAA costs about what it does without** (PC,
-  [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). The gather and the blur
-  read one single-sampled copy of the depth instead of the multisampled one, so an MSAA frame's
-  occlusion moves a little; without MSAA the picture is the same. `SceneMemory` has a new field,
+  [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
+  one single-sampled copy of the depth instead of the multisampled one; the picture is the same
+  within 1/255. `SceneMemory` has a new field,
   `ao_depth`. Switching MSAA off and on no longer leaves the post stack's occlusion and shadow
   composite on the old depth.
 

@@ -3,7 +3,7 @@
 // shows the shadow a height throws on itself, so the sun is left out.)
 
 fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead {
-    let p = surf_pixel(in.uv, in.world, in.normal, paint.rgb, in.eye, vec3<f32>(0.0));
+    let p = surf_pixel(in.uv, in.world, in.normal, paint, in.eye, vec3<f32>(0.0));
     var r: ViewRead;
     r.color = p.surf.rgb;
     r.alpha = p.base.a;

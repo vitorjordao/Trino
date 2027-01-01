@@ -530,6 +530,39 @@ pub fn shot(
     Ok((w, h, rgba, stats))
 }
 
+/// The products of a scene a shot draws, from the meshes it baked.
+fn shot_products(
+    root: &Path,
+    family: Family,
+    resolved: &trino_scene::Resolved,
+    lib: &trino_scene::Library,
+    target: trino_scene::Target,
+    label: &str,
+) -> Result<trino_asset_pipeline::products::Products, String> {
+    use trino_asset_pipeline::products::{self, DirMeshes, Request, Stages};
+    let manifest = manifest(root)?;
+    let baked = root
+        .join("target/assets")
+        .join(format!("post-{}", family.key()));
+    let meshes = DirMeshes::read(&baked, root)?;
+    let file = Path::new(label);
+    let file = file.strip_prefix(root).unwrap_or(file).to_string_lossy();
+    let req = Request {
+        scene: products::scene_name(&manifest, &file),
+        target,
+        lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages::ALL,
+        cancel: None,
+    };
+    let made = products::generate(resolved, &req);
+    match made.problems.first() {
+        Some(p) => Err(format!("{label}: {}", p.message)),
+        None => Ok(made),
+    }
+}
+
 /// Render one or more in-memory scenes through the exact `scene shot`
 /// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
 /// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
@@ -610,7 +643,15 @@ pub fn shot_scenes(
             graded_models: base_graded_models,
             ..Default::default()
         };
-        let resolved = trino_scene::resolve_for(scene, &lib, time, target);
+        let mut resolved = trino_scene::resolve_for(scene, &lib, time, target);
+        // The scene's products (issue #381), from the bake above.
+        if trino_asset_pipeline::products::wanted(&resolved) {
+            let made = shot_products(root, family, &resolved, &lib, target, label)?;
+            for m in &made.models {
+                r.upload_mesh(m.id, m.tmdl.clone());
+            }
+            trino_asset_pipeline::products::apply(&mut resolved, &made);
+        }
         let env = &scene.environment;
         let through = match camera {
             None => None,

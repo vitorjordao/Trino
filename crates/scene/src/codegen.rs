@@ -59,6 +59,18 @@ pub fn to_rust_graded(
         None => scene,
     };
     let resolved = resolve_for(scene, lib, 0.0, target);
+    to_rust_of(scene, lib, &resolved, target)
+}
+
+/// [`to_rust_for`] of a scene already resolved (and changed by its
+/// products, issue #381). `scene` is the one it came from, graded when the
+/// export grades.
+pub fn to_rust_of(
+    scene: &Scene,
+    lib: &Library,
+    resolved: &crate::Resolved,
+    target: Target,
+) -> (String, Vec<String>) {
     let mut out = String::new();
     let platform = match target {
         Target::Pc => String::new(),
@@ -535,7 +547,7 @@ pub fn to_rust_graded(
         }
     };
     match bytes {
-        Some(bytes) => props_table(&mut out, &resolved, &bytes),
+        Some(bytes) => props_table(&mut out, resolved, &bytes),
         None => {
             let _ = writeln!(
                 out,
@@ -546,7 +558,7 @@ pub fn to_rust_graded(
         }
     }
     lights_table(&mut out, &lights);
-    carried_tables(&mut out, scene, lib, &resolved);
+    carried_tables(&mut out, scene, lib, resolved);
     (out, warnings)
 }
 

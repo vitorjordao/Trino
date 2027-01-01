@@ -19,8 +19,10 @@ proposed `meshopt`; it was left out for the bytes. A bake must give the same fil
 and macOS, and a collapse order flips on one unit in the last place. A C++ library is compiled by
 three compilers in our CI, one of which fuses multiply-adds by default. Rust never contracts, and
 the file uses only `+ - * /` and `sqrt` in `f64`: no trigonometry, no hash map, no thread, ties
-broken by integer indices. `two_bakes_same_bytes` holds the hash of ten levels of the showcase's and
-castle64's models, which the three systems of CI compare with.
+broken by integer indices. `two_bakes_same_bytes` holds the hash of ten levels of five models (the
+showcase's, castle64's and the lamplighter), which the three systems of CI compare with. It holds the
+mesh with its skeleton. The clips beside them and a placeholder's sphere take the system's own sine, as
+they did before there were levels.
 
 - **A point only moves onto a neighbor.** No level has a place the full mesh does not have, so its
   skin weights, markers, baked occlusion and slots come with it, and two parts of a kit still meet

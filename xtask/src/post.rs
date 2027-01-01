@@ -22,7 +22,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 use trino_asset_pipeline::{Manifest, Platform};
-use trino_core::{Color, Family, Lut, LutId, Material, ModelId, Renderer};
+use trino_core::{Color, Family, Lut, LutId, ModelId, Renderer};
 use trino_render_wgpu::{PcRenderer, PostView};
 use trino_scene::level::{real_files, without_parts};
 
@@ -563,6 +563,17 @@ fn shot_products(
     }
 }
 
+/// A baked sprite as a shot shows it: a color by its first level, as shots
+/// always did; a data map (issue #365) with its chain, which a far wall reads.
+pub fn upload_sprite(r: &mut PcRenderer, s: &trino_asset_pipeline::LoadedSprite) {
+    let (id, w, h) = (trino_core::SpriteId(s.id), s.width, s.height);
+    if s.mip_alpha.is_color() {
+        r.upload_sprite(id, w, h, &s.rgba);
+    } else {
+        r.upload_sprite_mipmapped_with(id, w, h, &s.rgba, s.mip_alpha);
+    }
+}
+
 /// Render one or more in-memory scenes through the exact `scene shot`
 /// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
 /// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
@@ -603,7 +614,7 @@ pub fn shot_scenes(
         let assets = trino_asset_pipeline::load_dir(&baked, None)?;
         let m = manifest(root)?;
         for s in assets.sprites {
-            r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, &s.rgba);
+            upload_sprite(&mut r, &s);
         }
         for model in assets.models {
             let graded = m
@@ -618,6 +629,7 @@ pub fn shot_scenes(
         }
         let mut lib = trino_scene::Library::load(root);
         lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+        lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
         let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
         (lib, defs)
     } else {
@@ -708,13 +720,9 @@ pub fn shot_scenes(
                     continue;
                 }
                 if let Some(id) = item.model_from(cam.eye) {
-                    if let Some(c) = item.alpha_cutoff {
-                        r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
-                    }
-                    r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
-                    if item.alpha_cutoff.is_some() {
-                        r.set_alpha_cutoff(None);
-                    }
+                    // (Its maps, layers, bands and submeshes' materials too.)
+                    let access = trino_core::scene::NodeAccess::NONE;
+                    item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
                 }
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);

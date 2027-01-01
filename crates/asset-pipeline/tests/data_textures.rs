@@ -314,6 +314,13 @@ fn the_baked_light_is_the_maps_and_only_the_consoles_have_it() {
     assert!(wall.rgba == plain);
     assert!(wall.pixels_for(Platform::N64) == n64);
     assert!(wall.pixels_for(Platform::Pc) == plain);
+    // A console's own bake, which its shots draw, has the light too.
+    for platform in [Platform::N64, Platform::N3ds] {
+        let out = dir.path().join(platform.key());
+        bake_all(&root, platform, &out).unwrap();
+        let loaded = load_dir(&out, None).unwrap().sprites;
+        assert!(sprite(&loaded, "sprites/wall").rgba == n64, "{platform:?}");
+    }
 }
 
 /// A flat texel has no slope either way: 128 stays, and a flipped map flipped

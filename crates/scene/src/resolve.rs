@@ -845,6 +845,12 @@ pub fn resolve_part(
     let items = std::mem::take(&mut ctx.out.items);
     (ctx.out.warnings, ctx.out.warned) = Default::default();
     ctx.out.props_errors.clear();
+    // A leaf of no door is said of the whole scene's doors.
+    let doorless =
+        |i: &DrawItem| i.tags.iter().any(|t| t.starts_with("leaf:")) && out.leaf_of(i).is_none();
+    if items.iter().any(doorless) {
+        return None;
+    }
     let mut pairs = out.items[range.clone()].iter().zip(&items);
     if items.len() != range.len()
         || ctx.out != Resolved::default()

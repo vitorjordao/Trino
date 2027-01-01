@@ -296,6 +296,13 @@ fn a_problem_the_other_of_a_name_has_is_not_said_for_it() {
     }
 }
 
+/// A `leaf:` tag that names no door is warned of, which takes the whole.
+#[test]
+fn a_leaf_of_no_door_is_the_wholes() {
+    let tag = |e: &mut Entity| e.tags.push("leaf:nowhere".into());
+    assert!(!try_part(scene(), &[1, 1], tag));
+}
+
 /// An entity inside a cell keeps the cell; the cell itself is the whole's.
 #[test]
 fn a_part_stays_in_its_cell() {

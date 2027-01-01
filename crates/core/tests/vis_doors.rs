@@ -7,6 +7,8 @@ use trino_core::render3d::Fog;
 use trino_core::scene::{SceneNode, Tags};
 use trino_core::vis::NO_CELL;
 use trino_core::vis::{NO_TURN, blend_env};
+use trino_core::{Caps, Entity, EntityStore, Material, ModelId, Renderer, SpriteId};
+use trino_core::{SpriteParams, Transform3};
 use trino_core::{
     Camera3, CellEnv, CellGroups, Cells, Door, DoorEvent, DoorState, GroupId, LoadState, Lods,
     ModelParams, Platform, StateHasher, VisFlags, VisVolume,
@@ -684,4 +686,43 @@ fn a_turned_doorway_is_where_it_is_turned_to() {
     assert_eq!(c.visible(&on, SCREEN), bits(&[0, 1]));
     let off = camera(NO_TURN, (-2.0, -2.5), (2.0, -2.5));
     assert_eq!(c.visible(&off, SCREEN), bits(&[0]));
+}
+
+/// Counts the models drawn.
+#[derive(Default)]
+struct Drawn(u32);
+
+impl Renderer for Drawn {
+    fn caps(&self) -> &Caps {
+        &Caps::N64
+    }
+    fn begin_frame(&mut self, _: Color) {}
+    fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
+    fn draw_model(&mut self, _: ModelId, _: &Transform3, _: Material, _: &ModelParams) {
+        self.0 += 1;
+    }
+    fn end_frame(&mut self) {}
+}
+
+#[test]
+fn a_stand_in_is_not_drawn_until_the_game_shows_it() {
+    let card = VisVolume::Opening {
+        half: Vec3::new(0.5, 1.0, 0.1),
+        a: 0,
+        b: 1,
+        flags: VisFlags(VisFlags::STAND_IN),
+    };
+    let mut card = node(Mat34::IDENTITY, card);
+    card.model = Some(ModelId(1));
+    let mut r = Drawn::default();
+    trino_core::scene::draw_nodes(&mut r, &[card], &Mat34::IDENTITY, 0.0, Vec3::ZERO);
+    assert_eq!(r.0, 0, "the scene's nodes");
+    let mut world: EntityStore<2> = EntityStore::new();
+    let id = world.spawn(Entity::from_node(&card)).unwrap();
+    world.draw(&mut r, &Mat34::IDENTITY, 0.0, Vec3::ZERO);
+    assert_eq!(r.0, 0, "the spawned entity");
+    // While its door waits the game shows it.
+    world.get_mut(id).unwrap().visible = true;
+    world.draw(&mut r, &Mat34::IDENTITY, 0.0, Vec3::ZERO);
+    assert_eq!(r.0, 1);
 }

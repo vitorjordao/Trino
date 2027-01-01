@@ -77,6 +77,8 @@ A name that is a cell's whole path is never a note.
 - A **door** is a portal that says `open: false`, `stand_in`, `preload` or
   `limit`: those are what the exported `DOORS`, the `DOOR` chunk and
   `BakedScene::doors` list.
+- A **stand-in** is the game's to show while its door waits: `draw_nodes` skips it and
+  `Entity::from_node` spawns it hidden.
 
 ### The shell
 

@@ -696,6 +696,12 @@ impl SceneNode {
         })
     }
 
+    /// The card over a doorway (`stand_in`, ADR 0133): the game's to show
+    /// while its door waits, so no draw path shows it by itself.
+    pub fn is_stand_in(&self) -> bool {
+        matches!(self.vis, Some(VisVolume::Opening { flags, .. }) if flags.has(VisFlags::STAND_IN))
+    }
+
     /// Its surface per submesh (issue #177, ADR 0059), `None` for a node
     /// that draws its model with `params` alone: what [`draw_nodes_with`]
     /// hands [`Renderer::draw_model_submeshes`].
@@ -2214,8 +2220,7 @@ pub fn draw_nodes_with(
             continue;
         }
         // (A doorway's stand-in is the game's to draw, while its door waits.)
-        if matches!(node.vis, Some(VisVolume::Opening { flags, .. }) if flags.has(VisFlags::STAND_IN))
-        {
+        if node.is_stand_in() {
             continue;
         }
         let pick = node.lod_from_biased(eye, bias);

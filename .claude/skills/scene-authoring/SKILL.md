@@ -254,7 +254,8 @@ See `scenes/interior.scene.ron` for a working portal example.
    `size` spans the whole thickness of the wall (a portal also covers the gap between two
    boxes). `preload` (default 8 m) is how near the eye loads the room behind the shut door,
    `limit` (2 s) how long an opening waits for it, `stand_in: true` with a `model` on the
-   entity is the black plane the game draws while the door is `covered`.
+   entity is the black plane the game draws while the door is `covered`. `draw_nodes` never
+   draws it and an `EntityStore` spawns it hidden: set its `visible` to `door.covered()`.
 6. **Per-room environment:** `Cell(.., environment: Some((ambient: 0.25,
    ambient_color: (255, 236, 200), fog: None, exposure: -0.5)))`; what is left out is the
    scene's. The game blends it across an open doorway with

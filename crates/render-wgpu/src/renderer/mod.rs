@@ -11330,6 +11330,9 @@ impl Renderer for PcRenderer {
         self.warm_poll();
         self.free_doomed_textures();
         self.clear = clear;
+        if let Some(line) = self.take_view_notice() {
+            eprintln!("TRINO_VIEW: {line}");
+        }
         self.view.begin_frame();
         self.stereo.begin();
         self.screen = 0;

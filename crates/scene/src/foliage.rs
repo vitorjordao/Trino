@@ -751,17 +751,20 @@ fn on_triangle(
 
 /// The scatter as a `TFOL` blob ([`trino_core::foliage`]): the rules'
 /// species, and per 8 m patch its bounds and one run of plants per species,
-/// lowest rank first.
-pub fn encode(rules: &FoliageRules, plants: &[Plant]) -> Vec<u8> {
+/// lowest rank first. `radius` is, species by species, the farthest vertex of
+/// its model from the pivot: what the patches are culled with (a species
+/// without one counts as a point).
+pub fn encode(rules: &FoliageRules, plants: &[Plant], radius: &[f32]) -> Vec<u8> {
     let mut patches: BTreeMap<(i32, i32), Vec<&Plant>> = BTreeMap::new();
     for p in plants {
         let (px, pz) = p.patch();
         patches.entry((pz, px)).or_default().push(p);
     }
     let mut species = Vec::new();
-    for (id, wind) in rules.blob_species() {
-        species.extend_from_slice(&id.to_le_bytes());
-        species.extend_from_slice(&[(wind.clamp(0.0, 1.0) * 255.0 + 0.5) as u8, 0, 0, 0]);
+    for (i, (id, wind)) in rules.blob_species().into_iter().enumerate() {
+        let largest = rules.species[i].scale.1;
+        let reach = radius.get(i).copied().unwrap_or(0.0) * largest * foliage::MAX_WIDEN;
+        species.extend_from_slice(&foliage::pack_species(id, wind, reach));
     }
     let (mut table, mut runs, mut data) = (Vec::new(), Vec::new(), Vec::new());
     let (mut run_count, mut plant_count) = (0u32, 0u32);

@@ -1945,6 +1945,16 @@ pub trait Renderer {
     /// on the consoles.
     fn ui_stats(&mut self, _stats: crate::ui::UiStats) {}
 
+    /// Whether anything in the world box `min..max`, moved by the frame's
+    /// wind, can show with the camera as set. A caller drops a whole group
+    /// before it builds the group's draws (the patches of
+    /// [`crate::foliage`]). A backend that cannot tell says `true`, as this
+    /// default does.
+    fn box_in_view(&self, min: Vec3, max: Vec3) -> bool {
+        let _ = (min, max);
+        true
+    }
+
     /// Build ahead the pipelines this renderer would otherwise compile the
     /// first time a frame needs them (issue #101, [`crate::precompile`]):
     /// call it at a loading screen, at boot or after the options page

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::bake_model_tmdl;
-use trino_core::foliage::{Foliage, FoliageView};
+use trino_core::foliage::{Foliage, FoliageView, PLANT_PARAMS};
+use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
 use trino_core::{
@@ -93,7 +94,7 @@ fn street() -> (FoliageRules, Vec<u8>) {
         assert!(!world.indoors(p.pos), "in a house: {:?}", p.pos);
         assert!((p.pos.y - p.pos.x * SLOPE).abs() < 1e-3, "{:?}", p.pos);
     }
-    let blob = encode(&rules, &got.plants);
+    let blob = encode(&rules, &got.plants, &[]);
     (rules, blob)
 }
 
@@ -186,7 +187,7 @@ const WORLD: ModelId = ModelId(900);
 
 #[test]
 fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
-    let (_, blob) = street();
+    let (rules, blob) = street();
     let foliage = Foliage::parse(&blob).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(r) => r,
@@ -201,6 +202,7 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     // The engine's plants, by the ids the blob names.
     let assets = root().join("assets");
     let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    let mut radius = Vec::new();
     for s in 0..foliage.species_count() {
         let id = foliage.species(s).unwrap().model;
         let decl = manifest
@@ -210,8 +212,20 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
             .expect("a manifest model")
             .1;
         let file = assets.join("shared").join(&decl.file);
-        r.upload_mesh(id, bake_model_tmdl(&file).unwrap());
+        let tmdl = bake_model_tmdl(&file).unwrap();
+        let (centre, reach) = Mesh::from_tmdl(&tmdl).unwrap().bounds().unwrap();
+        radius.push(centre.dot(centre).sqrt() + reach);
+        r.upload_mesh(id, tmdl);
     }
+    // The same plants with what culls their patches, drawn as a game does.
+    let world = Street { houses: houses() };
+    let area = Area::Box {
+        place: Mat34::IDENTITY,
+        size: [SIDE, 10.0, SIDE],
+    };
+    let got = scatter(&rules, &area, 1.0, None, &world, usize::MAX).unwrap();
+    let bounded = encode(&rules, &got.plants, &radius);
+    let bounded = Foliage::parse(&bounded).unwrap();
     // One call per species: every patch's copies together.
     let mut copies: BTreeMap<u16, Vec<Instance>> = BTreeMap::new();
     for patch in foliage.patches() {
@@ -228,7 +242,8 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     let total: usize = copies.values().map(Vec::len).sum();
     assert_eq!(total, foliage.plant_count());
 
-    let frame = |r: &mut PcRenderer, wind: Option<&Wind>| {
+    let mut sent = 0;
+    let mut frame = |r: &mut PcRenderer, wind: Option<&Wind>, as_a_game: bool| {
         r.begin_frame(Color::rgb(150, 185, 220));
         r.set_camera(&Camera3 {
             eye: Vec3::new(-16.0, 2.2, 0.0),
@@ -250,27 +265,42 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
                 ..ModelParams::DEFAULT
             },
         );
-        let params = ModelParams {
-            double_sided: true,
-            ..ModelParams::DEFAULT
-        };
-        for (species, copies) in &copies {
-            let s = foliage.species(usize::from(*species)).unwrap();
-            r.set_sway(f32::from(s.wind) / 255.0);
-            r.draw_model_instances(s.model, copies, &params);
+        if as_a_game {
+            // (Every plant, so that only the patches out of view are left out.)
+            let eye = Vec3::new(-16.0, 2.2, 0.0);
+            let everything = FoliageView {
+                near: f32::MAX / 4.0,
+                far: f32::MAX / 2.0,
+                ..FoliageView::new(eye)
+            };
+            sent = bounded.draw(r, &everything) as usize;
+        } else {
+            for (species, copies) in &copies {
+                let s = foliage.species(usize::from(*species)).unwrap();
+                r.set_sway(f32::from(s.wind) / 255.0);
+                r.draw_model_instances(s.model, copies, &PLANT_PARAMS);
+            }
+            r.set_sway(0.0);
         }
-        r.set_sway(0.0);
         r.end_frame();
         r.read_offscreen()
     };
-    let still = frame(&mut r, None);
+    let still = frame(&mut r, None, true);
+    let all = frame(&mut r, Some(&Wind::BREEZE), false);
+    let seen = frame(&mut r, Some(&Wind::BREEZE), true);
+    // Dropping the patches out of view changes nothing in the picture.
+    let moved = all.iter().zip(&seen).map(|(a, b)| a.abs_diff(*b));
+    let (most, sum) = moved.fold((0u8, 0u64), |(m, s), d| (m.max(d), s + u64::from(d)));
+    let mean = sum as f64 / all.len() as f64;
+    assert!(mean < 0.001 && most <= 1, "culled: mean {mean}, max {most}");
     let diff =
-        tnl_oracle::compare(&mut r, |r| frame(r, Some(&Wind::BREEZE))).expect("the GPU path");
+        tnl_oracle::compare(&mut r, |r| frame(r, Some(&Wind::BREEZE), true)).expect("the GPU path");
     let stats = r.stats();
     eprintln!(
-        "street frame: {} copies, mean {:.3}/255, {:.4} far, cpu tris {}",
-        total, diff.mean, diff.far_share, stats.tris
+        "street frame: {} of {} copies, mean {:.3}/255, {:.4} far, cpu tris {}",
+        sent, total, diff.mean, diff.far_share, stats.tris
     );
+    assert!(sent > 0 && sent < total * 7 / 8, "{sent} of {total}");
     assert_ne!(diff.gpu, still, "the wind moved nothing");
     let (w, h, side) = diff.side_by_side();
     let dir = root().join("target/evidence/foliage");
@@ -320,7 +350,7 @@ fn walking_back_from_a_lawn_changes_it_without_a_step() {
         size: [12.0, 2.0, 12.0],
     };
     let got = scatter(&rules, &area, 1.0, None, &Flat, usize::MAX).unwrap();
-    let blob = encode(&rules, &got.plants);
+    let blob = encode(&rules, &got.plants, &[]);
     let foliage = Foliage::parse(&blob).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(r) => r,

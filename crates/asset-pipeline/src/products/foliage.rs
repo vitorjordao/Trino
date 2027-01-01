@@ -153,7 +153,12 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         }
         if most == u32::MAX {
             let name = input.name(&asked.identity);
-            let bytes = encode(rules, &planted);
+            let radius: Vec<f32> = rules
+                .species
+                .iter()
+                .map(|s| meshes.radius(&s.model))
+                .collect();
+            let bytes = encode(rules, &planted, &radius);
             report.bytes += bytes.len() as u64;
             blobs.push(asset_id(&name));
             out.blobs.push(GenBlob {
@@ -612,6 +617,17 @@ impl Species {
                 MeshData::from_tmdl(&bytes).ok()
             })
             .as_ref()
+    }
+
+    /// The farthest vertex of a model already read from its pivot.
+    fn radius(&self, model: &str) -> f32 {
+        self.0.get(model).and_then(Option::as_ref).map_or(0.0, |m| {
+            let far = m.positions.iter().map(|p| {
+                let [x, y, z] = *p;
+                x * x + y * y + z * z
+            });
+            far.fold(0.0f32, f32::max).sqrt()
+        })
     }
 
     /// Triangles of a model already read.

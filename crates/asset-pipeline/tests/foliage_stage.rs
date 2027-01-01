@@ -178,7 +178,7 @@ fn a_pc_area_becomes_one_blob_of_plants_off_the_road_and_out_of_the_room() {
     // moves this on purpose.
     let again = yard.make(SCENE, Target::Pc).1;
     assert_eq!(again.blobs[0].bytes, blob.bytes);
-    assert_eq!(fnv(&blob.bytes), 0x6080_8d66_9a32_8de6, "the blob's hash");
+    assert_eq!(fnv(&blob.bytes), 0x0de1_d4f4_70ce_39a6, "the blob's hash");
     assert!(
         made.report
             .stages

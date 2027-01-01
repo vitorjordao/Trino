@@ -70,7 +70,7 @@ use trino_core::{
     GlyphPose, Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams,
     Palette, QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
     ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextFx, TextParams, Transform3,
-    Vec2, Vertex2d, WaterState, WaterTier,
+    Vec2, Vec3, Vertex2d, WaterState, WaterTier,
 };
 
 use crate::sim::SimProfile;
@@ -11122,6 +11122,17 @@ fn tnl_context(
 impl Renderer for PcRenderer {
     fn caps(&self) -> &Caps {
         &self.caps
+    }
+
+    fn box_in_view(&self, min: Vec3, max: Vec3) -> bool {
+        // (A stereo frame is recorded once and drawn from two eyes.)
+        if self.screen == 0 && self.stereo.recording {
+            return true;
+        }
+        let ctx = TnlContext::new(&self.camera, &self.light, self.current_screen_size());
+        let reach = self.wind.map_or(0.0, |w| w.reach(max.y - min.y));
+        let grow = Vec3::new(reach, reach, reach);
+        ctx.box_visible(min - grow, max + grow)
     }
 
     fn begin_frame(&mut self, clear: Color) {

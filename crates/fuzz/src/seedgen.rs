@@ -181,8 +181,12 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
             size: [10.0, 1.0, 10.0],
         };
         let s = fo::scatter(&rules, &area, 1.0, Some(1), &Floor, 64).expect("a small area");
-        out.push(("tfol", "patches".to_string(), fo::encode(&rules, &s.plants)));
-        out.push(("tfol", "empty".to_string(), fo::encode(&rules, &[])));
+        out.push((
+            "tfol",
+            "patches".to_string(),
+            fo::encode(&rules, &s.plants, &[0.5; 2]),
+        ));
+        out.push(("tfol", "empty".to_string(), fo::encode(&rules, &[], &[])));
     }
     out.push((
         "lz4",

@@ -143,7 +143,7 @@ fn the_same_seed_places_the_same_on_every_host() {
     let b = run(&lawn(), &World::default());
     assert_eq!(a, b);
     assert!(a.plants.len() > 4000, "{}", a.plants.len());
-    let blob = encode(&rules(), &a.plants);
+    let blob = encode(&rules(), &a.plants, &[]);
     // The whole blob, pinned: the same bytes on Linux, Windows and macOS.
     assert_eq!(
         (a.plants.len(), blob.len(), fnv64(&blob)),
@@ -382,7 +382,7 @@ fn a_huge_area_is_refused_not_run() {
 fn the_blob_holds_what_was_scattered() {
     let r = rules();
     let s = run(&lawn(), &World::default());
-    let blob = encode(&r, &s.plants);
+    let blob = encode(&r, &s.plants, &[]);
     let f = Foliage::parse(&blob).unwrap();
     assert_eq!(f.species_count(), 2);
     assert_eq!(
@@ -421,9 +421,9 @@ fn the_blob_holds_what_was_scattered() {
     }
     assert_eq!(seen, s.plants.len());
     // Twice the same bytes.
-    assert_eq!(blob, encode(&r, &s.plants));
+    assert_eq!(blob, encode(&r, &s.plants, &[]));
     // Nothing placed is a valid blob too.
-    let none = encode(&r, &[]);
+    let none = encode(&r, &[], &[]);
     assert_eq!(Foliage::parse(&none).unwrap().patch_count(), 0);
 }
 

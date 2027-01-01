@@ -2,8 +2,8 @@
 //! ADR 0130) and its reader, without allocation.
 //!
 //! A scatter places thousands of plants. The blob groups them into
-//! [`PATCH_SIZE`] squares, each with its bounds (so a whole patch is culled at
-//! once) and one run of plants per species, ordered by rank: drawing the
+//! [`PATCH_SIZE`] squares, each with its bounds (so a whole patch out of view
+//! is dropped before any of its plants is read) and one run of plants per species, ordered by rank: drawing the
 //! first `k` of a run keeps an even share of it at a distance.
 //!
 //! Little endian:
@@ -13,7 +13,7 @@
 //! 4   u16 version, u16 species count
 //! 8   u32 patch count, u32 run count, u32 plant count
 //! 20  f32 patch size, metres
-//! 24  species  n × 8:  u32 model id, u8 wind (/255), 3 zero
+//! 24  species  n × 8:  u32 model id, u8 wind (/255), u8 zero, u16 reach (/64 m)
 //!     patches  p × 40: i32 x, i32 z, f32 min[3], f32 max[3], u32 first run, u32 run count
 //!     runs     r × 12: u16 species, u16 zero, u32 first plant, u32 count
 //!     plants   i × 16: u16 pos[3] within the patch bounds, i8 up[2]
@@ -37,6 +37,8 @@ pub const RUN_BYTES: usize = 12;
 pub const PLANT_BYTES: usize = 16;
 /// Most species a blob names.
 pub const MAX_SPECIES: usize = 16;
+/// Steps of a species' reach per metre.
+pub const REACH_STEPS: f32 = 64.0;
 /// Steps of a plant's scale per 1.0.
 pub const SCALE_STEPS: f32 = 4096.0;
 
@@ -69,6 +71,22 @@ pub struct Species {
     pub model: ModelId,
     /// How much the wind moves it, 0..=255.
     pub wind: u8,
+    /// The farthest a plant of it gets from its root, metres: what a patch's
+    /// box of roots grows by to hold its plants.
+    pub reach: f32,
+}
+
+/// The 8 bytes of a species: `reach` at its largest scale and widest, rounded
+/// up.
+pub fn pack_species(model: u32, wind: f32, reach: f32) -> [u8; SPECIES_BYTES] {
+    let mut out = [0u8; SPECIES_BYTES];
+    out[0..4].copy_from_slice(&model.to_le_bytes());
+    out[4] = to_i32(wind.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let steps = reach.max(0.0) * REACH_STEPS;
+    let whole = to_i32(steps);
+    let up = whole + i32::from((whole as f32) < steps);
+    out[6..8].copy_from_slice(&(up.clamp(0, u16::MAX as i32) as u16).to_le_bytes());
+    out
 }
 
 /// One patch.
@@ -129,7 +147,7 @@ impl Plant {
 /// Side of the band of ranks over which a plant shrinks away, out of 256.
 const RANK_BAND: f32 = 16.0;
 /// Most a thinned plant widens.
-const MAX_WIDEN: f32 = 2.0;
+pub const MAX_WIDEN: f32 = 2.0;
 /// Plants sent in one instanced draw.
 const BATCH: usize = 64;
 
@@ -231,32 +249,26 @@ impl Foliage<'_> {
     /// `f(species, instance)`.
     pub fn visit(&self, view: &FoliageView, mut f: impl FnMut(u16, Instance)) {
         for patch in self.patches() {
-            let nearest = distance_to_box(view.eye, patch.min, patch.max);
-            if nearest >= view.far {
-                continue;
-            }
-            let limit = view.rank_limit(nearest);
-            for run in patch.runs() {
-                for plant in run.plants() {
-                    // (A run is by rank: nothing after this one shows.)
-                    if plant.rank as f32 >= limit {
-                        break;
-                    }
-                    let to = plant.pos - view.eye;
-                    let d = math3d::sqrt(to.dot(to));
-                    if let Some((wide, tall)) = view.plant(d, plant.rank) {
-                        let mut instance = Instance::new(plant.matrix_sized(wide, tall));
-                        instance.tint = plant.tint;
-                        f(run.species, instance);
-                    }
-                }
-            }
+            visit_patch(&patch, view, &mut f);
         }
+    }
+
+    /// The box that holds `patch`'s plants: its box of roots, grown by the
+    /// reach of the species in it.
+    pub fn patch_box(&self, patch: &Patch<'_>) -> (Vec3, Vec3) {
+        let reach = patch.runs().fold(0.0f32, |most, run| {
+            let of = self.species(run.species.into()).map_or(0.0, |s| s.reach);
+            if of > most { of } else { most }
+        });
+        let grow = Vec3::new(reach, reach, reach);
+        (patch.min - grow, patch.max + grow)
     }
 
     /// Draw what `view` sees with instanced draws of [`PLANT_PARAMS`], each
     /// species swaying by its wind share (see [`Renderer::set_sway`]; left at
-    /// 0). Returns the plants drawn.
+    /// 0). A patch outside the renderer's camera
+    /// ([`Renderer::box_in_view`]) is dropped whole. Returns the plants
+    /// sent.
     pub fn draw<R: Renderer + ?Sized>(&self, renderer: &mut R, view: &FoliageView) -> u32 {
         self.draw_under(renderer, view, None)
     }
@@ -282,23 +294,76 @@ impl Foliage<'_> {
                 renderer.draw_model_instances(s.model, batch, &PLANT_PARAMS);
             }
         };
-        self.visit(view, |species, mut instance| {
+        for patch in self.patches() {
+            let (mut min, mut max) = self.patch_box(&patch);
             if let Some(world) = world {
-                instance.matrix = world.mul(&instance.matrix);
+                (min, max) = moved_box(world, min, max);
             }
-            if current != Some(species) || len == BATCH {
-                flush(renderer, current, &batch[..len]);
-                len = 0;
-                current = Some(species);
+            if !renderer.box_in_view(min, max) {
+                continue;
             }
-            batch[len] = instance;
-            len += 1;
-            drawn += 1;
-        });
+            visit_patch(&patch, view, &mut |species, mut instance| {
+                if let Some(world) = world {
+                    instance.matrix = world.mul(&instance.matrix);
+                }
+                if current != Some(species) || len == BATCH {
+                    flush(renderer, current, &batch[..len]);
+                    len = 0;
+                    current = Some(species);
+                }
+                batch[len] = instance;
+                len += 1;
+                drawn += 1;
+            });
+        }
         flush(renderer, current, &batch[..len]);
         renderer.set_sway(0.0);
         drawn
     }
+}
+
+/// Each plant of `patch` that `view` draws, as an instance.
+fn visit_patch(patch: &Patch<'_>, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
+    let nearest = distance_to_box(view.eye, patch.min, patch.max);
+    if nearest >= view.far {
+        return;
+    }
+    let limit = view.rank_limit(nearest);
+    for run in patch.runs() {
+        for plant in run.plants() {
+            // (A run is by rank: nothing after this one shows.)
+            if plant.rank as f32 >= limit {
+                break;
+            }
+            let to = plant.pos - view.eye;
+            let d = math3d::sqrt(to.dot(to));
+            if let Some((wide, tall)) = view.plant(d, plant.rank) {
+                let mut instance = Instance::new(plant.matrix_sized(wide, tall));
+                instance.tint = plant.tint;
+                f(run.species, instance);
+            }
+        }
+    }
+}
+
+/// The box around `min..max` placed by `world`.
+fn moved_box(world: &Mat34, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    let mut out = (world.transform_point(min), world.transform_point(min));
+    for i in 1..8 {
+        let p = world.transform_point(corner(min, max, i));
+        out.0 = Vec3::new(out.0.x.min(p.x), out.0.y.min(p.y), out.0.z.min(p.z));
+        out.1 = Vec3::new(out.1.x.max(p.x), out.1.y.max(p.y), out.1.z.max(p.z));
+    }
+    out
+}
+
+/// Corner `i` of a box: bit 0 takes `max.x`, bit 1 `max.y`, bit 2 `max.z`.
+pub(crate) fn corner(min: Vec3, max: Vec3, i: u32) -> Vec3 {
+    Vec3::new(
+        if i & 1 == 0 { min.x } else { max.x },
+        if i & 2 == 0 { min.y } else { max.y },
+        if i & 4 == 0 { min.z } else { max.z },
+    )
 }
 
 /// How a plant is drawn: both faces of its blades.
@@ -515,6 +580,7 @@ impl<'a> Foliage<'a> {
         Some(Species {
             model: ModelId(u32_at(b, 0)),
             wind: b[4],
+            reach: f32::from(u16_at(b, 6)) / REACH_STEPS,
         })
     }
 

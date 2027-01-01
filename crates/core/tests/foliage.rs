@@ -189,3 +189,30 @@ fn a_view_visits_the_plants_it_draws() {
     assert_eq!(seen(Vec3::new(2.0, 1.0, 50.0)).len(), 1);
     assert!(seen(Vec3::new(2.0, 1.0, 100.0)).is_empty());
 }
+
+/// Issue #374: a box out of the camera is dropped whole; one that crosses a
+/// plane of the view, or holds the camera, is not.
+#[test]
+fn a_box_outside_the_view_is_not_visible() {
+    use trino_core::render3d::{Camera3, DEFAULT_LIGHT, TnlContext};
+    use trino_core::{Vec2, Vec3};
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 1.0, 0.0),
+        target: Vec3::new(0.0, 1.0, 10.0),
+        ..Camera3::DEFAULT
+    };
+    let ctx = TnlContext::new(&camera, &DEFAULT_LIGHT, Vec2::new(320.0, 240.0));
+    let seen = |x: f32, y: f32, z: f32| {
+        let at = Vec3::new(x, y, z);
+        ctx.box_visible(at - Vec3::new(1.0, 1.0, 1.0), at + Vec3::new(1.0, 1.0, 1.0))
+    };
+    assert!(seen(0.0, 1.0, 10.0), "ahead");
+    assert!(seen(0.0, 1.0, 0.0), "around the eye");
+    assert!(!seen(0.0, 1.0, -10.0), "behind");
+    assert!(!seen(60.0, 1.0, 10.0), "right");
+    assert!(!seen(-60.0, 1.0, 10.0), "left");
+    assert!(!seen(0.0, 60.0, 10.0), "above");
+    assert!(!seen(0.0, -60.0, 10.0), "below");
+    let wide = ctx.box_visible(Vec3::new(-80.0, 0.0, 9.0), Vec3::new(80.0, 2.0, 11.0));
+    assert!(wide, "its corners are out, its middle is not");
+}

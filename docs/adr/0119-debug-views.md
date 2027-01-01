@@ -176,11 +176,12 @@ so that water, liquids, cutoffs, toon bands and outlines are in it. The thumbnai
   | `masks` | 7.40 | 1.62 | 13.56 | 4.60 |
   | `lod` | 7.38 | 0.76 | 13.39 | 3.54 |
   | `batches` | 7.39 | 1.07 | 13.14 | 3.76 |
-  | `overdraw` | 7.27 | 1.76 | not measured | |
-  | `wire` | 7.19 | 1.36 | not measured | |
+  | `overdraw` | 7.27 | 1.76 | 13.99 | 3.68 |
+  | `wire` | 7.19 | 1.36 | 13.62 | 4.18 |
 
-  (`what_a_view_costs_at_1080p`, run before the levels of detail were merged; the run was cut off before
-  its last two rows.)
+  (`what_a_view_costs_at_1080p`, run before the levels of detail were merged. The CPU T&L cells of
+  `overdraw` and `wire` were measured later the same day, alone, with
+  `TRINO_VIEW_COST=overdraw,wire`: median clocks 1,875 and 1,800 MHz.)
 - A new kind of `Segment` or `MeshPass` must be drawn by `draw_view` too, or it is missing from every
   view. `crates/platform-pc/tests/debug_view.rs` holds each view to a ray cast against the scene on
   both T&L paths.

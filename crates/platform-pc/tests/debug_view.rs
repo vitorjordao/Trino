@@ -1619,7 +1619,8 @@ fn a_view_has_one_eye() {
 /// cargo test -p trino-platform-pc --test debug_view -- --ignored --nocapture what_a_view_costs
 /// ```
 ///
-/// `VK_DRIVER_FILES=/dev/null` measures OpenGL.
+/// `VK_DRIVER_FILES=/dev/null` measures OpenGL. `TRINO_VIEW_COST=overdraw,wire`
+/// measures those views alone.
 #[test]
 #[ignore = "a measurement: run alone with --ignored --nocapture"]
 fn what_a_view_costs_at_1080p() {
@@ -1693,7 +1694,11 @@ fn what_a_view_costs_at_1080p() {
     );
     for gpu_path in [true, false] {
         r.set_hw_tnl(gpu_path);
-        for view in DebugView::active() {
+        let only = std::env::var("TRINO_VIEW_COST").ok();
+        let asked = |view: &DebugView| {
+            (only.as_deref()).is_none_or(|o| o.split(',').any(|k| k == view.key()))
+        };
+        for view in DebugView::active().filter(asked) {
             let (mut off, mut on, mut added) = (Vec::new(), Vec::new(), Vec::new());
             // (A view's first frame builds its pipelines.)
             run(&mut r, view, 2);

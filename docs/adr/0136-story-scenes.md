@@ -39,13 +39,16 @@ and holds the panel, its time, the skip, the pause and the skipped flag. A game 
 records must hash only frames whose panel time moved, or accept that load frames differ.
 
 The player loads the current panel's group, preloads the next one and unloads the ones it
-loaded. It never unloads the group it waits for, nor one the game had asked for before.
+loaded. It never unloads the group it waits for, nor one the game had asked for before. A
+skip shows no further panel, so a panel group still on its way is unloaded at once: asked
+ahead, it would have been read before the group the story waits for.
 
 A story covers a load, so its own groups must not queue behind it. The panels' groups are
 asked with `Platform::load_group_first` (a default method; no `GAME_API_VERSION` bump).
 `trino_core::group::GroupTable` serves those before plain requests, and each host's loader
 sets the bundle it was reading aside, keeps its position and what it installed, and takes
-it up afterwards. Nothing is read twice.
+it up afterwards. Nothing is read twice. On the Web the load is set aside once the other's
+bytes have arrived, and a download that fails fails its own group only.
 
 The limit: a recording stores buttons by frame and no loads. A skip or an A pressed while
 something loads can land on another step on a slower machine. `TREC` was not changed for
@@ -80,11 +83,13 @@ stays at its first key and a panel whose camera would move fades in over at leas
 ### 5. `cargo xtask story`
 
 `check` fails on a missing image, voice, music, font or string (naming the panel and
-language), on an asset outside the panel's group, and on a caption past 40 % of its screen
-at 200 % text; it warns when the camera shows past a layer's edge, and reports each
+language), on an asset outside the panel's group, on two stories of one name, on a name
+over 56 bytes (`StoryBlob::new`'s), and on a caption past 40 % of its screen at 200 % text; it warns when the camera shows past a layer's edge, and reports each
 panel's texture memory on each console. `shot` renders a contact sheet per target, `play` opens
 a window, and `play --headless` prints the timeline and its hash. The editor's Story tab
-(opened on demand) shows the panels, a time bar and the picture per platform.
+(opened on demand) shows the panels, a time bar and the picture per platform. A panel that
+waits for A has no length of its own: `shot` and the tab show it for five seconds, or
+longer than its camera and twice its fade, so the preview is not the black of its fade.
 
 ## Consequences
 

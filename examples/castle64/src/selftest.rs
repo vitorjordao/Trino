@@ -9222,6 +9222,17 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
 pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
 /// `[groups.selftest_door]`: that scene's blob.
 pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("selftest_door");
+/// Every asset group the steps of this module load. A host that can't wait
+/// for one inside a step (the browser answers no request during a task)
+/// downloads them all first.
+pub const STEP_GROUPS: [trino_core::GroupId; 6] = [
+    LEVEL,
+    LEVEL2,
+    STRIDER_GROUP,
+    REPLAY_GROUP,
+    PHYSICS_GROUP,
+    DOOR_GROUP,
+];
 
 /// A house with an interior (issue #377, ADR 0133): the street is the
 /// exterior cell, the house one turned cell whose group is

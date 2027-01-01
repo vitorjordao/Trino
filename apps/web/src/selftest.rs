@@ -385,30 +385,26 @@ fn story_groups() -> [trino_core::GroupId; 4] {
     ["story_p1", "story_p2", "story_p3", "story_behind"].map(trino_core::GroupId::from_name)
 }
 
-/// One frame of `asset groups`: until both level groups downloaded and
+/// Every group a step loads: castle64's, then the story's.
+fn step_groups() -> impl Iterator<Item = trino_core::GroupId> {
+    castle64::selftest::STEP_GROUPS
+        .into_iter()
+        .chain(story_groups())
+}
+
+/// One frame of `asset groups`: until the steps' groups downloaded and
 /// decoded, pump; then unload them and run the consoles' check on the
 /// downloaded bundles (`Ok(true)` once it passed).
 fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
-    use castle64::selftest::{LEVEL, LEVEL2, PHYSICS_GROUP, REPLAY_GROUP, STRIDER_GROUP};
     use trino_core::LoadState;
     host.pump_groups();
-    let [p1, p2, p3, behind] = story_groups();
-    let states = [
-        LEVEL,
-        LEVEL2,
-        STRIDER_GROUP,
-        REPLAY_GROUP,
-        PHYSICS_GROUP,
-        p1,
-        p2,
-        p3,
-        behind,
-    ]
-    .map(|g| host.platform.group_state(g));
+    let states: Vec<_> = step_groups()
+        .map(|g| host.platform.group_state(g))
+        .collect();
     if states.contains(&LoadState::Failed) {
         return Err("asset groups: a bundle failed to download or decode".into());
     }
-    if states != [LoadState::Ready; 9] {
+    if states.iter().any(|s| *s != LoadState::Ready) {
         if frames > GROUP_WAIT_FRAMES {
             return Err(format!(
                 "asset groups: the bundles were not in after {frames} frames ({states:?})"
@@ -419,13 +415,9 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
     js::log(&format!(
         "TRINO_STEP:asset groups downloaded in {frames} frames"
     ));
-    host.platform.unload_group(LEVEL);
-    host.platform.unload_group(LEVEL2);
-    host.platform.unload_group(STRIDER_GROUP);
-    // The venue `physics cells` times (issue #115): downloaded, then
-    // loaded from memory by the step like the consoles' cartridge.
-    host.platform.unload_group(PHYSICS_GROUP);
-    for g in story_groups() {
+    // Downloaded: the steps load them from memory, like the consoles'
+    // cartridge (the venue `physics cells` times, the door's room).
+    for g in step_groups().filter(|g| *g != castle64::selftest::REPLAY_GROUP) {
         host.platform.unload_group(g);
     }
     host.pump_groups();
@@ -571,16 +563,7 @@ impl Run {
                 ));
                 // The animation steps' strider too (they run at the end of
                 // the consoles' check, on the downloaded bundles).
-                for g in [
-                    castle64::selftest::LEVEL,
-                    castle64::selftest::LEVEL2,
-                    castle64::selftest::STRIDER_GROUP,
-                    castle64::selftest::REPLAY_GROUP,
-                    castle64::selftest::PHYSICS_GROUP,
-                ]
-                .into_iter()
-                .chain(story_groups())
-                {
+                for g in step_groups() {
                     host.platform.load_group(g);
                 }
                 self.stage = Stage::Groups(0);

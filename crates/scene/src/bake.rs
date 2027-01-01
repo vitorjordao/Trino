@@ -7,11 +7,11 @@ use trino_core::DrawFlags;
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION,
     TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
-    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
-    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
-    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid,
-    node_surfaces, node_surfaces_with_cutoff, node_toon,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_ENV_V25_BYTES,
+    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
+    TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
+    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
+    has_material, node_cutoff, node_liquid, node_surfaces, node_surfaces_with_cutoff, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -163,6 +163,8 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let toon = items.iter().any(|it| has_toon(it));
     // A chunk (v22) sits behind every pointer the layouts before it have.
     let chunked = !chunks.is_empty();
+    // Painted masks (v25) sit behind v23's pointer, zero without one.
+    let painted = chunks.get(*b"PNTM").is_some();
     // The last two sit in v12's layout, and v16's holds it.
     let v12 = chunked
         || surfaces.is_some()
@@ -239,6 +241,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let chunks_at = out.len();
     if chunked {
         out.extend_from_slice(&[0; TSCN_ENV_CHUNKS_BYTES]);
+    }
+    if painted {
+        out.resize(TSCN_HEADER + TSCN_ENV_V25_BYTES, 0);
     }
 
     let mut strings = Vec::new();
@@ -557,6 +562,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         let (at, len) = chunks.write(&mut strings);
         out[chunks_at..chunks_at + 4].copy_from_slice(&at.to_le_bytes());
         out[chunks_at + 4..chunks_at + 8].copy_from_slice(&len.to_le_bytes());
+    }
+    if painted {
+        version = TSCN_PAINT_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);

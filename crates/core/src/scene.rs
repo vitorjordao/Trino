@@ -1022,6 +1022,11 @@ pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
 pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES;
 /// The version of a scene with a chunk directory (see [`TSCN_VERSION`]).
 pub const TSCN_CHUNKS_VERSION: u16 = 22;
+/// The version of a scene with painted masks, its `PNTM` chunk (issue #372).
+pub const TSCN_PAINT_VERSION: u16 = 25;
+/// Environment bytes of a v25 blob: a v22 one and the 8 of v23's surface set
+/// table, zero where there is none.
+pub const TSCN_ENV_V25_BYTES: usize = TSCN_ENV_V22_BYTES + 8;
 /// The chunk directory's (offset, length) in the environment (v22).
 pub const TSCN_ENV_CHUNKS_BYTES: usize = 8;
 /// Environment bytes of a v22 blob.
@@ -1195,6 +1200,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // with the first nine types, and a v18 one a v19 without the effects
     // section's pointer and the cameras section's.
     let env = match version {
+        TSCN_PAINT_VERSION => TSCN_ENV_V25_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
@@ -1667,7 +1673,13 @@ impl BakedScene {
         tscn_chunk(self.bytes, self.env, self.strings, tag)
     }
 
-    /// The blob's format version (8 to 22: the writer picks the lowest that
+    /// The painted nodes (`PNTM`, v25, issue #372): (node, mask blob)
+    /// records for [`NodeOpts::masks`]; empty without one.
+    pub fn masks(&self) -> &'static [[u8; 8]] {
+        self.chunk(*b"PNTM").map_or(&[], |c| c.as_chunks().0)
+    }
+
+    /// The blob's format version (8 to 25: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -2139,9 +2151,54 @@ pub fn draw_nodes_with(
     visible: u64,
     access: &NodeAccess,
 ) {
+    let mut opts = NodeOpts {
+        access,
+        ..NodeOpts::NONE
+    };
+    draw_nodes_opts(renderer, nodes, root, time, eye, visible, &mut opts);
+}
+
+/// What [`draw_nodes_opts`] may be told beside the nodes.
+pub struct NodeOpts<'a> {
+    /// The player's accessibility settings ([`draw_nodes_with`]).
+    pub access: &'a NodeAccess<'a>,
+    /// Painted instances (issue #372): (node, its mask blob), ascending by
+    /// node, as the scene's `PNTM` chunk holds them.
+    pub masks: &'a [[u8; 8]],
+}
+
+impl NodeOpts<'static> {
+    /// What [`draw_nodes_in`] draws.
+    pub const NONE: NodeOpts<'static> = NodeOpts {
+        access: &NodeAccess::NONE,
+        masks: &[],
+    };
+}
+
+/// The mask blob of node `node` among a `PNTM` chunk's records.
+pub fn mask_of(masks: &[[u8; 8]], node: usize) -> Option<u32> {
+    let word =
+        |r: &[u8; 8], at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
+    let node = u32::try_from(node).ok()?;
+    let at = masks.binary_search_by_key(&node, |r| word(r, 0)).ok()?;
+    Some(word(&masks[at], 4))
+}
+
+/// [`draw_nodes_in`] with all it may be told: the accessibility settings, and
+/// the painted instances' masks.
+pub fn draw_nodes_opts(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    root: &Mat34,
+    time: f32,
+    eye: Vec3,
+    visible: u64,
+    opts: &mut NodeOpts,
+) {
+    let access = opts.access;
     // The quality's LOD bias (1 on the consoles), read once per call.
     let bias = renderer.lod_bias();
-    for node in nodes {
+    for (_index, node) in nodes.iter().enumerate() {
         if !crate::vis::in_view(node.cell, visible) {
             continue;
         }
@@ -2190,6 +2247,12 @@ pub fn draw_nodes_with(
         if let Some(c) = cutoff {
             renderer.set_alpha_cutoff(Some(c));
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let mask = mask_of(opts.masks, _index);
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if mask.is_some() {
+            renderer.set_draw_mask(mask);
+        }
         match (pick, node.submesh_surfaces()) {
             // The node's own model, drawn under one material per submesh
             // (a LOD level is another model: it draws with `params`).
@@ -2208,6 +2271,10 @@ pub fn draw_nodes_with(
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         if cutoff.is_some() {
             renderer.set_alpha_cutoff(None);
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if mask.is_some() {
+            renderer.set_draw_mask(None);
         }
         if let Some(glow) = &node.glow {
             let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);

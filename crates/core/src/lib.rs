@@ -204,8 +204,8 @@ pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
 pub use runtime_texture::{TextureImage, TextureRefused, TextureWrite};
 pub use scene::{
-    BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOutline, SceneNode,
-    SubmeshSurfaces, Tags, node_access, node_surfaces,
+    BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOpts, NodeOutline,
+    SceneNode, SubmeshSurfaces, Tags, node_access, node_surfaces,
 };
 pub use scene_light::{
     LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,

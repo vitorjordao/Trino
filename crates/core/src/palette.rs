@@ -1,0 +1,307 @@
+//! Surface palettes (issue #367, ADR 0123): one material holds up to 16
+//! named surfaces, and each vertex of a model says which one it is (TMDL
+//! `SURF`). The PC and the Web sample the surfaces from two texture arrays;
+//! the consoles get each surface's mean color in the vertex colors, baked.
+//!
+//! This module reads the `TPAL` blob the bake writes for
+//! `assets/surfaces/<name>.palette.ron` (logical `surfaces/<name>`): the
+//! parameters, each entry's mean color and tint group, and the handles of
+//! the arrays' layers. It never allocates.
+//!
+//! Layout (little endian):
+//!
+//! ```text
+//!  0  "TPAL"
+//!  4  u8 version (1), u8 entries (1..=16), u8 layers, u8 zero
+//!  8  u16 width, u16 height          of every layer
+//! 12  f32 span_m, blend, dirt_scale, vary_scale_m, vary_brightness, vary_hue
+//! 36  u32 dirt texture (0: none)
+//! 40  4 tint colors, RGBA
+//! 56  entries × 16: mean RGB, u8 tint group (0 none, 1..=4),
+//!                   f32 uv_scale, f32 gloss, u32 zero
+//!  .. layers × u32 color layer
+//!  .. layers × u32 maps layer
+//! ```
+
+use crate::Color;
+use crate::asset::asset_id;
+use crate::render::SpriteId;
+
+/// The blob's first four bytes.
+pub const PALETTE_MAGIC: [u8; 4] = *b"TPAL";
+/// The layout this module reads.
+pub const PALETTE_VERSION: u8 = 1;
+/// Surfaces one palette holds: a vertex names one in 4 bits.
+pub const MAX_ENTRIES: usize = 16;
+/// Tint groups one palette has: the draw's four color slots
+/// (`ModelParams::palette`).
+pub const MAX_TINTS: usize = 4;
+/// Bytes before the entries.
+pub const HEADER: usize = 56;
+/// Bytes of one entry.
+pub const ENTRY_BYTES: usize = 16;
+
+/// The identity of a palette: the FNV-1a of its logical path
+/// (`surfaces/<name>`), like every asset handle.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct PaletteId(pub u32);
+
+impl PaletteId {
+    pub const fn from_name(name: &str) -> PaletteId {
+        PaletteId(asset_id(name))
+    }
+}
+
+/// The layers a texture array of `entries` surfaces has.
+///
+/// A square array of six layers (or a multiple) reads as a cube map in the
+/// OpenGL backend, and a one-layer array as a plain texture, so those get
+/// one more layer: the last entry again (the rule of the lamps' cube maps,
+/// ADR 0084). Every backend pads the same way.
+pub const fn array_layers(entries: usize) -> usize {
+    if entries == 1 || entries.is_multiple_of(6) {
+        entries + 1
+    } else {
+        entries
+    }
+}
+
+/// Bytes of the blob of a palette of `entries` surfaces.
+pub const fn blob_len(entries: usize) -> usize {
+    HEADER + entries * ENTRY_BYTES + array_layers(entries) * 8
+}
+
+/// Why a `TPAL` blob doesn't parse.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PaletteError {
+    Magic,
+    Version(u8),
+    Entries(u8),
+    Layers {
+        want: usize,
+        got: u8,
+    },
+    Length {
+        want: usize,
+        got: usize,
+    },
+    /// A number out of its range, or not finite.
+    Value(&'static str),
+    Tint {
+        entry: u8,
+        tint: u8,
+    },
+}
+
+/// One surface of a palette.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PaletteEntry {
+    /// The mean of the color layer's largest level, in linear light,
+    /// encoded back to sRGB: what a console draws.
+    pub mean: Color,
+    /// The color slot (1..=4) of `ModelParams::palette` that tints the
+    /// surface; 0: none.
+    pub tint: u8,
+    /// Multiplies the model's UVs for this surface.
+    pub uv_scale: f32,
+    /// Multiplies the gloss the surface's maps give.
+    pub gloss: f32,
+}
+
+/// How the surfaces vary over the world, so a long wall doesn't repeat.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Vary {
+    /// World meters one wave of the variation spans.
+    pub scale_m: f32,
+    /// How much brightness varies, 0..=1.
+    pub brightness: f32,
+    /// How far the hue turns, 0..=1 of a full turn.
+    pub hue: f32,
+}
+
+/// A parsed `TPAL` blob.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfacePalette<'a> {
+    bytes: &'a [u8],
+}
+
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+fn f32_at(b: &[u8], at: usize) -> f32 {
+    f32::from_bits(u32_at(b, at))
+}
+
+/// `v` is a number in `lo..=hi` (a NaN is not).
+fn within(v: f32, lo: f32, hi: f32, what: &'static str) -> Result<(), PaletteError> {
+    if v >= lo && v <= hi {
+        Ok(())
+    } else {
+        Err(PaletteError::Value(what))
+    }
+}
+
+/// The ranges of a palette's numbers, shared with the RON's validation.
+pub mod range {
+    /// `span_m` and `vary.scale_m`: world meters.
+    pub const METERS: (f32, f32) = (0.001, 10_000.0);
+    /// `blend`: how wide the height blend between two surfaces is.
+    pub const BLEND: (f32, f32) = (0.001, 1.0);
+    /// `dirt_scale` and `uv_scale`.
+    pub const SCALE: (f32, f32) = (0.000_1, 1_000.0);
+    /// `gloss`.
+    pub const GLOSS: (f32, f32) = (0.0, 4.0);
+    /// `vary.brightness` and `vary.hue`.
+    pub const SHARE: (f32, f32) = (0.0, 1.0);
+}
+
+impl<'a> SurfacePalette<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Result<SurfacePalette<'a>, PaletteError> {
+        if bytes.len() < HEADER || bytes[..4] != PALETTE_MAGIC {
+            return Err(PaletteError::Magic);
+        }
+        if bytes[4] != PALETTE_VERSION {
+            return Err(PaletteError::Version(bytes[4]));
+        }
+        let entries = bytes[5];
+        if entries == 0 || entries as usize > MAX_ENTRIES {
+            return Err(PaletteError::Entries(entries));
+        }
+        let n = entries as usize;
+        if bytes[6] as usize != array_layers(n) {
+            return Err(PaletteError::Layers {
+                want: array_layers(n),
+                got: bytes[6],
+            });
+        }
+        if bytes.len() != blob_len(n) {
+            return Err(PaletteError::Length {
+                want: blob_len(n),
+                got: bytes.len(),
+            });
+        }
+        let (w, h) = (u16_at(bytes, 8), u16_at(bytes, 10));
+        if !crate::mip::chainable(w as u32, h as u32) {
+            return Err(PaletteError::Value("size"));
+        }
+        let p = SurfacePalette { bytes };
+        use range::*;
+        within(p.span_m(), METERS.0, METERS.1, "span_m")?;
+        within(p.blend(), BLEND.0, BLEND.1, "blend")?;
+        within(p.dirt_scale(), SCALE.0, SCALE.1, "dirt_scale")?;
+        let v = p.vary();
+        within(v.scale_m, METERS.0, METERS.1, "vary.scale_m")?;
+        within(v.brightness, SHARE.0, SHARE.1, "vary.brightness")?;
+        within(v.hue, SHARE.0, SHARE.1, "vary.hue")?;
+        for i in 0..n {
+            let e = p.entry_at(i);
+            if e.tint as usize > MAX_TINTS {
+                return Err(PaletteError::Tint {
+                    entry: i as u8,
+                    tint: e.tint,
+                });
+            }
+            within(e.uv_scale, SCALE.0, SCALE.1, "uv_scale")?;
+            within(e.gloss, GLOSS.0, GLOSS.1, "gloss")?;
+        }
+        Ok(p)
+    }
+
+    /// Surfaces in the palette.
+    pub fn len(&self) -> usize {
+        self.bytes[5] as usize
+    }
+
+    /// A parsed palette has at least one surface.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Layers of each of the two arrays ([`array_layers`]).
+    pub fn layers(&self) -> usize {
+        self.bytes[6] as usize
+    }
+
+    /// Width and height of every layer.
+    pub fn size(&self) -> (u32, u32) {
+        (u16_at(self.bytes, 8) as u32, u16_at(self.bytes, 10) as u32)
+    }
+
+    /// World meters one repeat of a surface covers where a projection
+    /// (not the UVs) reads it.
+    pub fn span_m(&self) -> f32 {
+        f32_at(self.bytes, 12)
+    }
+
+    pub fn blend(&self) -> f32 {
+        f32_at(self.bytes, 16)
+    }
+
+    pub fn dirt_scale(&self) -> f32 {
+        f32_at(self.bytes, 20)
+    }
+
+    pub fn vary(&self) -> Vary {
+        Vary {
+            scale_m: f32_at(self.bytes, 24),
+            brightness: f32_at(self.bytes, 28),
+            hue: f32_at(self.bytes, 32),
+        }
+    }
+
+    /// The dirt texture the vertex's dirt fades in.
+    pub fn dirt(&self) -> Option<SpriteId> {
+        match u32_at(self.bytes, 36) {
+            0 => None,
+            id => Some(SpriteId(id)),
+        }
+    }
+
+    /// The palette's own tint colors, one per color slot (white where the
+    /// palette names fewer than four groups).
+    pub fn tints(&self) -> [Color; MAX_TINTS] {
+        core::array::from_fn(|i| {
+            let c = &self.bytes[40 + i * 4..44 + i * 4];
+            Color::rgba(c[0], c[1], c[2], c[3])
+        })
+    }
+
+    fn entry_at(&self, i: usize) -> PaletteEntry {
+        let b = &self.bytes[HEADER + i * ENTRY_BYTES..HEADER + (i + 1) * ENTRY_BYTES];
+        PaletteEntry {
+            mean: Color::rgb(b[0], b[1], b[2]),
+            tint: b[3],
+            uv_scale: f32_at(b, 4),
+            gloss: f32_at(b, 8),
+        }
+    }
+
+    /// Surface `i`; `None` past the last.
+    pub fn entry(&self, i: usize) -> Option<PaletteEntry> {
+        (i < self.len()).then(|| self.entry_at(i))
+    }
+
+    fn layer_at(&self, array: usize, i: usize) -> Option<SpriteId> {
+        let n = self.layers();
+        (i < n).then(|| {
+            let at = HEADER + self.len() * ENTRY_BYTES + (array * n + i) * 4;
+            SpriteId(u32_at(self.bytes, at))
+        })
+    }
+
+    /// The texture of layer `i` of the color array.
+    pub fn color_layer(&self, i: usize) -> Option<SpriteId> {
+        self.layer_at(0, i)
+    }
+
+    /// The texture of layer `i` of the maps array (normal x and y,
+    /// roughness, height).
+    pub fn maps_layer(&self, i: usize) -> Option<SpriteId> {
+        self.layer_at(1, i)
+    }
+}

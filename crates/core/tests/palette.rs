@@ -1,0 +1,145 @@
+//! `TPAL`, the table of a surface palette (issue #367, ADR 0123).
+
+use trino_core::Color;
+use trino_core::palette::{PaletteError, PaletteId, SurfacePalette, array_layers, blob_len};
+use trino_core::render::SpriteId;
+
+/// A palette of `n` surfaces the way the bake writes it.
+fn blob(n: usize) -> Vec<u8> {
+    let layers = array_layers(n);
+    let mut out = b"TPAL".to_vec();
+    out.extend_from_slice(&[1, n as u8, layers as u8, 0]);
+    out.extend_from_slice(&64u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    for v in [2.0f32, 0.2, 0.25, 6.0, 0.08, 0.03] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&7u32.to_le_bytes());
+    for i in 0..4u8 {
+        out.extend_from_slice(&[i, i, i, 255]);
+    }
+    for i in 0..n {
+        out.extend_from_slice(&[i as u8, 100, 200, (i % 5) as u8]);
+        out.extend_from_slice(&1.5f32.to_le_bytes());
+        out.extend_from_slice(&1.0f32.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+    }
+    for array in [1000u32, 2000] {
+        for i in 0..layers {
+            out.extend_from_slice(&(array + i.min(n - 1) as u32).to_le_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn layer_counts_never_read_as_a_cube_or_a_plain_texture() {
+    let counts: Vec<usize> = (1..=16).map(array_layers).collect();
+    assert_eq!(
+        counts,
+        [2, 2, 3, 4, 5, 7, 7, 8, 9, 10, 11, 13, 13, 14, 15, 16]
+    );
+    assert!(counts.iter().all(|&c| c > 1 && c % 6 != 0));
+}
+
+#[test]
+fn a_palette_reads_back() {
+    let bytes = blob(6);
+    assert_eq!(bytes.len(), blob_len(6));
+    let p = SurfacePalette::parse(&bytes).unwrap();
+    assert_eq!((p.len(), p.layers(), p.size()), (6, 7, (64, 32)));
+    assert_eq!((p.span_m(), p.blend(), p.dirt_scale()), (2.0, 0.2, 0.25));
+    assert_eq!(p.vary().brightness, 0.08);
+    assert_eq!(p.dirt(), Some(SpriteId(7)));
+    assert_eq!(p.tints()[3], Color::rgba(3, 3, 3, 255));
+    let e = p.entry(5).unwrap();
+    assert_eq!(e.mean, Color::rgb(5, 100, 200));
+    assert_eq!((e.tint, e.uv_scale, e.gloss), (0, 1.5, 1.0));
+    assert!(p.entry(6).is_none());
+    // The padded layer is the last surface's again.
+    assert_eq!(p.color_layer(6), Some(SpriteId(1005)));
+    assert_eq!(p.maps_layer(0), Some(SpriteId(2000)));
+    assert_eq!(p.color_layer(7), None);
+}
+
+#[test]
+fn a_damaged_palette_is_refused() {
+    let good = blob(2);
+    let with = |at: usize, value: u8| {
+        let mut bytes = good.clone();
+        bytes[at] = value;
+        SurfacePalette::parse(&bytes).err()
+    };
+    assert_eq!(with(0, b'X'), Some(PaletteError::Magic));
+    assert_eq!(with(4, 2), Some(PaletteError::Version(2)));
+    assert_eq!(with(5, 0), Some(PaletteError::Entries(0)));
+    assert_eq!(with(5, 17), Some(PaletteError::Entries(17)));
+    assert_eq!(with(6, 6), Some(PaletteError::Layers { want: 2, got: 6 }));
+    // Width 3: no mip chain.
+    assert_eq!(with(8, 3), Some(PaletteError::Value("size")));
+    // span_m's exponent byte raised: past its range.
+    assert_eq!(with(15, 0x7f), Some(PaletteError::Value("span_m")));
+    assert_eq!(with(59, 5), Some(PaletteError::Tint { entry: 0, tint: 5 }));
+    assert!(matches!(
+        SurfacePalette::parse(&good[..good.len() - 1]),
+        Err(PaletteError::Length { .. })
+    ));
+    assert_eq!(SurfacePalette::parse(&[]).err(), Some(PaletteError::Magic));
+}
+
+#[test]
+fn a_palette_is_named_by_its_logical_path() {
+    assert_eq!(
+        PaletteId::from_name("surfaces/town").0,
+        trino_core::asset_id("surfaces/town")
+    );
+}
+
+/// One triangle, with a `SURF` section when `surf` is given.
+fn triangle(flags: u32, surf: &[[u8; 4]]) -> Vec<u8> {
+    let mut out = b"TMDL".to_vec();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(&3u32.to_le_bytes());
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [0.0f32, 0.0, 1.0].repeat(3) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&[255; 12]);
+    for i in [0u16, 1, 2] {
+        out.extend_from_slice(&i.to_le_bytes());
+    }
+    if !surf.is_empty() {
+        out.extend_from_slice(b"SURF");
+        out.extend_from_slice(&(4 + 4 * surf.len() as u32).to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(surf.as_flattened());
+    }
+    out
+}
+
+#[test]
+fn surf_sections_parse_validate_and_survive_the_layout() {
+    use trino_core::{Mesh, MeshError};
+    let plain = triangle(0, &[]);
+    let mesh = Mesh::from_tmdl(&plain).unwrap();
+    assert!(!mesh.has_surf());
+    assert_eq!(mesh.surf(0), None);
+
+    let values = [[0, 0, 255, 0], [15, 200, 10, 7], [3, 255, 0, 255]];
+    let blob = triangle(0, &values);
+    let m = Mesh::from_tmdl(&blob).unwrap();
+    let back = Mesh::from_layout(&blob, &m.layout(&blob));
+    assert!(back.has_surf());
+    assert!((0..3).all(|i| back.surf(i) == Some(values[i])));
+
+    // Too short, unknown flags, or an entry no palette has.
+    let bad = |blob: Vec<u8>| Mesh::from_tmdl(&blob).err();
+    assert_eq!(bad(triangle(0, &values[..2])), Some(MeshError::BadSection));
+    assert_eq!(bad(triangle(1, &values)), Some(MeshError::BadSection));
+    assert_eq!(
+        bad(triangle(0, &[values[0], values[1], [16, 0, 0, 0]])),
+        Some(MeshError::BadSection)
+    );
+}

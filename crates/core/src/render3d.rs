@@ -141,6 +141,11 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   joint that owns vertices, in that joint's space at the bind pose. `u32
 ///   count`, then per entry `u8 joint, min f32*3, max f32*3`
 ///   ([`Mesh::joint_bounds`]). Not read by the T&L.
+/// - `SURF` (issue #367, ADR 0123; PC and Web only): what each vertex of a
+///   model with a surface palette is. `u32 flags` (0), then 4 bytes per
+///   vertex: entry (0..=15), dirt, occlusion (255: none), free
+///   ([`Mesh::surf`]). The consoles' bake puts the entries' mean colors in
+///   the vertex colors instead.
 /// - `HLPR` (issue #396, ADR 0114, after `SKEL`): helper joint rules
 ///   (twist and bend correctives) evaluated after clips, layers and foot IK.
 ///   Compiled out of N64 (`target_os = "none"`), skipped by older readers.
@@ -298,6 +303,10 @@ pub struct Mesh<'a> {
     /// as raw bytes (PC and Web only).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<&'a [[u8; 3]]>,
+    /// `SURF`: per-vertex surface values of a palette model (PC and Web
+    /// only).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf: Option<&'a [[u8; 4]]>,
     /// `SPRG` (issue #399): spring joint chains and body colliders (empty:
     /// none baked), checked once at parse. Compiled out of N64.
     #[cfg(not(target_os = "none"))]
@@ -374,6 +383,8 @@ pub struct MeshLayout {
     toon_attrs: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -421,6 +432,8 @@ impl MeshLayout {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: None,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -711,6 +724,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: true,
@@ -919,6 +934,27 @@ impl<'a> Mesh<'a> {
                         }
                     }
                 }
+                b"SURF" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        let end = v
+                            .checked_mul(4)
+                            .and_then(|b| b.checked_add(4))
+                            .ok_or(MeshError::BadSection)?;
+                        if len < end || rd_u32(body, 0) != 0 {
+                            return Err(MeshError::BadSection);
+                        }
+                        let surf: &[[u8; 4]] = body[4..end].as_chunks().0;
+                        // A shader indexes the palette with it.
+                        if surf
+                            .iter()
+                            .any(|s| s[0] as usize >= crate::palette::MAX_ENTRIES)
+                        {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.surf = Some(surf);
+                    }
+                }
                 b"HLPR" => {
                     #[cfg(not(target_os = "none"))]
                     {
@@ -985,6 +1021,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: self.toon_attrs.map(|a| span(a.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: self.surf.map(|s| span(s.as_flattened())),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -1041,6 +1079,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: l.toon_attrs.map(|a| a.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: l.surf.map(|s| s.get(blob).as_chunks().0),
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: l.opaque,
@@ -1105,6 +1145,7 @@ impl<'a> Mesh<'a> {
             wide: self.wide.map(|_| none),
             toon_attrs: self.toon_attrs.map(|_| none),
             toon_normals: self.toon_normals.map(|_| none),
+            surf: self.surf.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,
             skeleton,
@@ -1520,6 +1561,35 @@ impl<'a> Mesh<'a> {
         #[cfg(any(target_os = "none", target_os = "horizon"))]
         {
             false
+        }
+    }
+
+    /// Per-vertex surface values (`SURF` section: the model names a
+    /// surface palette, issue #367) present. Never on a console.
+    pub fn has_surf(&self) -> bool {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf.is_some()
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            false
+        }
+    }
+
+    /// Vertex `i`'s surface values `[entry, dirt, occlusion, free]`: which
+    /// surface of the palette it is (0..=15), how much dirt, how open it is
+    /// (255: not occluded) and one value for the game.
+    #[inline]
+    pub fn surf(&self, i: usize) -> Option<[u8; 4]> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf.map(|s| s[i])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
         }
     }
 

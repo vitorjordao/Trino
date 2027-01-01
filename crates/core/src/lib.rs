@@ -59,6 +59,8 @@ pub mod mip;
 pub mod netpad;
 pub mod options;
 pub mod pad;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod palette;
 pub mod particles;
 pub mod path;
 pub mod perf;

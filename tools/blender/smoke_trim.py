@@ -4,8 +4,10 @@
 #   (or: cargo xtask blender smoke)
 #
 # A curved cornice and a box are mapped with `map_faces` onto the `doorway`
-# layout: `model inspect --trim doorway` finds no strip problem. Then one face
-# is moved across two strips, and the gate fails naming the face and the strip.
+# layout, and the sides of a thick wall and of its mirrored twin (upright and
+# not mirrored): `model inspect --trim doorway` finds no strip problem. Then one
+# face is moved across two strips, and the gate fails naming the face and the
+# strip.
 #
 # Prints one JSON line `TRINO_BLENDER_SMOKE {...}` and exits non-zero on any failed gate.
 import bmesh, bpy, json, math, os, subprocess, sys, traceback
@@ -66,6 +68,41 @@ def main():
          len(seen["strips"]["cornice"]) == 8 and len(seen["strips"]["molding"]) == 1
          and not (seen["across"] or seen["padding"] or seen["outside"]),
          {k: len(v) for k, v in seen["strips"].items()})
+
+    # A wall with thickness, its four sides one ring, and its mirrored twin
+    # (a negative scale): every face upright and not mirrored.
+    def wall(name, scale):
+        wall = bpy.data.meshes.new(name)
+        x, y, z = 1.0, 0.25, (layout["strips"]["plank"]["h"] - 16) / layout["density"]
+        corners = [(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0),
+                   (-x, -y, z), (x, -y, z), (x, y, z), (-x, y, z)]
+        wall.from_pydata(corners, [], [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
+        wall.update()
+        wall.materials.append(bpy.data.materials["trim"])
+        o = bpy.data.objects.new(name, wall)
+        bpy.context.scene.collection.objects.link(o)
+        o.scale.x = scale
+        bpy.context.view_layer.update()
+        ns["map_faces"](o, [0, 1, 2, 3], "plank", along="x", layout=layout)
+        uvs = wall.uv_layers.active.data
+        wrong = []
+        for poly in wall.polygons:
+            loops = list(poly.loop_indices)
+            uv = [uvs[i].uv for i in loops]
+            area = sum(uv[i - 1].x * uv[i].y - uv[i].x * uv[i - 1].y for i in range(len(uv)))
+            high = [uvs[i].uv.y for i in loops if wall.vertices[wall.loops[i].vertex_index].co.z > 0]
+            low = [uvs[i].uv.y for i in loops if wall.vertices[wall.loops[i].vertex_index].co.z == 0]
+            # Seen from outside, a mirrored object's loops turn the other way.
+            if area * scale <= 0 or min(high) <= max(low):
+                wrong.append(poly.index)
+        seen = ns["report"](o, layout)
+        clean = not (seen["across"] or seen["padding"] or seen["outside"])
+        gate(f"trim_{name}", not wrong and clean and len(seen["strips"]["plank"]) == 4,
+             {"upside_down_or_mirrored": wrong, "plank": len(seen["strips"]["plank"])})
+        bpy.data.objects.remove(o, do_unlink=True)
+
+    wall("wall", 1.0)
+    wall("wall_mirrored", -1.0)
 
     def inspect(name):
         path = os.path.join(out_dir, name)

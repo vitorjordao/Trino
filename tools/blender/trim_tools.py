@@ -250,6 +250,15 @@ def _straighten(mesh, world, normals, chain, direction):
     mids = [(world[a] + world[b]) * 0.5 for a, b in rungs]
     if (mids[-1] - mids[0]).dot(direction) < 0:
         faces, rungs, mids = faces[::-1], rungs[::-1], mids[::-1]
+    # A picture has a top: where the strip's top would point down (a face
+    # turned the other way, a ring walked the other way), run the row back.
+    tilt = length = 0.0
+    for k, face in enumerate(faces):
+        step = mids[k + 1] - mids[k]
+        tilt += normals[face].cross(step).z
+        length += step.length
+    if tilt < -0.1 * length:
+        faces, rungs, mids = faces[::-1], rungs[::-1], mids[::-1]
     at = [0.0]
     for a, b in zip(mids, mids[1:]):
         at.append(at[-1] + (b - a).length)
@@ -278,6 +287,8 @@ def _unfold(mesh, world, normals, island, near, direction):
     if u.length < 1e-6:
         raise ValueError(f"face {first} is square to the direction: pick another `along`")
     u.normalize()
+    if normal.cross(u).z < -0.1:
+        u = -u  # the picture stays upright: the strip runs backwards here
     v = normal.cross(u).normalized()
     uv = {}
     for i in mesh.polygons[first].vertices:
@@ -310,7 +321,9 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     """Put `faces` (polygon indices) of `obj` on the strip `strip`.
 
     Each connected island is flattened, its length running along `along`
-    ("x", "y", "z", "-x"...; world axes) and laid along the sheet. `fit`:
+    ("x", "y", "z", "-x"...; world axes) and laid along the sheet. The picture
+    stays upright: on a face turned so that `along` would put the strip's top
+    down (the back of a wall), it runs the other way. `fit`:
     "auto" maps at the layout's density, shrinking a face too tall for the
     strip without stretching it, and fills a `Bevel` strip whatever the face's
     width; "fill" takes the strip's whole height; "density" keeps the density
@@ -335,8 +348,8 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     matrix = obj.matrix_world
     world = [matrix @ v.co for v in mesh.vertices]
     turn = matrix.to_3x3().inverted_safe().transposed()
-    flip = -1.0 if matrix.to_3x3().determinant() < 0 else 1.0
-    normals = {f: (turn @ mesh.polygons[f].normal).normalized() * flip for f in faces}
+    # The inverse transpose keeps a normal pointing out, mirrored objects too.
+    normals = {f: (turn @ mesh.polygons[f].normal).normalized() for f in faces}
     direction = _axis(along)
     islands, near = _islands(mesh, faces)
     done = []

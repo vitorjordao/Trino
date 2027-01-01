@@ -2,7 +2,6 @@
 # (issue #369, ADR 0125). Original art, generated here: no outside source.
 #
 #   blender --background --factory-startup --python tools/blender/trim_doorway.py
-#   (or: cargo xtask blender trim-doorway)
 #
 # It reads `assets/trims/doorway.trim.ron` (the strips are its, not this
 # file's), paints a dressed-stone and an oak sheet with their normal maps into

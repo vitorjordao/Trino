@@ -81,6 +81,12 @@ pub fn bake(
         facts: platform_boxes(assets_root, manifest).with_levels(&own),
         left_out: Vec::new(),
     };
+    // A model of another platform has its levels too: `lod: Auto` on it says
+    // nothing here, where neither is drawn.
+    for (name, _) in manifest.models.iter().filter(|(_, d)| d.lods.is_some()) {
+        let logical = format!("models/{name}");
+        out.facts.lods.entry(logical).or_default();
+    }
     for (name, _, tier) in models {
         let logical = format!("models/{name}");
         if own.is_idle_level(&logical) {

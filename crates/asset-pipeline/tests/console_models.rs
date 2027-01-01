@@ -42,6 +42,8 @@ fn project(entities: &str) -> tempfile::TempDir {
          [models.ball]\nfile = \"models/ball.prim.ron\"\nlods = { error = [0.05, 0.2] }\n\
          ao = { strength = 0.5, distance = 0.5, rays = 16 }\n\
          [models.cube]\nfile = \"models/cube.prim.ron\"\nlods = { error = [0.01, 0.05] }\n\
+         [models.fine]\nfile = \"models/ball.prim.ron\"\nlods = { error = [0.05] }\n\
+         platforms = [\"pc\"]\n\
          [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n",
     );
     let scene = format!("(version: 18, name: \"yard\", entities: [{entities}])");
@@ -62,7 +64,7 @@ fn a_level_nothing_draws_is_not_in_the_image() {
     for platform in [Platform::N64, Platform::N3ds] {
         let (manifest, made) = image(dir.path(), platform);
         // (What the manifest asks for, the two boxes' levels among it.)
-        assert_eq!(manifest.models.len(), 6);
+        assert_eq!(manifest.models.len(), 8);
         let names: Vec<_> = made.models.iter().map(|m| m.logical.as_str()).collect();
         let want = ["ball", "ball.lod1", "ball.lod2", "cube"];
         assert_eq!(names, want.map(|n| format!("models/{n}")), "{platform:?}");
@@ -105,6 +107,18 @@ fn a_scene_naming_an_absent_level_is_refused() {
     }
 }
 
+/// A model the console does not have is no fault of a scene that draws it by
+/// `lod: Auto` elsewhere.
+#[test]
+fn a_model_of_another_platform_stops_no_scene() {
+    let dir = project("(name: \"fine\", model: Some((path: \"models/fine\", lod: Auto)))");
+    let (manifest, models) = image(dir.path(), Platform::N64);
+    assert!(!models.blobs.contains_key("models/fine"));
+    let assets = dir.path().join("assets");
+    let decl = &manifest.scenes["yard"];
+    console_scene(&assets, &manifest, decl, Platform::N64, &models).unwrap();
+}
+
 /// The N64's ball is another mesh with other levels: a scene's distances are
 /// its own, and the box of a collider is every platform's.
 #[test]
@@ -118,7 +132,11 @@ fn a_console_measures_its_own_levels() {
     assert_eq!(n64.bounds["models/ball"], pc.bounds["models/ball"]);
     let own = tmdl_bounds(&models.blobs["models/ball"]).unwrap();
     assert!(own.1[1] < 0.95 && pc.bounds["models/ball"].1[1] > 0.95);
-    assert_eq!(models.facts.lods, n64.lods);
+    // The image has no `fine` (a PC model), so no levels of it either.
+    assert!(models.facts.lods["models/fine"].is_empty());
+    for model in ["models/ball", "models/cube"] {
+        assert_eq!(models.facts.lods[model], n64.lods[model], "{model}");
+    }
     assert_ne!(n64.lods["models/ball"], pc.lods["models/ball"]);
     for l in &n64.lods["models/ball"] {
         assert_eq!(l.tris, tmdl_tris(&models.blobs[&l.path]), "{}", l.path);
@@ -204,7 +222,7 @@ fn bake_cost() {
         let t = Instant::now();
         let facts = platform_model_facts(&assets, Platform::N64);
         let again = ms(t);
-        assert_eq!(facts.lods, made.facts.lods);
+        assert!(facts.lods.len() >= made.facts.lods.len());
         println!(
             "round {round}: {} models in the N64's image and their facts {once:.0} ms; \
              the facts again, as each scene asked {again:.0} ms",

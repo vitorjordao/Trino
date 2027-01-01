@@ -45,10 +45,10 @@ pub struct MeshHandle {
 }
 
 pub struct Assets<'a> {
-    export: &'a Export,
+    pub(super) export: &'a Export,
     mesh_names: BTreeMap<String, String>,
     material_names: BTreeMap<String, String>,
-    sprite_names: BTreeMap<String, String>,
+    pub(super) sprite_names: BTreeMap<String, String>,
     pub models: BTreeMap<String, ModelEntry>,
     model_keys: HashMap<String, Option<String>>,
     /// `name -> RON text`.
@@ -56,6 +56,8 @@ pub struct Assets<'a> {
     material_memo: HashMap<String, Option<MaterialInfo>>,
     /// `name -> PNG bytes`.
     pub sprites: BTreeMap<String, Vec<u8>>,
+    /// `name -> kind`, of the sprites that are no colors (ADR 0121).
+    pub sprite_kinds: BTreeMap<String, &'static str>,
     sprite_memo: HashMap<String, Option<String>>,
 }
 
@@ -108,6 +110,7 @@ impl<'a> Assets<'a> {
             materials: BTreeMap::new(),
             material_memo: HashMap::new(),
             sprites: BTreeMap::new(),
+            sprite_kinds: BTreeMap::new(),
             sprite_memo: HashMap::new(),
         }
     }
@@ -332,7 +335,9 @@ impl<'a> Assets<'a> {
         let (def, texture_ref, uv) = self.material_def(report, &name, from, doc, entry);
         let texture = texture_ref.and_then(|t| self.sprite(report, &name, doc, &t));
         let mut def = def;
-        def.texture = texture.clone();
+        def.texture = texture;
+        self.add_maps(report, &name, doc, entry, &mut def);
+        let texture = def.texture.clone();
         // Point filtering comes from the texture's import settings.
         let info = MaterialInfo {
             logical: format!("materials/{name}"),
@@ -415,19 +420,6 @@ impl<'a> Assets<'a> {
                     &scope,
                     "material files have no alpha cutoff: a mask is cut at one half (in code, `Renderer::set_alpha_cutoff`)",
                 );
-            }
-            for (field, what) in [
-                ("normal_map", "normal map"),
-                ("metallic_gloss_map", "metallic map"),
-                ("occlusion_map", "occlusion map"),
-            ] {
-                if !urp.at(field).is_null() {
-                    report.info(
-                        "unused_map",
-                        &scope,
-                        format!("the {what} is not used (the engine lights per vertex)"),
-                    );
-                }
             }
             let base = urp.at("base_map");
             let uv = UvTransform {
@@ -515,11 +507,7 @@ impl<'a> Assets<'a> {
         if let Some(done) = self.sprite_memo.get(&key) {
             return done.clone();
         }
-        let name = self
-            .sprite_names
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| "texture".into());
+        let name = self.sprite_name(doc, entry);
         let made = self.read_png(report, scope, &name, entry).map(|png| {
             self.sprites.insert(name.clone(), png);
             format!("sprites/{name}")
@@ -528,7 +516,12 @@ impl<'a> Assets<'a> {
         made
     }
 
-    fn read_png(
+    pub(super) fn sprite_name(&self, doc: &Document, entry: &Value) -> String {
+        let name = self.sprite_names.get(&key_of(doc, entry));
+        name.cloned().unwrap_or_else(|| "texture".into())
+    }
+
+    pub(super) fn read_png(
         &self,
         report: &mut Report,
         scope: &str,
@@ -620,7 +613,7 @@ fn pair(v: &Value, default: [f32; 2]) -> [f32; 2] {
     }
 }
 
-fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
+pub(super) fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut enc = png::Encoder::new(&mut out, img.width(), img.height());

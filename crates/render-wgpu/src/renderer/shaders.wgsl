@@ -365,12 +365,6 @@ fn mul_mix(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(mix(vec3<f32>(1.0), by, c.a), 1.0);
 }
 
-// Where a cutout draw's alpha is cut (ADR 0085): halfway below `first`, the
-// first alpha (0..=255) it keeps, so no rounding decides for a texel.
-fn cut_at(first: u32) -> f32 {
-    return select((f32(first) - 0.5) / 255.0, 0.5, first == 128u);
-}
-
 @fragment
 fn fs_tri(in: TriOut) -> @location(0) vec4<f32> {
     let c = tri_color(in);
@@ -380,12 +374,18 @@ fn fs_tri(in: TriOut) -> @location(0) vec4<f32> {
     return c;
 }
 
-// A draw under `Renderer::set_alpha_cutoff` (`fs_mesh_cut`): the first alpha
-// it keeps is above the texture's mode bits.
+// What `cut_out` takes: the first alpha above the texture's two mode bits and
+// the change of detail's five.
+fn tri_cut(mode: f32) -> u32 {
+    let bits = u32(mode + 0.5);
+    return (bits >> 8u) | (((bits >> 2u) & 31u) << 8u);
+}
+
+// A draw under `Renderer::set_alpha_cutoff` or `set_lod_fade` (`fs_mesh_cut`).
 @fragment
 fn fs_tri_cut(in: TriOut) -> @location(0) vec4<f32> {
     let c = tri_color(in);
-    if c.a < cut_at(u32(in.tex.x + 0.5) >> 8u) {
+    if cut_out(c.a, tri_cut(in.tex.x), in.clip.xy) {
         discard;
     }
     if globals.look == 1u {
@@ -632,7 +632,7 @@ fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_tri_lit_cut(in: LitOut) -> @location(0) vec4<f32> {
     let c = tri_lit_color(in);
-    if c.a < cut_at(u32(in.tex.x + 0.5) >> 8u) {
+    if cut_out(c.a, tri_cut(in.tex.x), in.clip.xy) {
         discard;
     }
     if globals.look == 1u {

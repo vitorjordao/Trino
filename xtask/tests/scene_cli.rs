@@ -999,3 +999,58 @@ fn scene_check_says_it_in_json() {
     assert_eq!(warning["entity"], serde_json::json!([0]));
     assert_eq!(warning["name"], "wall");
 }
+
+/// A console with a master of its own draws its levels from where *they* are
+/// a pixel off, and its budget says so (issue #376).
+#[test]
+fn scene_budget_draws_the_levels_of_each_platforms_master() {
+    use trino_asset_pipeline::{Platform, platform_model_facts};
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    project(p);
+    let assets = p.join("assets");
+    for (of, segments) in [("shared", 32), ("n64", 12)] {
+        let models = assets.join(of).join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let ball = format!("(shape: Sphere(radius: 1.0), segments: {segments})");
+        write(&models, "ball.prim.ron", &ball);
+    }
+    write(
+        &assets,
+        "manifest.toml",
+        "version = 1\n[models.ball]\nfile = \"models/ball.prim.ron\"\nlods = { error = [0.2] }\n",
+    );
+    let start = |platform| {
+        let facts = platform_model_facts(&assets, platform);
+        let error = facts.lods["models/ball"][0].error;
+        trino_scene::auto_start(error, &facts.bounds["models/ball"], 240.0)
+    };
+    // Between where the N64's own level starts and where the PC's would.
+    let (own, pc) = (start(Platform::N64), start(Platform::Pc));
+    assert!((own - pc).abs() > 0.2, "{own} and {pc}");
+    let far = (own + pc) * 0.5;
+    let scene = format!(
+        "(version: 18, name: \"yard\", environment: (camera: (eye: (0.0, 0.0, -{far:.3}), \
+         target: (0.0, 0.0, 0.0), fov: 60.0)), entities: [\
+         (name: \"ball\", model: Some((path: \"models/ball\", lod: Auto)))])"
+    );
+    write(&p.join("scenes"), "yard.scene.ron", &scene);
+    let o = xtask(&[
+        "--project",
+        p.to_str().unwrap(),
+        "scene",
+        "budget",
+        "scenes/yard.scene.ron",
+        "--platform",
+        "n64",
+        "--json",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    // (Full, a lighter level, an impostor, culled.)
+    let want = match own < pc {
+        true => [0, 1, 0, 0],
+        false => [1, 0, 0, 0],
+    };
+    assert_eq!(v[0]["lod"], serde_json::json!(want), "{v}");
+}

@@ -1698,7 +1698,7 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
         egui::ScrollArea::vertical()
             .max_height(320.0)
             .show(ui, |ui| {
-                for m in app.project.models.values() {
+                for m in app.project.own_models() {
                     let glyph = if m.is_proxy() {
                         icon::GHOST
                     } else {

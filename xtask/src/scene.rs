@@ -89,11 +89,15 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
 }
 
 /// Materials + prefabs from disk, plus baked model bounds (`Auto`
-/// colliders resolve against them).
+/// colliders resolve against them) and the PC's levels of detail.
 pub fn load_library(root: &Path) -> Library {
+    library_for(root, trino_asset_pipeline::Platform::Pc)
+}
+
+/// [`load_library`] with the levels `platform` makes of its own masters.
+fn library_for(root: &Path, platform: trino_asset_pipeline::Platform) -> Library {
     let mut lib = Library::load(root);
-    (lib.model_bounds, lib.model_submeshes) =
-        trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+    trino_asset_pipeline::platform_model_facts(&root.join("assets"), platform).fill(&mut lib);
     lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
@@ -451,7 +455,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let lib = load_library(root);
+    let pc = load_library(root);
     let assets = root.join("assets");
     let manifest = match trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")) {
         Ok(m) => m,
@@ -472,13 +476,18 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     let mut texel = Vec::new();
     let periods = std::cell::RefCell::new(Periods::default());
     for target in targets {
-        // Each platform's own models.
+        // Each platform's own models, and its levels of them.
         let models = platform_models(&assets, &manifest, target);
+        let platform = trino_asset_pipeline::Platform::of(target);
+        let levels = manifest.models.values().any(|d| d.lods.is_some());
+        let own = (levels && platform != trino_asset_pipeline::Platform::Pc)
+            .then(|| library_for(root, platform));
+        let lib = own.as_ref().unwrap_or(&pc);
         let mut meshes: std::collections::HashMap<u32, Vec<u8>> = models
             .iter()
             .map(|(name, blob)| (trino_core::asset_id(name), blob.clone()))
             .collect();
-        let mut resolved = resolve_for(&scene, &lib, 0.0, target);
+        let mut resolved = resolve_for(&scene, lib, 0.0, target);
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
         let row = |resolved: &Resolved, meshes: &std::collections::HashMap<u32, Vec<u8>>| {
             let mut b = trino_scene::budget::estimate(
@@ -498,17 +507,16 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b
         };
         rows.push(row(&resolved, &meshes));
-        let platform = trino_asset_pipeline::Platform::of(target);
         let goal = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
         let density = goal.and_then(|t| t.get(platform)).map(|_| {
             let textures = Textures::load(&assets, &manifest, platform);
-            texel::scene_surfaces(&scene, &lib, &manifest, target, &textures, &|id| {
+            texel::scene_surfaces(&scene, lib, &manifest, target, &textures, &|id| {
                 meshes.get(&id.0).map(Vec::as_slice)
             })
         });
         texel.push((target, density));
         if !no_products && products::wanted(&resolved) {
-            let made = scene_products(root, &manifest, file, &lib, &resolved, target, &models);
+            let made = scene_products(root, &manifest, file, lib, &resolved, target, &models);
             if let Some(p) = made.problems.first() {
                 eprintln!("error: {}", p.message);
                 return ExitCode::FAILURE;
@@ -632,7 +640,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     .and_then(|(_, t)| t.as_ref())
                     .map_or(String::new(), |t| format!(",\"texel_density\":{}", texel_json(t)));
                 format!(
-                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}{texel}}}",
+                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}{texel}}}",
                     b.target.key(),
                     b.target.hw_tier().key(),
                     b.model_bytes,
@@ -646,6 +654,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     b.tnl.culled,
                     b.billboards,
                     b.lod,
+                    b.lod_tris,
                     b.rsp_draws,
                     b.rsp_tris,
                     b.cpu_draws,
@@ -732,6 +741,9 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b.billboards,
             b.lod
         );
+        if let Some(line) = trino_scene::budget::lod_line(b) {
+            println!("       {line}");
+        }
         // The tier's hardware and the models' share of its RAM (#54).
         if let Some(line) = trino_scene::budget::hardware_line(b.target) {
             println!("       {line}");

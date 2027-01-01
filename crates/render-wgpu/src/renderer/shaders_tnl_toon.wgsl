@@ -32,7 +32,7 @@ struct MeshToonOut {
     @location(3) normal: vec3<f32>,
     @location(4) base: vec4<f32>,
     // x: gloss 0..1, y: light set | mask << 5 | metal << 13, z: detail scale,
-    // w: alpha cutoff.
+    // w: `cut_out`'s.
     @location(5) @interpolate(flat) params: vec4<f32>,
     // x: per-vertex ramp bias (0..1, 128/255 = neutral), y: fog factor (0..1),
     // z: 1 when multiply blend, w: unused.
@@ -152,7 +152,7 @@ fn fs_mesh_toon(in: MeshToonOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_mesh_toon_cut(in: MeshToonOut) -> @location(0) vec4<f32> {
     let c = mesh_toon_color(in);
-    if c.a < in.params.w {
+    if cut_out(c.a, u32(in.params.w + 0.5), in.clip.xy) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

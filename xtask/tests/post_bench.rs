@@ -181,6 +181,12 @@ impl Renderer for WithPost<'_, '_> {
     fn lod_bias(&self) -> f32 {
         self.r.lod_bias()
     }
+    fn lod_view(&self) -> f32 {
+        self.r.lod_view()
+    }
+    fn set_lod_fade(&mut self, fade: Option<trino_core::LodFade>) -> bool {
+        self.r.set_lod_fade(fade)
+    }
 }
 
 #[test]

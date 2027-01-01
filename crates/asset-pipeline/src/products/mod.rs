@@ -252,10 +252,30 @@ pub struct GenNode {
     pub cell: u8,
     pub material: Option<String>,
     pub params: ModelParams,
-    /// `(distance, model)`, into [`Products::models`]; `None` = cull.
-    pub lod: Vec<(f32, Option<usize>)>,
+    /// `(distance, reach, model)`, the model into [`Products::models`] (`None`
+    /// = cull). A level worked out from its error has the reach of its object
+    /// ([`LodItem::reach`]), which the picker needs to move it with the lines of
+    /// the picture (ADR 0132 §3): [`GenNode::level`]. 0 is a distance that holds
+    /// everywhere.
+    pub lod: Vec<(f32, f32, Option<usize>)>,
     /// Into [`Products::blobs`].
     pub blob: Option<usize>,
+}
+
+impl GenNode {
+    /// The level `model` of a node at `matrix` whose full mesh has the box
+    /// `bounds`, drawn from where `error` metres of its mesh are `pixels` of the
+    /// nominal picture: what `lod: Auto` gives a level of the manifest.
+    pub fn level(
+        matrix: &Mat34,
+        bounds: &trino_scene::ModelBounds,
+        error: f32,
+        pixels: f32,
+        model: usize,
+    ) -> (f32, f32, Option<usize>) {
+        let (distance, reach) = trino_scene::auto_level(matrix, bounds, error, pixels);
+        (distance, reach, Some(model))
+    }
 }
 
 /// Data a stage made that is no mesh: `TPNM` masks, `TFOL` patches.
@@ -497,7 +517,7 @@ fn finish(p: &mut Products, resolved: &Resolved) {
     for n in &mut p.nodes {
         n.model = at(&model, n.model);
         n.blob = n.blob.map(|b| at(&blob, b));
-        for (_, m) in &mut n.lod {
+        for (_, _, m) in &mut n.lod {
             *m = m.map(|m| at(&model, m));
         }
     }
@@ -636,8 +656,9 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
         let lod = node
             .lod
             .iter()
-            .map(|&(distance, model)| LodItem {
+            .map(|&(distance, reach, model)| LodItem {
                 distance,
+                reach,
                 draw: match model.and_then(|i| products.models.get(i)) {
                     Some(m) => LodDraw::Model(m.id, m.name.clone()),
                     None => LodDraw::Cull,

@@ -21,7 +21,7 @@ If you learn something new, update this skill and `tools/blender/` in the same s
 | Lighting | Engine-side: `Gouraud`, `Flat` or `Unlit` materials (`assets/materials/*.material.ron`), per vertex on the consoles; on the PC and the Web highlights, lamps and the maps of a surface are per pixel | Model for the faceted look; the material (not Blender) decides shading. |
 | Animation | **Rigid skeleton**: each vertex follows exactly one joint. Skins: heaviest weight wins. No skin + animations: **every scene node is a joint** | Rigid parts (one object per moving part) or an armature with weight 1.0 per vertex. Blended weights crack at joints — or opt into `skinning = "smooth"` in the manifest (two joints per vertex, ~3% more CPU per draw; `model inspect --smooth` reports blended vertices) for meshes that must bend (tails, cloth strips). |
 | Limits | ≤ **32 joints** (the PC and the Web take **128** with `skinning = "smooth4"`: four weights per vertex, issue #178; the N64 and the 3DS refuse a rig over 32 at the bake, so give them a reduced model as a variant), **one skin**, ≤ **65 535 vertices**, triangles only, no morph targets, CUBICSPLINE tangents dropped | Merge static parts into their parent; LINEAR keys. |
-| Budget | The **N64 cost estimate** `model inspect` prints (CPU T&L ≈ 7 µs/vertex + 17 µs/triangle + 0.18 ms/draw, + ~37 µs per visible triangle) — `model inspect` no longer prints a triangle-cap percentage | A 30 fps frame affords roughly 550–650 triangles of CPU T&L today, fewer with many draws: props tens of tris, characters well under 100 (castle64's boar: 70 tris ≈ 2.5 ms; the player is 5 draws, 138 tris ≈ 5 ms of T&L). Heavier art needs a `lod` level, or waits for RSP T&L (BACKLOG). |
+| Budget | The **N64 cost estimate** `model inspect` prints (CPU T&L ≈ 7 µs/vertex + 17 µs/triangle + 0.18 ms/draw, + ~37 µs per visible triangle) — `model inspect` no longer prints a triangle-cap percentage | A 30 fps frame affords roughly 550–650 triangles of CPU T&L today, fewer with many draws: props tens of tris, characters well under 100 (castle64's boar: 70 tris ≈ 2.5 ms; the player is 5 draws, 138 tris ≈ 5 ms of T&L). Heavier art needs levels of detail: the bake makes them (`lods`, below). |
 | Format | glTF 2.0 (`.glb`), Y-up, right-handed, meters | Export with the exporter's Y-up option; 1 Blender unit = 1 m. |
 | World & facing | Trino's world is **Y-up, left-handed** (+X right, +Y up, +Z forward); **Blender −Y = glTF +Z = Trino +Z** (verified by `cargo xtask blender smoke`). Without `mirror_x`, glTF's right-handed coordinates copy as-is and draw mirrored left-to-right | Model the front looking at Blender's −Y (Front view, numpad 1). Set `mirror_x = true` in `[models.<name>]` so the bake negates X (`S = diag(-1, 1, 1)` — positions, normals, winding, skeleton, inverse binds, clips, bounds, collision) and the model draws exactly as Blender shows it. |
 | Clip timing | Each clip starts at its **first keyframe** (Blender exports from frame 1 = 1/24 s; the bake removes the offset) | Key from frame 1 (or 0); close loops by repeating the first key `length` frames later. |
@@ -104,6 +104,19 @@ Python console or `blender --background file.blend --python script.py`.
   hip, hinge, axle. Static decorations: join them into their parent (Ctrl+J) to save joints.
 - Scale: real meters (`proxies/hero-capsule` is 1.7 m). Root origin at the base (y = 0).
 - Budget gate: `report` triangles; keep repeated props small.
+
+### Texel density before unwrapping (issue #363, ADR 0120)
+
+Read the project's `[art] texel_density` first: it fixes the size of the UVs. A face
+`L` metres long that should get `d` px/m with an `S`-pixel texture covers `L * d / S`
+repeats (a 2 m wall at 256 px/m with a 512² texture: UVs 0..1; with a 256² tile: 0..2).
+
+- **Tile instead of enlarging.** Walls, floors and roofs repeat a small tile; only what
+  a player looks at closely gets unique UVs.
+- Keep U and V even (`cargo xtask model inspect models/x` prints the stretch; 1 is
+  none) and the densities of neighboring parts alike (median, 5th, 95th percentile).
+- The texture table and its costs are in `add-asset`. Run `model inspect` after
+  exporting, before dressing the scene: it is the gate between modeling and dressing.
 
 ### Pay only for faces a camera can see (N64)
 
@@ -338,6 +351,30 @@ about the origin.
 5. Textured model: add `texture = "sprites/<tile>"` to its `[models.*]` entry (UVs from
    `TEXCOORD_0`), declare the sprite (`formats = { n64 = "CI4" }` or `CI8`), or set
    `texture` in a material to swap it per entity.
+
+## Levels of detail: what to leave to the bake (#376, ADR 0132)
+
+`lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on `[models.x]` makes the lighter meshes
+(`models/x.lod1..3`) at the bake. Don't model them, and don't thin the model for the distance: model
+what is seen near.
+
+- **What goes first** is what is smallest, in metres: chamfers, then displaced edges, the outline
+  last. So chamfers and stones that stand out cost nothing far away: model them.
+- **Say what must stay** with a float vertex attribute `_LOD` (0..1, exported with
+  `export_attributes=True`): 1 is never touched, less makes a point dearer. Paint it on cuts that
+  are there only for vertex light (a wall lit by a torch at run time): the bake can't know of the
+  torch and takes them away.
+- **Parts that meet** keep their open edges (`lock = "borders"`, the default), so neighbors at
+  different levels show no gap. That needs the edge to *be* open: a part closed with a cap where it
+  meets the next one has no border there. Put a `snap.*` marker on that face, its +Z out of it
+  (the kit's socket): the outline in its plane stays. Without one, use `lock = "all"`.
+- **Gravel, leaves, shingles:** loose parts under the error go a few at a time, never the heap. A heap
+  still costs its triangles far away: end its chain in an impostor or a flat piece by hand.
+- **Still model by hand** a level whose shape is another one: a tree that becomes two crossed cards,
+  a rig with fewer parts. Write it in the scene's `lod` list, or let an impostor end the chain.
+- `model inspect models/x` prints each level: triangles, error and where it starts. A level that
+  takes nothing away is told ("no lighter than the one before"): its error is too small for this
+  model, whose details are bigger.
 
 ## Variants
 

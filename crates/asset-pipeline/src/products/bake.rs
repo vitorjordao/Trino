@@ -11,7 +11,7 @@ use super::{
 };
 use crate::bake::BakedEntry;
 use crate::manifest::BlobDecl;
-use crate::model::{ModelBoundsMap, ModelMapsMap, SubmeshCounts};
+use crate::model::ModelFacts;
 use crate::record::{Session, UnitBake};
 use crate::{Manifest, Platform};
 
@@ -22,10 +22,7 @@ pub(crate) struct SceneBake<'a, 's> {
     pub manifest: &'a Manifest,
     pub platform: Platform,
     pub session: &'a Session<'s>,
-    pub bounds: &'a ModelBoundsMap,
-    pub submeshes: &'a SubmeshCounts,
-    /// The surfaces the manifest gives its models (issue #365).
-    pub maps: &'a ModelMapsMap,
+    pub facts: &'a ModelFacts,
     /// The models this bake wrote, `(logical path, file)`.
     pub models: &'a [(String, String)],
 }
@@ -35,13 +32,7 @@ impl SceneBake<'_, '_> {
     /// products' entries, then its TSCN's.
     pub fn bake(&self, logical: &str, id: u32, decl: &BlobDecl) -> Result<Vec<BakedEntry>, String> {
         let project = self.assets_root.parent().unwrap_or(Path::new(""));
-        let lib = crate::model::scene_library(
-            self.assets_root,
-            &decl.file,
-            self.bounds.clone(),
-            self.submeshes.clone(),
-            self.maps.clone(),
-        )?;
+        let lib = crate::model::scene_library(self.assets_root, &decl.file, self.facts.clone())?;
         let target: Target = self.platform.into();
         let (scene, mut resolved) = resolve_scene(project, &decl.file, &lib, target, None)?;
         let mut entries = Vec::new();

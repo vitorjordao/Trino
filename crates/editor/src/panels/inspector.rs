@@ -57,8 +57,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     ui.data_mut(|d| d.insert_temp(egui::Id::new(SHOWN), shown));
     let model_names: Vec<(String, bool)> = app
         .project
-        .models
-        .values()
+        .own_models()
         .map(|m| (m.logical.clone(), m.is_proxy()))
         .collect();
     let model_infos: Vec<crate::panels::platforms::ModelInfo> = app
@@ -94,6 +93,32 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ]
         },
     );
+    // The entity's texel density per platform (issue #363), when the
+    // project declares a target.
+    let texel_rows = {
+        let small = app.resolved.items.len() <= crate::later::IN_FRAME;
+        let content = app.content();
+        let (consoles, project) = (&app.console_models.1, &app.project);
+        let assets = project.assets_dir();
+        let asked = crate::texel::Asked {
+            assets: &assets,
+            generation: project.generation,
+            document: app.doc.id(),
+            content,
+            path,
+            small,
+            scene: &app.doc.scene,
+            lib: &app.lib,
+        };
+        app.texel.reading(ui.ctx(), asked, || crate::texel::Meshes {
+            consoles: consoles.clone(),
+            models: project
+                .models
+                .values()
+                .map(|m| (m.id, m.tmdl.clone()))
+                .collect(),
+        })
+    };
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
@@ -143,8 +168,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let shown = crate::tools::knobs::items_of(&app.resolved.items, path);
     let place = shown.iter().find(|i| i.name == draw_name);
     // (It has nothing of a hidden one.)
+    let drawn = place.map_or(Vec::new(), |i| i.lod.clone());
     let place = place.map(|i| i.matrix);
     let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
+    // The levels the bake made of its model, and how large it is there.
+    let base = app.doc.scene.get(path).and_then(|e| e.model.as_ref());
+    let made = base.map(|m| crate::panels::levels::made(&app.project, &m.path));
+    let made = made.unwrap_or_default();
+    let scale = place.map_or(1.0, |m| m.max_scale());
     let prop_choices = props::Choices {
         place,
         scene: &app.resolved,
@@ -585,27 +616,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .as_ref()
                     .filter(|(p, _)| p.as_slice() == path)
                     .map(|(_, d)| *d);
-                match &mut m.lod {
-                    trino_scene::art::LodChain::Levels(levels) => {
-                        crate::panels::lod::ui(
-                            ui,
-                            levels,
-                            &crate::panels::lod::Choices {
-                                models: &model_infos,
-                                impostors: &impostor_names,
-                                base,
-                            },
-                            &mut preview,
-                        );
-                    }
-                    // (Looking at it must not turn it into an empty list.)
-                    trino_scene::art::LodChain::Auto(_) => {
-                        ui.label("Levels from the model's bake.");
-                        if ui.button("Set levels by hand").clicked() {
-                            m.lod = Default::default();
-                        }
-                    }
-                }
+                let choices = crate::panels::lod::Choices {
+                    models: &model_infos,
+                    impostors: &impostor_names,
+                    base,
+                    made: &made,
+                    scale,
+                    drawn: &drawn,
+                };
+                crate::panels::lod::chain(ui, &mut m.lod, &choices, &mut preview);
                 *lod_preview = preview.map(|d| (path.to_vec(), d));
             });
             if focus.as_deref() == Some("lod") {
@@ -1128,6 +1147,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             egui::Rect::from_min_size(top, Vec2::new(1.0, ui.clip_rect().height() - 8.0)),
             Some(egui::Align::TOP),
         );
+    }
+
+    // (Its own card: a prefab instance has no Model card.)
+    if !texel_rows.is_empty() {
+        card().show(ui, |ui| texel_density_rows(ui, &texel_rows));
     }
 
     // Add component.
@@ -2478,6 +2502,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     ];
     let mut proxy = m.proxy.clone();
     let baked_ao = m.ao.clone();
+    let level = m.lod.clone();
     let grading = m.grading.clone();
 
     card().show(ui, |ui| {
@@ -2539,7 +2564,23 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         }
     });
     ui.add_space(8.0);
+    // A level the bake made has no entry of its own to edit.
+    if let Some((of, error)) = level {
+        card().show(ui, |ui| {
+            let says = format!(
+                "A level of detail the bake made of `{of}`, {} from it",
+                crate::panels::levels::metres(error)
+            );
+            ui.label(RichText::new(says).color(c::TEXT_WEAK));
+            if ui.button(format!("{}  Show {of}", icon::CUBE)).clicked() {
+                app.asset_sel = Some(AssetSel::Model(of));
+                app.inspect_focus = Some("lods".into());
+            }
+        });
+        return;
+    }
     crate::panels::impostor::section(app, ui, logical, tris, verts);
+    crate::panels::levels::section(app, ui, &name);
     baked_ao_section(app, ui, &name, baked_ao.as_ref());
 
     if let Some(p) = &mut proxy {
@@ -3678,6 +3719,28 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
             egui::Rect::from_min_size(top, Vec2::new(1.0, 1.0)),
             Some(egui::Align::TOP),
         );
+    }
+}
+
+/// The selection's texel density (issue #363): a line per platform the
+/// project targets, the surface furthest from it; every surface and the
+/// resizing help on hover. Nothing without `[art] texel_density`.
+fn texel_density_rows(ui: &mut egui::Ui, rows: &[crate::texel::Row]) {
+    use trino_core::texel_density::Verdict;
+    ui.set_width(ui.available_width());
+    ui.label(
+        RichText::new("Texel density")
+            .size(11.5)
+            .color(c::TEXT_FAINT),
+    );
+    for row in rows {
+        let color = match row.verdict {
+            Some(Verdict::Ok) => c::OK,
+            Some(_) => c::WARN,
+            None => c::TEXT_FAINT,
+        };
+        ui.add(egui::Label::new(RichText::new(&row.text).size(11.5).color(color)).truncate())
+            .on_hover_text(&row.detail);
     }
 }
 

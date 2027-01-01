@@ -505,7 +505,7 @@ fn maps_that_shade_nothing_are_told() {
             None => drop(std::fs::remove_file(toml)),
         }
         let mut lib = trino_scene::Library::load(root);
-        lib.model_maps = trino_asset_pipeline::manifest_model_maps(&assets);
+        lib.model_maps = trino_asset_pipeline::manifest_model_facts(&assets).maps;
         let mut check = Checker::new(root, &lib);
         for file in scene_files(root) {
             check.scene_file(&file);
@@ -625,7 +625,8 @@ fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
         let manifest = Manifest::load(&manifest_path).unwrap();
         let decl = &manifest.scenes["s"];
         [Platform::N64, Platform::N3ds].map(|p| {
-            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p)
+            let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p, &facts)
         })
     };
     for baked in graded(2) {
@@ -634,5 +635,29 @@ fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
     for baked in graded(3) {
         let e = baked.unwrap_err();
         assert!(e.contains("has 2 submeshes"), "{e}");
+    }
+}
+
+/// A level of detail has its model's submeshes, and an entity that draws the
+/// level a material for each, on a console too.
+#[test]
+fn a_level_named_by_an_entity_takes_a_material_per_submesh() {
+    let dir = tempfile::tempdir().unwrap();
+    project_with_surfaces(dir.path(), 0, 2);
+    let edit = |file: &str, from: &str, to: &str| {
+        let at = dir.path().join(file);
+        let text = std::fs::read_to_string(&at).unwrap();
+        assert!(text.contains(from));
+        std::fs::write(at, text.replace(from, to)).unwrap();
+    };
+    let submeshes = "submeshes = true\n";
+    let with = "submeshes = true\nlods = { error = [0.01] }\n";
+    edit("assets/manifest.toml", submeshes, with);
+    edit("scenes/s.scene.ron", "models/house", "models/house.lod1");
+    let assets = dir.path().join("assets");
+    for p in [Platform::Pc, Platform::Web, Platform::N64, Platform::N3ds] {
+        let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+        assert_eq!(facts.submeshes.get("models/house.lod1"), Some(&2), "{p:?}");
+        trino_asset_pipeline::bake_scene_for(&assets, "scenes/s.scene.ron", p).unwrap();
     }
 }

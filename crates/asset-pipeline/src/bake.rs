@@ -714,10 +714,9 @@ fn bake_in(
         }
     }
 
-    // Model bounds for baked scenes' `Auto` colliders, collected as models
-    // bake (no second bake per scene).
-    let mut model_bounds = BTreeMap::new();
-    let mut model_submeshes = BTreeMap::new();
+    // What baked scenes ask of the models (`Auto` colliders, levels of
+    // detail), collected as they bake (no second bake per scene).
+    let mut facts = crate::model::ModelFacts::default();
     let mut models = Vec::new();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
@@ -731,8 +730,11 @@ fn bake_in(
         }
         models.push((logical, id, decl));
     }
+    let names = models.iter().filter_map(|m| m.0.strip_prefix("models/"));
+    let sources = crate::model::ModelSources::new(&manifest, names);
     let baked = crate::par::map_ordered(threads, &models, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
+        let name = logical.strip_prefix("models/").unwrap_or(&logical);
         let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
         let inputs = || {
             let mut files = model_inputs(assets_root, platform, &decl.file)?;
@@ -742,26 +744,28 @@ fn bake_in(
             Some(files)
         };
         let key = logical.clone();
-        session.unit(&key, &(decl, lut), inputs, || {
+        // (Other levels of it are not another mesh: each has its own entry.)
+        let settings = crate::manifest::ModelDecl {
+            lods: None,
+            ..(*decl).clone()
+        };
+        let made = session.unit(&key, &(settings, lut), inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
-            let short = logical.strip_prefix("models/").unwrap_or(&logical);
-            let mut model_opts = decl.options_for(platform, short);
+            let mut model_opts = decl.options_for(platform, name);
             model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
-            let blob = crate::model::bake_model(&source, &model_opts)?;
-            let bounds = crate::model::tmdl_bounds(&blob);
-            let submeshes = crate::model::tmdl_submeshes(&blob);
+            let (blob, lod_error) = sources.bake(&manifest, name, &source, &model_opts)?;
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // The consoles' graded colors, for the PC's console profiles
             // (issue #64); the PC itself grades the frame.
             let graded = match (&decl.grading, platform, opts.console_grading) {
                 (Some(g), Platform::Pc, true) => {
-                    let mut graded_opts = decl.options_for(platform, short);
+                    let mut graded_opts = decl.options_for(platform, name);
                     graded_opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
-                    let twin = crate::model::bake_model(&source, &graded_opts)?;
+                    let (twin, _) = sources.bake(&manifest, name, &source, &graded_opts)?;
                     let file = format!("{id:08x}.graded.model");
                     changed |= session.write(&file, &twin)?;
                     Some(file)
@@ -786,21 +790,16 @@ fn bake_in(
             };
             Ok(UnitBake {
                 entries: vec![entry],
-                bounds,
-                submeshes,
-                extra: Vec::new(),
+                ..UnitBake::of_model(&blob, lod_error)
             })
-        })
+        });
+        sources.done(&manifest, name);
+        made
     });
-    for ((logical, ..), result) in models.iter().zip(baked) {
+    for ((logical, _, decl), result) in models.iter().zip(baked) {
         match result {
             Ok(made) => {
-                if let Some(b) = made.bounds {
-                    model_bounds.insert(logical.clone(), b);
-                }
-                if made.submeshes > 0 {
-                    model_submeshes.insert(logical.clone(), made.submeshes);
-                }
+                facts.add(logical, decl, &made);
                 report.entries.extend(made.entries);
             }
             Err(e) => errors.push(e),
@@ -1062,6 +1061,7 @@ fn bake_in(
         }
         scenes.push((logical, id, decl));
     }
+    facts.settle();
     // The models above, which the scenes' products are made from (#381).
     let model_files: Vec<(String, String)> = report
         .entries
@@ -1069,7 +1069,7 @@ fn bake_in(
         .filter(|e| e.kind == "model")
         .map(|e| (e.logical.clone(), e.file.clone()))
         .collect();
-    let model_maps = match scenes.is_empty() {
+    facts.maps = match scenes.is_empty() {
         true => Default::default(),
         false => crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
             let logical = format!("models/{name}");
@@ -1083,9 +1083,7 @@ fn bake_in(
         manifest: &manifest,
         platform,
         session,
-        bounds: &model_bounds,
-        submeshes: &model_submeshes,
-        maps: &model_maps,
+        facts: &facts,
         models: &model_files,
     };
     let baked = crate::par::map_ordered(threads, &scenes, |(logical, id, decl)| {
@@ -1188,6 +1186,9 @@ fn bake_in(
         }
         if let Some(f) = &e.n64_format {
             index.push_str(&format!("n64_format = \"{f}\"\n"));
+        }
+        if let Some((of, error)) = facts.level(&e.logical) {
+            index.push_str(&format!("lod_of = \"{of}\"\nlod_error = {error:?}\n"));
         }
     }
     session

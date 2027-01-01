@@ -91,6 +91,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **An entity's level of detail holds on for 10 % of its distance** (every target,
+  [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
+  `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
+  until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
+  `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
+
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
@@ -278,6 +284,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
+  GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
+  `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a
+  scene draws each from where its error is one pixel, for the object's scale, the picture's lines and
+  the camera's angle. On the PC and the Web the change takes a quarter of a second, in the shadow
+  maps too: `Renderer::set_lod_fade`, then `draw_nodes_opts` with a `LodState` a node, or
+  `EntityStore::draw_in_opts` with a `LodStates`, one set for each view. `EntityStore::draw` and `draw_in`
+  remember nothing: they pick by the distance alone, as before. A project without `lods` bakes the
+  same bytes. For a tool that builds consoles' images: `console_models::bake` gives the models and the
+  facts `console_scene` now takes, and `bake_console_scene` takes a `ModelFacts` too.
+  `manifest_model_facts` gives a `ModelFacts` (`.fill(&mut library)`) where it gave a pair, and
+  `bake_scene_with_bounds` is `bake_scene_with_facts`.
+- **Impostors are drawn with their model's texture** (same ADR), the one baked into the model
+  (`texture` in the manifest), its holes cut out. `cargo xtask impostor check` calls one of a textured
+  model stale once: bake it again.
 - **Surface maps** (PC and Web, [ADR 0121](docs/adr/0121-surface-maps.md), GitHub #365): a normal map, an
   occlusion / roughness / metalness map and a height over a draw's texture, in both lighting tiers.
   - In a material file: `maps: (normal: "sprites/wall_n", orm: "sprites/wall_orm")`, and `layers: (..)`, which

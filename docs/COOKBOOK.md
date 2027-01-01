@@ -44,6 +44,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a crowd of the same mesh | `draw_model_instances` (`_with` for palettes) | one instanced call on the PC and the Web, a loop elsewhere, no backend code |
 | a recolored copy (kits, teams) | `ModelParams::palette` over color slots | one mesh, slots 1–4 recolored per draw (the N64's RSP too) |
 | a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
+| lighter meshes of a model far away | `lods` on the model in the manifest and `lod: Auto` in the scene | the bake makes them, each within an error in metres, and draws each from where that is a pixel ([ASSETS.md](ASSETS.md)) |
 | a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
 | geometry made while the game runs that then stays as it is | `draw_mesh` of `mesh.kept(id, version)` | sent once; another version sends it again (ADR 0095) |
 | geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |

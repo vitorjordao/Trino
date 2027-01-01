@@ -8,11 +8,11 @@ use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION,
     TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES,
     TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_ENV_V19_BYTES, TSCN_ENV_V22_BYTES,
-    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
-    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
-    has_material, node_cutoff, node_liquid, node_surface, node_surfaces, node_surfaces_with_cutoff,
-    node_surfaces_with_sets, node_toon,
+    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC,
+    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
+    TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid, node_surface,
+    node_surfaces, node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -115,6 +115,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let cutoff = items.iter().any(|it| has_cutoff(it));
     let liquid = items.iter().any(|it| has_liquid(it));
     let toon = items.iter().any(|it| has_toon(it));
+    // The levels of `lod: Auto` (v27, issue #376, ADR 0132) are in the LOD
+    // records: the version alone says they are read another way.
+    let lods = items.iter().flat_map(|it| &it.lod).any(|l| l.reach > 0.0);
     // The last two sit in v12's layout, and v16's holds it.
     let v12 = surfaces.is_some()
         || material
@@ -125,7 +128,8 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         || tables
         || cutoff
         || toon
-        || sets.is_some();
+        || sets.is_some()
+        || lods;
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -181,7 +185,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
     let lights_at = out.len();
-    let v19 = tables || cutoff || toon || sets.is_some();
+    // (v27 has v23's pointers, at length 0 without a set.)
+    let v23 = sets.is_some() || lods;
+    let v19 = tables || cutoff || toon || v23;
     if lights.is_some() || blocks || types || v19 {
         out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
     }
@@ -191,7 +197,7 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     }
     // The scene directory's (v22), which stays empty here, and the sets'.
     let sets_at = out.len() + (TSCN_ENV_V22_BYTES - TSCN_ENV_V19_BYTES);
-    if sets.is_some() {
+    if v23 {
         out.resize(sets_at + TSCN_ENV_SETS_BYTES, 0);
     }
 
@@ -291,7 +297,10 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         // required: readers decode bytes, never cast).
         let lod_at = strings.len() as u32;
         for l in &item.lod {
-            strings.extend_from_slice(&l.distance.to_le_bytes());
+            // (The sign says that `lod: Auto` worked it out: `Lods::reach`.)
+            let auto = l.reach > 0.0;
+            let distance = if auto { -l.distance } else { l.distance };
+            strings.extend_from_slice(&distance.to_le_bytes());
             let (model, imp) = match &l.draw {
                 crate::LodDraw::Model(id, _) => (id.0, None),
                 crate::LodDraw::Impostor(_, imp) => (0, Some(*imp)),
@@ -305,7 +314,13 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
                     strings.extend_from_slice(&i.tile.to_le_bytes());
                     f32s(&mut strings, &[i.size, i.center.x, i.center.y, i.center.z]);
                 }
-                None => strings.extend_from_slice(&[0; trino_core::scene::LOD_RECORD_BYTES - 8]),
+                None => {
+                    let mut rest = [0; trino_core::scene::LOD_RECORD_BYTES - 8];
+                    if auto {
+                        rest[8..12].copy_from_slice(&l.reach.to_le_bytes());
+                    }
+                    strings.extend_from_slice(&rest);
+                }
             }
         }
         out.extend_from_slice(&lod_at.to_le_bytes());
@@ -509,6 +524,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         strings.extend_from_slice(section);
         out[sets_at..sets_at + 4].copy_from_slice(&at.to_le_bytes());
         out[sets_at + 4..sets_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    if lods {
+        version = TSCN_LODS_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);

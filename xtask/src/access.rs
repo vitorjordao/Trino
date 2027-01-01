@@ -302,8 +302,7 @@ fn scene_shot(
     }
     let scene = trino_scene::Scene::load(file)?;
     let mut lib = trino_scene::Library::load(root);
-    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
-    lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
+    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
     let env = &scene.environment;
     let target = match family {
         Family::N64 => trino_scene::Target::N64,
@@ -319,7 +318,8 @@ fn scene_shot(
         r.set_camera(&camera);
         r.set_light(&env.core_light());
         for item in &resolved.items {
-            if let Some(id) = item.model_from(camera.eye) {
+            let scales = (r.lod_bias(), r.lod_view());
+            if let Some(id) = item.lod_in(camera.eye, scales).model() {
                 let access = trino_core::scene::NodeAccess::NONE;
                 item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
             }

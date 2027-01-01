@@ -6,11 +6,12 @@ use std::collections::HashSet;
 
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
-    AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
-    SpriteId, Vec3, VisVolume,
+    AnimRef, ClipId, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane, SpriteId, Vec3,
+    VisVolume,
 };
 
-use crate::art::{ArtItem, DecalOn, MergeDef};
+use crate::art::{ArtItem, DecalOn, LodChain, MergeDef};
+use crate::lod::{LodDraw, LodItem, auto_levels};
 use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
@@ -79,7 +80,8 @@ pub struct DrawItem {
     pub more_props: Vec<crate::PropsComponent>,
     /// One surface per submesh of its model (`materials`, issue #177): empty
     /// for the usual single-surface model. Only the model's own draw uses
-    /// them (a LOD level draws with `params`).
+    /// them, and that of a level the bake made of it (another model as a LOD
+    /// level draws with `params`).
     pub surfaces: Vec<trino_core::SubmeshSurface>,
     /// The stylized liquid its model is (a material's `liquid`, ADR 0073),
     /// on the platforms that draw liquids; `params` is its plain form. Then
@@ -162,7 +164,7 @@ impl DrawItem {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
         match &self.model {
-            Some((own, _)) if *own == model && !self.surfaces.is_empty() => {
+            Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
                 let material = trino_core::Material::VertexLit;
                 let named = self.named_surfaces(r);
                 let surfaces = named.as_ref().unwrap_or(&self.surfaces);
@@ -204,85 +206,6 @@ impl DrawItem {
             || self.particles.is_some()
             || self.camera.is_some()
             || self.props.is_some()
-    }
-
-    /// Model to draw for a camera at `eye` (LOD applied; `None` for an
-    /// impostor level too — see [`lod_from`](Self::lod_from)).
-    pub fn model_from(&self, eye: trino_core::Vec3) -> Option<ModelId> {
-        self.lod_from(eye).model()
-    }
-
-    /// What to draw for a camera at `eye`: what the game's
-    /// `SceneNode::lod_from` picks for the same node.
-    pub fn lod_from(&self, eye: trino_core::Vec3) -> LodPick {
-        self.lod_from_biased(eye, 1.0)
-    }
-
-    /// [`lod_from`](Self::lod_from) with the LOD starts multiplied by `bias`
-    /// (`SceneNode::lod_from_biased`; the quality preset's `lod_bias`).
-    pub fn lod_from_biased(&self, eye: trino_core::Vec3, bias: f32) -> LodPick {
-        let p = self.matrix.transform_point(trino_core::Vec3::ZERO);
-        let d = p - eye;
-        self.pick_sq(d.dot(d), bias)
-    }
-
-    /// What to draw at `distance` from the camera (the editor's LOD
-    /// preview slider).
-    pub fn lod_at(&self, distance: f32) -> LodPick {
-        self.pick_sq(distance * distance, 1.0)
-    }
-
-    /// Index of the level drawn at `distance` (`None` = the base model).
-    pub fn level_at(&self, distance: f32) -> Option<usize> {
-        let d2 = distance * distance;
-        self.lod
-            .iter()
-            .take_while(|l| d2 >= l.distance * l.distance)
-            .count()
-            .checked_sub(1)
-    }
-
-    fn pick_sq(&self, dist_sq: f32, bias: f32) -> LodPick {
-        let mut pick = self
-            .model
-            .as_ref()
-            .map_or(LodPick::None, |(id, _)| LodPick::Model(*id));
-        for l in &self.lod {
-            let start = l.distance * bias;
-            if dist_sq >= start * start {
-                pick = l.draw.pick();
-            } else {
-                break;
-            }
-        }
-        pick
-    }
-}
-
-/// One resolved LOD level.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LodItem {
-    /// Where it starts on the resolved platform.
-    pub distance: f32,
-    pub draw: LodDraw,
-}
-
-/// What a resolved LOD level draws.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LodDraw {
-    Model(ModelId, String),
-    /// `impostors/<name>` and its baked descriptor for the platform.
-    Impostor(String, trino_core::Impostor),
-    Cull,
-}
-
-impl LodDraw {
-    pub fn pick(&self) -> LodPick {
-        match self {
-            LodDraw::Model(id, _) => LodPick::Model(*id),
-            LodDraw::Impostor(_, imp) => LodPick::Impostor(*imp),
-            LodDraw::Cull => LodPick::None,
-        }
     }
 }
 
@@ -1447,9 +1370,18 @@ fn visit(
             (None, Some(p)) => LodDraw::Model(ModelId(trino_core::asset_id(p)), p.clone()),
             (None, None) => LodDraw::Cull,
         };
-        lod.push(LodItem { distance, draw });
+        lod.push(LodItem::at(distance, draw));
     }
     lod.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    // (`auto_levels` gives its own in order: those of the bake before what a
+    // person wrote, whose distance is of another kind.)
+    if let Some(m) = model_c
+        && let LodChain::Auto(auto) = &m.lod
+    {
+        let warnings = &mut ctx.out.warnings;
+        let say = |w| warnings.push(format!("{name}: {w}"));
+        lod = auto_levels(ctx.lib, ctx.target, &m.path, &matrix, auto, say);
+    }
     // Variants are a look, not gameplay: the collider stays the PC one
     // (the base model's bounds, the base scale), so a game's simulation is
     // the same on every target. Only `disabled` removes it.

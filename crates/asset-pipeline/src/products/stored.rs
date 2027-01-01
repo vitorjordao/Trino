@@ -194,8 +194,14 @@ enum Draw {
 enum SavedEdit {
     Drop,
     NoModel,
-    Model { model: usize, lod: Vec<(f32, Draw)> },
-    Mask { blob: usize },
+    /// Each level: its distance, its reach (`LodItem::reach`), its draw.
+    Model {
+        model: usize,
+        lod: Vec<(f32, f32, Draw)>,
+    },
+    Mask {
+        blob: usize,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -207,7 +213,7 @@ struct Node {
     cell: u8,
     material: Option<String>,
     params: Params,
-    lod: Vec<(f32, Option<usize>)>,
+    lod: Vec<(f32, f32, Option<usize>)>,
     blob: Option<usize>,
 }
 
@@ -295,7 +301,7 @@ pub fn save(p: &Products) -> Result<String, String> {
                                     LodDraw::Impostor(name, _) => Draw::Impostor(name.clone()),
                                     LodDraw::Cull => Draw::Cull,
                                 };
-                                (l.distance, draw)
+                                (l.distance, l.reach, draw)
                             })
                             .collect(),
                     },
@@ -372,7 +378,7 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
             SavedEdit::Model { model, lod } => {
                 let own = resolved.items.get(item as usize);
                 let mut levels = Vec::with_capacity(lod.len());
-                for (distance, draw) in lod {
+                for (distance, reach, draw) in lod {
                     let draw = match draw {
                         Draw::Model(id, name) => LodDraw::Model(trino_core::ModelId(id), name),
                         Draw::Impostor(name) => own
@@ -387,7 +393,11 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
                             .ok_or_else(|| format!("products: no impostor `{name}`"))?,
                         Draw::Cull => LodDraw::Cull,
                     };
-                    levels.push(LodItem { distance, draw });
+                    levels.push(LodItem {
+                        distance,
+                        reach,
+                        draw,
+                    });
                 }
                 Edit::Model { model, lod: levels }
             }
@@ -461,5 +471,22 @@ mod tests {
         assert_eq!(ron::from_str::<Params>(&text).unwrap().params().unwrap(), p);
         let plain = ModelParams::DEFAULT;
         assert_eq!(Params::of(&plain).params().unwrap(), plain);
+    }
+
+    /// A level the bake made keeps how far its object reaches (ADR 0132 §3).
+    #[test]
+    fn the_levels_of_an_edit_come_back() {
+        let made = LodItem {
+            distance: 12.5,
+            reach: 1.25,
+            draw: LodDraw::Model(trino_core::ModelId(7), "models/x.lod1".into()),
+        };
+        let lod = vec![made, LodItem::at(90.0, LodDraw::Cull)];
+        let p = Products {
+            edits: vec![(3, Edit::Model { model: 0, lod })],
+            ..Products::default()
+        };
+        let text = save(&p).unwrap();
+        assert_eq!(load(&text, &Resolved::default()).unwrap(), p);
     }
 }

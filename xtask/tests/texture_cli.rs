@@ -116,11 +116,18 @@ fn report_lists_every_texture_biggest_first_with_totals() {
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|p| p["bytes"].as_u64())
+            .filter_map(|p| p["memory_bytes"].as_u64())
             .max()
             .unwrap()
     };
     assert!(textures.windows(2).all(|w| size(&w[0]) >= size(&w[1])));
+    // The PC's total is what its textures hold in memory, mips included.
+    let held: u64 = textures
+        .iter()
+        .flat_map(|t| t["platforms"].as_array().unwrap())
+        .filter(|p| p["platform"] == "pc")
+        .filter_map(|p| p["memory_bytes"].as_u64())
+        .sum();
     // The totals: the 3DS takes less linear memory than RGBA8 would, and
     // `auto` picked most of the PC's formats.
     let totals = doc["totals"].as_array().unwrap();
@@ -134,6 +141,7 @@ fn report_lists_every_texture_biggest_first_with_totals() {
         tpc["auto"].as_u64().unwrap() * 2 > textures.len() as u64,
         "{tpc}"
     );
+    assert_eq!(tpc["memory_bytes"].as_u64(), Some(held), "{tpc}");
     assert_eq!(
         totals.iter().find(|t| t["platform"] == "n64").unwrap()["rgba8_bytes"],
         serde_json::Value::Null
@@ -409,6 +417,12 @@ fn write_wall(path: &Path) {
 fn the_shots_draw_the_maps() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
+    // (Without it the command reads the engine's own scenes.)
+    std::fs::write(
+        p.join("trino.toml"),
+        "[project]\nname = \"maps\"\ntitle = \"Maps\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
     let shared = p.join("assets/shared/sprites");
     let gray = [150, 150, 150, 255].repeat((SIDE * SIDE) as usize);
     write_png(&shared.join("plate.png"), &gray);
@@ -438,7 +452,8 @@ fn the_shots_draw_the_maps() {
         let scene = format!("scenes/{name}.scene.ron");
         let text = format!(
             "(version: 3, name: \"{name}\", environment: (camera: (eye: (0.0, 0.0, -2.0), \
-             target: (0.0, 0.0, 0.0), fov: 50.0), light: (dir: (0.7, -0.3, 0.6), ambient: 0.2)), \
+             target: (0.0, 0.0, 0.0), fov: 50.0), light: (dir: (0.7, -0.3, 0.6), \
+             color: (255, 255, 255), ambient: 0.2, ambient_color: (255, 255, 255))), \
              entities: [(name: \"wall\", model: Some({model}))])"
         );
         std::fs::write(p.join(&scene), text).unwrap();

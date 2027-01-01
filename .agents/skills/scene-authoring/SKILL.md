@@ -203,6 +203,17 @@ platforms: (
 
 Each component ends up in `SceneNode` / `Entity`, and in TSCN and codegen. Keep these
 rules in mind:
+- **Let the bake make the levels** (ADR 0132): `lods = { levels = 3, error = [0.004, 0.012,
+  0.04] }` on the model in the manifest, then `lod: Auto` on the entity instead of a list. Each
+  level starts where its error is one pixel for the entity's scale, the camera's angle, the
+  picture's lines and the quality preset's `lod_bias`. `Auto(pixels: 2.0)` allows two pixels (half
+  the distance), `cull: 300.0` draws nothing past 300 m, `impostor: "impostors/hut"` ends the chain
+  in a billboard. `scene check` names the entity whose model has no `lods`. A list written by hand
+  keeps its distances.
+- A level once drawn stays until the camera is 10 % nearer than its start, and on the PC and the
+  Web it comes in over 0.25 s. Code that walks nodes itself keeps a `LodState` per node
+  (`draw_nodes_opts` with `NodeOpts::lod`), or one per slot for `EntityStore::draw_in_opts`: one set for
+  each view. `EntityStore::draw` and `draw_in` remember nothing and change at once.
 - **LOD levels resolve per platform** (`LodDef::distance_on`): `At(d)` moves a level,
   `Never` skips it (the previous level keeps drawing). An impostor level needs the
   impostor baked; otherwise `scene check` warns and that level draws nothing. Games draw a

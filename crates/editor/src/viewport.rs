@@ -440,8 +440,9 @@ pub fn target_of(profile: SimProfile) -> trino_scene::Target {
 struct Sight {
     /// Where its LOD levels are measured from.
     eye: Vec3,
-    /// The quality preset's LOD bias (#55; 1 on the consoles).
-    bias: f32,
+    /// What moves the LOD starts: the quality preset's bias (#55; 1 on the
+    /// consoles), and for `lod: Auto` the picture's lines and lens (ADR 0132).
+    scales: (f32, f32),
     /// The interior cells in view.
     cells: u64,
     /// The item of the scene's camera it looks through: what lies past its
@@ -465,7 +466,7 @@ impl Sight {
         }
         Some(match input.lod_preview {
             Some((owner, d)) if item.owner == owner && !item.from_prefab => item.lod_at(d),
-            _ => item.lod_from_biased(self.eye, self.bias),
+            _ => item.lod_in(self.eye, self.scales),
         })
     }
 }
@@ -917,20 +918,24 @@ impl Viewport {
     /// away, LOD still measures from the orbit eye.
     fn sight(&self, input: &ViewInput) -> Sight {
         let through = self.through.as_ref();
+        let camera = self.camera(input);
+        let size = self.renderer.internal_size();
         let (eye, cells) = match (self.kind, through) {
             (ViewKind::Scene, None) => (self.cam.eye(), u64::MAX),
-            _ => {
-                let camera = self.camera(input);
-                let size = self.renderer.internal_size();
-                (camera.eye, cells_in_view(input, &camera, size))
-            }
+            _ => (camera.eye, cells_in_view(input, &camera, size)),
         };
         Sight {
             eye,
-            bias: trino_core::Renderer::lod_bias(&*self.renderer),
+            scales: self.lod_scales(size.1, camera.fov_y),
             cells,
             through: through.map(|t| t.item),
         }
+    }
+
+    /// What moves the LOD starts in a picture of `lines` lines.
+    fn lod_scales(&self, lines: u32, fov_y: f32) -> (f32, f32) {
+        let bias = trino_core::Renderer::lod_bias(&*self.renderer);
+        (bias, trino_core::scene::lod_view(lines as f32, fov_y))
     }
 
     /// The camera this view shows the scene from.
@@ -1397,7 +1402,7 @@ impl Viewport {
         }
         let sight = Sight {
             eye: camera.eye,
-            bias: trino_core::Renderer::lod_bias(&*self.renderer),
+            scales: self.lod_scales(size.1, camera.fov_y),
             cells: cells_in_view(input, &camera, size),
             through: Some(item),
         };

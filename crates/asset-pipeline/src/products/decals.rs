@@ -44,6 +44,9 @@ pub struct Cut {
     /// The receivers that are not `static` it would lie on, ascending: they
     /// move away from under it, and nothing of them is cut.
     pub loose: Vec<u32>,
+    /// The receivers it lies on that have levels of detail, ascending: it
+    /// is cut from their full meshes.
+    pub levelled: Vec<u32>,
 }
 
 impl Cut {
@@ -376,6 +379,8 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
         });
         if hit && !stands {
             out.loose.push(item);
+        } else if hit && !world.resolved().items[item as usize].lod.is_empty() {
+            out.levelled.push(item);
         }
     }
     out
@@ -656,6 +661,17 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 ),
             }),
             (_, None) => {}
+        }
+        if let Some(&i) = cut.levelled.first() {
+            let other = &input.resolved.items[i as usize].name;
+            out.warnings.push(Problem {
+                owner: item.owner.clone(),
+                message: format!(
+                    "{}: `{other}` has levels of detail: the decal is cut from its full mesh, \
+                     floats or sinks at a lighter level, and stays when `{other}` is culled",
+                    item.name
+                ),
+            });
         }
         if cut.tris() > most {
             say(format!(

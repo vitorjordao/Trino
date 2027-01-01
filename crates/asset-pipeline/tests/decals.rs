@@ -470,6 +470,29 @@ fn a_decal_is_in_the_cell_of_what_it_lies_on() {
 }
 
 #[test]
+fn a_receiver_with_levels_of_detail_is_said() {
+    let dir = project();
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let levelled = ROOM.replace(
+        "model: Some((path: \"models/wall\"))",
+        "model: Some((path: \"models/wall\", lod: [(path: None, distance: 40.0)]))",
+    );
+    let m = made(dir.path(), &format!("{levelled}{mark}"));
+    assert_eq!(said(&m), [""; 0]);
+    assert_eq!(decals(&m.out).len(), 1);
+    let [warning] = &m.out.warnings[..] else {
+        panic!("{:?}", m.out.warnings);
+    };
+    assert!(
+        warning
+            .message
+            .starts_with("mark: `wall` has levels of detail"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
 fn a_decal_lands_only_where_it_is_asked() {
     let dir = project();
     let at = [2.0, 2.0, 0.0];

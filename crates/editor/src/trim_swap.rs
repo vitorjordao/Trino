@@ -211,6 +211,7 @@ pub fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trino_asset_pipeline as pipeline;
 
     const OWN: Option<&str> = Some("sprites/stone");
 
@@ -388,4 +389,52 @@ mod tests {
         );
     }
 
+    /// The model's own maps are the manifest's, found by submesh.
+    #[test]
+    fn a_models_own_surface_has_the_manifests_maps() {
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        std::fs::create_dir_all(assets.join("shared")).unwrap();
+        std::fs::write(
+            assets.join("shared/door.prim.ron"),
+            "(shape: Box(size: (1.0, 1.0, 1.0)))",
+        )
+        .unwrap();
+        let sprites: Vec<String> = ["sprites/stone", "sprites/stone_n", "sprites/stone_orm"]
+            .map(String::from)
+            .to_vec();
+        let manifest = pipeline::Manifest::parse(
+            &assets.join("manifest.toml"),
+            r##"version = 1
+                [sprites.stone]
+                file = "stone.png"
+                [sprites.stone_n]
+                file = "stone_n.png"
+                kind = "normal"
+                [sprites.stone_orm]
+                file = "stone_orm.png"
+                kind = "orm"
+                [models.door]
+                file = "door.prim.ron"
+                maps = { "#default" = { normal = "sprites/stone_n", orm = "sprites/stone_orm" } }
+            "##,
+        )
+        .unwrap();
+        let blob = pipeline::bake_model_tmdl(&assets.join("shared/door.prim.ron")).unwrap();
+        let door = &manifest.models["door"];
+        let maps = pipeline::maps_by_submesh(door, &blob, &|_, _| None).unwrap();
+        let lib = Library {
+            model_maps: [("models/door".to_string(), maps)].into(),
+            ..Library::default()
+        };
+        let own = own_surface(&lib, "models/door", 0, Some("sprites/stone"), &sprites);
+        assert_eq!(own.texture.as_deref(), Some("sprites/stone"));
+        let maps = own.maps.expect("the manifest's maps");
+        assert_eq!(
+            (maps.normal.as_str(), maps.orm.as_str()),
+            ("sprites/stone_n", "sprites/stone_orm")
+        );
+        let bare = own_surface(&lib, "models/other", 0, None, &sprites);
+        assert_eq!(bare, MaterialDef::default());
+    }
 }

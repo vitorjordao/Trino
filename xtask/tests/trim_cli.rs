@@ -454,6 +454,42 @@ fn trim_check_follows_the_materials_of_scenes_and_prefabs() {
     }
 }
 
+/// A smaller Web sheet's strips share its 4x4 blocks like a console's.
+#[test]
+fn a_half_size_web_sheet_keeps_strips_on_blocks() {
+    let dir = scratch("trim-web-blocks");
+    for sub in ["assets/trims", "assets/shared", "assets/web"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(
+        dir.join("assets/manifest.toml"),
+        "version = 1\n[sprites.sheet]\nfile = \"sheet.png\"\nmipmaps = true\n",
+    )
+    .unwrap();
+    for (folder, side) in [("shared", 64), ("web", 32)] {
+        let flat = vec![128u8; side * side * 4];
+        let path = dir.join(format!("assets/{folder}/sheet.png"));
+        trino_asset_pipeline::trim::write_png(&path, side as u32, side as u32, &flat).unwrap();
+    }
+    std::fs::write(
+        dir.join("assets/trims/kit.trim.ron"),
+        r#"(size: (64, 64), density: 64,
+            strips: [(name: "a", y: 0, h: 12, pad: 0), (name: "b", y: 12, h: 52, pad: 4)],
+            sheets: ["sprites/sheet"])"#,
+    )
+    .unwrap();
+    let o = xtask(&[
+        "trim",
+        "check",
+        "--dir",
+        dir.to_str().unwrap(),
+        "--platform",
+        "web",
+        "--json",
+    ]);
+    assert!(said(&o).contains("shares a 4x4 block"), "{}", said(&o));
+}
+
 /// A strip moved after the models were made is seen by `trim check`, and a
 /// layout nothing can read stops `model inspect` too.
 #[test]

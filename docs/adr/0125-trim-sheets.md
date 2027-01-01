@@ -45,6 +45,10 @@ on the PC and the Web, 240 on the consoles). `xtask/tests/trim_bleed.rs` renders
 pixel inside the used rows the neighbour reads 0 of 255 at 7.3 m and 14.2 m (level 5 starts
 to be mixed in at 14.6 m), 31 at 20.7 m (half a level in) and 61 at 29.2 m (all of level 5; a
 quarter is 64).
+The prediction is the level filter's alone, and the render uploads uncompressed texels. Block
+compression mixes the rows of one block, which at level 1 covers 8 rows of the sheet, so a
+compressed sheet whose strips are aligned to 4 only shares blocks before the printed level.
+Align strips to `4 << L` to keep blocks apart down to level `L`; `doorway`'s are on 32.
 The numbers are for a surface seen head-on. One seen at an angle covers more texels per
 pixel along one axis: with anisotropy 1 it samples a coarser level and bleeds closer than
 printed, and anisotropic filtering is what brings it back towards the head-on distance.
@@ -59,7 +63,7 @@ be a power-of-two fraction of it); a strip whose left and right edges differ by 
 drawn on the edge is like one inside); on a console, a sheet its texture memory cannot hold.
 A layout that cannot be read is an error, in `trim check` and `model inspect` both. A
 strip left with under 4 texels, or bleeding at level 0, is a warning, and so is one that
-shares a 4x4 block with its neighbour on a smaller console sheet in a block format.
+shares a 4x4 block with its neighbour on a smaller console or Web sheet in a block format.
 `trim check` then runs the face rules below over the manifest's models that sample a sheet:
 by the manifest's `texture` or `textures`, or by a material with a sheet that a prefab
 gives them or a scene draws them with (overrides and the platform's variants included). It

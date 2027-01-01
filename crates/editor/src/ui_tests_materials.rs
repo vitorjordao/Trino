@@ -15,7 +15,7 @@ use crate::app::{App, Cmd, Tab};
 use crate::panels::assets::AssetTab;
 use crate::ui_tests::{
     assets_label, click, evidence, find, leave_temp_project, pick, press, temp_project_app_timed,
-    temp_project_app_with,
+    temp_project_app_with, wait_for,
 };
 use crate::ui_tests_shell::scene_proj;
 
@@ -1343,5 +1343,55 @@ fn a_trim_sheet_is_swapped_slot_by_slot() {
     pick(&mut h, "Sheet 1", "trim_wood");
     assert_eq!(slots(&h), ["materials/trim-wood", "materials/trim-stone"]);
     evidence(&mut h, "trim-sheet-slots.png");
+    leave_temp_project(&repo);
+}
+
+const LATE_LAYOUT: &str = r#"(size: (64, 64), density: 64,
+    strips: [(name: "a", y: 0, h: 64, pad: 4)], sheets: ["sprites/late"])"#;
+
+/// Issue #369: a project's first layout reaches an editor already open, its
+/// folder not there when it started.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_first_trim_layout_reaches_an_open_editor() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        std::fs::remove_dir_all(project.join("assets/trims")).unwrap();
+    };
+    let Some((mut h, tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    assert!(h.state().project.trims.is_empty());
+    let folder = tmp.path().join("assets/trims");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("late.trim.ron"), LATE_LAYOUT).unwrap();
+    wait_for(&mut h, "the new layout", |app| app.project.trims.len() == 1);
+    // And its folder is watched from then on.
+    std::fs::write(
+        folder.join("more.trim.ron"),
+        LATE_LAYOUT.replace("late", "more"),
+    )
+    .unwrap();
+    wait_for(&mut h, "a second layout", |app| {
+        app.project.trims.len() == 2
+    });
+    leave_temp_project(&repo);
+}
+
+/// Issue #369: a layout broken before the editor opened is said in the
+/// Console, as no event will say it.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_trim_layout_broken_at_start_is_said() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        std::fs::write(project.join("assets/trims/bad.trim.ron"), "(size: (1, 1)").unwrap();
+    };
+    let Some((h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    let said = h.state().log.entries.iter();
+    assert!(
+        said.into_iter().any(|e| e.text.contains("bad.trim.ron")),
+        "the Console does not name the file"
+    );
     leave_temp_project(&repo);
 }

@@ -83,7 +83,7 @@ def main():
         o = bpy.data.objects.new(name, wall)
         bpy.context.scene.collection.objects.link(o)
         o.scale.x = scale
-        bpy.context.view_layer.update()
+        # (Just scaled: `map_faces` has to see it by itself.)
         ns["map_faces"](o, [0, 1, 2, 3], "plank", along="x", layout=layout)
         uvs = wall.uv_layers.active.data
         wrong = []

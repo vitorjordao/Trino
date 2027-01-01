@@ -441,9 +441,16 @@ fn check_sheet(
     let density = f64::from(layout.density) * scale;
     // A block format keeps 4x4 texels together: a smaller sheet must start
     // its strips on one too.
-    let blocks = format
-        .as_ref()
-        .is_some_and(|(f, _)| f.starts_with("ETC") || f.starts_with("BC"));
+    let blocks = match &format {
+        Some((f, _)) => f.starts_with("ETC") || f.starts_with("BC"),
+        // The Web's KTX2 is 4x4 blocks too.
+        None if platform == Platform::Web && scale < 1.0 => {
+            crate::texture::inspect(assets, &sheet.color, &[platform])?
+                .first()
+                .is_some_and(|r| r.format.to_string().starts_with("KTX2"))
+        }
+        None => false,
+    };
     let strips = layout
         .strips
         .iter()

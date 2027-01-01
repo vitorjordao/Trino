@@ -91,6 +91,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The PC reads an asset group on a thread of its own** (GitHub #380). A load took frames of 80 ms on a level's
+  first step; a frame now uploads what is ready, one asset at a time, and stops at the budget.
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.
@@ -328,8 +330,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
   check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
-- **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
-  was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
+- **`Platform::load_group_for` / `unload_group_for`** with a `GroupHolder`: a group is held by each who asked
+  for it (the game, `CellGroups`, a story) and freed when the last lets go. A story's groups are read ahead of
+  the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
+  working (the defaults load in order and unload at once).
 
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`

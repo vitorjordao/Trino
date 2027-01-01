@@ -38,17 +38,22 @@ done, showing a progress bar. `state_hash` maps loading onto playing and waiting
 and holds the panel, its time, the skip, the pause and the skipped flag. A game that
 records must hash only frames whose panel time moved, or accept that load frames differ.
 
-The player loads the current panel's group, preloads the next one and unloads the ones it
-loaded. It never unloads the group it waits for, nor one the game had asked for before. A
-skip shows no further panel, so a panel group still on its way is unloaded at once: asked
-ahead, it would have been read before the group the story waits for.
+The player holds the current panel's group and the next one's, and lets go of the others.
+A group is held by each who asked for it (`trino_core::GroupHolder`: the game's
+`load_group`, `CellGroups`, a story) and is freed when the last lets go, whichever asked
+first: a story never frees a level or a door's room, and a cell leaving never takes a
+panel off the screen. A skip shows no further panel, so the story lets go at once of a
+panel group still on its way: held by nobody else, its load stops.
 
 A story covers a load, so its own groups must not queue behind it. The panels' groups are
-asked with `Platform::load_group_first` (a default method; no `GAME_API_VERSION` bump).
-`trino_core::group::GroupTable` serves those before plain requests, and each host's loader
+asked with `Platform::load_group_for(.., GroupHolder::Story)` (`unload_group_for` lets go;
+both are default methods, no `GAME_API_VERSION` bump). `trino_core::group::GroupTable`
+serves those before the others, and each host's loader
 sets the bundle it was reading aside, keeps its position and what it installed, and takes
 it up afterwards. Nothing is read twice. On the Web the load is set aside once the other's
-bytes have arrived, and a download that fails fails its own group only.
+bytes have arrived; while they are on the way it goes on, and a load whose bytes are here
+begins. A download that fails fails its own group only. A panel group the story lets go of
+before it arrived, and that nobody else holds, is aborted.
 
 The limit: a recording stores buttons by frame and no loads. A skip or an A pressed while
 something loads can land on another step on a slower machine. `TREC` was not changed for
@@ -101,6 +106,12 @@ longer than its camera and twice its fade, so the preview is not the black of it
   than the base console has to spare, and CI's default ROM does not run the step.
 
 ## Measured
+
+**Base N64** (CI, ares without the Expansion Pak, run 53174957405 against
+`env/wave3` at 1c32289b). `.text` is 320 bytes larger, `.rodata` 16, `heap_total`
+336 bytes smaller, and the heap's slack over the whole self-test is 73 728 bytes on both
+(the gate is 32 768). The story step is opt-in and needs the Pak: its ROM's `.text` is
+30 KB larger than the default one.
 
 **The recap over a real level** (PC, release, the old street of #361 at 8 ms of loading a
 frame; `cargo test --release -p trino-runner-pc --test story_priority -- --ignored

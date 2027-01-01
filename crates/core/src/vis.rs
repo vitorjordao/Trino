@@ -26,7 +26,7 @@ use crate::math3d::{Mat34, sqrt};
 use crate::physics::Aabb;
 use crate::render3d::{Camera3, Fog};
 use crate::scene::SceneNode;
-use crate::{GroupId, LoadState, Platform};
+use crate::{GroupHolder, GroupId, LoadState, Platform};
 
 /// A node outside every cell: drawn whenever drawn at all.
 pub const NO_CELL: u8 = 0xFF;
@@ -757,11 +757,11 @@ impl<const G: usize> CellGroups<G> {
         for i in 0..self.count {
             if want & (1u64 << i) != 0 {
                 self.idle[i] = 0;
-                platform.load_group(self.groups[i]);
+                platform.load_group_for(self.groups[i], GroupHolder::Cells);
             } else if self.idle[i] != NOT_HELD {
                 self.idle[i] += 1;
                 if self.idle[i] > self.linger {
-                    platform.unload_group(self.groups[i]);
+                    platform.unload_group_for(self.groups[i], GroupHolder::Cells);
                     self.idle[i] = NOT_HELD;
                 }
             }
@@ -792,7 +792,7 @@ impl<const G: usize> CellGroups<G> {
     pub fn release<P: Platform + ?Sized>(&mut self, platform: &mut P) {
         for i in 0..self.count {
             if self.idle[i] != NOT_HELD {
-                platform.unload_group(self.groups[i]);
+                platform.unload_group_for(self.groups[i], GroupHolder::Cells);
                 self.idle[i] = NOT_HELD;
             }
         }

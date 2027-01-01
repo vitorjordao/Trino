@@ -666,8 +666,13 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
         let loose = cut
             .loose
             .first()
-            .map(|&i| input.resolved.items[i as usize].name.as_str());
-        match (cut.tris(), loose) {
+            .map(|&i| &input.resolved.items[i as usize]);
+        let leaf = loose.is_some_and(|i| i.tags.iter().any(|t| t.starts_with("leaf:")));
+        match (cut.tris(), loose.map(|i| i.name.as_str())) {
+            (0, Some(other)) if leaf => say(format!(
+                "the decal would lie on `{other}`, a door's leaf: a mark would stay where the \
+                 leaf was (narrow the decal with `on`)"
+            )),
             (0, Some(other)) => say(format!(
                 "the decal would lie on `{other}`, which is not `static` (make it static, or \
                  narrow the decal with `on`)"

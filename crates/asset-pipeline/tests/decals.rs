@@ -1030,3 +1030,41 @@ fn a_decals_texture_must_be_in_a_group_the_scene_loads() {
     assert_eq!(scene, assets);
     assert_eq!(said("requires: [\"boot\", \"marks\"], "), (vec![], vec![]));
 }
+
+/// A door's leaf moves, and a mark would stay in the doorway: no decal is cut
+/// from it, though it says `static`.
+#[test]
+fn a_doors_leaf_receives_no_decal() {
+    let dir = project();
+    let leaf = "(name: \"shut\", static: true, tags: [\"leaf:front\"], \
+        transform: (pos: (2.0, 1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+        model: Some((path: \"models/wall\"))),";
+    // The door it is the leaf of, far from the wall.
+    let at = "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)";
+    let door = format!(
+        "(name: \"street\", transform: (pos: (0.0, 40.0, 0.0), {at}), \
+           vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+         (name: \"hall\", transform: (pos: (20.0, 1.5, 0.0), {at}), \
+           vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+         (name: \"front\", transform: (pos: (20.0, 1.0, 2.0), {at}), \
+           vis: Some(Portal(size: (1.2, 2.0, 0.2), a: \"hall\", b: \"street\", open: false))),"
+    );
+    let leaf = format!("{door}{leaf}");
+    let mark = decal("mark", [2.0, 1.5, 0.1], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let m = made(dir.path(), &format!("{leaf}{mark}"));
+    assert!(
+        matches!(said(&m)[..], [p] if p.contains("`shut`, a door's leaf")),
+        "{:?}",
+        said(&m)
+    );
+    assert!(decals(&m.out).is_empty());
+    // With the wall behind it the mark goes on the wall, and says so.
+    let m = made(dir.path(), &format!("{ROOM}{leaf}{mark}"));
+    assert_eq!(said(&m), [""; 0]);
+    assert!(
+        m.out.warnings.iter().any(|w| w.message.contains("`shut`")),
+        "{:?}",
+        m.out.warnings
+    );
+    assert_eq!(decals(&m.out).len(), 1);
+}

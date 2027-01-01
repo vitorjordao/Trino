@@ -1310,6 +1310,13 @@ fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
     // (The submesh's, or the whole model's where it has one.)
     let put = format!("{:?}", model(&h, "slab"));
     assert!(put.contains(stone), "{put}");
+    // On a door's leaf there is no mark to make: it would stay behind.
+    let scene = &mut h.state_mut().doc.scene;
+    let slab = scene.entities.iter_mut().find(|e| e.name == "slab");
+    slab.unwrap().tags = vec!["leaf:front".into()];
+    h.run_steps(4);
+    drag_tile(&mut h, "stone", on_slab, egui::Modifiers::NONE);
+    assert_eq!(h.state().doc.scene.entities.len(), before);
     leave_temp_project(&repo);
 }
 

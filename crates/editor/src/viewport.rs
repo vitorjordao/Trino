@@ -1646,6 +1646,12 @@ impl Viewport {
         let make_static = match item.art.as_ref().is_some_and(|a| a.fixed) {
             true => None,
             false => {
+                if item.tags.iter().any(|t| t.starts_with("leaf:")) {
+                    return Some(Err(format!(
+                        "no decal shows on `{}`, a door's leaf: it moves with the door",
+                        item.name
+                    )));
+                }
                 if let Some(why) = crate::dress::not_static(input.scene, input.lib, &item.owner) {
                     return Some(Err(format!(
                         "no decal shows on `{}`, which cannot be `static` ({why})",

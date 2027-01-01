@@ -643,9 +643,12 @@ struct Inherited {
 }
 
 impl Inherited {
-    /// With what `e`, drawn with `variant`, says of it.
+    /// With what `e`, drawn with `variant`, says of it. A door's leaf (a
+    /// `leaf:<portal>` tag) moves with its door, so it is never `static`,
+    /// whatever it or the house above says.
     fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
-        self.fixed = e.fixed.unwrap_or(self.fixed);
+        let leaf = e.tags.iter().any(|t| t.starts_with("leaf:"));
+        self.fixed = !leaf && e.fixed.unwrap_or(self.fixed);
         self.merge = variant
             .and_then(|v| v.merge)
             .or(e.merge)

@@ -2398,8 +2398,12 @@ impl Viewport {
                 painter.rect_filled(plate, CornerRadius::same(6), c::BG1.gamma_multiply(0.9));
                 painter.galley(at, text, color);
             };
+            // (Shift: on the model as its material, for a quad that is one.)
             let decal = match &*payload {
-                AssetPayload::Material(l) => input.lib.materials.get(l).is_some_and(|m| m.decal),
+                AssetPayload::Material(l) => {
+                    let says = input.lib.materials.get(l).is_some_and(|m| m.decal);
+                    says && !ui.input(|i| i.modifiers.shift)
+                }
                 _ => false,
             };
             if let AssetPayload::Material(l) = &*payload
@@ -2418,7 +2422,10 @@ impl Viewport {
                         let on = &drop.on;
                         note(
                             m,
-                            format!("{} decal {l} on {on}{also}", icon::PALETTE),
+                            format!(
+                                "{} decal {l} on {on}{also} (Shift: as its material)",
+                                icon::PALETTE
+                            ),
                             c::ACCENT_TEXT,
                         );
                         if dropped {

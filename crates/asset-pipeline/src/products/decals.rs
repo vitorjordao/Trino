@@ -206,18 +206,36 @@ fn split(pieces: &mut Vec<Vec<Corner>>, z: f32) {
     }
 }
 
-/// One point for every corner closer than [`WELD`], one vertex for equal
-/// corners.
-#[derive(Default)]
+/// One point for every corner closer than [`Weld::within`], one vertex for
+/// equal corners.
 struct Weld {
+    /// [`WELD`], less for a small box (a world drawn at 1/64).
+    within: f32,
     points: BTreeMap<[i32; 3], Vec<Vec3>>,
     vertices: BTreeMap<[u32; 9], u32>,
 }
 
 impl Weld {
+    /// For the box around `around` in the world.
+    fn new(around: &Aabb) -> Weld {
+        let size = around.max - around.min;
+        let scale = (size.x.max(size.y).max(size.z) * 4.0).min(1.0);
+        Weld {
+            within: WELD * scale.max(1.0 / 1024.0),
+            points: BTreeMap::new(),
+            vertices: BTreeMap::new(),
+        }
+    }
+
+    /// The least square of a triangle's cross product that is no sliver.
+    fn sliver(&self) -> f32 {
+        let scale = self.within / WELD;
+        1.0e-10 * (scale * scale) * (scale * scale)
+    }
+
     fn point(&mut self, p: Vec3) -> Vec3 {
         let down = |v: f32| {
-            let v = v / WELD;
+            let v = v / self.within;
             let t = v as i32;
             if t as f32 > v { t - 1 } else { t }
         };
@@ -231,7 +249,7 @@ impl Weld {
             let near = self.points.get(&at).and_then(|found| {
                 found.iter().find(|q| {
                     let d = Vec3::new(p.x - q.x, p.y - q.y, p.z - q.z);
-                    d.dot(d) <= WELD * WELD
+                    d.dot(d) <= self.within * self.within
                 })
             });
             if let Some(q) = near {
@@ -314,7 +332,7 @@ pub fn cut_one(world: &World<'_>, item: u32, layers: &[String]) -> Option<Cut> {
 pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String]) -> Cut {
     let at = Projector::new(matrix, decal);
     let mut out = Cut::default();
-    let mut weld = Weld::default();
+    let mut weld = Weld::new(&at.around);
     let (mut poly, mut next) = (Vec::new(), Vec::new());
     for item in receivers(world, &at, &decal.on, layers) {
         let stands = fixed(&world.resolved().items[item as usize]);
@@ -353,7 +371,7 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                     let corners = [0, i, i + 1];
                     let [a, b, c] = corners.map(|k| points[k]);
                     let area = (b - a).cross(c - a);
-                    if area.dot(area) <= 1.0e-10 {
+                    if area.dot(area) <= weld.sliver() {
                         continue;
                     }
                     hit = true;
@@ -715,6 +733,8 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             .flags
             .with(DrawFlags::DECAL)
             .with(DrawFlags::BLEND)
+            // (A picture opaque at an edge must not bleed in from the other.)
+            .with(DrawFlags::CLAMP)
             .with_order(order);
         let texture = params.texture.map(|t: SpriteId| t.0);
         let maps = matches!(req.target, Target::Pc | Target::Web);

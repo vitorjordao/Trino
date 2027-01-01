@@ -492,6 +492,24 @@ fn a_receiver_with_levels_of_detail_is_said() {
     );
 }
 
+/// A world drawn at 1/64: its decals are thousandths of a unit, and are
+/// neither welded to a point nor dropped as slivers.
+#[test]
+fn a_decal_of_a_small_world_is_cut() {
+    let dir = project();
+    let mark = decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.002, 0.002, 0.01],
+        "",
+    );
+    let m = made(dir.path(), &format!("{ROOM}{mark}"));
+    assert_eq!(said(&m), [""; 0]);
+    let mesh = placed(&m, decals(&m.out)[0]);
+    assert!(mesh.positions.len() >= 4 && mesh.indices.len() >= 6);
+}
+
 #[test]
 fn a_decal_lands_only_where_it_is_asked() {
     let dir = project();

@@ -1290,5 +1290,9 @@ fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
     h.run_steps(4);
     assert_eq!(h.state().doc.scene.entities.len(), before);
     assert_eq!(slab(&h), None);
+    // With Shift it is the model's material, as any other.
+    drag_tile(&mut h, "stone", on_slab, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().doc.scene.entities.len(), before);
+    assert_eq!(model(&h, "slab").material.as_deref(), Some(stone));
     leave_temp_project(&repo);
 }

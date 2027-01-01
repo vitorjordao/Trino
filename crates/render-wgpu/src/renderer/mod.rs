@@ -4161,6 +4161,16 @@ impl PcRenderer {
         if std::mem::replace(&mut self.data_maps, true) {
             return;
         }
+        self.ask_surfaces();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
+    }
+
+    /// Have every warm-up asked for cover the draws with maps, those asked
+    /// before too.
+    fn ask_surfaces(&mut self) {
         for w in &mut self.warm_waiting {
             w.request.surfaces = true;
         }
@@ -4168,10 +4178,12 @@ impl PcRenderer {
             a.surfaces = true;
         }
         self.replay_asked();
-        let blocking = trino_core::PrecompileMode::Blocking;
-        if self.asked.iter().any(|a| a.mode == blocking) {
-            self.warm_finish();
-        }
+    }
+
+    /// Whether a surface seen so far writes the depth it shows.
+    fn any_writes_depth(&self) -> bool {
+        (0..self.surfaces.len())
+            .any(|i| writes_depth(&self.surfaces, trino_core::LayersId::of_surface(i).0))
     }
 
     /// Queue again everything that was asked, for what could not be planned
@@ -4205,7 +4217,7 @@ impl PcRenderer {
         behind: Option<Option<wgpu::TextureFormat>>,
     ) -> trino_core::PrecompileStatus {
         let request = &trino_core::PrecompileRequest {
-            surfaces: request.surfaces || self.data_maps,
+            surfaces: request.surfaces || self.data_maps || self.any_writes_depth(),
             ..*request
         };
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
@@ -4782,8 +4794,7 @@ impl PcRenderer {
             let terms = light.map(|l| linear::Terms::asked(&l));
             let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
             let blends = linear_blend.is_some_and(|b| b.scene);
-            let deep = (0..self.surfaces.len())
-                .any(|i| writes_depth(&self.surfaces, trino_core::LayersId::of_surface(i).0));
+            let deep = self.any_writes_depth();
             for v in surface::Variant::all().filter(|v| deep || !v.depth) {
                 // (A frame that draws no marked lamp is without them.)
                 let wanted = match v.linear {
@@ -5231,24 +5242,54 @@ impl PcRenderer {
             }
         }
         let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.shadowed));
+        let variant = |tier: usize, depth| surface::Variant {
+            linear: rung.filter(|_| tier == 1),
+            blend,
+            hdr,
+            ms,
+            depth,
+        };
+        // A depth pipeline a warm-up is still bringing is not waited for (a
+        // scene shows its surfaces only as it draws them, after the warm-up
+        // was asked): those draws go without the written depth until it is
+        // there.
+        for (tier, needed) in needed.iter_mut().enumerate() {
+            if needed[1] && self.surface_coming(variant(tier, true)) {
+                *needed = [true, false];
+            }
+        }
         for i in 0..4 {
             let (tier, depth) = (i / 2, i % 2 == 1);
             if !needed[tier][i % 2] {
                 continue;
             }
-            let v = surface::Variant {
-                linear: rung.filter(|_| tier == 1),
-                blend,
-                hdr,
-                ms,
-                depth,
-            };
+            let v = variant(tier, depth);
             self.warm_wait(precompile::JobKind::Surface(v));
             self.ensure_surface_gpu(tier == 1);
             let _pipes = pipes::scope(&self.pipe_entry);
             let gpu = self.surface_gpu.as_mut().expect("just made");
             gpu.ensure(&self.device, v, self.float);
         }
+    }
+
+    /// Whether a warm-up is still to build the pipelines of `v`, which are
+    /// not there.
+    fn surface_coming(&self, v: surface::Variant) -> bool {
+        let built = self
+            .surface_gpu
+            .as_ref()
+            .is_some_and(|g| g.pipes(v).is_some());
+        // (A job for the other precision is no help to this frame.)
+        if built || (v.hdr && self.warm_float != self.float) {
+            return false;
+        }
+        let job = precompile::JobKind::Surface(v);
+        self.warm.asked(job)
+            || self.warm_waiting.iter().any(|w| {
+                let float = w.float.unwrap_or(self.float);
+                (!v.hdr || float == self.float)
+                    && self.precompile_plan(&w.request, float).contains(&job)
+            })
     }
 
     /// The variant a frame that needs `v` draws with: `v`, or the one with the
@@ -10190,6 +10231,8 @@ impl PcRenderer {
             [maps(None, false), maps(None, true)],
             [false, true].map(|depth| rung.and_then(|r| maps(r, depth))),
         ];
+        // (A depth pipeline on its way: `ensure_surface`.)
+        let maps = maps.map(|[flat, deep]| [flat, deep.or(flat)]);
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -11868,10 +11911,11 @@ impl Renderer for PcRenderer {
                 });
                 self.surface_slots.insert(set, i as u16);
                 // The first surface that writes depth: its pipelines were in
-                // no warm-up asked before it was seen.
+                // no warm-up asked before it was seen. (Of layers alone, it
+                // brought no texture of numbers to ask them either.)
                 let deep = |j| writes_depth(&self.surfaces, LayersId::of_surface(j).0);
                 if deep(i) && !(0..i).any(deep) {
-                    self.replay_asked();
+                    self.ask_surfaces();
                 }
                 i
             }

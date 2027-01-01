@@ -2315,7 +2315,8 @@ since #122.
     (not on the consoles), `crates/platform-pc/tests/common/surface_ref.rs`.
   - **Shader:** `renderer/surface.wgsl` (`surf_parallax`, `surf_march`, `surf_height_at`,
     the height sampler the layers share); `write_depth` draws with `_depth` fragment entries
-    built by `renderer/surface.rs::with_depth`, only for sets that ask.
+    built by `renderer/surface.rs::with_depth`, only for sets that ask; while a warm-up is
+    still building one, the draw goes without the written depth (`surface_coming`).
   - **Quality:** `surface` Low = one shift, Medium = the march, High = with its own shadow.
   - **Views and shadows:** the `steps` debug view counts the march; every view reads the
     point the parallax shows (`debug_view_maps.wgsl`). A caster is asked about where the
@@ -4415,6 +4416,10 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
+  can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
+  parallax depth variants). Draw without the feature while the job is still to come, and test
+  it with the ask made late, under `hold_precompile`.
 - **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
   `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
   on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same

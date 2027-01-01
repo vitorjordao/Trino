@@ -87,6 +87,14 @@ the deepest joints can stay in the face's own shadow.
 in its hollows. It turns off the early depth test for those draws, so it is opt-in, and it builds
 pipelines of its own only for surfaces that ask (none otherwise).
 
+A warm-up can't know of them before such a surface is seen, and a scene shows its surfaces as it
+draws them: the review measured a first frame of 481 ms after a blocking warm-up of everything. So
+the first `Renderer::surface` of one has every warm-up asked for build its pipelines too, and a
+draw whose depth pipeline is still to come goes without the written depth, waiting for nothing,
+for the frames until it is there. A game that wants the depth from the first frame asks for the
+surface before it (`Renderer::surface` at load) and then warms up blocking. A game that never
+warms up builds the pipeline at the first draw, as every other pipeline (ADR 0113).
+
 ### 7. Layers: the two heaviest
 
 A layered pixel marches the heights of the two slots with the most weight there (the base counts
@@ -153,8 +161,12 @@ are left out.
 The issue's budget, 2 ms at the High preset, is met: 1.2 ms with a normal map, 1.5 ms on a height
 alone, which reads its height three more times for its normal (a surface with a normal map takes
 the normal from the map). A material with fewer `steps`, a nearer `fade` or a smaller share of
-the frame costs less; neither was measured. The march is inside the scene pass, so
-`TRINO_FRAME gpu_us` and the dynamic resolution see it; it has no zone of its own.
+the frame costs less; neither was measured.
+
+The issue asks for `TRINO_FRAME` to show a zone. There is none: the march is part of the scene
+pass's fragment shaders, which no timestamp can split from the rest of the draw. `gpu_us` and the
+dynamic resolution see it, and its cost is the difference above, the same frame with and without
+the parallax.
 
 WebGL2: the shaders translate and the browser self-test runs them; their cost in a browser was
 not measured.

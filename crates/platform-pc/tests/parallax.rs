@@ -24,9 +24,10 @@ use trino_core::mip::MipAlpha;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
-    Color, DEFAULT_LIGHT, LayerBlend, Mat34, Material, ModelParams, Parallax, PrecompileMode,
-    PrecompileRequest, QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId, Surface,
-    SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
+    Color, DEFAULT_LIGHT, LayerBlend, LightShadow, LocalLight, Mat34, Material, ModelParams,
+    Parallax, PrecompileMode, PrecompileRequest, QualitySettings, Renderer, ShadowCast,
+    ShadowSettings, SpriteId, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting,
+    TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::CompressedFormat;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -411,7 +412,7 @@ fn the_march_matches_the_reference() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// The march of 4096 samples, then the secant: what the surface's ray truly
+/// The march of 1024 samples, then the secant: what the surface's ray truly
 /// meets.
 fn fine(
     height: &dyn Fn(Vec2) -> f32,
@@ -957,38 +958,103 @@ fn only_write_depth_plans_depth_pipelines() {
 
 /// A game warms up before it draws: the depth pipelines of a surface first
 /// seen afterwards are warmed too, and its first frame builds none of them.
+/// A scene shows its surfaces as it draws them. The first frame of one that
+/// writes depth, after the whole warm-up, builds nothing and waits for
+/// nothing: it draws without the written depth until its pipelines are in.
 #[test]
-fn a_depth_surface_seen_after_the_warm_up_is_warmed() {
+fn a_depth_surface_first_drawn_after_the_warm_up_does_not_stall() {
     let _g = gpu();
-    let built = |flags: u8| {
-        let mut r = renderer()?;
-        level(&mut r, SurfaceSetting::High);
-        let p = Parallax {
-            flags,
-            ..parallax(60, 24)
-        };
-        let s = wall(with(Surface::of(height_only(SMOOTH)), p));
-        s.upload(&mut r);
-        let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
-        request.mode = PrecompileMode::Blocking;
-        r.precompile(&request);
-        // What a level's load does: the set is seen before it is drawn.
-        s.panels[0].surface.over(&mut r, &ModelParams::DEFAULT);
-        let t0 = std::time::Instant::now();
-        while !r.precompile_status().is_done() {
-            assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
-            r.begin_frame(Color::rgb(0, 0, 0));
-            r.end_frame();
-        }
-        let before = r.pipeline_counts().render_thread;
-        s.draw(&mut r);
-        Some(r.pipeline_counts().render_thread - before)
-    };
-    let (Some(flat), Some(deep)) = (built(0), built(Parallax::WRITE_DEPTH)) else {
+    let Some(mut r) = renderer() else {
         return;
     };
-    eprintln!("the first frame builds {flat} pipelines without write_depth, {deep} with");
-    assert_eq!(flat, deep);
+    level(&mut r, SurfaceSetting::Medium);
+    let p = Parallax {
+        flags: Parallax::WRITE_DEPTH,
+        ..parallax(100, 48)
+    };
+    let s = sheet_under(&floor(with(Surface::of(height_only(STEPPED)), p)));
+    s.upload(&mut r);
+    let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
+    request.mode = PrecompileMode::Blocking;
+    r.precompile(&request);
+    // The workers hold what the first sight of the surface has them build.
+    let gate = r.hold_precompile();
+    let late = gate.clone();
+    std::thread::spawn(move || {
+        // (A frame that waited for a held job would never come back.)
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        late.release();
+    });
+    let red = |frame: &[u8]| {
+        let (pixels, _) = frame.as_chunks::<4>();
+        pixels.iter().filter(|p| p[0] > 100 && p[1] < 30).count()
+    };
+    let before = r.pipeline_counts().render_thread;
+    let first = s.draw(&mut r);
+    assert_eq!(r.pipeline_counts().render_thread - before, 0);
+    assert!(!gate.is_open(), "the frame waited for the warm-up");
+    assert!(!r.precompile_status().is_done());
+    assert!(
+        red(&first) < 50,
+        "drawn without the written depth: {}",
+        red(&first)
+    );
+    gate.release();
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        s.draw(&mut r);
+    }
+    let then = s.draw(&mut r);
+    assert_eq!(r.pipeline_counts().render_thread - before, 0);
+    assert!(red(&then) > 2_000, "{}", red(&then));
+}
+
+/// The lamps' half of a caster not shadowing itself (ADR 0122 §6).
+#[test]
+fn a_casting_parallax_wall_does_not_shadow_itself_under_a_lamp() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    for (depth, write_depth) in [(20, false), (100, false), (100, true)] {
+        let mut p = parallax(depth, 24);
+        if write_depth {
+            p.flags |= Parallax::WRITE_DEPTH;
+        }
+        let mut s = wall(with(Surface::of(height_only(STEPPED)), p));
+        // No sun: the lamp is the only light that casts.
+        s.linear = Some(LinearLight {
+            sun: Vec3::ZERO,
+            ..linear()
+        });
+        let lamp = LocalLight::point(Vec3::new(-0.7, 1.3, -1.6), Color::WHITE, 6.0);
+        s.lamps = vec![lamp];
+        s.upload(&mut r);
+        let mut go = |cast: ShadowCast| {
+            s.draw_by(&mut r, |r| {
+                r.set_shadows(Some(&ShadowSettings::DEFAULT));
+                r.set_light_shadows(&[LightShadow::of(&lamp)]);
+                let mut params = s.panels[0].params_in(r);
+                params.shadow = cast;
+                r.draw_model_matrix(
+                    s.panels[0].model,
+                    &Mat34::IDENTITY,
+                    Material::VertexLit,
+                    &params,
+                );
+            })
+        };
+        let plain = go(ShadowCast::None);
+        let cast = go(ShadowCast::Mesh);
+        save(&format!("self-lamp-{depth}-{write_depth}"), &cast);
+        let off = count(&apart(&plain, &cast, 2));
+        assert!(
+            off <= 40,
+            "{depth} mm, write_depth {write_depth}: {off} pixels shadowed"
+        );
+    }
 }
 
 /// The march reads its heights at a level it works out itself (`surf_lod`):

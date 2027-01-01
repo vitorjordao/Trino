@@ -45,7 +45,7 @@ use trino_core::physics::{
 };
 use trino_core::vis::NO_CELL;
 use trino_scene::physics::PhysicsSettings;
-use trino_scene::{Scene, Target, resolve_for};
+use trino_scene::{Library, Scene, Target, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask physics check [scene.ron ...] [--platform p] [--json]\n  \
      cargo xtask physics query <scene.ron> (--ray x,y,z dx,dy,dz [--max m] | \
@@ -89,9 +89,13 @@ pub struct Level {
 }
 
 impl Level {
-    pub fn load(root: &Path, scene: &Scene, target: Target) -> Result<Level, String> {
-        let lib = crate::scene::load_library(root);
-        let r = resolve_for(scene, &lib, 0.0, target);
+    pub fn load(
+        root: &Path,
+        lib: &Library,
+        scene: &Scene,
+        target: Target,
+    ) -> Result<Level, String> {
+        let r = resolve_for(scene, lib, 0.0, target);
         let manifest = trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml"))?;
         let baked = trino_asset_pipeline::collision::bake_all(
             &root.join("assets"),
@@ -319,13 +323,12 @@ fn platform(v: Option<&str>) -> Result<Target, String> {
 /// (left out there: `disabled`, or shown on the PC by a variant alone), each
 /// with where it is missing.
 fn missing_colliders(
-    root: &Path,
+    lib: &Library,
     scene: &Scene,
     targets: &[Target],
 ) -> Vec<(String, Vec<&'static str>)> {
-    let lib = crate::scene::load_library(root);
     let names = |t: Target| {
-        let items = resolve_for(scene, &lib, 0.0, t).items.into_iter();
+        let items = resolve_for(scene, lib, 0.0, t).items.into_iter();
         items
             .filter(|i| i.collider.is_some())
             .map(|i| i.name)
@@ -422,6 +425,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
     }
     let shown = only.unwrap_or(Target::Pc);
     // Where a collider is looked for besides the PC.
+    let lib = crate::scene::load_library(root);
     let built = trino_asset_pipeline::ship::built_platforms(root);
     let others: Vec<Target> = match only {
         Some(t) => vec![t],
@@ -461,7 +465,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                 continue;
             }
         };
-        let level = match Level::load(root, &scene, shown) {
+        let level = match Level::load(root, &lib, &scene, shown) {
             Ok(l) => l,
             Err(e) => {
                 failed = true;
@@ -481,7 +485,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
             };
             issues.push((sev, w.clone()));
         }
-        for (name, on) in missing_colliders(root, &scene, &others) {
+        for (name, on) in missing_colliders(&lib, &scene, &others) {
             issues.push((
                 Severity::Warning,
                 format!(
@@ -917,7 +921,8 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
     }
     let file = file.ok_or("which scene?")?;
     let scene = Scene::load(&root.join(file))?;
-    let level = Level::load(root, &scene, target)?;
+    let lib = crate::scene::load_library(root);
+    let level = Level::load(root, &lib, &scene, target)?;
     let trig = level.trigger_solids();
     let (mut u16s, mut parts) = (Vec::new(), Vec::new());
     let parts = level.parts(&trig, &mut u16s, &mut parts);

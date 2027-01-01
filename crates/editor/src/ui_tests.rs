@@ -6880,7 +6880,7 @@ fn an_outside_write_wakes_the_idle_window() {
     let mut h = match built {
         Ok(h) => h,
         Err(e) => {
-            std::env::set_current_dir(&back).unwrap();
+            leave_temp_project(&back);
             assert!(
                 std::env::var("TRINO_REQUIRE_GPU").is_err(),
                 "TRINO_REQUIRE_GPU set but the editor could not start"
@@ -6912,5 +6912,5 @@ fn an_outside_write_wakes_the_idle_window() {
     }
     h.run_steps(2);
     assert_eq!(h.state().doc.scene.entities[0].name, "after");
-    std::env::set_current_dir(&back).unwrap();
+    leave_temp_project(&back);
 }

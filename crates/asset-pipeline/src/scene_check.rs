@@ -148,6 +148,8 @@ pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
     manifest: Option<Manifest>,
+    /// The models the camera check baked, for the next scene.
+    camera_bakes: crate::products::Bakes,
     /// What the scenes resolve for: the builds the project lists
     /// ([`crate::ship::built_platforms`]) and their hardware tiers.
     targets: Vec<Target>,
@@ -466,6 +468,7 @@ impl<'a> Checker<'a> {
             root,
             lib,
             manifest,
+            camera_bakes: Default::default(),
             targets,
             kinds: KindTypes::default(),
             levels: None,
@@ -737,14 +740,16 @@ impl<'a> Checker<'a> {
     }
 
     /// A camera inside a solid or under a surface it then does not see.
-    fn cameras(&self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
+    fn cameras(&mut self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
         let assets = self.root.join("assets");
+        let kept = std::mem::take(&mut self.camera_bakes);
         let meshes = self
             .manifest
             .as_ref()
-            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m));
-        let meshes = meshes.as_ref().map(|m| m as &dyn MeshSource);
-        let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, meshes);
+            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m).with(kept));
+        let source = meshes.as_ref().map(|m| m as &dyn MeshSource);
+        let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, source);
+        self.camera_bakes = meshes.map(SourceMeshes::into_bakes).unwrap_or_default();
         for (at, w) in wrong {
             found.say(Level::Warning, Some(at), w);
         }

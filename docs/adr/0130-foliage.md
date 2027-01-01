@@ -175,6 +175,30 @@ A game sets the wind. The scene player and the editor draw the plants still: a s
 - A game host draws no baked scene's plants yet (the `FOLI` chunk names the blobs).
 - The PC and Web rows of `scene budget` do not count the plants' triangles.
 
+## The 3 ms budget is not met
+
+Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms. On a Renoir iGPU (RADV,
+low-power adapter) the engine's lawn (23 318 plants) costs 6.87 ms seen from an edge (16 885
+drawn) and 5.57 ms from the middle (12 362 drawn), the frame with plants less the frame without:
+
+| Part | Edge ms | Middle ms |
+|---|---|---|
+| CPU: one draw call a patch and species | 0.93 | 0.60 |
+| Vertex work (453 366 / 332 334 triangles) | 1.18 | 0.95 |
+| Raster and shading at one sample | 0.98 | 0.84 |
+| 4x MSAA on top | 3.79 | 3.18 |
+
+Overdraw is low (1.43 and 2.08 shaded fragments per covered pixel with the plants) and the
+plants have no alpha test. `xtask --test foliage_bench` measures it.
+
+What would meet it, or come near, is a choice for the project's owner, as each changes the
+look. High's preset is left as it is.
+
+| Choice | Edge / middle ms |
+|---|---|
+| High without MSAA | 3.12 / 2.38 |
+| Half the plants, to 30 m, with MSAA | 3.42 / 3.00 |
+
 ## Rejected
 
 - **A random generator walked over the area:** one new wall would move every plant after it.

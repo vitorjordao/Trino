@@ -34,7 +34,12 @@ fn id() -> PaletteId {
 /// A `TPAL` of the three surfaces, `side` texels a layer: no dirt, no
 /// variation.
 fn table(side: u32) -> Vec<u8> {
-    let n = COLORS.len();
+    table_of(&COLORS, side)
+}
+
+/// As [`table`], with a surface of each color.
+fn table_of(colors: &[[u8; 3]], side: u32) -> Vec<u8> {
+    let n = colors.len();
     let layers = array_layers(n);
     let mut out = b"TPAL".to_vec();
     out.extend_from_slice(&[1, n as u8, layers as u8, 0]);
@@ -45,7 +50,7 @@ fn table(side: u32) -> Vec<u8> {
     }
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&[255; 16]);
-    for (i, c) in COLORS.iter().enumerate() {
+    for (i, c) in colors.iter().enumerate() {
         out.extend_from_slice(c);
         out.push(u8::from(i == 1));
         out.extend_from_slice(&1.0f32.to_le_bytes());
@@ -64,12 +69,17 @@ fn table(side: u32) -> Vec<u8> {
 const MAPS: [u8; 4] = [128, 128, 255, 128];
 
 fn upload(r: &mut PcRenderer) {
-    r.upload_palette(id(), &table(SIDE)).expect("a whole table");
-    let layers = array_layers(COLORS.len());
+    upload_of(r, &COLORS);
+}
+
+fn upload_of(r: &mut PcRenderer, surfaces: &[[u8; 3]]) {
+    r.upload_palette(id(), &table_of(surfaces, SIDE))
+        .expect("a whole table");
+    let layers = array_layers(surfaces.len());
     let solid = |c: [u8; 4]| c.repeat((SIDE * SIDE) as usize);
     let colors: Vec<_> = (0..layers)
         .map(|i| {
-            let [r, g, b] = COLORS[i.min(COLORS.len() - 1)];
+            let [r, g, b] = surfaces[i.min(surfaces.len() - 1)];
             solid([r, g, b, 255])
         })
         .collect();
@@ -481,7 +491,7 @@ fn tinted_copies_are_one_draw_and_a_33rd_set_is_counted() {
 }
 
 /// A palette draw the frame has no light set for takes its surfaces' mean
-/// color, in its own tints.
+/// color, in its own tints: by matrix and instanced, the mesh walked once.
 #[test]
 fn a_refused_draw_takes_the_surfaces_mean_color() {
     let _gpu = gpu();
@@ -506,7 +516,8 @@ fn a_refused_draw_takes_the_surfaces_mean_color() {
         ((u32::from(mean[k]) * u32::from(by) + 127) / 255) as u8
     });
     assert!(want.iter().any(|&v| v < 200), "no white: {want:?}");
-    for hw in [true, false] {
+    let mut walked = 0;
+    for (hw, instanced) in [(true, false), (false, false), (true, true), (false, true)] {
         r.set_hw_tnl(hw);
         let f = frame(&mut r, |r| {
             // Each light its own set, until none is left.
@@ -523,15 +534,38 @@ fn a_refused_draw_takes_the_surfaces_mean_color() {
                 palette: Some(tints),
                 ..params()
             };
-            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+            match instanced {
+                true => {
+                    let one = [Instance::new(Mat34::IDENTITY)];
+                    r.draw_model_instances(tri, &one, &p);
+                }
+                false => r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p),
+            }
         });
         assert!(r.frame_times().light_refused > 0, "no set ran out");
+        walked += r.frame_times().palette_means;
         for (x, y, _) in inside() {
             let got = px(&f, SIZE.0, x, y);
             let off = (0..3).map(|k| got[k].abs_diff(want[k])).max().unwrap_or(0);
-            assert!(off <= 2, "hw {hw} at {x},{y}: {got:?} vs {want:?}");
+            assert!(
+                off <= 2,
+                "hw {hw}, instanced {instanced} at {x},{y}: {got:?} vs {want:?}"
+            );
         }
     }
+    assert_eq!(walked, 1, "four frames of one mesh and palette");
+    // The mesh again with other surfaces: walked again.
+    r.upload_mesh(tri, mesh([0, 0, 0]));
+    frame(&mut r, |r| {
+        for i in 0..600 {
+            r.set_light(&Light {
+                ambient: i as f32 / 600.0,
+                ..Light::DEFAULT
+            });
+            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params());
+        }
+    });
+    assert_eq!(r.frame_times().palette_means, 1);
 }
 
 #[test]
@@ -685,4 +719,50 @@ fn a_palettes_pipelines_are_built_once_one_is_loaded() {
         warmed,
         "the palette's first frame built pipelines"
     );
+}
+
+/// A palette's two arrays are video memory (`PcRenderer::video_memory`).
+#[test]
+fn a_palettes_arrays_are_in_the_video_memory() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let before = r.video_memory().textures;
+    upload(&mut r);
+    let layers = array_layers(COLORS.len()) as u64;
+    let held = r.video_memory().textures - before;
+    assert_eq!(held, 2 * layers * u64::from(SIDE * SIDE) * 4);
+}
+
+/// Entries 0 and 3 meeting on an edge (issue #367): the pixels between them
+/// are a mix of the two alone, nothing of entries 1 and 2, which are all
+/// green.
+#[test]
+fn entries_0_and_3_meet_with_no_trace_of_1_and_2() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let colors = [[220, 0, 0], [0, 255, 0], [0, 255, 255], [0, 0, 220]];
+    upload_of(&mut r, &colors);
+    let tri = model("models/tri");
+    for entries in [[0, 3, 0], [3, 0, 3]] {
+        r.upload_mesh(tri, mesh(entries));
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let f = frame(&mut r, |r| {
+                r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params());
+            });
+            let (mut red, mut blue) = (0, 0);
+            for (x, y, _) in inside() {
+                let got = px(&f, SIZE.0, x, y);
+                assert!(got[1] <= 2, "hw {hw} {entries:?} at {x},{y}: {got:?}");
+                red += u32::from(got[0] > 200 && got[2] < 20);
+                blue += u32::from(got[2] > 200 && got[0] < 20);
+            }
+            assert!(red > 500 && blue > 500, "{red} red, {blue} blue");
+        }
+    }
 }

@@ -102,6 +102,26 @@ impl Loaded {
     }
 }
 
+/// What a mesh's corners add up to by tint group (0: none): each corner's
+/// mean surface color, darkened by its occlusion.
+type Sums = [[f32; 3]; MAX_TINTS + 1];
+
+fn sums_of(palette: &SurfacePalette, mesh: &Mesh) -> Sums {
+    let mut sums = [[0.0f32; 3]; MAX_TINTS + 1];
+    for k in 0..mesh.index_count {
+        let [e, _, open, _] = surf_of(mesh, mesh.index(k) as usize);
+        let Some(entry) = palette.entry(usize::from(e & 15)) else {
+            continue;
+        };
+        let group = &mut sums[usize::from(entry.tint).min(MAX_TINTS)];
+        let mean = [entry.mean.r, entry.mean.g, entry.mean.b];
+        for (sum, mean) in group.iter_mut().zip(mean) {
+            *sum += f32::from(mean) * f32::from(open) / 255.0;
+        }
+    }
+    sums
+}
+
 /// Every palette of a renderer.
 #[derive(Default)]
 pub(super) struct Palettes {
@@ -109,6 +129,8 @@ pub(super) struct Palettes {
     /// In the order they came: a texture key names one by its place here,
     /// plus one (`TexKey::palette`).
     ids: Vec<PaletteId>,
+    /// [`Sums`] by model and palette, until either is uploaded again.
+    sums: HashMap<(u32, PaletteId), Sums>,
 }
 
 impl Palettes {
@@ -116,40 +138,45 @@ impl Palettes {
         &self.ids
     }
 
-    /// Take (or replace) a palette's table; its arrays follow.
     /// The GPU bytes of every palette's two arrays.
     pub(super) fn bytes(&self) -> u64 {
         let arrays = self.loaded.values().flat_map(|l| l.arrays.iter().flatten());
         arrays.map(|(v, _)| super::memory::view_bytes(v)).sum()
     }
 
-    /// `tint` times the mean, over `mesh`'s corners, of each one's surface
-    /// color in `colors` (`None`: the file's), darkened by its occlusion:
-    /// what a draw takes that the palette can't shade.
+    /// A mesh has new content.
+    pub(super) fn forget_mesh(&mut self, model: u32) {
+        self.sums.retain(|k, _| k.0 != model);
+    }
+
+    /// `tint` times the mean, over the corners of `mesh` (model `model`), of
+    /// each one's surface color in `colors` (`None`: the file's), darkened by
+    /// its occlusion: what a draw takes that the palette can't shade. The
+    /// mesh is walked once, counted in `walked`.
     pub(super) fn mean_tint(
-        &self,
-        id: PaletteId,
+        &mut self,
+        (model, id): (u32, PaletteId),
         mesh: &Mesh,
         colors: Option<[Color; MAX_TINTS]>,
         tint: Color,
+        walked: &mut u32,
     ) -> Color {
         let Some(palette) = self.loaded.get(&id).map(Loaded::palette) else {
             return tint;
         };
         let colors = colors.unwrap_or_else(|| palette.tints());
+        let sums = self.sums.entry((model, id)).or_insert_with(|| {
+            *walked += 1;
+            sums_of(&palette, mesh)
+        });
         let mut sum = [0.0f32; 3];
-        for k in 0..mesh.index_count {
-            let [e, _, open, _] = surf_of(mesh, mesh.index(k) as usize);
-            let Some(entry) = palette.entry(usize::from(e & 15)) else {
-                continue;
-            };
-            let group = match entry.tint {
+        for (t, group) in sums.iter().enumerate() {
+            let by = match t {
                 0 => Color::WHITE,
-                t => colors[usize::from(t - 1).min(MAX_TINTS - 1)],
+                t => colors[t - 1],
             };
-            let mean = [entry.mean.r, entry.mean.g, entry.mean.b];
-            for (k, by) in [group.r, group.g, group.b].into_iter().enumerate() {
-                sum[k] += f32::from(mean[k]) * f32::from(by) / 255.0 * f32::from(open) / 255.0;
+            for (k, by) in [by.r, by.g, by.b].into_iter().enumerate() {
+                sum[k] += group[k] * f32::from(by) / 255.0;
             }
         }
         let n = mesh.index_count.max(1) as f32;
@@ -162,6 +189,7 @@ impl Palettes {
         )
     }
 
+    /// Take (or replace) a palette's table; its arrays follow.
     pub(super) fn upload(
         &mut self,
         device: &wgpu::Device,
@@ -170,6 +198,7 @@ impl Palettes {
         blob: &[u8],
     ) -> Result<(), trino_core::palette::PaletteError> {
         let parsed = SurfacePalette::parse(blob)?;
+        self.sums.retain(|k, _| k.1 != id);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trino-palette-params"),
             size: UNIFORM_BYTES,

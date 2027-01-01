@@ -142,7 +142,7 @@ fn far(a: &[u8], b: &[u8], by: u8) -> usize {
 fn golden(frame: &[u8], name: &str) {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/golden/pc/{name}.png"));
-    if std::env::var("TRINO_BLESS").is_ok() && !path.exists() {
+    if std::env::var("TRINO_BLESS").is_ok() {
         let mut e = png::Encoder::new(std::fs::File::create(&path).unwrap(), W, H);
         e.set_color(png::ColorType::Rgba);
         e.set_depth(png::BitDepth::Eight);

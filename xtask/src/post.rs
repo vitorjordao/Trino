@@ -689,9 +689,6 @@ pub fn upload_sprite(r: &mut PcRenderer, s: &trino_asset_pipeline::LoadedSprite)
     }
 }
 
-/// Render one or more in-memory scenes through the exact `scene shot`
-/// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
-/// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
 /// What a bake's blobs give a renderer: its grading tables and its surface
 /// palettes, as a game's host does it.
 pub(crate) fn upload_blobs(
@@ -705,6 +702,9 @@ pub(crate) fn upload_blobs(
     crate::ui_render::upload_palettes(r, &by_id)
 }
 
+/// Render one or more in-memory scenes through the exact `scene shot`
+/// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
+/// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
 /// Shared by `scene shot` and `model shot` so a single-model shot matches
 /// `scene shot` byte for byte.
 #[allow(clippy::too_many_arguments)]

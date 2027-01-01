@@ -63,10 +63,22 @@ fn write_wall(path: &Path) {
     );
 }
 
-#[test]
-fn scene_shot_draws_a_palette_models_surfaces() {
-    let project =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/test-projects/palette-shot");
+/// A UI screen that shows the wall as a 3D node.
+const SCREEN: &str = r#"(
+    version: 1,
+    name: "wall",
+    root: (
+        children: [
+            (kind: Model3d(model: "models/wall"), anchor: Center, size: (Px(160), Px(160))),
+        ],
+    ),
+)"#;
+
+/// A project of its own under the name: the tools run at once.
+fn project(name: &str) -> PathBuf {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/test-projects")
+        .join(name);
     let _ = std::fs::remove_dir_all(&project);
     let assets = project.join("assets");
     write_png(
@@ -84,17 +96,24 @@ fn scene_shot_draws_a_palette_models_surfaces() {
         ("assets/manifest.toml", MANIFEST),
         ("assets/surfaces/town.palette.ron", PALETTE),
         ("scenes/wall.scene.ron", SCENE),
+        ("ui/wall.ui.ron", SCREEN),
     ] {
         let path = project.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let shot = project.join("wall.png");
+    project
+}
+
+/// The PNG `cargo xtask <args> --out` writes in `project`: its width, height,
+/// channels and pixels. `None` without a GPU.
+fn shot(project: &Path, args: &[&str]) -> Option<(usize, usize, usize, Vec<u8>)> {
+    let shot = project.join(format!("{}.png", args[0]));
     let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["scene", "shot", "scenes/wall.scene.ron", "--out"])
+        .args(args)
+        .arg("--out")
         .arg(&shot)
-        .args(["--size", "64x64"])
-        .current_dir(&project)
+        .current_dir(project)
         .env_remove("TRINO_PROJECT")
         .output()
         .expect("spawn xtask");
@@ -102,7 +121,7 @@ fn scene_shot_draws_a_palette_models_surfaces() {
     let said = String::from_utf8_lossy(&said);
     if !o.status.success() && said.contains("no GPU") {
         assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{said}");
-        return;
+        return None;
     }
     assert!(o.status.success(), "{said}");
     let file = std::fs::File::open(&shot).expect("the shot");
@@ -112,12 +131,36 @@ fn scene_shot_draws_a_palette_models_surfaces() {
     let mut px = vec![0; reader.output_buffer_size().expect("its size")];
     let info = reader.next_frame(&mut px).expect("its pixels");
     let (w, h) = (info.width as usize, info.height as usize);
-    let channels = info.color_type.samples();
-    // The wall's middle: brick red, not the gray its white vertices make.
-    let at = (h / 2 * w + w / 2) * channels;
-    let [r, g, b] = [px[at], px[at + 1], px[at + 2]];
-    assert!(
-        r > 90 && r > g.saturating_add(40) && r > b.saturating_add(60),
-        "the middle is ({r}, {g}, {b})"
-    );
+    Some((w, h, info.color_type.samples(), px))
+}
+
+/// Brick red, not the gray the model's white vertices make.
+fn brick(px: &[u8]) -> bool {
+    px[0] > 90 && px[0] > px[1].saturating_add(40) && px[0] > px[2].saturating_add(60)
+}
+
+#[test]
+fn scene_shot_draws_a_palette_models_surfaces() {
+    let project = project("palette-shot");
+    let args = ["scene", "shot", "scenes/wall.scene.ron", "--size", "64x64"];
+    let Some((w, h, n, px)) = shot(&project, &args) else {
+        return;
+    };
+    let middle = &px[(h / 2 * w + w / 2) * n..];
+    assert!(brick(middle), "the middle is {:?}", &middle[..3]);
+}
+
+#[test]
+fn access_and_ui_shots_draw_a_palette_models_surfaces() {
+    let project = project("palette-shot-tools");
+    let args = ["access", "shot", "scenes/wall.scene.ron", "--size", "64x64"];
+    let Some((w, h, n, px)) = shot(&project, &args) else {
+        return;
+    };
+    let middle = &px[(h / 2 * w + w / 2) * n..];
+    assert!(brick(middle), "access shot's middle is {:?}", &middle[..3]);
+    let args = ["ui", "shot", "wall", "--size", "320x240"];
+    let (_, _, n, px) = shot(&project, &args).expect("the same GPU");
+    let bricks = px.chunks_exact(n).filter(|p| brick(p)).count();
+    assert!(bricks > 500, "ui shot: {bricks} brick pixels");
 }

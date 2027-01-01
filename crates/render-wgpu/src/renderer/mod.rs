@@ -333,6 +333,10 @@ pub struct PcFrameTimes {
     /// Palette draws with colors past the frame's tint sets of their
     /// palette (`palette.rs`): drawn in the file's own.
     pub palette_tints_refused: u32,
+    /// Meshes walked for their mean palette color, which a draw takes that
+    /// the palette can't shade: once for each model and palette, until
+    /// either is uploaded again.
+    pub palette_means: u32,
     /// Draws the game lit with the base light in a frame whose sun's map
     /// is the linear tier's: they lose their mapped shadow.
     pub linear_mixed: u32,
@@ -3893,6 +3897,7 @@ impl PcRenderer {
     fn mesh_written(&mut self, key: u32) {
         self.mesh_rev += 1;
         self.mesh_revs.insert(key, self.mesh_rev);
+        self.palettes.forget_mesh(key);
     }
 
     /// Send the draws `pc_gpu_check` accepts to the GPU (the default on the
@@ -12628,7 +12633,8 @@ impl Renderer for PcRenderer {
         if let Some(id) = refused_palette {
             let named = surface_of(&self.surfaces, material_layers.0).and_then(|s| s.set.palette);
             let colors = palette_colors(named, id, own.palette);
-            own.tint = self.palettes.mean_tint(id, &mesh, colors, own.tint);
+            let (of, walked) = ((model.0, id), &mut self.times.palette_means);
+            own.tint = (self.palettes).mean_tint(of, &mesh, colors, own.tint, walked);
         }
         let params = &own;
         let receives = linear.is_some() && self.receives(pass, params);
@@ -13342,7 +13348,8 @@ impl Renderer for PcRenderer {
                         let named = surface_of(&self.surfaces, material_layers.0)
                             .and_then(|s| s.set.palette);
                         let colors = palette_colors(named, id, p.palette);
-                        p.tint = self.palettes.mean_tint(id, &mesh, colors, p.tint);
+                        let (of, walked) = ((model.0, id), &mut self.times.palette_means);
+                        p.tint = (self.palettes).mean_tint(of, &mesh, colors, p.tint, walked);
                         texture = own_texture;
                     }
                     let receives = linear.is_some() && self.receives(pass, &p);

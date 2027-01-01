@@ -5,7 +5,8 @@
 // it is there. Each side of a wall is its own model, of the cell it faces:
 // the room has its own floor, walls, ceiling and door leaf, and the shell
 // outside is the street's. The room's box reaches the shell's outer faces.
-// (A game swings or hides the two leaves as its `Door` opens.)
+// (A game swings or hides the two leaves as its `Door` opens; their tag,
+// `leaf:front-door`, lets the scene player and the editor hide them.)
 // Baked as `[scenes.door]` for the self-test's `door` step.
 (
     version: 18,
@@ -101,6 +102,7 @@
                         // The door's inner face.
                         (
                             name: "leaf-in",
+                            tags: ["leaf:front-door"],
                             transform: (pos: (0.0, -1.5, 1.925), rot: (0.0, 0.0, 0.0), scale: (1.2, 2.2, 0.05)),
                             model: Some((path: "models/wall", tint: Some((140, 90, 60, 255)))),
                         ),
@@ -155,6 +157,7 @@
                 // The door's outer face.
                 (
                     name: "leaf-out",
+                    tags: ["leaf:front-door"],
                     transform: (pos: (0.0, 0.0, 2.2), rot: (0.0, 0.0, 0.0), scale: (1.2, 2.2, 0.05)),
                     model: Some((path: "models/wall", tint: Some((120, 75, 50, 255)))),
                 ),

@@ -5,6 +5,11 @@
 //! live whenever any of those files change on disk (edit in the editor, a
 //! text editor or an AI agent — the running game follows).
 //!
+//! Its doors (portals, issue #377) open when the camera comes within 2.5 m
+//! and shut when it leaves; A (the Z key) opens or shuts the nearest. An
+//! entity tagged `leaf:<portal name>` is that door's leaf and is hidden
+//! while it stands open.
+//!
 //! PC-only by design (it parses RON); console builds ship scenes through
 //! `cargo xtask scene export` instead (see `examples/showcase`).
 
@@ -65,6 +70,29 @@ pub struct ScenePlayer {
     select: bool,
     /// The quality's, over each effect's cap.
     particle_scale: f32,
+    doors: Doors,
+}
+
+/// How near a doorway the camera opens its door, in metres.
+const DOOR_NEAR: f32 = 2.5;
+
+/// The scene's doors as the player plays them.
+#[derive(Default)]
+struct Doors {
+    /// In `Resolved::doors`' order.
+    played: Vec<PlayedDoor>,
+    /// A was down in the last update.
+    a: bool,
+    /// A was pressed: the nearest door opens or shuts at the next frame.
+    toggle: bool,
+}
+
+struct PlayedDoor {
+    door: trino_core::Door,
+    /// As the scene has it.
+    starts: bool,
+    wanted: bool,
+    near: bool,
 }
 
 /// Sum of modification times of everything a scene of the project at `root`
@@ -233,6 +261,7 @@ impl ScenePlayer {
             through: None,
             select: false,
             particle_scale: 1.0,
+            doors: Doors::default(),
         };
         player.report();
         player.make_products();
@@ -315,6 +344,7 @@ impl ScenePlayer {
                 self.graphs.clear();
                 self.reported.clear();
                 self.effects.clear();
+                self.doors.played.clear();
                 self.defs = particles::load_all(&self.root.join("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
@@ -348,6 +378,9 @@ impl ScenePlayer {
             self.lamps.clear();
         }
         self.select = select;
+        let a = input.is_down(Button::A);
+        self.doors.toggle |= a && !self.doors.a;
+        self.doors.a = a;
         self.yaw += d.x * 1.6 * dt;
         self.pitch = (self.pitch + d.y * dt).clamp(-0.2, 1.45);
         if input.is_down(Button::L) {
@@ -405,8 +438,12 @@ impl ScenePlayer {
             .as_ref()
             .map_or(camera, |(item, view)| view.at(&item.matrix));
         r.set_camera(&camera);
-        // The room the camera is in (a cell's `environment`, issue #377).
-        let room = resolved.env_at(&env.cell_env(), camera.eye, 1.0);
+        let dt = std::mem::take(&mut self.pending);
+        // The doors, then what is seen through them (issue #377).
+        let mut cells = resolved.cells();
+        self.doors.play(&resolved, &mut cells, camera.eye, dt);
+        // The room the camera is in (a cell's `environment`).
+        let room = resolved.env_in(&cells, &env.cell_env(), camera.eye, 1.0);
         r.set_light(&trino_core::Light {
             ambient: room.ambient,
             ambient_color: room.ambient_color,
@@ -417,7 +454,6 @@ impl ScenePlayer {
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
         // Graph-animated entities: their pose, carried by their root motion.
-        let dt = std::mem::take(&mut self.pending);
         for e in self.graphs.step(&mut resolved.items, dt) {
             if !self.reported.contains(&e) {
                 eprintln!("anim graph: {e}");
@@ -444,14 +480,21 @@ impl ScenePlayer {
         }
         let caps = r.caps();
         let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
-        let visible = resolved.visible_cells(&camera, screen);
+        let visible = match resolved.items.iter().any(|i| i.vis.is_some()) {
+            true => cells.visible(&camera, screen),
+            false => u64::MAX,
+        };
         let view = trino_core::LightView::new(&camera, screen);
         let sources = resolved.light_sources(visible);
         self.lamps.pick(&view, caps, dt, sources);
         self.lamps.apply(r);
         for item in &resolved.items {
+            let open_leaf = resolved
+                .leaf_of(item)
+                .is_some_and(|d| self.doors.played[d].door.amount() >= 0.5);
             if !trino_core::vis::in_view(item.cell, visible)
                 || item.stand_in()
+                || open_leaf
                 || through
                     .as_ref()
                     .is_some_and(|(from, view)| !item.shown_by(from, view, &self.lib.model_bounds))
@@ -503,6 +546,56 @@ impl ScenePlayer {
             }
         }
         r.end_frame();
+    }
+}
+
+impl Doors {
+    /// Open and shut the scene's doors, by the camera's nearness and by A,
+    /// and set `cells` as they stand. Everything is loaded here, so no door
+    /// waits.
+    fn play(
+        &mut self,
+        resolved: &trino_scene::Resolved,
+        cells: &mut trino_core::Cells<256>,
+        eye: Vec3,
+        dt: f32,
+    ) {
+        if self.played.len() != resolved.doors.len() {
+            let played = resolved.doors.iter().map(|d| {
+                let starts = cells.open(d.portal) > 0.0;
+                PlayedDoor {
+                    door: trino_core::Door::new(d.portal, starts, d.limit),
+                    starts,
+                    wanted: starts,
+                    near: false,
+                }
+            });
+            self.played = played.collect();
+        }
+        let far = |d: &trino_core::DoorDef| {
+            let to = resolved.items[d.item as usize]
+                .matrix
+                .transform_point(Vec3::ZERO)
+                - eye;
+            to.dot(to)
+        };
+        for (def, played) in resolved.doors.iter().zip(&mut self.played) {
+            let near = far(def) < DOOR_NEAR * DOOR_NEAR;
+            if near != played.near {
+                played.near = near;
+                played.wanted = near || played.starts;
+            }
+        }
+        if std::mem::take(&mut self.toggle) {
+            let doors = resolved.doors.iter().enumerate();
+            if let Some((i, _)) = doors.min_by(|a, b| far(a.1).total_cmp(&far(b.1))) {
+                self.played[i].wanted ^= true;
+            }
+        }
+        for played in &mut self.played {
+            played.door.ask(played.wanted);
+            played.door.step(dt, 0.0, cells);
+        }
     }
 }
 
@@ -662,6 +755,39 @@ mod tests {
             let own = flying(console, 0.25);
             assert!(own > least, "{own} on {console:?}");
         }
+    }
+
+    /// The door of issue #377's house: shut, only the street is drawn; A opens
+    /// it and shuts it again; the camera near it opens it by itself. A door
+    /// standing open leaves its two leaves out.
+    #[test]
+    fn a_door_opens_by_a_and_by_the_cameras_nearness() {
+        let repo = repo();
+        let mut p = ScenePlayer::load_in(&repo, repo.join("scenes/door.scene.ron")).unwrap();
+        let mut r = Seen::default();
+        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
+            for _ in 0..frames {
+                let mut input = InputState::default();
+                input.set(Button::A, a);
+                p.update(&input, DT);
+                p.render(&mut r);
+            }
+            r.models
+        };
+        // Ten of the street's, eleven of the room's.
+        let shut = models(&mut p, false, 2);
+        assert_eq!(shut, 10);
+        // Held is one press: the room, and neither leaf.
+        assert_eq!(models(&mut p, true, 30), 19);
+        models(&mut p, false, 1);
+        models(&mut p, true, 30);
+        assert_eq!(models(&mut p, false, 30), shut);
+
+        let (target, dist) = (p.target, p.dist);
+        (p.target, p.dist) = (Vec3::new(1.0, 1.1, -0.2), 1.5);
+        assert!(models(&mut p, false, 30) > shut, "near it opens");
+        (p.target, p.dist) = (target, dist);
+        assert_eq!(models(&mut p, false, 30), shut, "and shuts behind");
     }
 
     /// An effect is read again when its file changes, wherever the manifest has

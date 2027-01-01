@@ -142,6 +142,8 @@ pub struct ViewInput<'a> {
     pub scene_rev: u64,
     /// The content `resolved` is of.
     pub content: crate::kept::Content,
+    /// The doors shown open (View menu, a portal's Inspector).
+    pub doors: &'a crate::interior::DoorPreview,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
     /// were this far away (both views), to see each switch live.
@@ -440,7 +442,14 @@ pub fn target_of(profile: SimProfile) -> trino_scene::Target {
 /// over the scene's: the scene's, but for what the cell there says (a cell's
 /// `environment`, issue #377).
 fn room_light(input: &ViewInput, env: &trino_scene::Environment, eye: Vec3) -> (Light, f32) {
-    let room = input.resolved.env_at(&env.cell_env(), eye, 1.0);
+    let scene = env.cell_env();
+    let room = match input.doors.none() {
+        true => input.resolved.env_at(&scene, eye, 1.0),
+        false => {
+            let cells = input.doors.cells(input.resolved);
+            input.resolved.env_in(&cells, &scene, eye, 1.0)
+        }
+    };
     let light = Light {
         ambient: room.ambient,
         ambient_color: room.ambient_color,
@@ -484,6 +493,7 @@ impl Sight {
         // (A view that culls by cells is the game's: no stand-in.)
         if !trino_core::vis::in_view(item.cell, self.cells)
             || (self.cells != u64::MAX && item.stand_in())
+            || input.doors.hides(input.resolved, item)
         {
             return None;
         }
@@ -524,6 +534,7 @@ struct RenderKey {
     lod_preview: Option<(Vec<usize>, f32)>,
     /// The key of the products drawn (issue #381).
     products: u64,
+    doors: crate::interior::DoorPreview,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -541,7 +552,11 @@ fn headlight(camera: &trino_core::Camera3) -> Light {
 /// The interior cells `camera` sees, in a picture of `size`.
 fn cells_in_view(input: &ViewInput, camera: &trino_core::Camera3, (w, h): (u32, u32)) -> u64 {
     let screen = trino_core::Vec2::new(w as f32, h as f32);
-    input.resolved.visible_cells(camera, screen)
+    let has_cells = || input.resolved.items.iter().any(|i| i.vis.is_some());
+    match !input.doors.none() && has_cells() {
+        true => input.doors.cells(input.resolved).visible(camera, screen),
+        false => input.resolved.visible_cells(camera, screen),
+    }
 }
 
 /// One picture of the scene: the view's own, or the selected camera's.
@@ -1662,6 +1677,7 @@ impl Viewport {
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
             products: input.products.map_or(0, |o| o.key),
+            doors: input.doors.clone(),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self

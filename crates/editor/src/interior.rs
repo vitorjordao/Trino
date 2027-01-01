@@ -61,11 +61,50 @@ fn around(
     })
 }
 
+/// The doors the views show open (issue #377). Nothing of the scene changes:
+/// the room is seen through the doorway and the leaves tagged `leaf:` go.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct DoorPreview {
+    /// Every door.
+    pub all: bool,
+    /// Portals by their name path.
+    pub some: std::collections::BTreeSet<String>,
+}
+
+impl DoorPreview {
+    pub fn none(&self) -> bool {
+        !self.all && self.some.is_empty()
+    }
+
+    fn shows(&self, resolved: &Resolved, door: &trino_core::DoorDef) -> bool {
+        self.all || self.some.contains(&resolved.items[door.item as usize].name)
+    }
+
+    /// `resolved`'s cells with these doors open.
+    pub(crate) fn cells(&self, resolved: &Resolved) -> trino_core::Cells<256> {
+        let mut cells = resolved.cells();
+        for door in resolved.doors.iter().filter(|d| self.shows(resolved, d)) {
+            cells.set_open(door.portal, 1.0);
+        }
+        cells
+    }
+
+    /// `item` is a leaf of a door shown open.
+    pub(crate) fn hides(&self, resolved: &Resolved, item: &trino_scene::DrawItem) -> bool {
+        !self.none()
+            && resolved
+                .leaf_of(item)
+                .is_some_and(|d| self.shows(resolved, &resolved.doors[d]))
+    }
+}
+
 /// Why `camera` on a `screen`-sized view draws the cell the entity at `path`
 /// is, or does not, and whether a level streamed from there loads its groups;
-/// `None` when it is no cell.
+/// `level` is `resolved`'s cells as the views have them. `None` when it is no
+/// cell.
 pub(crate) fn why_cell(
     resolved: &Resolved,
+    level: &trino_core::Cells<256>,
     path: &[usize],
     camera: &Camera3,
     screen: Vec2,
@@ -76,7 +115,6 @@ pub(crate) fn why_cell(
         .filter(|i| i.vis.is_some_and(|v| v.is_cell()))
         .collect();
     let index = cells.iter().position(|i| i.owner == path)?;
-    let level = resolved.cells();
     let visible = level.visible(camera, screen);
     // Only a cell that names groups has something to load.
     let has_groups = resolved
@@ -206,8 +244,11 @@ mod tests {
             target: Vec3::ZERO,
             ..Camera3::DEFAULT
         };
-        assert_eq!(why_cell(&resolved, &[2], &from(8.0), screen), None);
-        let why = |r: &Resolved, z: f32| why_cell(r, &[1], &from(z), screen).unwrap();
+        assert_eq!(
+            why_cell(&resolved, &resolved.cells(), &[2], &from(8.0), screen),
+            None
+        );
+        let why = |r: &Resolved, z: f32| why_cell(r, &r.cells(), &[1], &from(z), screen).unwrap();
         // The door starts shut and preloads from 8 m (it stands at z 2).
         assert_eq!(
             why(&resolved, 8.0),
@@ -230,5 +271,33 @@ mod tests {
             why(&resolved, 8.0),
             "Drawn: seen through `door`. Its groups load from there."
         );
+    }
+
+    /// The preview opens a door for the views and hides its leaf, and leaves
+    /// the scene's own alone.
+    #[test]
+    fn a_previewed_door_is_seen_through_and_has_no_leaf() {
+        let house = HOUSE.replace(
+            "        (name: \"door\"",
+            "        (name: \"leaf\", tags: [\"leaf:door\"], transform: (pos: (0, 0, 2), \
+             rot: (0, 0, 0), scale: (1, 1, 1))),\n        (name: \"door\"",
+        );
+        let scene = Scene::from_ron(&house).unwrap();
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+        let leaf = &resolved.items[2];
+        assert_eq!((resolved.leaf_of(leaf), resolved.doors.len()), (Some(0), 1));
+        let mut preview = DoorPreview::default();
+        assert!(preview.none() && !preview.hides(&resolved, leaf));
+        let shut = preview.cells(&resolved);
+        assert_eq!(shut.open(0), 0.0);
+        preview.some.insert("door".into());
+        assert!(preview.hides(&resolved, leaf));
+        assert!(!preview.hides(&resolved, &resolved.items[1]));
+        assert_eq!(preview.cells(&resolved).open(0), 1.0);
+        let all = DoorPreview {
+            all: true,
+            ..Default::default()
+        };
+        assert!(all.hides(&resolved, leaf));
     }
 }

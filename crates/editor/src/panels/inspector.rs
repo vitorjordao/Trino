@@ -127,12 +127,19 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let why_cell = is_cell.then(|| {
         crate::interior::why_cell(
             &app.resolved,
+            &app.doors.cells(&app.resolved),
             path,
             &app.doc.scene.environment.core_camera(),
             trino_core::Vec2::new(320.0, 240.0),
         )
     });
     let why_cell = why_cell.flatten();
+    // The door this portal is, shown open in the views or not (issue #377).
+    let door = app.resolved.doors.iter().find_map(|d| {
+        let item = &app.resolved.items[d.item as usize];
+        (item.owner == path && !item.from_prefab).then(|| item.name.clone())
+    });
+    let mut previewed = door.as_ref().map(|d| app.doors.some.contains(d));
     let impostor_names: Vec<String> = app.lib.impostors.keys().cloned().collect();
     // Collision (issue #66): the models with a `collision` mesh and the
     // project's layers.
@@ -1173,6 +1180,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                      door is covered.",
                                 );
                         });
+                        if let Some(on) = &mut previewed {
+                            ui.checkbox(on, "Preview open").on_hover_text(
+                                "Show this door open in the views: the room through it, and \
+                                 no leaf. The scene is not changed.",
+                            );
+                        }
                     }
                 }
                 remove_vis = marks.row("vis").foot(ui, "Remove");
@@ -1181,6 +1194,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
     if remove_vis {
         e.vis = None;
+    }
+    match (door, previewed) {
+        (Some(d), Some(true)) => {
+            app.doors.some.insert(d);
+        }
+        (Some(d), Some(false)) => {
+            app.doors.some.remove(&d);
+        }
+        _ => {}
     }
 
     // Per-platform variants (PC / N64 / 3DS / Web columns, and the

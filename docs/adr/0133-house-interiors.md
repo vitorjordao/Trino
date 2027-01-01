@@ -79,6 +79,11 @@ A name that is a cell's whole path is never a note.
   `BakedScene::doors` list.
 - A **stand-in** is the game's to show while its door waits: `draw_nodes` skips it and
   `Entity::from_node` spawns it hidden.
+- **Leaves** are the game's. An entity tagged `leaf:<portal name>` belongs to the
+  nearest door of that name (`Resolved::leaf_of`), and the tools hide it while they
+  show the door open: the scene player (`TRINO_SCENE`: a door opens within 2.5 m of
+  the camera, A toggles the nearest) and the editor (View, Preview doors open; a
+  portal's Preview open). Neither waits for loading: everything is loaded there.
 
 ### The shell
 

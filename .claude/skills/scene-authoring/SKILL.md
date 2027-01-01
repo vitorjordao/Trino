@@ -246,7 +246,9 @@ See `scenes/interior.scene.ron` for a working portal example.
    has its own floor, every wall, its ceiling and the door leaf's inner face, or indoors
    with the door shut they are not there. Make the shell at least 10 cm thick and overlap
    it so no light or shadow shows through a crack. The engine moves no leaf: the game
-   swings or hides both faces as its `Door` opens.
+   swings or hides both faces as its `Door` opens. Tag each face `leaf:<the portal's
+   name>` (`tags: ["leaf:front-door"]`): the scene player and the editor's preview hide
+   them while the door is open, and a game can find them by the tag.
 4. **Boxes leave no gap.** Two rooms a doorway joins meet inside the wall between them,
    and a room's box reaches the outer face of its walls to the street: a point in no box is
    the street's, so an eye (an orbit camera) in a gap beside a doorway sees neither room.

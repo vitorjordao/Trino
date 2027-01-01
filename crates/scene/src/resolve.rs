@@ -458,7 +458,20 @@ impl Resolved {
         if self.cell_envs.iter().all(Option::is_none) {
             return *scene;
         }
-        let cells = self.cells();
+        self.env_in(&self.cells(), scene, eye, blend)
+    }
+
+    /// [`env_at`](Self::env_at) with the doors as `cells` has them.
+    pub fn env_in(
+        &self,
+        cells: &trino_core::Cells<256>,
+        scene: &trino_core::CellEnv,
+        eye: Vec3,
+        blend: f32,
+    ) -> trino_core::CellEnv {
+        if self.cell_envs.iter().all(Option::is_none) {
+            return *scene;
+        }
         let of = |c: u8| {
             self.cell_envs
                 .get(usize::from(c))
@@ -479,6 +492,29 @@ impl Resolved {
             return u64::MAX;
         }
         self.cells().visible(camera, screen)
+    }
+
+    /// Which of the [`doors`](Self::doors) `item` is a leaf of: its entity
+    /// is tagged `leaf:<the portal's name>`, and the nearest portal of that
+    /// name is its door. The engine moves no leaf (a game swings or hides
+    /// it); the tools hide it while they show its door open.
+    pub fn leaf_of(&self, item: &DrawItem) -> Option<usize> {
+        let at = item.matrix.transform_point(Vec3::ZERO);
+        let mut best: Option<(f32, usize)> = None;
+        for want in item.tags.iter().filter_map(|t| t.strip_prefix("leaf:")) {
+            for (d, door) in self.doors.iter().enumerate() {
+                let portal = &self.items[door.item as usize];
+                if portal.name.rsplit('/').next() != Some(want) {
+                    continue;
+                }
+                let to = portal.matrix.transform_point(Vec3::ZERO) - at;
+                let far = to.dot(to);
+                if best.is_none_or(|(b, _)| far < b) {
+                    best = Some((far, d));
+                }
+            }
+        }
+        best.map(|(_, d)| d)
     }
 
     /// The streamer for the cells' groups (see `trino_core::CellGroups`):
@@ -1109,6 +1145,27 @@ fn link_portals(ctx: &mut Ctx) {
             ctx.out.notes.push(note);
             ctx.out.noted.push(item.owner.clone());
         }
+    }
+    // (A door may be in what is away.)
+    if !ctx.away.is_empty() {
+        return;
+    }
+    for i in 0..ctx.out.items.len() {
+        let item = &ctx.out.items[i];
+        let Some(tag) = item.tags.iter().find(|t| t.starts_with("leaf:")) else {
+            continue;
+        };
+        if ctx.out.leaf_of(item).is_some() {
+            continue;
+        }
+        let warning = format!(
+            "{}: `{tag}` names no door — a portal that says `open: false`, `stand_in`, \
+             `preload` or `limit`",
+            item.name
+        );
+        let owner = item.owner.clone();
+        ctx.out.warnings.push(warning);
+        ctx.out.warn_of(&owner);
     }
 }
 

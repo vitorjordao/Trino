@@ -99,6 +99,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.
+- **Ambient occlusion under MSAA costs about 1 ms more than without, not about 5** (PC,
+  [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
+  one single-sampled copy of the depth instead of the multisampled one. Above 540 lines some open
+  pixels are up to 3/255 brighter (the old upsample rounded them down); below, the picture is the
+  same. `SceneMemory` has a new field,
+  `ao_depth`. Switching MSAA off and on no longer leaves the post stack's occlusion and shadow
+  composite on the old depth.
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
@@ -290,6 +297,23 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
+  ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
+  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the
+  editor's Kit tab snaps parts by socket. In a scene, `run` lays a wall along a path and `loosen` takes parts
+  off the ruler by a seed. `kits/old_town.kit.ron` is an original kit of 18 parts (CC0).
+- **Trim sheets** ([ADR 0125](docs/adr/0125-trim-sheets.md), GitHub #369): `assets/trims/<layout>.trim.ron`
+  says where a sheet's strips are. `cargo xtask trim check` checks the sheets and the models on them,
+  `tools/blender/trim_tools.py` maps faces to a strip, and the Inspector swaps a sheet for another of its
+  layout, maps included.
+- **Texel density and a texture budget** ([ADR 0120](docs/adr/0120-texel-density.md), GitHub #363): `[art]` in
+  the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
+  `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
+  texture with its mip levels.
+- **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
+  [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
+  and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`
+  lays one on a scene's path, which `cargo xtask scene path` prints).
 - **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
   `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
   with no display, and View › Surface view in the editor with the value under the pointer. A game that

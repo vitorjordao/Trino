@@ -512,6 +512,14 @@ since #122.
   - **Tests:** the `ambient occlusion` self-test step on PC, in ares and in Azahar
     (`models/selftest_ao` vs `selftest_ao_raw`); goldens `tests/golden/pc/ao_*`;
     evidence via `cargo test -p xtask --test ao_shots -- --ignored`.
+- **Ambient occlusion under MSAA (2027-01, ADR 0137, GitHub #310):** one pass copies the
+  multisampled depth's first sample to an `R32Float` of the depth's size (GPU zone `ao
+  depth`), which the gather, the blur and the composite read as the depth. Its pipeline
+  waits for the first occlusion that reads it (a post stack without AO builds nothing new),
+  and the targets are sized by the depth, so a step of dynamic resolution allocates nothing.
+  Open pixels leave the composite and the blur without a depth read or a blend (all frames).
+  A copy at the occlusion's half size moved the picture and was dropped. A switch of MSAA no
+  longer leaves the post stack's passes on the old depth. Numbers in ADR 0137.
 
 - **Water surfaces (2026-10-17, ADR 0015, GitHub #49):** one material, a tier per
   platform (`Caps::water_tier`).
@@ -4007,11 +4015,15 @@ cargo test --workspace
   the first `set_msaa(true)`: building them in every `PcRenderer::new` made parallel
   headless tests segfault in RADV. Goldens stay single-sampled.
 - **MSAA and SSAO meet in one pass on the PC.** With MSAA on, the scene's depth is the
-  multisampled target: the AO pass reads it through its own `AoPass` built for
-  `texture_depth_multisampled_2d` (the first sample), the scene pass stores that depth
-  only when AO follows, and the 2D after the AO draws single-sampled over the resolved
-  frame. An `AoPass` caches bind groups by size, not by view: invalidate it whenever
-  the depth view it reads is recreated (`set_msaa`, resizes).
+  multisampled target: the AO has its own `AoPass`, which copies the first sample once into
+  a single-sampled `R32Float` of the depth's size that its other passes read (ADR 0137). The scene pass stores that
+  depth only when AO follows, and the 2D after the AO draws single-sampled over the
+  resolved frame.
+- **A pass that holds a bind group over the depth forgets it when the depth is made again.**
+  `set_msaa` invalidated the 8-bit scene's passes and not the post stack's (`hdr_sets[1]`):
+  after 4x, 1x, 4x the occlusion and the shadow-map composite read the last frame drawn under
+  MSAA before (#310). A new such pass joins `PcRenderer::forget_msaa_depth` (MSAA) and the
+  loops of `rebuild_scene_targets` (sizes).
 - **MSAA and the per-pixel water share the scene pass on the PC.** The water's foam
   reads a copy of the scene's depth taken before the first water draw, so the pass
   splits there. With MSAA on, the first part holds its samples (`MsPass::Hold`: color

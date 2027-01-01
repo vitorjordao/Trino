@@ -83,6 +83,7 @@
         ]),
         (name: "light", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_house_a_low")), platforms: (pc: Some((disabled: true)), web: Some((disabled: true)))),
         (name: "room", transform: (pos: (0.0, 1.55, -1.5), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (6.0, 3.1, 6.2), groups: ["old_street_room"], environment: Some((exposure: 0.25)))), children: [
+            (name: "floor-solid", transform: (pos: (0.0, -1.65, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), collider: Some((shape: Box(size: (6.0, 0.2, 6.2))))),
             (name: "inside", transform: (pos: (0.0, -1.55, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true))), children: [
                 (name: "floor-1", transform: (pos: (-1.5, 0.0, -1.5), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_floor", lod: Auto)), kit: Some((kit: "kits/old_street", part: "floor"))),
                 (name: "floor-2", transform: (pos: (-1.5, 3.3, -1.5), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_floor", lod: Auto)), shadow: Some((cast: Mesh)), kit: Some((kit: "kits/old_street", part: "floor"))),

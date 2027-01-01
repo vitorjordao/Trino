@@ -120,22 +120,23 @@ def run(name, of, points, seed):
 
 def house_ground(h):
     """The ground a house stands on, for `scene check` to hold its foundations against: a box
-    under it and a foundation's reach around it, its top the lowest ground there."""
+    under it and a foundation's reach around it, its top the lowest ground its bounds cover (a
+    walker's controller meets a turned box by its bounds, and this one must stay buried)."""
     x, y, _, deg = PLACED[h["name"]]
     hw, hd = h["w"] * HALF + HALF + 0.25, h["d"] * HALF + HALF + 0.25
     a = math.radians(-deg)
+    ex = hw * abs(math.cos(a)) + hd * abs(math.sin(a)) + 0.4
+    ey = hw * abs(math.sin(a)) + hd * abs(math.cos(a)) + 0.4
     low = None
     for i in range(-40, 101):
         for j in range(-28, 29):
             s, d = i * 0.5, j * 0.5
             px, py = at(s, d)
-            lx = (px - x) * math.cos(a) - (py - y) * math.sin(a)
-            ly = (px - x) * math.sin(a) + (py - y) * math.cos(a)
-            if abs(lx) <= hw and abs(ly) <= hd:
-                z = ground(s, d) if abs(d) > 2.3 else rise(s)
+            if abs(px - x) <= ex and abs(py - y) <= ey:
+                z = ground(s, d) if abs(d) > 2.3 else rise(s) - 0.05
                 low = z if low is None else min(low, z)
     return ent(f"{h['name']}-ground", pose(x, y, low - 0.5, deg), 'tags: ["ground"]',
-               f"collider: Some((shape: Box(size: ({n(2 * hw)}, 1.0, {n(2 * hd)}))))", NO_CONSOLE)
+               f"collider: Some((shape: Box(size: ({n(2 * hw)}, 1.0, {n(2 * hd)}))))")
 
 
 def numbered():
@@ -221,7 +222,8 @@ def room(h, dx, front, name):
     low = [ent("room-light", pose(0, 0, 0), 'model: Some((path: "models/street_room_low"))', ONLY_CONSOLE),
            ent("leaf-low-in", pose(dx, front + 0.345 - mid, 0, 180.0, size=1.02), f'tags: ["leaf:{DOORWAY}"]', 'model: Some((path: "models/street_door_low"))', ONLY_CONSOLE)]
     cell = ent("room", pose(0, mid, 1.55), 'vis: Some(Cell(size: (6.0, 3.1, 6.2), groups: ["old_street_room"], environment: Some((exposure: 0.25))))',
-               children=[ent("inside", pose(0, 0, -1.55), NO_CONSOLE, children=inside + [leaf_in]),
+               children=[ent("floor-solid", pose(0, 0, -1.65), "collider: Some((shape: Box(size: (6.0, 0.2, 6.2))))"),
+                         ent("inside", pose(0, 0, -1.55), NO_CONSOLE, children=inside + [leaf_in]),
                          ent("light-room", pose(0, 0, -1.55), ONLY_CONSOLE, children=low)])
     leaf_low = ent("leaf-low", pose(dx, front + 0.001, 0), f'tags: ["leaf:{DOORWAY}"]', 'model: Some((path: "models/street_door_low"))', ONLY_CONSOLE)
     way = ent(DOORWAY, pose(dx, front + 0.17, 1.12), 'model: Some((path: "models/street_door_dark"))',
@@ -375,6 +377,8 @@ def scene():
     worlds = []
     for m, fields in (("street_ground", ""), ("street_cobbles", ""), ("street_far", "")):
         worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"))', NO_CONSOLE))
+    # What a walker stands on: the ground's collision (`street_ground`'s, a light mesh).
+    worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_ground")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))
     for i in range(len(plan.STRETCHES)):
         worlds.append(ent(f"stretch-{i}", pose(0, 0, 0), f'model: Some((path: "models/street_low_{i}"))', ONLY_CONSOLE))

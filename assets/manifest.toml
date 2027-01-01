@@ -2190,6 +2190,8 @@ file = "models/old_street/street_ground.glb"
 mirror_x = true
 submeshes = true
 textures = { grass = "sprites/street_grass" }
+# What a walker stands on: 2 m a step, resident on every console as all collision is.
+collision = "models/old_street/street_walk.glb"
 platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }

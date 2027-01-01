@@ -67,6 +67,23 @@ impl Ktx2Mode {
             })
             .sum()
     }
+
+    /// The bytes of the `.ktx2` with a chain averaged by `mean`, known without
+    /// encoding it: UASTC blocks are all of one size. `None` for ETC1S, whose
+    /// size is its content's. (A 1024 takes the encoder ten seconds and more.)
+    pub fn chain_file_bytes(self, width: u32, height: u32, mean: MipAlpha) -> Option<u64> {
+        if self != Ktx2Mode::Uastc {
+            return None;
+        }
+        // (As `to_ktx2` lays it out.)
+        let levels = trino_core::mip::levels(width, height);
+        let head = 80 + 24 * levels as usize + DFD_UASTC.len() + mean.ktx2_entry().len();
+        let blocks = (0..levels).map(|l| {
+            let (w, h) = trino_core::mip::level_size(width, height, l);
+            w.div_ceil(4) as u64 * h.div_ceil(4) as u64 * 16
+        });
+        Some(head.next_multiple_of(16) as u64 + blocks.sum::<u64>())
+    }
 }
 
 /// A texture encoded for the Web.
@@ -83,6 +100,12 @@ pub struct Encoded {
 }
 
 static TRANSCODER: Once = Once::new();
+
+#[cfg(test)]
+thread_local! {
+    /// How many textures this thread's tests had the encoder take.
+    pub(super) static ENCODES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// Encode `rgba` (`width`×`height`) in `mode`: the KTX2 file and its
 /// decode. Deterministic (one encoder thread, fixed settings), so bakes
@@ -115,6 +138,8 @@ fn encode_levels(
     rgba: &[u8],
     chain: Option<MipAlpha>,
 ) -> Result<Encoded, String> {
+    #[cfg(test)]
+    ENCODES.with(|n| n.set(n.get() + 1));
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let mut params = CompressorParams::new();
     params.set_basis_format(match mode {
@@ -783,6 +808,17 @@ mod tests {
             }
             let plain = encode_cached(mode, 32, 32, &rgba).unwrap();
             assert_eq!(parse(&plain.ktx2).unwrap().levels, 1, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_chains_file_has_the_bytes_told_before_it_is_made() {
+        for (w, h) in [(32, 32), (64, 16), (20, 12)] {
+            for mean in MipAlpha::ALL {
+                let e = encode_mipmapped(Ktx2Mode::Uastc, w, h, &image(w, h, true), mean).unwrap();
+                let told = Ktx2Mode::Uastc.chain_file_bytes(w, h, mean);
+                assert_eq!(told, Some(e.ktx2.len() as u64), "{w}x{h} {mean:?}");
+            }
         }
     }
 

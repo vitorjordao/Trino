@@ -502,7 +502,7 @@ fn assets_pc_bakes_the_repo_manifest() {
     );
     assert_eq!(index.matches("[[asset]]").count(), count);
     let kind = |k: &str| index.matches(&format!("kind = \"{k}\"")).count();
-    assert_eq!(kind("model"), declared(&["models"]) - not_pc);
+    assert_eq!(kind("model"), declared(&["models"]) - not_pc + products);
     assert_eq!(kind("sound"), declared(&["sounds"]));
     assert_eq!(kind("music"), declared(&["music"]));
     assert_eq!(kind("font"), fonts);

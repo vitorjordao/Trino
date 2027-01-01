@@ -377,7 +377,9 @@ impl Brush {
                             && i.base.len() == base.len()
                         {
                             i.base = base;
-                            i.stale = true;
+                            // Only a painted one has a preview to make again:
+                            // the others show the products' mask.
+                            i.stale |= i.changed;
                         }
                     }
                 }
@@ -508,9 +510,10 @@ impl Brush {
         // (Automatic masks not here yet come with the products.)
         self.coming = None;
         self.ended_over = input.products.map(|o| o.key);
-        let mut changed: Vec<Instance> = (std::mem::take(&mut self.stroke).into_iter())
-            .filter(|i| i.changed)
-            .collect();
+        let (mut changed, rest): (Vec<Instance>, Vec<Instance>) =
+            (std::mem::take(&mut self.stroke).into_iter()).partition(|i| i.changed);
+        // Freeing hundreds of untouched meshes is time off the frame.
+        std::thread::spawn(move || drop(rest));
         for i in &mut changed {
             i.paint.trim();
         }

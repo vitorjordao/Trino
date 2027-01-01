@@ -1249,7 +1249,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_foundation_corner]
 file = "models/old_street/street_foundation_corner.glb"
@@ -1258,7 +1258,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_wall_stone_a]
 file = "models/old_street/street_wall_stone_a.glb"
@@ -1267,7 +1267,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", plaster = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_stone_b]
 file = "models/old_street/street_wall_stone_b.glb"
@@ -1276,7 +1276,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", plaster = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_stone_window]
 file = "models/old_street/street_wall_stone_window.glb"
@@ -1285,7 +1285,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster", plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_door]
 file = "models/old_street/street_wall_door.glb"
@@ -1294,7 +1294,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster", plaster = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_door_leaf]
 file = "models/old_street/street_door_leaf.glb"
@@ -1303,7 +1303,7 @@ submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_corner_stone]
 file = "models/old_street/street_corner_stone.glb"
@@ -1312,7 +1312,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_wall_a]
 file = "models/old_street/street_wall_a.glb"
@@ -1321,7 +1321,7 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_b]
 file = "models/old_street/street_wall_b.glb"
@@ -1330,7 +1330,7 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", brick = "sprites/street_brick", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_c]
 file = "models/old_street/street_wall_c.glb"
@@ -1339,7 +1339,7 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_window]
 file = "models/old_street/street_wall_window.glb"
@@ -1348,7 +1348,7 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_corner_timber]
 file = "models/old_street/street_corner_timber.glb"
@@ -1357,7 +1357,7 @@ submeshes = true
 textures = { timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_beams]
 file = "models/old_street/street_beams.glb"
@@ -1366,7 +1366,7 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_band]
 file = "models/old_street/street_band.glb"
@@ -1375,7 +1375,7 @@ submeshes = true
 textures = { timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["open-borders"], reason = "the ends of the beam touch the next one" }
 
 [models.street_floor]
 file = "models/old_street/street_floor.glb"
@@ -1384,7 +1384,7 @@ submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_gable]
 file = "models/old_street/street_gable.glb"
@@ -1393,7 +1393,7 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_a]
 file = "models/old_street/street_roof_a.glb"
@@ -1402,7 +1402,7 @@ submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_b]
 file = "models/old_street/street_roof_b.glb"
@@ -1411,7 +1411,7 @@ submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_edge]
 file = "models/old_street/street_roof_edge.glb"
@@ -1420,7 +1420,7 @@ submeshes = true
 textures = { tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_verge_a]
 file = "models/old_street/street_roof_verge_a.glb"
@@ -1429,7 +1429,7 @@ submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_verge_b]
 file = "models/old_street/street_roof_verge_b.glb"
@@ -1438,7 +1438,7 @@ submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_ridge]
 file = "models/old_street/street_roof_ridge.glb"
@@ -1447,7 +1447,7 @@ submeshes = true
 textures = { tiles = "sprites/street_tiles" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ridge_end_a]
 file = "models/old_street/street_ridge_end_a.glb"
@@ -1456,7 +1456,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ridge_end_b]
 file = "models/old_street/street_ridge_end_b.glb"
@@ -1465,7 +1465,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_chimney]
 file = "models/old_street/street_chimney.glb"
@@ -1474,7 +1474,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster", brick = "sprites/street_brick", tiles = "sprites/street_tiles" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_stair]
 file = "models/old_street/street_stair.glb"
@@ -1483,7 +1483,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_kerb]
 file = "models/old_street/street_kerb.glb"
@@ -1492,7 +1492,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_garden_wall]
 file = "models/old_street/street_garden_wall.glb"
@@ -1501,7 +1501,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_garden_corner]
 file = "models/old_street/street_garden_corner.glb"
@@ -1510,7 +1510,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_retaining_a]
 file = "models/old_street/street_retaining_a.glb"
@@ -1519,7 +1519,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_retaining_b]
 file = "models/old_street/street_retaining_b.glb"
@@ -1528,7 +1528,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_retaining_cap]
 file = "models/old_street/street_retaining_cap.glb"
@@ -1537,7 +1537,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_retaining_end]
 file = "models/old_street/street_retaining_end.glb"
@@ -1546,7 +1546,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_barrel]
 file = "models/old_street/street_barrel.glb"
@@ -1555,7 +1555,7 @@ submeshes = true
 textures = { planks = "sprites/street_planks" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_plank]
 file = "models/old_street/street_plank.glb"
@@ -1564,7 +1564,6 @@ submeshes = true
 textures = { planks = "sprites/street_planks" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
 
 [models.street_cart]
 file = "models/old_street/street_cart.glb"
@@ -1573,7 +1572,7 @@ submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_table]
 file = "models/old_street/street_table.glb"
@@ -1582,7 +1581,7 @@ submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_stool]
 file = "models/old_street/street_stool.glb"
@@ -1591,7 +1590,7 @@ submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_lantern]
 file = "models/old_street/street_lantern.glb"
@@ -1599,7 +1598,7 @@ mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_lantern_glow]
 file = "models/old_street/street_lantern_glow.glb"
@@ -1607,7 +1606,7 @@ mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["open-borders"], reason = "the glass between the four posts of the lantern" }
 
 [models.street_hearth]
 file = "models/old_street/street_hearth.glb"
@@ -1616,7 +1615,7 @@ submeshes = true
 textures = { dressed = "sprites/street_plaster", plaster = "sprites/street_plaster", brick = "sprites/street_brick", timber = "sprites/street_timber" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_embers]
 file = "models/old_street/street_embers.glb"
@@ -1624,7 +1623,7 @@ mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ivy_card]
 file = "models/old_street/street_ivy_card.glb"
@@ -1633,7 +1632,7 @@ submeshes = true
 textures = { leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_grass_card]
 file = "models/old_street/street_grass_card.glb"
@@ -1642,7 +1641,7 @@ submeshes = true
 textures = { leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_tree]
 file = "models/old_street/street_tree.glb"
@@ -1651,7 +1650,7 @@ submeshes = true
 textures = { timber = "sprites/street_timber", leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_bush]
 file = "models/old_street/street_bush.glb"
@@ -1660,7 +1659,7 @@ submeshes = true
 textures = { leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ground]
 file = "models/old_street/street_ground.glb"
@@ -1669,7 +1668,7 @@ submeshes = true
 textures = { grass = "sprites/street_grass" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_cobbles]
 file = "models/old_street/street_cobbles.glb"
@@ -1678,7 +1677,7 @@ submeshes = true
 textures = { cobbles = "sprites/street_cobbles" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
 [models.street_far]
 file = "models/old_street/street_far.glb"
@@ -1687,7 +1686,7 @@ submeshes = true
 textures = { grass = "sprites/street_grass" }
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
 [models.street_sky]
 file = "models/old_street/street_sky.glb"
@@ -1695,7 +1694,7 @@ mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["open-borders"], reason = "a dome, seen from inside" }
 
 [models.street_far_low]
 file = "models/old_street/street_far_low.glb"
@@ -1704,7 +1703,7 @@ submeshes = true
 textures = { grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
 [models.street_low_0]
 file = "models/old_street/street_low_0.glb"
@@ -1713,7 +1712,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_1]
 file = "models/old_street/street_low_1.glb"
@@ -1722,7 +1721,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_2]
 file = "models/old_street/street_low_2.glb"
@@ -1731,7 +1730,7 @@ submeshes = true
 textures = { stone = "sprites/street_stone", cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_3]
 file = "models/old_street/street_low_3.glb"
@@ -1740,7 +1739,7 @@ submeshes = true
 textures = { cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_4]
 file = "models/old_street/street_low_4.glb"
@@ -1749,7 +1748,7 @@ submeshes = true
 textures = { cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_5]
 file = "models/old_street/street_low_5.glb"
@@ -1758,7 +1757,7 @@ submeshes = true
 textures = { cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_a_low]
 file = "models/old_street/street_house_a_low.glb"
@@ -1767,7 +1766,7 @@ submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_b_low]
 file = "models/old_street/street_house_b_low.glb"
@@ -1776,7 +1775,7 @@ submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_c_low]
 file = "models/old_street/street_house_c_low.glb"
@@ -1785,7 +1784,7 @@ submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_d_low]
 file = "models/old_street/street_house_d_low.glb"
@@ -1794,7 +1793,7 @@ submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_e_low]
 file = "models/old_street/street_house_e_low.glb"
@@ -1803,7 +1802,7 @@ submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_f_low]
 file = "models/old_street/street_house_f_low.glb"
@@ -1812,7 +1811,7 @@ submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_g_low]
 file = "models/old_street/street_house_g_low.glb"
@@ -1820,7 +1819,7 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_room_low]
 file = "models/old_street/street_room_low.glb"
@@ -1829,4 +1828,4 @@ submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders", "doubled-triangles"], reason = "a kit part is many pieces that touch (stones, timbers, tiles), open where the next part or the wall behind it closes it" }
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }

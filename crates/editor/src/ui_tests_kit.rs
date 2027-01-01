@@ -46,6 +46,7 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Kit));
     h.run_steps(6);
     assert_eq!(crate::kit::names(h.state()), ["grey"]);
+    wait_for(&mut h, "the kit's parts", |app| app.kit.ready());
 
     // Where the pointer goes, what is picked, where it lands.
     let room: [(&str, [f32; 3], [f32; 3]); 8] = [
@@ -189,6 +190,7 @@ fn the_pointer_moves_over_ten_thousand_parts() {
         .cmds
         .push(Cmd::Kit(crate::kit::KitCmd::Arm("wall".into(), 0)));
     h.run_steps(3);
+    wait_for(&mut h, "the kit's parts", |app| app.kit.ready());
     let mut moves = Vec::new();
     let mut first = 0.0;
     for i in 0..101 {

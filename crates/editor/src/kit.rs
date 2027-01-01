@@ -6,6 +6,9 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+
+use eframe::egui;
 
 use trino_core::{Mat34, ModelId, Vec3};
 use trino_scene::clip::top_level;
@@ -13,11 +16,12 @@ use trino_scene::kit::geom::{PartGeom, part_geom};
 use trino_scene::kit::place::{Placement, placed};
 use trino_scene::kit::snap::{Snapped, Standing, snap_to};
 use trino_scene::kit::{Kit, Part};
-use trino_scene::{Entity, Library, PrefabInstance, Target};
+use trino_scene::{Entity, PrefabInstance, Target};
 
 use crate::app::{App, Cmd};
+use crate::kept::Content;
+use crate::later::Later;
 use crate::log::Level;
-use crate::project::Project;
 
 /// What the tab and its keys ask for.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,9 +51,11 @@ pub struct KitState {
     pub turns: u8,
     /// Where the picked part would go.
     pub ghost: Option<Snapped>,
-    /// Each prefab's geometry in its own space, and the bake it is of.
+    /// The chosen kit's prefabs, each one's geometry in its own space, and
+    /// the kit, library revision and bake they are of ([`read`]).
     geoms: HashMap<String, Result<Rc<PartGeom>, String>>,
-    of: Option<(u64, u64)>,
+    of: Option<Content>,
+    job: Later<HashMap<String, Result<PartGeom, String>>>,
     /// The chosen kit's parts standing in the scene, and what they were read
     /// from.
     standing: Option<(Read, Rc<[Here]>)>,
@@ -60,6 +66,12 @@ pub struct KitState {
 type Read = (u64, u64, u64, u64, String);
 
 impl KitState {
+    /// The kit's parts were read: a test waits for it.
+    #[cfg(test)]
+    pub fn ready(&self) -> bool {
+        !self.geoms.is_empty()
+    }
+
     pub fn disarm(&mut self) {
         self.armed = None;
         self.ghost = None;
@@ -204,38 +216,54 @@ pub fn armed_prefab(app: &App) -> Option<(Part, String)> {
     Some((part.clone(), prefab.clone()))
 }
 
-/// `prefab`'s geometry in its own space, read from its bake once.
-fn cached(
-    state: &mut KitState,
-    project: &Project,
-    (lib, lib_rev): (&Library, u64),
-    prefab: &str,
-) -> Result<Rc<PartGeom>, String> {
-    // (A new bake or an edited prefab makes it again.)
-    let of = (project.generation, lib_rev);
-    if state.of != Some(of) {
-        state.geoms.clear();
-        state.of = Some(of);
+/// Read the chosen kit's prefabs from their bake, once per bake, library
+/// revision and kit, on a thread of its own: their meshes are too much for a
+/// frame. Until they come the ones before stay. Asked every frame.
+pub fn read(app: &mut App, ctx: &egui::Context) {
+    let Some(key) = chosen_key(app) else {
+        return;
+    };
+    // (The kit stands where `Content` has the document's revision: the parts
+    // are read from the library and the bake, whatever the document says.)
+    let content = (
+        u64::from(trino_core::asset_id(&key)),
+        app.lib.rev(),
+        app.project.generation,
+    );
+    let have = app.kit.of;
+    let made = app.kit.job.frame(ctx, content, have, || {
+        let lib = app.lib.clone();
+        let prefabs: Vec<String> = (lib.kits.get(&key).into_iter())
+            .flat_map(|k| k.parts.iter().flat_map(|p| p.prefabs.clone()))
+            .collect();
+        let models: HashMap<u32, Arc<Vec<u8>>> = (app.project.models.iter())
+            .map(|(logical, m)| (trino_core::asset_id(logical), m.tmdl.clone()))
+            .collect();
+        move || {
+            let meshes = |id: ModelId| models.get(&id.0).map(|m| m.as_slice());
+            prefabs
+                .into_iter()
+                .map(|p| {
+                    let geom = part_geom(&lib, &p, Target::Pc, &meshes);
+                    (p, geom)
+                })
+                .collect::<HashMap<_, _>>()
+        }
+    });
+    if let Some((of, geoms)) = made {
+        app.kit.of = Some(of);
+        app.kit.geoms = (geoms.into_iter())
+            .map(|(p, g)| (p, g.map(Rc::new)))
+            .collect();
+        app.kit.standing = None;
+        app.kit.ghost = None;
     }
-    if let Some(g) = state.geoms.get(prefab) {
-        return g.clone();
-    }
-    let models: HashMap<u32, &[u8]> = project
-        .models
-        .iter()
-        .map(|(logical, m)| (trino_core::asset_id(logical), &m.tmdl[..]))
-        .collect();
-    let made = part_geom(lib, prefab, Target::Pc, &|id: ModelId| {
-        models.get(&id.0).copied()
-    })
-    .map(Rc::new);
-    state.geoms.insert(prefab.to_string(), made.clone());
-    made
 }
 
-fn geom(app: &mut App, prefab: &str) -> Result<Rc<PartGeom>, String> {
-    let lib = (&*app.lib, app.lib.rev());
-    cached(&mut app.kit, &app.project, lib, prefab)
+/// `prefab`'s geometry in its own space, as [`read`] gave it.
+fn geom(state: &KitState, prefab: &str) -> Result<Rc<PartGeom>, String> {
+    let read = state.geoms.get(prefab).cloned();
+    read.unwrap_or_else(|| Err(format!("{prefab} is not read yet")))
 }
 
 /// The turn and place of `m`, when it is a move and a turn about Y only.
@@ -315,8 +343,7 @@ fn here(app: &mut App, kit: &Kit) -> Rc<[Here]> {
         let Some(part) = kit.parts.iter().position(|p| p.name == part.name) else {
             continue;
         };
-        let lib = (&*app.lib, app.lib.rev());
-        if let Ok(geom) = cached(&mut app.kit, &app.project, lib, prefab) {
+        if let Ok(geom) = geom(&app.kit, prefab) {
             let (min, max) = around(&geom, &at);
             out.push(Here {
                 part,
@@ -436,7 +463,7 @@ fn pointed(here: &[Here], from: Vec3, dir: Vec3) -> Option<Vec3> {
 /// Where the picked part goes with the pointer at `pointer`, among `here`.
 fn snapped(app: &mut App, kit: &Kit, here: &[Here], pointer: Vec3) -> Option<Snapped> {
     let (part, prefab) = armed_prefab(app)?;
-    let local = geom(app, &prefab).ok()?;
+    let local = geom(&app.kit, &prefab).ok()?;
     // (A part it can join touches it, and it reaches within a grid step of
     // the pointer.)
     let across = local.max - local.min;
@@ -492,7 +519,7 @@ pub fn ghost_lines(app: &mut App) -> Vec<[Vec3; 2]> {
     let Some(ghost) = app.kit.ghost else {
         return Vec::new();
     };
-    let Ok(local) = geom(app, &prefab) else {
+    let Ok(local) = geom(&app.kit, &prefab) else {
         return Vec::new();
     };
     let (a, b) = (local.min, local.max);

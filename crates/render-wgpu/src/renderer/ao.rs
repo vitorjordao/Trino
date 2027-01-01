@@ -2,6 +2,10 @@
 //! [`trino_core::ao`] (ADR 0014). `ao.wgsl` has the passes; this module
 //! owns their pipelines, the two R8 occlusion targets and the encoding.
 //!
+//! With MSAA the gather and the blur don't read the multisampled depth: one
+//! pass copies each occlusion texel's depth (its pixel's first sample) into
+//! a single-sampled R32Float of the occlusion's size (ADR 0137).
+//!
 //! Built on the first frame that needs it (most renderers never do: the
 //! console profiles, thumbnails, games without AO), and its targets again
 //! after a resize.
@@ -9,6 +13,10 @@
 use trino_core::AmbientOcclusion;
 
 const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// The single-sampled copy of a multisampled depth.
+const COPY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+/// The binding of that copy beside the depth target, in the composite.
+const COPY_BINDING: u32 = 4;
 
 /// What the AO passes show (`PcRenderer::set_ao_view`, `TRINO_AO`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -116,29 +124,97 @@ impl AoUniform {
     }
 }
 
-/// The two occlusion targets and the bind groups reading each (with the
-/// depth buffer they were made for). Allocated at `size`, drawn at most
-/// that: dynamic resolution's frames use their top-left corner.
+/// The occlusion targets and the bind groups reading each (with the depth
+/// buffer they were made for). Allocated at `size`, drawn at most that:
+/// dynamic resolution's frames use their top-left corner.
 struct Targets {
     size: (u32, u32),
     raw: wgpu::TextureView,
     tmp: wgpu::TextureView,
-    /// Reads `raw` (the horizontal blur, the composite) / `tmp` (the AO
-    /// pass, which reads no occlusion, and the vertical blur).
+    /// Reads `raw` (the horizontal blur) / `tmp` (the AO pass, which reads
+    /// no occlusion, and the vertical blur).
     from_raw: wgpu::BindGroup,
     from_tmp: wgpu::BindGroup,
+    /// Reads `raw` and the depth target: the composite.
+    composite: wgpu::BindGroup,
+    /// MSAA only: the depth's copy and the bind group that fills it.
+    copy: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
-/// `ao.wgsl` for the depth it reads.
+/// MSAA only: the pass that copies the multisampled depth.
+struct DepthCopy {
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+    /// The composite's layout: the depth target beside the copy.
+    composite: wgpu::BindGroupLayout,
+}
+
+/// `source` with `from` replaced: it must be there.
+fn swap(source: String, from: &str, to: &str) -> String {
+    assert!(source.contains(from), "ao.wgsl lost `{from}`");
+    source.replace(from, to)
+}
+
+/// `ao.wgsl` for the depth target it reads. With MSAA this is the module of
+/// the passes that read the target (the copy and the composite), and the
+/// occlusion texels' depths come from the copy.
 pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
     let source = include_str!("ao.wgsl");
     if multisampled {
-        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+        let mut s = swap(
+            source.to_string(),
+            "texture_depth_2d",
+            "texture_depth_multisampled_2d",
+        );
+        s = swap(
+            s,
+            "return depth_at(q * i32(P.scale));",
+            "return textureLoad(t_copy, q, 0).r;",
+        );
+        s.push_str(&format!(
+            "
+@group(0) @binding({COPY_BINDING}) var t_copy: texture_2d<f32>;
+
+// The first sample, as the single-sampled frame's one (ADR 0137).
+@fragment
+fn fs_depth(in: FullOut) -> @location(0) vec4<f32> {{
+    let d = textureLoad(t_depth, vec2<i32>(in.clip.xy) * i32(P.scale), 0);
+    return vec4<f32>(d, 0.0, 0.0, 1.0);
+}}
+"
+        ));
+        s
     } else if webgl2 {
         super::depth_as_float(source)
     } else {
         source.to_string()
     }
+}
+
+/// `ao.wgsl` reading the copy of a multisampled depth: one depth per
+/// occlusion texel, so a neighbor is a texel away.
+pub(crate) fn copy_wgsl() -> String {
+    let mut s = include_str!("ao.wgsl").to_string();
+    for (from, to) in [
+        ("texture_depth_2d", "texture_2d<f32>"),
+        (
+            "return textureLoad(t_depth, p, 0);",
+            "return textureLoad(t_depth, p / i32(P.scale), 0).r;",
+        ),
+        ("return 1;", "return i32(P.scale);"),
+        (
+            "let q = clamp(p, vec2<i32>(0, 0), hi());\n    return view_pos(q, depth_at(q));",
+            // Past the border the neighbor on the other side stands in (the
+            // normal is turned to the eye whichever way it was taken).
+            "let last = ao_top() * i32(P.scale);\n    \
+             let m = abs(p);\n    \
+             let q = max(select(m, 2 * last - m, m > last), vec2<i32>(0, 0));\n    \
+             return view_pos(q, depth_at(q));",
+        ),
+    ] {
+        s = swap(s, from, to);
+    }
+    s
 }
 
 /// The two encoded values, by the occlusion `ao`, whose encoded product the
@@ -162,6 +238,10 @@ pub(crate) fn linear_wgsl(multisampled: bool, webgl2: bool) -> String {
 @fragment
 fn fs_apply_linear(in: FullOut) -> @location(0) vec4<f32> {{
     let ao = occlusion_at(vec2<i32>(in.clip.xy));
+    // Open: the scene as it is, without the blend's read and write.
+    if ao >= 1.0 {{
+        discard;
+    }}
     let at = vec3<f32>({p0:?} + ({p1:?}) * ao, {q0:?} + ({q1:?}) * ao, 0.0);
     let bare = blend_decode(at);
     let dark = blend_decode(at * ao);
@@ -255,52 +335,72 @@ fn pipeline(
 /// The composites of a linear scene: over it, and the mask.
 pub(crate) type OverAo = [wgpu::RenderPipeline; 2];
 
-/// Group 0: the params, the depth and the occlusion.
-fn layout_entries(
+/// A bind group's texture.
+fn texture(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    }
+}
+
+/// An unfilterable or depth texture read by the fragment shader.
+fn texture_entry(
+    binding: u32,
+    sample_type: wgpu::TextureSampleType,
+    multisampled: bool,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled,
+        },
+        count: None,
+    }
+}
+
+const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
+
+/// Group 0: the params and `rest`.
+fn layout(device: &wgpu::Device, rest: &[wgpu::BindGroupLayoutEntry]) -> wgpu::BindGroupLayout {
+    let mut entries = vec![wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }];
+    entries.extend_from_slice(rest);
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-ao-bgl"),
+        entries: &entries,
+    })
+}
+
+/// The composite's layout: the depth target, the occlusion, and with MSAA
+/// the depth's copy.
+fn composite_layout(
     device: &wgpu::Device,
     multisampled: bool,
     webgl2: bool,
 ) -> wgpu::BindGroupLayout {
     let mut entries = vec![
-        wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: 1,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: super::depth_sample_type(webgl2),
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: 2,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
+        texture_entry(1, super::depth_sample_type(webgl2), multisampled),
+        texture_entry(2, FLOAT, false),
     ];
     // WebGL2 reads the depth through a nearest sampler (`depth_as_float`).
     if webgl2 {
         entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
     }
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("trino-ao-bgl"),
-        entries: &entries,
-    })
+    if multisampled {
+        entries.push(texture_entry(COPY_BINDING, FLOAT, false));
+    }
+    layout(device, &entries)
 }
 
 /// The composites over a scene of linear light in `format`, for an
@@ -311,7 +411,7 @@ pub(super) fn over(
     webgl2: bool,
     format: wgpu::TextureFormat,
 ) -> OverAo {
-    let bgl = layout_entries(device, multisampled, webgl2);
+    let bgl = composite_layout(device, multisampled, webgl2);
     let source = linear_wgsl(multisampled, webgl2);
     let shader = super::blend::module(device, "trino-ao (linear scene)", source);
     [
@@ -322,7 +422,10 @@ pub(super) fn over(
 }
 
 pub(super) struct AoPass {
+    /// The gather's and the blur's layout (1x: the composite's too).
     bgl: wgpu::BindGroupLayout,
+    /// MSAA only.
+    copy: Option<DepthCopy>,
     /// WebGL2's nearest sampler for the depth (`super::depth_as_float`).
     nearest: Option<wgpu::Sampler>,
     params: wgpu::Buffer,
@@ -341,8 +444,8 @@ pub(super) struct AoPass {
 }
 
 impl AoPass {
-    /// `multisampled`: the depth it reads is the MSAA depth target (each
-    /// pixel's first sample).
+    /// `multisampled`: the depth is the MSAA depth target (each pixel's
+    /// first sample, copied once).
     pub(super) fn new(
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
@@ -350,10 +453,61 @@ impl AoPass {
         webgl2: bool,
     ) -> AoPass {
         let shader = super::blend::module(device, "trino-ao", wgsl(multisampled, webgl2));
-        let bgl = layout_entries(device, multisampled, webgl2);
-        let pipeline = |label: &str, entry: &str, format, blend| {
-            pipeline(device, &shader, &bgl, label, entry, format, blend)
+        let copy = multisampled.then(|| {
+            let bgl = layout(
+                device,
+                &[texture_entry(1, wgpu::TextureSampleType::Depth, true)],
+            );
+            DepthCopy {
+                pipeline: pipeline(
+                    device,
+                    &shader,
+                    &bgl,
+                    "trino-ao-depth",
+                    "fs_depth",
+                    COPY_FORMAT,
+                    None,
+                ),
+                bgl,
+                composite: composite_layout(device, true, false),
+            }
+        });
+        // The gather and the blur: over the depth target, or over its copy.
+        let (bgl, gather) = match multisampled {
+            true => (
+                layout(
+                    device,
+                    &[
+                        texture_entry(1, FLOAT, false),
+                        texture_entry(2, FLOAT, false),
+                    ],
+                ),
+                super::blend::module(device, "trino-ao (depth copy)", copy_wgsl()),
+            ),
+            false => (composite_layout(device, false, webgl2), shader.clone()),
         };
+        let composite = copy.as_ref().map_or(&bgl, |c| &c.composite);
+        let work = |label: &str, entry: &str| {
+            pipeline(device, &gather, &bgl, label, entry, AO_FORMAT, None)
+        };
+        let over = |label: &str, entry: &str, blend| {
+            pipeline(
+                device,
+                &shader,
+                composite,
+                label,
+                entry,
+                color_format,
+                blend,
+            )
+        };
+        let (ao, blur_h, blur_v) = (
+            work("trino-ao", "fs_ao"),
+            work("trino-ao-blur-h", "fs_blur_h"),
+            work("trino-ao-blur-v", "fs_blur_v"),
+        );
+        let apply = over("trino-ao-apply", "fs_apply", Some(MULTIPLY));
+        let mask = over("trino-ao-mask", "fs_mask", None);
         AoPass {
             nearest: webgl2.then(|| super::nearest_sampler(device)),
             params: device.create_buffer(&wgpu::BufferDescriptor {
@@ -362,12 +516,13 @@ impl AoPass {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            ao: pipeline("trino-ao", "fs_ao", AO_FORMAT, None),
-            blur_h: pipeline("trino-ao-blur-h", "fs_blur_h", AO_FORMAT, None),
-            blur_v: pipeline("trino-ao-blur-v", "fs_blur_v", AO_FORMAT, None),
-            apply: pipeline("trino-ao-apply", "fs_apply", color_format, Some(MULTIPLY)),
-            mask: pipeline("trino-ao-mask", "fs_apply", color_format, None),
+            ao,
+            blur_h,
+            blur_v,
+            apply,
+            mask,
             bgl,
+            copy,
             targets: None,
             kind: (multisampled, webgl2),
             linear: None,
@@ -381,9 +536,17 @@ impl AoPass {
         self.targets = None;
     }
 
+    /// The multisampled depth's copy ([`super::SceneMemory::ao_depth`]).
+    pub(super) fn copy_bytes(&self) -> u64 {
+        let of = |t: &Targets| t.copy.as_ref().map(|(v, _)| super::memory::view_bytes(v));
+        self.targets.as_ref().and_then(of).unwrap_or(0)
+    }
+
     pub(super) fn bytes(&self) -> u64 {
         let of = super::memory::view_bytes;
-        self.targets.as_ref().map_or(0, |t| of(&t.raw) + of(&t.tmp))
+        self.targets.as_ref().map_or(0, |t| {
+            of(&t.raw) + of(&t.tmp) + t.copy.as_ref().map_or(0, |(v, _)| of(v))
+        })
     }
 
     fn targets(&mut self, device: &wgpu::Device, size: (u32, u32), depth: &wgpu::TextureView) {
@@ -398,7 +561,7 @@ impl AoPass {
             .targets
             .as_ref()
             .map_or(size, |t| (t.size.0.max(size.0), t.size.1.max(size.1)));
-        let target = |label| {
+        let target = |label, format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -410,30 +573,21 @@ impl AoPass {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: AO_FORMAT,
+                    format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let raw = target("trino-ao-raw");
-        let tmp = target("trino-ao-tmp");
-        let group = |input: &wgpu::TextureView| {
-            let mut entries = vec![
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(depth),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(input),
-                },
-            ];
+        let raw = target("trino-ao-raw", AO_FORMAT);
+        let tmp = target("trino-ao-tmp", AO_FORMAT);
+        let group = |layout: &wgpu::BindGroupLayout, rest: &[wgpu::BindGroupEntry]| {
+            let mut entries = vec![wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.params.as_entire_binding(),
+            }];
+            entries.extend_from_slice(rest);
             if let Some(s) = &self.nearest {
                 entries.push(wgpu::BindGroupEntry {
                     binding: super::NEAREST_DEPTH_BINDING.1,
@@ -442,23 +596,44 @@ impl AoPass {
             }
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("trino-ao-bg"),
-                layout: &self.bgl,
+                layout,
                 entries: &entries,
             })
         };
-        let from_raw = group(&raw);
-        let from_tmp = group(&tmp);
+        let copy = self.copy.as_ref().map(|c| {
+            let view = target("trino-ao-depth", COPY_FORMAT);
+            let fill = group(&c.bgl, &[texture(1, depth)]);
+            (view, fill)
+        });
+        // What the gather and the blur read as the depth.
+        let read = copy.as_ref().map_or(depth, |(v, _)| v);
+        let from_raw = group(&self.bgl, &[texture(1, read), texture(2, &raw)]);
+        let from_tmp = group(&self.bgl, &[texture(1, read), texture(2, &tmp)]);
+        let composite = match (&self.copy, &copy) {
+            (Some(c), Some((v, _))) => group(
+                &c.composite,
+                &[
+                    texture(1, depth),
+                    texture(2, &raw),
+                    texture(COPY_BINDING, v),
+                ],
+            ),
+            _ => from_raw.clone(),
+        };
         self.targets = Some(Targets {
             size,
             raw,
             tmp,
             from_raw,
             from_tmp,
+            composite,
+            copy,
         });
     }
 
-    /// Record the passes: occlusion from `depth`, the two blurs, then the
-    /// composite into `color` (multiplied, or replaced by the mask).
+    /// Record the passes: with MSAA the depth's copy first; occlusion from
+    /// `depth`, the two blurs, then the composite into `color` (multiplied,
+    /// or replaced by the mask).
     /// `linear`: the scene holds linear light. Returns the bytes uploaded.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
@@ -504,6 +679,10 @@ impl AoPass {
             pass.draw(0..3, 0..1);
         };
         let clear = (wgpu::LoadOp::Clear(wgpu::Color::WHITE), ao_size);
+        if let (Some(c), Some((view, fill))) = (&self.copy, &t.copy) {
+            zone(encoder, "ao depth");
+            run(encoder, &c.pipeline, fill, view, clear);
+        }
         zone(encoder, "ao raw");
         run(encoder, &self.ao, &t.from_tmp, &t.raw, clear);
         zone(encoder, "ao blur");
@@ -523,7 +702,7 @@ impl AoPass {
             &self.apply
         };
         let load = (wgpu::LoadOp::Load, params.size);
-        run(encoder, composite, &t.from_raw, color, load);
+        run(encoder, composite, &t.composite, color, load);
         bytes.len() as u32
     }
 }

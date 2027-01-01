@@ -387,11 +387,14 @@ pub struct SceneMemory {
     pub copies: u64,
     /// `PcFrameTimes::layers`' texture.
     pub layer: u64,
+    /// The single-sampled copy of a multisampled depth that the ambient
+    /// occlusion reads (ADR 0137); 0 without MSAA.
+    pub ao_depth: u64,
 }
 
 impl SceneMemory {
     pub fn total(&self) -> u64 {
-        self.scene + self.second + self.msaa + self.chain + self.copies + self.layer
+        self.scene + self.second + self.msaa + self.chain + self.copies + self.layer + self.ao_depth
     }
 }
 
@@ -5351,6 +5354,10 @@ impl PcRenderer {
                 .sum(),
             copies: self.blend_gpu.as_ref().map_or(0, |g| g.bytes()),
             layer: self.layer.as_ref().map_or(0, once::LayerTarget::bytes),
+            ao_depth: (self.ao_pass_ms.iter())
+                .chain(self.hdr_sets[1].as_ref().map(|s| &s.ao))
+                .map(ao::AoPass::copy_bytes)
+                .sum(),
         }
     }
 
@@ -13582,6 +13589,21 @@ mod webgl2_tests {
             "the water's sampler"
         );
         assert!(water.contains("textureSampleLevel(t_scene_depth, s_t_scene_depth"));
+        // The MSAA variants of ao.wgsl (no WebGL2 there): what wgpu is given.
+        for (name, source) in [
+            ("ao.wgsl (msaa)", ao::wgsl(true, false)),
+            ("ao.wgsl (msaa, linear)", ao::linear_wgsl(true, false)),
+            ("ao.wgsl (depth copy)", ao::copy_wgsl()),
+        ] {
+            let module =
+                naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
         let ao = depth_as_float(include_str!("ao.wgsl"));
         assert!(ao.contains(&format!(
             "@group(0) @binding({ao_slot}) var s_t_depth: sampler;"

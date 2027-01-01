@@ -632,3 +632,67 @@ fn an_msaa_switch_leaves_no_stale_depth() {
         );
     }
 }
+
+/// Above 540 lines with MSAA the gather and the blur read a copy of the
+/// depth at the occlusion's own size (ADR 0137): the same contacts darken,
+/// the sky and the open floor don't, the picture stays near the
+/// single-sampled one, and the copy is counted while MSAA is on.
+#[test]
+fn msaa_at_half_resolution_reads_the_copy() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    r.set_internal_size(1280, 960);
+    r.set_msaa(true);
+    assert!(r.msaa() > 1);
+    let off = frame(&mut r, None, false);
+    let on = frame(&mut r, Some(Some(AO)), false);
+    assert_eq!(r.scene_memory().ao_depth, 640 * 480 * 4);
+    shots(&r, "ao_msaa_half_res", &on);
+    for (name, p, min) in [("contact", CONTACT, 18), ("crease", CREASE, 25)] {
+        let (a, b) = (px(&r, &off, p), px(&r, &on, p));
+        assert!(
+            luma(a) - luma(b) >= min,
+            "{name}: {a:?} -> {b:?} (at least {min} darker expected)"
+        );
+    }
+    for p in [OPEN, TOP] {
+        let (a, b) = (px(&r, &off, p), px(&r, &on, p));
+        assert!(luma(a) - luma(b) <= 3, "{p:?}: {a:?} -> {b:?}");
+    }
+    // The sky: no occlusion bleeds onto it but on the edges themselves,
+    // which MSAA mixes.
+    let bg = at(&r, &off, 4, 4);
+    let changed_sky = off
+        .chunks(4)
+        .zip(on.chunks(4))
+        .filter(|(a, b)| a[..3] == bg && a != b)
+        .count();
+    assert_eq!(changed_sky, 0, "occlusion bled onto the background");
+    r.set_msaa(false);
+    assert_eq!(r.scene_memory().ao_depth, 0);
+    let single = frame(&mut r, Some(Some(AO)), false);
+    let (w, h) = r.internal_size();
+    let mut far = 0;
+    for y in 0..h {
+        for x in 0..w {
+            if (luma(at(&r, &on, x, y)) - luma(at(&r, &single, x, y))).abs() > 24 {
+                far += 1;
+            }
+        }
+    }
+    assert!(
+        far * 100 < (w * h) as usize,
+        "{far} pixels differ by more than 24 from the single-sampled AO frame"
+    );
+    // A smaller picture and back: the copy follows, nothing stale.
+    r.set_msaa(true);
+    assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
+    r.set_internal_size(800, 600);
+    let _ = frame(&mut r, Some(Some(AO)), false);
+    assert_eq!(r.scene_memory().ao_depth, 400 * 300 * 4);
+    r.set_internal_size(1280, 960);
+    assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
+}

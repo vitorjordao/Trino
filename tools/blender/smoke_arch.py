@@ -7,7 +7,7 @@
 # Writes house.glb, house_n64.glb, the chamfered and the six-segment boxes, the baked maps,
 # the part sheet and the rendered pairs into <out_dir>, and prints one JSON line
 # `TRINO_BLENDER_SMOKE {...}`.
-import bmesh, bpy, json, math, os, struct, sys
+import bmesh, bpy, json, math, os, re, struct, sys
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
@@ -332,6 +332,13 @@ def main(out_dir, render, report):
                  "uv_off": off})
     r = loops(walls, max_len=0.5)
     report.gate("loops_enough", not r["cuts"], r["cuts"])
+    smooth = cube("SmoothBeam", 1.0, (10, 0, 0))
+    for p in smooth.data.polygons:
+        p.use_smooth = p.normal.z < 0.5
+    loops(smooth, max_len=0.5)
+    shading = {(p.use_smooth, p.normal.z < 0.5) for p in smooth.data.polygons}
+    report.gate("loops_keeps_shading", shading == {(True, True), (False, False)}, sorted(shading))
+    bpy.data.objects.remove(smooth)
 
     # ---- age: two parts still join --------------------------------------------------
     def part(name, x):
@@ -516,15 +523,16 @@ def main(out_dir, render, report):
     masks(roof, dirt={"ground": 0.0, "cavity": 0.0}, entries={ROOF: 2})
     house = os.path.join(out_dir, "house.glb")
     export(["Walls", "Roof"], house, animations=False)
-    doc, acc = glb(house)
     prims = primitives(house)
-    surf_ok = all("_SURF" in p and p["_SURF"].dtype == np.float32 and p["_SURF"].shape[1] == 4
-                  and len(p["_SURF"]) == len(p["POSITION"]) for p in prims if "_SURF" in p)
-    walls_entries = sorted({int(round(float(v))) for p in prims if "_SURF" in p for v in p["_SURF"][:, 0]})
+    names = ("_ENTRY", "_DIRT", "_OCCL", "_WET")
+    masked = [p for p in prims if "_ENTRY" in p]
+    ok = bool(masked) and all(n in p and p[n].dtype == np.float32 and p[n].shape == (len(p["POSITION"]), 1)
+                              and p[n].min() >= 0.0 for p in masked for n in names)
+    entries = sorted({int(round(float(v))) for p in masked for v in p["_ENTRY"][:, 0]})
+    dirt = max(float(p["_DIRT"].max()) for p in masked) if ok else 0.0
     colored = [k for p in prims for k in p if k.startswith("COLOR")]
-    report.gate("masks_exported", surf_ok and any("_SURF" in p for p in prims) and walls_entries == [0, 1, 2]
-                and not colored,
-                {"primitives": len(prims), "entries": walls_entries, "color_sets": colored})
+    report.gate("masks_exported", ok and entries == [0, 1, 2] and dirt > 0.5 and not colored,
+                {"primitives": len(prims), "entries": entries, "dirt_max": round(dirt, 3), "color_sets": colored})
 
     # ---- soft edges -------------------------------------------------------------------
     soft = cube("SoftBox", 1.0, (0, -20, 0))
@@ -655,6 +663,9 @@ def main(out_dir, render, report):
     vw = variant(walls, entry_colors={BRICK: (150, 70, 55)})
     vr = variant(roof)
     vs = variant(soft)
+    kept = variant(roof, tier="n3ds", colors=False)
+    report.gate("variant_keeps_masks", arch["_arch_read_surf"](bpy.data.objects[kept["variant"]].data) is not None,
+                "colors=False strips geometry only")
     walls64 = bpy.data.objects[vw["variant"]]
     col = walls64.data.color_attributes["Col"].data
     lum_foot, lum_top = [], []
@@ -674,9 +685,22 @@ def main(out_dir, render, report):
         "chamfers_gone": (vs["triangles_after"], 12, None),
         "roof_edges_dropped": (vr["roof_edges_dropped"] > 0, True, None),
         "no_roof_edges": (len(bpy.data.objects[vr["variant"]].children), 0, None),
-        "no_surf": (any("_SURF" in p for p in p64), False, None),
+        "no_masks": (any("_ENTRY" in p for p in p64), False, None),
         "vertex_colors": (all("COLOR_0" in p for p in p64), True, None),
         "sockets_kept": (len([c for c in walls64.children if c.name.startswith("snap.")]), 2, None)})
+
+    # ---- the skill's examples, as written ----------------------------------------------
+    clear_scene()
+    skill = os.path.join(REPO_ROOT, ".agents", "skills", "blender-asset", "references", "buildings.md")
+    blocks = re.findall(r"^```python\n(.*?)^```", open(skill, encoding="utf-8").read(), re.M | re.S)
+    space = {"REPO": REPO_ROOT, "OUT": os.path.join(out_dir, "examples")}
+    os.makedirs(space["OUT"], exist_ok=True)
+    for i, block in enumerate(blocks):
+        exec(compile(block, f"buildings.md block {i}", "exec"), space)
+    helpers = ("foundation", "age", "loops", "soft_edges", "roof_edges", "stitch_corner", "masks",
+               "bake_maps", "density", "elevations", "variant", "part_sheet")
+    missing = [h for h in helpers if not any(re.search(rf"\b{h}\(", b) for b in blocks)]
+    report.gate("skill_examples", not missing, {"blocks": len(blocks), "without_an_example": missing})
 
 
 # ---- the ornament: a high-poly plate with a dome, and its flat low quad ---------------------

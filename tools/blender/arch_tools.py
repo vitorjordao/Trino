@@ -7,8 +7,9 @@
 #
 # Order of use: model -> foundation -> loops -> age -> stitch_corner / density -> soft_edges
 # -> masks -> export (and `variant` for the consoles). `roof_edges` works on the roof
-# before or after soft_edges. A helper that changes topology drops the mesh's `_SURF`
-# (run `masks` last) and refuses a chamfered mesh where the order matters.
+# before or after soft_edges. A helper that changes topology drops the mesh's masks
+# (run `masks` last) and refuses a chamfered mesh where the order matters. The masks are the
+# point-for-point ones of the surface palette (issue #367): `_ENTRY`, `_DIRT`, `_OCCL`, `_WET`.
 #
 #   foundation("Wall", depth=4.0)              # lower border straight down, UVs continue
 #   loops("Beam", max_len=0.5)                 # only the loops bending or painting needs
@@ -17,7 +18,7 @@
 #   roof_edges("Roof", "Tile", rows=2, seed=1) # modeled tiles at eaves, verge and ridge
 #   stitch_corner("Walls", span_m=2.0)         # walls around corners share one UV run
 #   density("Walls", px_per_m=512)             # read (and set) the texel density
-#   masks("Walls", entries=["plaster", "brick"])  # `_SURF`: entry, dirt, occlusion, free
+#   masks("Walls", entries=["plaster", "brick"])  # entry, dirt, occlusion, free (wet)
 #   bake_maps("High", "Low", size=256, out="assets/shared/sprites/door")  # _n, _orm, _h
 #   elevations("front.png", height_m=6.0, side="side.png")  # drawings at true scale + a 1.8 m figure
 #   variant("Wall", tier="n64")                # no underground, chamfers or roof edges
@@ -25,11 +26,12 @@
 # Every helper takes `dry_run=True` and answers a report (a dict) without changing anything;
 # all are deterministic: the same input and seed give the same mesh.
 #
-# Names in the mesh (never exported, `_SURF` and `_SLOT` are the only exported ones):
+# Names in the mesh (only the `_` ones are exported):
 #   arch_under    face bool: below ground (no texel density, no console variant)
 #   arch_chamfer  face bool: a soft_edges strip
 #   arch_src, arch_off   point: where a chamfer vertex came from (for `variant`)
-#   _SURF         corner QUATERNION: (entry, dirt, occlusion, free) (issue #367)
+#   _ENTRY, _DIRT, _OCCL, _WET   corner float: palette entry (an integer 0..15), dirt,
+#                 occlusion (1 = open) and the free channel (wet, moss), each 0..1
 # Space: Blender's (Z up, front -Y), meters, ground at z = 0, object rotation and scale applied.
 import bmesh, bpy, math, os, struct, zlib
 import numpy as np
@@ -42,7 +44,7 @@ ARCH_CHAMFER = "arch_chamfer"
 ARCH_SRC = "arch_src"
 ARCH_OFF = "arch_off"
 ARCH_ROOF_EDGE = "arch_roof_edge"
-ARCH_SURF = "_SURF"
+ARCH_MASKS = ("_ENTRY", "_DIRT", "_OCCL", "_WET")  # the names the engine's bake reads (TMDL `SURF`)
 
 
 # ---- shared ------------------------------------------------------------------
@@ -93,11 +95,19 @@ def _arch_attr_bools(me, name):
     return out
 
 
+def _arch_remove_masks(me):
+    found = False
+    for name in ARCH_MASKS:
+        a = me.attributes.get(name)
+        if a is not None:
+            me.attributes.remove(a)
+            found = True
+    return found
+
+
 def _arch_drop_surf(me, report):
-    a = me.attributes.get(ARCH_SURF)
-    if a is not None:
-        me.attributes.remove(a)
-        report.setdefault("did", []).append("dropped _SURF: run masks() after topology changes")
+    if _arch_remove_masks(me):
+        report.setdefault("did", []).append("dropped the masks: run masks() after topology changes")
 
 
 def _arch_no_chamfer(o, what):
@@ -165,7 +175,8 @@ def _arch_canon(o):
     materials = list(me.materials)
 
     new = bpy.data.meshes.new(me.name)
-    new.from_pydata(co[order].tolist(), [], [f[0] for f in faces])
+    # Smooth unless `sharp_face` (restored below) says otherwise; the default is all flat.
+    new.from_pydata(co[order].tolist(), [], [f[0] for f in faces], shade_flat=False)
     for m in materials:
         new.materials.append(m)
     new.update()
@@ -598,7 +609,7 @@ def _arch_roof_runs(o):
         if up.dot(inward) < 0:
             up = -up
         if level:
-            kind = "eave" if up.z > 0 else "ridge"
+            kind = "ridge" if up.z < -1e-3 else "eave"  # the top of a slope, or a low or flat edge
         else:
             kind = "verge"
         segments.append((kind, pa, pb, up.normalized(), face.normal.copy()))
@@ -917,7 +928,7 @@ def _arch_density_numbers(o, uv, px):
 def density(obj, px_per_m=None, texture_px=1024, dry_run=False):
     """Read the texel density of the active UV map (pixels of a `texture_px` texture per metre:
     area-weighted median, 5th and 95th percentile, U/V stretch; underground faces left out) and,
-    with `px_per_m`, scale each UV island about its center to it."""
+    with `px_per_m`, scale each UV island about its center until its median is that."""
     o = _arch_obj(obj)
     me = o.data
     if me.uv_layers.active is None:
@@ -945,11 +956,12 @@ def density(obj, px_per_m=None, texture_px=1024, dry_run=False):
     members = {}
     for i, root in enumerate(islands):
         members.setdefault(root, []).append(i)
-    whole = math.sqrt(area_uv[keep].sum() / area[keep].sum())
+    each = np.sqrt(area_uv / np.maximum(area, 1e-12))
+    whole = _arch_percentile(each[keep], area[keep], 0.5)
     new = uv.copy()
     for faces in members.values():
-        k = [f for f in faces if keep[f]]
-        here = math.sqrt(area_uv[k].sum() / area[k].sum()) if k else whole
+        k = np.array([f for f in faces if keep[f]], np.int64)
+        here = _arch_percentile(each[k], area[k], 0.5) if len(k) else whole
         if here < 1e-9:
             continue
         loops_ = [li for f in faces for li in me.polygons[f].loop_indices]
@@ -974,30 +986,32 @@ def _arch_material_name(mat):
 
 
 def _arch_write_surf(me, values):
-    """The one place that knows how `_SURF` is carried: a QUATERNION corner attribute, which the
-    glTF exporter writes as a float VEC4 named `_SURF` and never as a color."""
-    a = me.attributes.get(ARCH_SURF)
-    if a is not None:
-        me.attributes.remove(a)
-    a = me.attributes.new(ARCH_SURF, 'QUATERNION', 'CORNER')
-    a.data.foreach_set("value", values.astype(np.float32).ravel())
+    """The one place that knows how the masks are carried: four corner floats, which the glTF
+    exporter writes as `_ENTRY`, `_DIRT`, `_OCCL`, `_WET` scalars and never as a color."""
+    _arch_remove_masks(me)
+    for i, name in enumerate(ARCH_MASKS):
+        a = me.attributes.new(name, 'FLOAT', 'CORNER')
+        a.data.foreach_set("value", values[:, i].astype(np.float32))
 
 
 def _arch_read_surf(me):
-    a = me.attributes.get(ARCH_SURF)
-    if a is None:
+    """(loops, 4): entry, dirt, occlusion, free; None without masks."""
+    if any(me.attributes.get(name) is None for name in ARCH_MASKS):
         return None
-    out = np.empty(len(a.data) * 4, np.float32)
-    a.data.foreach_get("value", out)
-    return out.reshape(-1, 4)
+    out = np.empty((len(me.loops), 4), np.float32)
+    for i, name in enumerate(ARCH_MASKS):
+        column = np.empty(len(me.loops), np.float32)
+        me.attributes[name].data.foreach_get("value", column)
+        out[:, i] = column
+    return out
 
 
 def masks(obj, dirt=None, ao=None, index_by="material", entries=None, free=0.0, occluders=(), seed=0,
           dry_run=False):
-    """Write the four vertex masks of a surface palette (issue #367) into `_SURF`:
-    R the entry (from the Blender material: its place in `entries`, else the material slot),
-    G dirt (near the ground, in cavities and in shade), B occlusion (1 open, 0 closed; rays
-    against the model, `occluders` and the ground), A free. `dirt` and `ao` are dicts over the
+    """Write the four vertex masks of a surface palette (issue #367): `_ENTRY` (from the
+    Blender material: its place in `entries`, else the material slot), `_DIRT` (near the
+    ground, in cavities and in shade), `_OCCL` (1 open, 0 closed; rays against the model,
+    `occluders` and the ground) and `_WET`, the free channel (`free`). `dirt` and `ao` are dicts over the
     defaults (False turns one off). Vertex-painted detail needs vertices: run `loops` first."""
     o = _arch_obj(obj)
     _arch_applied(o)
@@ -1112,7 +1126,7 @@ def masks(obj, dirt=None, ao=None, index_by="material", entries=None, free=0.0, 
         _arch_single(o)
         _arch_write_surf(o.data, out)
         o.data.update()
-        report["did"].append(f"wrote _SURF on {len(o.data.loops)} corners")
+        report["did"].append(f"wrote {', '.join(ARCH_MASKS)} on {len(o.data.loops)} corners")
     return report
 
 
@@ -1357,11 +1371,13 @@ def _arch_base_color(mat):
 
 
 def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_strength=0.7,
-            ao_strength=0.8, dry_run=False):
+            ao_strength=0.8, colors=True, dry_run=False):
     """A console copy of a part, named `<name>_<tier>`: no underground faces, no chamfers, no
     roof edges, and the masks baked into vertex colors (the entry's color, darkened by
     occlusion, turned to `dirt_color` by dirt). `entry_colors`: {material name: sRGB 0..255},
-    else the material's base color (times an existing color attribute). Sockets are copied."""
+    else the material's base color (times an existing color attribute). Sockets are copied.
+    `colors=False` only strips the geometry and keeps the masks and colors, for a model with a
+    surface palette, whose console colors the engine's bake makes itself."""
     if tier not in ("n64", "n3ds"):
         raise ValueError(f"variant: tier is n64 or n3ds, not {tier!r}")
     o = _arch_obj(obj)
@@ -1406,15 +1422,14 @@ def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_st
     copy.data.name = copy.name
     bpy.context.scene.collection.objects.link(copy)
     new = copy.data
-    for c in list(new.color_attributes):
-        new.color_attributes.remove(c)
-    attr = new.color_attributes.new("Col", 'FLOAT_COLOR', 'CORNER')
-    attr.data.foreach_set("color", rgba.astype(np.float32).ravel())
-    new.color_attributes.active_color = attr
-    new.color_attributes.render_color_index = new.color_attributes.active_color_index
-    a = new.attributes.get(ARCH_SURF)
-    if a is not None:
-        new.attributes.remove(a)
+    if colors:
+        for c in list(new.color_attributes):
+            new.color_attributes.remove(c)
+        attr = new.color_attributes.new("Col", 'FLOAT_COLOR', 'CORNER')
+        attr.data.foreach_set("color", rgba.astype(np.float32).ravel())
+        new.color_attributes.active_color = attr
+        new.color_attributes.render_color_index = new.color_attributes.active_color_index
+        _arch_remove_masks(new)
 
     bm = _arch_bm(copy)
     under = _arch_face_flag(bm, ARCH_UNDER)
@@ -1448,7 +1463,8 @@ def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_st
         a = new.attributes.get(name)
         if a is not None:
             new.attributes.remove(a)
-    new.materials.clear()
+    if colors:
+        new.materials.clear()
     _arch_canon(copy)
     for c in o.children:
         if c.type == 'EMPTY' and c.name.startswith("snap."):

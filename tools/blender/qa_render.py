@@ -855,7 +855,7 @@ def turntable(out, target, ortho, els=(10, 60, -40), azs=(0, 45, 90, 135, 180, 2
 
 def part_sheet(path, obj, views=((0.0, 0.0), (35.0, 20.0)), res=320):
     """A part of a building, seen as the budget sees it: wireframe, checker (underground
-    faces brown, the ground line in the front view), its `_SURF` masks (entry, dirt,
+    faces brown, the ground line in the front view), its masks (entry, dirt,
     occlusion, free; gray without them) and its black silhouette. One row per mode, one
     column per view (az, el). Returns the path."""
     root = bpy.data.objects[obj] if isinstance(obj, str) else obj
@@ -880,10 +880,13 @@ def part_sheet(path, obj, views=((0.0, 0.0), (35.0, 20.0)), res=320):
         if "arch_under" in me.attributes:
             me.attributes["arch_under"].data.foreach_get("value", under)
         surf = None
-        if "_SURF" in me.attributes:
-            surf = np.empty(len(me.loops) * 4, np.float32)
-            me.attributes["_SURF"].data.foreach_get("value", surf)
-            surf = surf.reshape(-1, 4)
+        names = ("_ENTRY", "_DIRT", "_OCCL", "_WET")  # the masks `arch_tools.masks` writes
+        if all(n in me.attributes for n in names):
+            surf = np.empty((len(me.loops), 4), np.float32)
+            for k, n in enumerate(names):
+                column = np.empty(len(me.loops), np.float32)
+                me.attributes[n].data.foreach_get("value", column)
+                surf[:, k] = column
         layers = {name: np.ones((len(me.loops), 4), np.float32) for name in
                   ("_qa_tint", "_qa_m0", "_qa_m1", "_qa_m2", "_qa_m3")}
         for p in me.polygons:

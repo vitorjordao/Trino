@@ -5,11 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use trino_core::math3d::sqrt;
+use trino_core::texel_density;
 use trino_core::{ModelId, Vec3};
 
 use super::geom::{Meshes, PartGeom, Socket, Tri, part_geom};
 use super::place::{Placement, is_side, mate, placed};
 use super::{Kit, Part, TOL};
+use crate::trim::{TrimLayout, TrimTriangle, check_faces};
 use crate::{Library, Target};
 
 /// Faces this close and facing the same way z-fight, meters (the N64's 16-bit
@@ -79,15 +81,35 @@ struct Made<'k> {
     geom: PartGeom,
 }
 
+/// What a kit's `texel_density` and `trims` are checked against: the
+/// project's pictures as the PC bakes them and its trim layouts.
+pub struct Art<'a> {
+    /// A sprite's logical path and size by its handle.
+    pub picture: &'a dyn Fn(u32) -> Option<(String, (u32, u32))>,
+    /// [`crate::trim::load_layouts`] of the project, and what it could not
+    /// read.
+    pub layouts: &'a [(String, TrimLayout)],
+    pub layout_errors: &'a [String],
+    /// `[art] tolerance`.
+    pub tolerance: f32,
+}
+
 /// Check `kit` on each of `targets`, the first being the one the messages do
 /// not name (the PC). `meshes` gives a platform's baked model.
+///
+/// `texel_density` is held by the PC's pictures only (a console's are smaller
+/// on purpose, and `[art]` has their targets); `trims` by the first platform
+/// judged, the UVs being one for all.
 pub fn check<'m>(
     kit: &Kit,
     lib: &Library,
     targets: &[Target],
     meshes: &dyn Fn(Target, ModelId) -> Option<&'m [u8]>,
+    art: &Art,
 ) -> Report {
     let mut report = Report::default();
+    let layout = layout_of(kit, art, &mut report);
+    let mut sheet_faces = 0usize;
     // Geometry already judged: a platform that draws the same is not judged
     // twice.
     let mut seen: Vec<Vec<Option<PartGeom>>> = Vec::new();
@@ -137,12 +159,28 @@ pub fn check<'m>(
         if seen.contains(&geoms) {
             continue;
         }
+        let first = seen.is_empty();
         seen.push(geoms);
         for m in &made {
             part_alone(kit, m, &tag, &mut report);
+            if target == Target::Pc {
+                density(kit, m, art, &mut report);
+            }
+            if first && let Some((name, layout)) = layout {
+                sheet_faces += trims(m, name, layout, art, &tag, &mut report);
+            }
         }
         joins(kit, &made, &tag, &mut report);
         runs(kit, lib, target, &of, &tag, &mut report);
+    }
+    if let Some((name, _)) = layout
+        && sheet_faces == 0
+    {
+        report.say(
+            Level::Warning,
+            "kit",
+            format!("`trims`: no part of the kit draws a sheet of `{name}`"),
+        );
     }
     let parts = kit
         .parts
@@ -171,6 +209,147 @@ fn cost(target: Target, geom: &PartGeom) -> Cost {
         materials: geom.materials.iter().cloned().collect(),
         textures: geom.textures.len() as u32,
     }
+}
+
+/// The trim layout `trims` names (`doorway`, or `trims/doorway`).
+fn layout_of<'a>(
+    kit: &Kit,
+    art: &Art<'a>,
+    report: &mut Report,
+) -> Option<(&'a str, &'a TrimLayout)> {
+    let named = kit.trims.as_deref()?;
+    let name = named.strip_prefix("trims/").unwrap_or(named);
+    for e in art.layout_errors {
+        report.say(Level::Error, "kit", format!("`trims`: {e}"));
+    }
+    let found = art.layouts.iter().find(|(n, _)| n == name);
+    if found.is_none() {
+        let have: Vec<&str> = art.layouts.iter().map(|(n, _)| n.as_str()).collect();
+        report.say(
+            Level::Error,
+            "kit",
+            format!(
+                "`trims`: no layout `{name}` under {}/ (the project has: {})",
+                crate::trim::TRIM_DIR,
+                if have.is_empty() {
+                    "none".into()
+                } else {
+                    have.join(", ")
+                }
+            ),
+        );
+    }
+    found.map(|(n, l)| (n.as_str(), l))
+}
+
+/// `texel_density`: each textured submesh of a part gets the kit's pixels per
+/// meter, by its area-weighted median (ADR 0120).
+fn density(kit: &Kit, m: &Made, art: &Art, report: &mut Report) {
+    let Some(want) = kit.texel_density else {
+        return;
+    };
+    // (model, submesh, texture) -> (px/m, area) of each triangle.
+    let mut of = BTreeMap::<(&str, usize, u32), Vec<(f32, f32)>>::new();
+    let mut unknown = BTreeSet::new();
+    for f in &m.geom.faces {
+        let Some((_, size)) = (art.picture)(f.texture) else {
+            unknown.insert((f.model.as_str(), f.submesh));
+            continue;
+        };
+        if let Some(d) = texel_density::triangle(f.positions, f.uvs, size) {
+            let key = (f.model.as_str(), f.submesh, f.texture);
+            of.entry(key).or_default().push((d.px_per_m, d.area));
+        }
+    }
+    for (model, submesh) in unknown {
+        report.say(
+            Level::Warning,
+            &m.part.name,
+            format!(
+                "{}: {model} submesh {submesh} draws a texture the project does not declare: \
+                 its density is not checked",
+                who(m)
+            ),
+        );
+    }
+    for ((model, submesh, texture), mut all) in of {
+        all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let half: f64 = all.iter().map(|&(_, w)| f64::from(w)).sum::<f64>() * 0.5;
+        let mut seen = 0.0f64;
+        let median = all
+            .iter()
+            .find(|&&(_, w)| {
+                seen += f64::from(w);
+                seen >= half
+            })
+            .map_or(0.0, |&(v, _)| v);
+        let verdict = texel_density::verdict(median, want, art.tolerance);
+        if verdict == texel_density::Verdict::Ok {
+            continue;
+        }
+        let Some((sprite, (w, h))) = (art.picture)(texture) else {
+            continue;
+        };
+        report.say(
+            Level::Warning,
+            &m.part.name,
+            format!(
+                "{}: {model} submesh {submesh} ({sprite} {w}x{h}) gets {median:.0} px/m, {} the \
+                 kit's texel_density {want} (±{:.0} %)",
+                who(m),
+                verdict.label(),
+                art.tolerance * 100.0,
+            ),
+        );
+    }
+}
+
+/// `trims`: the faces of a part that draw a sheet of the kit's layout sit on
+/// one strip each (ADR 0125). How many there were.
+fn trims(
+    m: &Made,
+    name: &str,
+    layout: &TrimLayout,
+    art: &Art,
+    tag: &str,
+    report: &mut Report,
+) -> usize {
+    let faces: Vec<TrimTriangle> = m
+        .geom
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| layout.sheet_of_id(f.texture).is_some())
+        .map(|(face, f)| TrimTriangle {
+            face,
+            positions: f.positions.map(|p| [p.x, p.y, p.z]),
+            uvs: f.uvs.map(|t| [t.x, t.y]),
+        })
+        .collect();
+    let (issues, _) = check_faces(layout, faces.iter().copied());
+    for (level, error) in [(Level::Error, true), (Level::Warning, false)] {
+        let mut of = issues.iter().filter(|i| i.problem.is_error() == error);
+        let Some(first) = of.next() else {
+            continue;
+        };
+        let more = of.count();
+        let more = match more {
+            0 => String::new(),
+            n => format!(", and {n} more"),
+        };
+        let sprite = (art.picture)(m.geom.faces[first.face].texture)
+            .map_or_else(String::new, |(s, _)| format!(" ({s})"));
+        report.say(
+            level,
+            &m.part.name,
+            format!(
+                "{tag}{}: trim `{name}`{sprite}: {}{more}",
+                who(m),
+                first.message(layout.density as f32)
+            ),
+        );
+    }
+    faces.len()
 }
 
 fn who(m: &Made) -> String {
@@ -835,6 +1014,7 @@ mod tests {
         let (x, y) = (Vec3::new(1.5, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0));
         let up = Vec3::new(0.0, 1.0, 0.0);
         let geom = |sockets| PartGeom {
+            faces: Vec::new(),
             tris: Vec::new(),
             sockets,
             min: Vec3::ZERO,
@@ -913,6 +1093,7 @@ mod tests {
                 facing: Vec3::new(facing, 0.0, 0.0),
             };
             PartGeom {
+                faces: Vec::new(),
                 tris: quad(1.5).to_vec(),
                 sockets: vec![socket(1.5, 1.0)],
                 min: Vec3::ZERO,
@@ -972,6 +1153,7 @@ mod tests {
                 part: &kit.parts[0],
                 prefab: "p",
                 geom: PartGeom {
+                    faces: Vec::new(),
                     tris: vec![
                         Tri([v(-half, 0.0), v(half, 0.0), v(half, 3.0)]),
                         Tri([v(-half, 0.0), v(half, 3.0), v(-half, 3.0)]),
@@ -1031,6 +1213,7 @@ mod tests {
                 part: &kit.parts[part],
                 prefab: "p",
                 geom: PartGeom {
+                    faces: Vec::new(),
                     tris,
                     sockets: vec![Socket {
                         kind: kind.into(),

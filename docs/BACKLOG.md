@@ -370,7 +370,7 @@ shipping a 3D game first**, then by cost:
       `ground`), with the ground service of #375.
     - A corner part placed by itself where a run bends past `max_turn` (today it is
       reported).
-    - `texel_density`, `palette` and `trims` checked by `kit check` (#363, #367, #369).
+    - `palette` checked by `kit check` (#367).
 
 ## Engineering hygiene (ongoing)
 

@@ -19,7 +19,7 @@ TILE = {
 }
 
 # Where the rubble's texture shows one big stone: the middle of each, u, v.
-ONE_STONE = [(0.785, 0.64), (0.688, 0.32), (0.25, 0.845), (0.58, 0.67)]
+ONE_STONE = [(0.785, 0.64), (0.445, 0.383), (0.25, 0.845), (0.58, 0.67)]
 
 # The glTF materials, in the order a model lists them: a part's ranges are these, less what it
 # lacks. Iron, glass and everything flat share one, colored by its vertices.

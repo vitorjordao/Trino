@@ -23,7 +23,8 @@ EAVE = 0.5                       # how far a roof passes its wall
 
 OAK = (0.60, 0.48, 0.38)
 OAK_PALE = (0.86, 0.74, 0.62)
-DRESSED = (0.76, 0.68, 0.56)
+# Dressed stone wears the trim sheet, which holds its color: this only tones it down.
+DRESSED = (0.91, 0.88, 0.87)
 RUBBLE = (0.96, 0.92, 0.86)
 CLAY = (0.90, 0.80, 0.76)
 IRON = (0.16, 0.15, 0.15)

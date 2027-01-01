@@ -330,8 +330,13 @@ shipping a 3D game first**, then by cost:
     - Cascades (done, #379, ADR 0135). Left from it: `BakedScene`/TSCN carries no cascade
       count (a baked scene draws one map); no row in the in-game `GraphicsOptions` page
       (the preset chooses); the linear tier has no contact hardening (as with one map);
-      underground foundation faces are left out once #370 marks them in the bake; the
-      cost on the street of #361 has not been measured (a generated street was).
+      underground foundation faces are left out once #370 marks them in the bake.
+    - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
+      shadow 1.5 times one map's standing and 1.6 times walking (+1.2 to +1.4 ms of
+      30 ms), over #379's target; the time is in the scene pass's read of the maps.
+    - With one map, light leaks along creases (an eave against a wall): the offset and
+      bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
+      picture's top row and left column unshadowed.
     - Receivers other than horizontal box tops in the editor (slopes, ramps); the API
       already takes any plane.
     - An RSP shadow command if an N64 game ever needs more than two projected shapes (a

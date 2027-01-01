@@ -96,7 +96,43 @@ cascades.
 
 ## Measured
 
-(Filled by the evidence run; see `docs/TESTING.md`, "Sun shadow cascades".)
+AMD Radeon Graphics (RADV RENOIR), Vulkan, 1920 x 1080, release build with the trace zones,
+one `trun --bench` run (January 2027).
+
+**The old street of #361** (`env/street`'s scene and assets, High, its `distance` of 60 m
+and 2048 maps, 4x MSAA), camera `street`. GPU frame in ms, median of 5 rounds (min to max),
+the variants in the other order every other round, the GPU clock between 1.26 and 1.60 GHz:
+
+| | standing | walking |
+|---|---|---|
+| no shadows | 27.75 | 28.15 |
+| one map | 30.12 (30.00 to 30.53) | 30.44 (30.42 to 31.20) |
+| 2 maps | 32.01 (31.30 to 33.05) | 32.79 (31.67 to 33.64) |
+| 3 maps | 31.33 (30.89 to 31.98) | 31.90 (31.62 to 33.68) |
+
+- The sun's shadow (frame with it minus frame without) goes from 2.4 ms to 3.6 ms standing
+  (1.5 times) and from 2.3 ms to 3.8 ms walking (1.6 times). On the whole frame 3 maps add
+  1.2 ms standing and 1.4 ms walking. **#379 asks for at most 1.5 times walking and about 1
+  time standing: not met.**
+- The map passes get cheaper (1.77 to 1.17 ms standing): the near map holds fewer casters.
+  The added time is in the scene pass, which reads the maps (15.60 to 17.45 ms). Where in
+  the read it goes was not investigated.
+- From the `birdseye` camera 3 maps cost 0.2 to 0.8 ms less than one (the near map holds
+  nothing there).
+- CPU (draws and `end_frame`) moves by 0.1 ms at most.
+
+**A generated street** (`cascades_by_zone`: 220 m, no MSAA, linear light off), mean ms of
+two runs, walking at 3 m/s:
+
+| | map passes | `shadow apply` | all GPU zones |
+|---|---|---|---|
+| one map | 0.21 | 1.15 to 1.21 | 3.71 to 3.86 |
+| 3 maps | 0.59 | 1.53 to 1.60 | 5.27 to 5.41 |
+
+The 1080p walk of `a_walk_at_1080p_shows_what_fresh_maps_show` draws 1.02 maps a frame.
+
+**N64** (`mips64-elf-size`, against the base of the branch): +256 bytes of text and +40 of
+data, from the new settings fields; no cascade code is linked.
 
 ## Consequences
 

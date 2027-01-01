@@ -1996,6 +1996,13 @@ fn apply_palette(data: &mut MeshData, palette: &crate::palette::PaletteBake) -> 
             has.join(", ")
         ));
     }
+    let tris = data.indices.len() / 3;
+    if tris > trino_core::palette::MAX_PALETTE_TRIS {
+        return Err(format!(
+            "a palette model has {tris} triangles: at most {} (split it into models)",
+            trino_core::palette::MAX_PALETTE_TRIS
+        ));
+    }
     if let Some(console) = &palette.console {
         data.slots.clear();
         data.slots.reserve(v);

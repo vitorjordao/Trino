@@ -155,6 +155,9 @@ pub struct Project {
     /// The grading LUTs (`luts/x` -> (id, TLUT), issue #64), and the scene
     /// files the consoles' bake grades (`bake_grading` on `[scenes.*]`).
     pub luts: BTreeMap<String, (u32, Vec<u8>)>,
+    /// The surface palettes' tables and textures (issue #367), by logical
+    /// path.
+    pub palette_blobs: BTreeMap<String, (u32, Vec<u8>)>,
     pub bake_grading: Vec<String>,
     /// Baked collision meshes (`TCOL`, issue #66) by blob id
     /// (`collision/<name>`; `Shape::Mesh::mesh`).
@@ -177,6 +180,7 @@ impl Project {
             tmem: BTreeMap::new(),
             n64_formats: BTreeMap::new(),
             luts: BTreeMap::new(),
+            palette_blobs: BTreeMap::new(),
             bake_grading: Vec::new(),
             collision: BTreeMap::new(),
             generation: 0,
@@ -449,7 +453,12 @@ impl Project {
             self.fonts.insert(f.logical, (f.id, f.table));
         }
         for b in assets.blobs {
-            if b.bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
+            if b.bytes.starts_with(&trino_core::palette::PALETTE_MAGIC)
+                || b.bytes.starts_with(b"TBCS")
+            {
+                n += 1;
+                self.palette_blobs.insert(b.logical, (b.id, b.bytes));
+            } else if b.bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
                 n += 1;
                 self.luts.insert(b.logical, (b.id, b.bytes));
             } else if b.bytes.starts_with(trino_core::physics::TCOL_MAGIC) {
@@ -497,6 +506,17 @@ impl Project {
         for (id, lut) in self.luts.values() {
             r.take_lut_blob(*id, lut);
         }
+        let ids: Vec<u32> = self.palette_blobs.values().map(|(id, _)| *id).collect();
+        self.upload_palettes(r, &ids);
+    }
+
+    fn upload_palettes(&self, r: &mut PcRenderer, ids: &[u32]) {
+        let blob = |id| {
+            let mut all = self.palette_blobs.values();
+            all.find(|(b, _)| *b == id)
+                .map(|(_, bytes)| bytes.as_slice())
+        };
+        trino_runner_pc::upload_palettes(r, blob, ids);
     }
 
     /// The `TLUT` blob of `logical` (`luts/x`), when the bake has it.
@@ -559,6 +579,8 @@ impl Project {
 
     /// Upload only the given logical paths.
     pub fn upload_some(&self, r: &mut PcRenderer, logicals: &[String]) {
+        let palettes = logicals.iter().filter_map(|l| self.palette_blobs.get(l));
+        self.upload_palettes(r, &palettes.map(|(id, _)| *id).collect::<Vec<_>>());
         for l in logicals {
             if let Some(s) = self.sprites.get(l) {
                 let format = self.n64_formats.get(&s.id).copied();
@@ -589,6 +611,12 @@ impl Project {
                 .values()
                 .filter(|m| ids.contains(&m.id))
                 .map(|m| m.logical.clone()),
+        );
+        out.extend(
+            self.palette_blobs
+                .iter()
+                .filter(|(_, (id, _))| ids.contains(id))
+                .map(|(l, _)| l.clone()),
         );
         out.extend(
             self.luts

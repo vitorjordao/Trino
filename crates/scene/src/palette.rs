@@ -31,7 +31,8 @@
 
 use serde::{Deserialize, Serialize};
 use trino_core::Color;
-use trino_core::palette::{MAX_ENTRIES, MAX_TINTS, range};
+use trino_core::PaletteRef;
+use trino_core::palette::{MAX_ENTRIES, MAX_TINTS, PaletteId, range};
 
 use crate::toon::parse_hex_rgb;
 
@@ -146,6 +147,44 @@ pub struct PaletteEntryDef {
 #[serde(deny_unknown_fields)]
 pub struct TintDef {
     pub name: String,
+    /// `#rrggbb`.
+    pub color: String,
+}
+
+/// A material's palette (`palette: (set: "surfaces/old_town")`): its tint
+/// groups' colors come from the palette file and the entity.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteUse {
+    pub set: String,
+}
+
+impl PaletteUse {
+    /// The engine-side reference. Its colors are transparent, "the file's
+    /// own", until [`crate::Library::material_surface`] reads the file.
+    pub fn core(&self) -> PaletteRef {
+        PaletteRef {
+            id: PaletteId::from_name(&self.set),
+            tints: [Color::rgba(0, 0, 0, 0); MAX_TINTS],
+        }
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        (!self.set.starts_with("surfaces/")).then(|| {
+            format!(
+                "palette.set \"{}\" names no palette: write \"surfaces/<name>\"",
+                self.set
+            )
+        })
+    }
+}
+
+/// One tint group's color for one entity (`palette_tint`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteTintDef {
+    /// A name of the palette's `tints`.
+    pub tint: String,
     /// `#rrggbb`.
     pub color: String,
 }
@@ -342,6 +381,29 @@ impl PaletteDef {
                 .and_then(|t| parse_hex_rgb(&t.color).ok())
                 .map_or(Color::WHITE, |[r, g, b]| Color::rgb(r, g, b))
         })
+    }
+
+    /// The four color slots of a draw with `tints` over the file's colors,
+    /// and what is wrong with `tints`, each by name.
+    pub fn tinted(&self, tints: &[PaletteTintDef]) -> ([Color; MAX_TINTS], Vec<String>) {
+        let (mut out, mut problems) = (self.default_tints(), Vec::new());
+        for t in tints {
+            let group = self.tint_group(&t.tint);
+            if group == 0 {
+                let names: Vec<_> = self.tints.iter().map(|t| t.name.as_str()).collect();
+                problems.push(format!(
+                    "palette_tint `{}` is not a tint group of the palette ({})",
+                    t.tint,
+                    names.join(", ")
+                ));
+                continue;
+            }
+            match parse_hex_rgb(&t.color) {
+                Ok([r, g, b]) => out[group as usize - 1] = Color::rgb(r, g, b),
+                Err(e) => problems.push(format!("palette_tint `{}`: {e}", t.tint)),
+            }
+        }
+        (out, problems)
     }
 
     /// Every sprite an entry names (not the dirt), with its field.

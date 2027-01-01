@@ -54,8 +54,7 @@ pub fn bake(
     let baked = crate::par::map_ordered(threads, &models, |(name, decl, _)| {
         let made = || {
             let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-            let mut opts =
-                manifest.model_options(assets_root, platform, name, decl, &palettes)?;
+            let mut opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
             // A `grading` LUT is baked into its colors here (issue #64).
             opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;

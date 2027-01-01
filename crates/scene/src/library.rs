@@ -65,6 +65,9 @@ pub struct Library {
     /// issue #365), one entry for a model without submeshes. Filled like
     /// `model_submeshes`; only models that have maps are in it.
     pub model_maps: BTreeMap<String, Vec<Option<trino_core::Surface>>>,
+    /// `surfaces/<name>` -> the surface palette's file
+    /// (`assets/surfaces/<name>.palette.ron`, issue #367).
+    pub surface_palettes: BTreeMap<String, crate::PaletteDef>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the
@@ -112,6 +115,20 @@ fn scan(dir: &Path, ext: &str, prefix: &str) -> Vec<(String, PathBuf)> {
 }
 
 impl Library {
+    /// [`MaterialDef::surface`], its palette's tints read from the file.
+    pub fn material_surface(&self, def: &MaterialDef) -> Option<trino_core::Surface> {
+        let mut surface = def.surface()?;
+        if let (Some(used), Some(file)) = (&mut surface.palette, self.material_palette(def)) {
+            used.tints = file.default_tints();
+        }
+        Some(surface)
+    }
+
+    /// The palette file `def` names.
+    pub fn material_palette(&self, def: &MaterialDef) -> Option<&crate::PaletteDef> {
+        self.surface_palettes.get(&def.palette.as_ref()?.set)
+    }
+
     /// Load every material and prefab under the project root.
     pub fn load(root: &Path) -> Library {
         let mut lib = Library::default();
@@ -130,6 +147,16 @@ impl Library {
         match crate::tags::TagList::load(root) {
             Ok(t) => lib.tags = t,
             Err(e) => lib.errors.push(e),
+        }
+        let palettes = root.join("assets/surfaces");
+        for (logical, path) in scan(&palettes, ".palette.ron", "surfaces") {
+            let read = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+            match read.and_then(|text| crate::PaletteDef::from_ron(&text)) {
+                Ok(p) => {
+                    lib.surface_palettes.insert(logical, p);
+                }
+                Err(e) => lib.errors.push(format!("{}: {e}", path.display())),
+            }
         }
         for (logical, path) in scan(&root.join(MATERIALS_DIR), MATERIAL_EXT, "materials") {
             match MaterialDef::load(&path) {

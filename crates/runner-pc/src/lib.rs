@@ -87,6 +87,8 @@ use std::time::Instant;
 
 mod groups;
 pub use groups::GroupLoader;
+mod palette;
+pub use palette::upload_palettes;
 
 /// The heap every host on this runner reports (`Platform::memory`,
 /// `TRINO_FRAME heap=`): the system allocator, counted. Off with
@@ -481,6 +483,7 @@ pub fn upload_assets(
         renderer.upload_font(id, font.table);
         count(platform, C::Data, before, after);
     }
+    let blob_ids: Vec<u32> = assets.blobs.iter().map(|b| b.id).collect();
     for blob in assets.blobs {
         let id = trino_core::BlobId(blob.id);
         let before = trino_core::Platform::blob(platform, id).map_or(0, |b| b.len() as u64);
@@ -489,6 +492,9 @@ pub fn upload_assets(
         platform.insert_blob(id, blob.bytes);
         count(platform, C::Data, before, after);
     }
+    // A palette's textures are blobs: once they are all there.
+    let blob = |id| trino_core::Platform::group_blob(platform, trino_core::BlobId(id));
+    upload_palettes(renderer, blob, &blob_ids);
     Ok(())
 }
 

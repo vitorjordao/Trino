@@ -29,6 +29,7 @@ mod layers;
 mod lights;
 mod linear;
 mod memory;
+mod palette;
 pub use memory::{MemoryPolicy, MeshUpload, VideoMemory};
 mod once;
 pub(crate) mod pipes;
@@ -59,6 +60,7 @@ use web_time::Instant;
 
 use trino_core::dynamic_mesh::{DropReason, DroppedMesh};
 use trino_core::lamp_shadow::LampMap;
+use trino_core::palette::PaletteId;
 use trino_core::render3d::TexWrap;
 use trino_core::render3d::{
     Camera3, DEFAULT_LIGHT, Light, Mesh, MeshLayout, PcGpuReject, ScreenTri, SurfaceScratch,
@@ -81,6 +83,7 @@ use batch::{
 pub use bench::{Bench, Calibration};
 use cut::{Cut, Fading};
 use cvd::CvdKind;
+pub use palette::{PaletteArray, SurfVertex};
 pub use shadow::ShadowView;
 
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -326,6 +329,9 @@ pub struct PcFrameTimes {
     /// Draws with maps ([`trino_core::Surface`]) that found no light set:
     /// drawn with their texture and layers, without a map.
     pub surface_refused: u32,
+    /// Palette draws with colors past the frame's tint sets of their
+    /// palette (`palette.rs`): drawn in the file's own.
+    pub palette_tints_refused: u32,
     /// Draws the game lit with the base light in a frame whose sun's map
     /// is the linear tier's: they lose their mapped shadow.
     pub linear_mixed: u32,
@@ -742,6 +748,10 @@ pub struct PcRenderer {
     last_surface: Option<(trino_core::Surface, trino_core::LayersId)>,
     /// Their pipelines, made by the first draw that needs one.
     surface_gpu: Option<surface::SurfaceGpu>,
+    /// The surface palettes a host uploaded (`palette.rs`).
+    palettes: palette::Palettes,
+    /// A material naming another palette than its mesh was said once.
+    palette_misnamed: bool,
     tex3d_bgl: wgpu::BindGroupLayout,
     /// Wrapping (models) and clamp-to-edge (billboards: sprite regions must
     /// not bleed) samplers, nearest and linear.
@@ -1658,6 +1668,79 @@ struct SurfaceEntry {
 /// The surface slot `slot` names, when it names one.
 fn surface_of(surfaces: &[SurfaceEntry], slot: u16) -> Option<&SurfaceEntry> {
     surfaces.get(trino_core::LayersId(slot).surface()?)
+}
+
+/// A draw with a surface palette: the number its texture key names it by,
+/// and the tint set of its colors.
+#[derive(Clone, Copy)]
+struct PaletteDraw {
+    slot: u16,
+    set: u8,
+}
+
+/// The palette `mesh` draws with, if this draw can: per pixel, on the native
+/// profile, with the palette's arrays there.
+fn palette_of(
+    caps: &Caps,
+    palettes: &palette::Palettes,
+    mesh: &Mesh,
+    params: &ModelParams,
+) -> Option<PaletteId> {
+    let shades = caps.surface_maps
+        && caps.light_tier == LightTier::PerPixel
+        && params.water.is_none()
+        && mesh.has_surf()
+        && mesh.has_uvs();
+    let there = |id: &PaletteId| palettes.loaded.get(id).is_some_and(palette::Loaded::ready);
+    mesh.surf_palette().filter(|id| shades && there(id))
+}
+
+/// The tint set a draw of palette `id` takes: of its own colors (`colors`),
+/// else of its material's (`material` is the layers id the draw came with),
+/// else the file's.
+#[allow(clippy::too_many_arguments)]
+fn palette_draw(
+    palettes: &mut palette::Palettes,
+    queue: &wgpu::Queue,
+    surfaces: &[SurfaceEntry],
+    (times, misnamed, strict): (&mut PcFrameTimes, &mut bool, bool),
+    id: PaletteId,
+    colors: Option<Palette>,
+    material: trino_core::LayersId,
+) -> Option<PaletteDraw> {
+    let slot = palettes.slot(id)?;
+    let named = surface_of(surfaces, material.0).and_then(|s| s.set.palette);
+    if let Some(other) = named.filter(|n| n.id != id)
+        && !std::mem::replace(misnamed, true)
+    {
+        eprintln!(
+            "[trino] palette: a material names the palette {:#010x} on a model baked for \
+             {:#010x}: the model's is drawn (`cargo xtask scene check` names them).",
+            other.id.0, id.0
+        );
+    }
+    // (A material read without its palette file holds no colors.)
+    let material = named.filter(|n| n.id == id).map(|n| n.tints);
+    let colors = colors.or(material.filter(|t| *t != [trino_core::Color::rgba(0, 0, 0, 0); 4]));
+    let loaded = palettes.loaded.get_mut(&id)?;
+    let set = match colors {
+        None => Some(0),
+        Some(c) => loaded.tint_set(queue, c),
+    };
+    if set.is_none() {
+        times.palette_tints_refused += 1;
+        assert!(
+            !strict,
+            "strict mode: palette {:#010x} needs more than {} sets of tints in one frame: \
+             give its draws fewer sets of colors.",
+            id.0,
+            palette::TINT_SETS
+        );
+    }
+    Some(PaletteDraw {
+        slot,
+        set: set.unwrap_or(0) as u8,
+    })
 }
 
 /// A draw's surface, where it shades with one.
@@ -3478,6 +3561,8 @@ impl PcRenderer {
             surface_slots: HashMap::new(),
             last_surface: None,
             surface_gpu: None,
+            palettes: Default::default(),
+            palette_misnamed: false,
             tex3d_bgl,
             tex3d_nearest,
             tex3d_linear,
@@ -4735,7 +4820,7 @@ impl PcRenderer {
                 let wanted = match v.linear {
                     None => true,
                     Some((t, lamps)) => terms == Some(t) && (!lamps || marks),
-                };
+                } && (!v.palette || !self.palettes.is_empty());
                 if !wanted || (v.hdr && !post) || (v.ms && !want_ms) || (v.blend && !blends) {
                     continue;
                 }
@@ -5155,27 +5240,34 @@ impl PcRenderer {
     /// The pipelines the draws with maps among `segments` take, in a pass of
     /// this format and sample count (`blend`: into linear light, `blend.rs`).
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
-        // The base tier's, the linear tier's.
-        let mut tiers = [false; 2];
+        // By fill (maps, a palette): the base tier's, the linear tier's.
+        let mut tiers = [[false; 2]; 2];
         for s in segments {
             match s {
-                Segment::Tris { kind, texture, .. } if texture.is_some_and(|t| t.has_maps()) => {
-                    if let Some(linear) = kind.per_pixel() {
-                        tiers[linear as usize] = true;
+                Segment::Tris { kind, texture, .. } => {
+                    if let Some(t) = texture.filter(|t| t.has_maps())
+                        && let Some(linear) = kind.per_pixel()
+                    {
+                        tiers[t.fill()][linear as usize] = true;
                     }
                 }
                 Segment::Meshes { first, count, .. } => {
                     if let Some(g) = &self.gpu {
-                        let (base, linear) = g.any_surface(*first..first + count);
-                        tiers = [tiers[0] | base, tiers[1] | linear];
+                        let any = g.any_surface(*first..first + count);
+                        for (t, a) in tiers.iter_mut().flatten().zip(any.as_flattened()) {
+                            *t |= a;
+                        }
                     }
                 }
                 _ => {}
             }
         }
         let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.shadowed));
-        for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
+        let wanted = tiers.into_iter().flatten().enumerate().filter(|t| t.1);
+        for (at, _) in wanted {
+            let (fill, tier) = (at / 2, at % 2);
             let v = surface::Variant {
+                palette: fill == 1,
                 linear: rung.filter(|_| tier == 1),
                 blend,
                 hdr,
@@ -6651,6 +6743,57 @@ impl PcRenderer {
         true
     }
 
+    /// The palettes uploaded, in the order they came.
+    pub fn palette_ids(&self) -> Vec<PaletteId> {
+        self.palettes.ids().to_vec()
+    }
+
+    /// Take (or replace) a surface palette's table (`TPAL`, issue #367). Its
+    /// two arrays follow ([`upload_palette_layers`](Self::upload_palette_layers));
+    /// its dirt is a sprite under the handle the table names.
+    pub fn upload_palette(
+        &mut self,
+        id: PaletteId,
+        blob: &[u8],
+    ) -> Result<(), trino_core::palette::PaletteError> {
+        self.ensure_white_sprite();
+        (self.palettes).upload(&self.device, &self.queue, id, blob)?;
+        self.tex3d.retain(|k, _| k.palette == 0);
+        Ok(())
+    }
+
+    /// One of a palette's arrays: its layers in the order its table lists
+    /// them, each a mipmap chain of `format`'s blocks, or of RGBA8 (`None`).
+    /// `false`, and nothing is kept, when the palette isn't there, the
+    /// format isn't supported, or a layer isn't the size and length the
+    /// table says.
+    pub fn upload_palette_layers(
+        &mut self,
+        id: PaletteId,
+        which: PaletteArray,
+        format: Option<CompressedFormat>,
+        layers: &[&[&[u8]]],
+    ) -> bool {
+        if format.is_some_and(|f| !self.supports_compressed(f)) {
+            return false;
+        }
+        let Some(loaded) = self.palettes.loaded.get_mut(&id) else {
+            return false;
+        };
+        let table = loaded.palette();
+        if layers.len() != table.layers() {
+            return false;
+        }
+        let size = table.size();
+        let array = palette::array_texture(&self.device, &self.queue, size, format, layers);
+        let Some(array) = array else {
+            return false;
+        };
+        loaded.arrays[which as usize] = Some(array);
+        self.tex3d.retain(|k, _| k.palette == 0);
+        true
+    }
+
     /// Whether the device makes a `width`×`height` texture (each side 1 to
     /// `max_texture_dimension_2d`); logs why not.
     /// Anything drawn on the screen this frame (a target must come first)?
@@ -7507,7 +7650,7 @@ impl PcRenderer {
                     self.pending_glow.resize(before, [[0.0; 3]; 3]);
                     self.pending_glow.extend_from_slice(glow);
                 }
-                if job.painted || job.kind.toon() {
+                if job.painted || job.kind.toon() || job.palette.is_some() {
                     self.pending_paint.resize(before, cpu_tnl::NO_PAINT);
                     let paint = chunk.paint.get(at..at + n);
                     debug_assert!(paint.is_some(), "the weights are the stream's");
@@ -8480,6 +8623,7 @@ impl PcRenderer {
                 },
                 params,
             };
+            let palette = self.palettes.of_slot(key.palette);
             let map_params = maps.map(|s| {
                 let size = |id: SpriteId| self.sprites.get(&id.0).map(|e| e.size);
                 surface::SurfUniform::of(&s.set, surface.as_ref(), size, self.surface_level())
@@ -8499,7 +8643,22 @@ impl PcRenderer {
                     params,
                 }
             });
+            // A palette's arrays, dirt and numbers stand where a surface's
+            // maps do, under their own layout.
+            let mbind = mbind.or_else(|| {
+                let loaded = palette?;
+                let [Some((color, _)), Some((normals, _))] = &loaded.arrays else {
+                    return None;
+                };
+                let dirt = loaded.palette().dirt();
+                Some(MapBind {
+                    views: [color, normals, layer_view(dirt)],
+                    sampler: lbind.sampler,
+                    params: &loaded.uniform,
+                })
+            });
             let layout = match (&mbind, &self.surface_gpu) {
+                (Some(_), Some(g)) if key.palette != 0 => &g.pal_bgl,
                 (Some(_), Some(g)) => &g.bgl,
                 _ => &self.tex3d_bgl,
             };
@@ -10035,19 +10194,24 @@ impl PcRenderer {
         let toon_base = toon(None);
         let toon_linear =
             (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.shadowed))?, &g.bg)));
-        // The draws with maps, in the base tier and in the linear one.
-        let maps = |linear| {
+        // The draws with maps and with palettes, in the base tier and in the
+        // linear one.
+        let maps = |palette, linear| {
             self.surface_gpu.as_ref()?.pipes(surface::Variant {
+                palette,
                 linear,
                 blend: linear_target.is_some(),
                 hdr,
                 ms: ms.is_some(),
             })
         };
-        let maps = [
-            maps(None),
-            (self.linear_gpu.as_ref()).and_then(|g| maps(Some((g.terms, g.shadowed)))),
-        ];
+        let maps = [false, true].map(|palette| {
+            let linear = self.linear_gpu.as_ref();
+            [
+                maps(palette, None),
+                linear.and_then(|g| maps(palette, Some((g.terms, g.shadowed)))),
+            ]
+        });
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -10199,10 +10363,11 @@ impl PcRenderer {
                         }
                         // One that reads a surface's maps: built by
                         // `ensure_surface` before the pass.
-                        _ if let Some(linear) = (kind.per_pixel())
-                            .filter(|_| texture.is_some_and(|t| t.has_maps())) =>
+                        _ if let Some((linear, fill)) = kind
+                            .per_pixel()
+                            .zip(texture.filter(|t| t.has_maps()).map(|t| t.fill())) =>
                         {
-                            let Some(p) = maps[linear as usize] else {
+                            let Some(p) = maps[fill][linear as usize] else {
                                 continue;
                             };
                             match (kind.linear_block(), &self.linear_gpu) {
@@ -10522,7 +10687,8 @@ impl PcRenderer {
         let set = self.surfaces.get(s);
         let layers = trino_core::LayersId(set.map_or(0, |s| s.layers));
         let orm = set.is_some_and(|s| self.sprites.contains_key(&s.set.maps.orm.0));
-        let shades = set.is_some()
+        // (A palette alone is no maps: its own draw reads it, `palette_of`.)
+        let shades = set.is_some_and(|s| !s.set.maps.is_none() || s.set.parallax.is_some())
             && self.surface_level() != trino_core::SurfaceSetting::Off
             && params.water.is_none()
             && params.shading != trino_core::Shading::Unlit
@@ -11088,6 +11254,7 @@ impl Renderer for PcRenderer {
         self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
+        self.palettes.begin_frame();
         self.locals = LightList::EMPTY;
         self.linear = None;
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
@@ -11866,6 +12033,8 @@ impl Renderer for PcRenderer {
         };
         let (own, ramp, outline) = self.toon_parts(own);
         let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
+        // (The layers id it came with: a material's palette is there.)
+        let material_layers = params.layers;
         let (mut own, surface) = self.surface_parts(own);
         let params = &own;
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
@@ -11912,10 +12081,25 @@ impl Renderer for PcRenderer {
                 true,
             );
         }
+        // A palette's surfaces stand for the texture and any maps.
+        let palette = palette_of(&self.caps, &self.palettes, &mesh, params)
+            .filter(|_| liquid.is_none() && !ramp)
+            .and_then(|id| {
+                palette_draw(
+                    &mut self.palettes,
+                    &self.queue,
+                    &self.surfaces,
+                    (&mut self.times, &mut self.palette_misnamed, self.strict),
+                    id,
+                    params.palette,
+                    material_layers,
+                )
+            });
         // A surface's maps are read by the mesh's coordinates, over the white
         // texel where the draw has no texture.
-        let surface = surface.filter(|_| mesh.has_uvs());
+        let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
         let texture = texture.or(surface.map(|_| FILL_SPRITE));
+        let texture = palette.map_or(texture, |_| Some(FILL_SPRITE));
         if let (Some(t), Some(d), true) = (texture, params.detail, self.strict) {
             // Base and detail share texture memory (the N64's TMEM), each
             // in the format its N64 bake chose (else 16-bit texels); the
@@ -12095,6 +12279,7 @@ impl Renderer for PcRenderer {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    palette: None,
                 });
                 return;
             }
@@ -12176,7 +12361,7 @@ impl Renderer for PcRenderer {
             0
         };
         let layers = layer_set(&self.layer_sets, params.layers.0)
-            .filter(|_| texture.is_some() && self.caps.surface_layers);
+            .filter(|_| texture.is_some() && self.caps.surface_layers && palette.is_none());
         let relief = layers.is_some_and(|l| l.relief_mm > 0);
         // The mesh's colors weigh the layers instead of tinting.
         let whole = liquid.is_some_and(|l| l.painted);
@@ -12218,6 +12403,7 @@ impl Renderer for PcRenderer {
                 && (liquid.is_some()
                     || ramp
                     || surface.is_some()
+                    || palette.is_some()
                     || !unlit
                         && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief)) =>
             {
@@ -12249,13 +12435,18 @@ impl Renderer for PcRenderer {
         };
         // The maps are read where the light is, per pixel: a draw without a
         // set keeps its texture and its layers.
-        self.times.surface_refused += (surface.is_some() && !lit) as u32;
+        self.times.surface_refused += ((surface.is_some() || palette.is_some()) && !lit) as u32;
         let surface = surface.filter(|_| lit);
+        let palette = palette.filter(|_| lit);
         let texkey = match surface {
             Some(s) => texkey.map(|t| TexKey {
                 layers: s.id.0,
                 ..t
             }),
+            None => texkey,
+        };
+        let texkey = match palette {
+            Some(p) => texkey.map(|t| t.with_palette(p.slot)),
             None => texkey,
         };
         if surface.is_some_and(|s| s.orm) {
@@ -12269,7 +12460,10 @@ impl Renderer for PcRenderer {
             let sprite = texture.and_then(|t| self.sprites.get(&t.0));
             // A masked texture is cut on the GPU, and any one under the
             // game's cutoff on both paths; one that blends stays.
-            let cutoff = self.cut_of(texture, params, pass);
+            // (A palette draw has no cutoff: its number sits where it goes.)
+            let cutoff = self
+                .cut_of(texture, params, pass)
+                .filter(|_| palette.is_none());
             let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
             let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
             let active = self.gpu_tnl_active();
@@ -12343,6 +12537,10 @@ impl Renderer for PcRenderer {
                     lit_draw,
                 );
                 let inst = gpu_tnl::painted_instance(inst, painted);
+                let inst = match palette {
+                    Some(p) => gpu_tnl::tinted_instance(inst, p.set),
+                    None => inst,
+                };
                 let inst = gpu_tnl::whole_instance(inst, whole);
                 let inst = gpu_tnl::swelling_instance(inst, swell.is_some());
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
@@ -12480,6 +12678,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                palette: None,
             });
             // Emit the opaque hull before the main job when there is no `both`
             // record (so front faces win equal-depth ties), or after `both`'s
@@ -12511,6 +12710,7 @@ impl Renderer for PcRenderer {
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
+                palette: palette.map(|p| p.set),
             });
             if both.is_some()
                 && let Some(hj) = hull_job
@@ -12805,6 +13005,7 @@ impl Renderer for PcRenderer {
         let mut liquid_copies = Vec::new();
         // (Every copy has the call's surface.)
         let (own, ramp, outline) = self.toon_parts(*params);
+        let material_layers = params.layers;
         let (own, surface) = self.surface_parts(own);
         let layers = own.layers;
         let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
@@ -12863,16 +13064,31 @@ impl Renderer for PcRenderer {
                         .texture_for(&p)
                         .filter(|t| self.sprites.contains_key(&t.0)),
                 };
-                let surface = surface.filter(|_| mesh.has_uvs());
+                // Each copy with its own colors' set.
+                let palette = palette_of(&self.caps, &self.palettes, &mesh, &p)
+                    .filter(|_| liquid.is_none() && !ramp)
+                    .and_then(|id| {
+                        palette_draw(
+                            &mut self.palettes,
+                            &self.queue,
+                            &self.surfaces,
+                            (&mut self.times, &mut self.palette_misnamed, self.strict),
+                            id,
+                            p.palette,
+                            material_layers,
+                        )
+                    });
+                let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
                 let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
+                let texture = palette.map_or(texture, |_| Some(FILL_SPRITE));
                 let layers = layer_set(&self.layer_sets, p.layers.0)
-                    .filter(|_| texture.is_some() && self.caps.surface_layers);
+                    .filter(|_| texture.is_some() && self.caps.surface_layers && palette.is_none());
                 let relief = layers.is_some_and(|l| l.relief_mm > 0);
                 let painted = whole || layers.is_some_and(|l| l.vertex_weights);
                 let pass = gpu_tnl::MeshPass::of(&mesh, &p);
                 let sprite = texture.and_then(|t| self.sprites.get(&t.0));
-                let cutoff = self.cut_of(texture, &p, pass);
+                let cutoff = self.cut_of(texture, &p, pass).filter(|_| palette.is_none());
                 let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
                 let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
                 // Copies share the call's surface but for tint and palette,
@@ -12908,6 +13124,7 @@ impl Renderer for PcRenderer {
                             && (liquid.is_some()
                                 || ramp
                                 || surface.is_some()
+                                || palette.is_some()
                                 || !unlit
                                     && (reach != 0
                                         || self.wetness > 0.0
@@ -12926,8 +13143,10 @@ impl Renderer for PcRenderer {
                         None => None,
                     };
                     let lit = lit_set.is_some();
-                    self.times.surface_refused += (surface.is_some() && !lit) as u32;
+                    let mapped = surface.is_some() || palette.is_some();
+                    self.times.surface_refused += (mapped && !lit) as u32;
                     let surface = surface.filter(|_| lit);
+                    let palette = palette.filter(|_| lit);
                     if surface.is_some_and(|s| s.orm) {
                         // (As `draw_model_matrix` has it.)
                         p.metal = 0;
@@ -12968,13 +13187,18 @@ impl Renderer for PcRenderer {
                         };
                         let p = ModelParams { layers, ..p };
                         let key = texture.map(|t| TexKey::model(t.0, &p, self.tex_filter));
-                        match surface {
-                            Some(s) => key.map(|k| TexKey {
+                        match (palette, surface) {
+                            (Some(p), _) => key.map(|k| k.with_palette(p.slot)),
+                            (None, Some(s)) => key.map(|k| TexKey {
                                 layers: s.id.0,
                                 ..k
                             }),
-                            None => key,
+                            (None, None) => key,
                         }
+                    };
+                    let inst = match palette {
+                        Some(p) => gpu_tnl::tinted_instance(inst, p.set),
+                        None => inst,
                     };
                     let inst = gpu_tnl::scrolled_instance(
                         gpu_tnl::painted_instance(inst, painted),
@@ -13107,6 +13331,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff,
+                palette: None,
             });
             return;
         }

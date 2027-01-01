@@ -35,6 +35,7 @@
 use crate::Color;
 use crate::asset::asset_id;
 use crate::render::SpriteId;
+use crate::water::{cos_turns, sin_turns};
 
 /// The blob's first four bytes.
 pub const PALETTE_MAGIC: [u8; 4] = *b"TPAL";
@@ -61,10 +62,11 @@ pub const ENTRY_UNTILE: u8 = 2;
 /// per `span_m / uv_scale` meters), not by the model's UVs.
 pub const ENTRY_PROJECT: u8 = 4;
 
-/// The identity of a palette: the FNV-1a of its logical path
-/// (`surfaces/<name>`), like every asset handle.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct PaletteId(pub u32);
+/// Triangles a model with a palette may have: the CPU path gives each corner
+/// a vertex of its own, named by a `u16`.
+pub const MAX_PALETTE_TRIS: usize = u16::MAX as usize / 3;
+
+pub use crate::surface_set::PaletteId;
 
 impl PaletteId {
     pub const fn from_name(name: &str) -> PaletteId {
@@ -385,4 +387,204 @@ impl<'a> SurfacePalette<'a> {
     pub fn maps_layer(&self, i: usize) -> Option<SpriteId> {
         self.layer_at(1, i)
     }
+}
+
+/// What a surface's two layers give at a place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PaletteTexel {
+    /// The color layer as it is stored (0..=1).
+    pub color: [f32; 3],
+    /// The maps layer as it is stored: normal x and y, roughness, height.
+    pub maps: [f32; 4],
+}
+
+/// A place on a palette's model, before any light.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PalettePoint {
+    /// The surfaces of the triangle's three corners.
+    pub entries: [u8; 3],
+    /// The corners' barycentric weights here.
+    pub bary: [f32; 3],
+    pub uv: [f32; 2],
+    pub world: [f32; 3],
+    /// The surface's direction, any length.
+    pub normal: [f32; 3],
+    /// The vertices' dirt and occlusion, interpolated (1.0: none hidden).
+    pub dirt: f32,
+    pub occlusion: f32,
+}
+
+/// What a pixel of a palette's model is made of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PaletteShade {
+    pub color: [f32; 3],
+    /// Normal x and y, as the maps store them.
+    pub normal: [f32; 2],
+    pub roughness: f32,
+    pub height: f32,
+    pub gloss: f32,
+    pub occlusion: f32,
+    /// What each corner's surface counts for after the height blend (equal
+    /// surfaces are counted on the first corner that has them).
+    pub weights: [f32; 3],
+}
+
+/// The coordinates of `world` on the axis plane nearest `normal`, in world
+/// units: a floor reads x and z, a wall the axis along it and its height (up
+/// the picture).
+pub fn nearest_plane(world: [f32; 3], normal: [f32; 3]) -> [f32; 2] {
+    let [x, y, z] = world;
+    let a = normal.map(|v| if v < 0.0 { -v } else { v });
+    if a[1] >= a[0] && a[1] >= a[2] {
+        [x, z]
+    } else if a[0] >= a[2] {
+        [z, -y]
+    } else {
+        [x, -y]
+    }
+}
+
+/// The two noises of the variation, each -1..=1, over the world's floor.
+/// `palette.wgsl` has the same.
+pub fn variation(vary: Vary, world: [f32; 3]) -> [f32; 2] {
+    let (x, z) = (world[0] / vary.scale_m, world[2] / vary.scale_m);
+    let p = sin_turns(x + 0.17) * sin_turns(z + 0.59);
+    let q = sin_turns(0.437 * x - 0.9 * z + 0.11) * sin_turns(0.9 * x + 0.437 * z + 0.43);
+    [p, q]
+}
+
+/// `color` with its hue turned by `turns` of a full turn about the gray axis.
+fn turn_hue(color: [f32; 3], turns: f32) -> [f32; 3] {
+    let (s, c) = (sin_turns(turns), cos_turns(turns));
+    let [r, g, b] = color;
+    // Rodrigues' rotation about (1, 1, 1) / sqrt(3).
+    const K: f32 = 0.577_350_26;
+    let along = (r + g + b) * (1.0 - c) / 3.0;
+    [
+        r * c + K * (b - g) * s + along,
+        g * c + K * (r - b) * s + along,
+        b * c + K * (g - r) * s + along,
+    ]
+}
+
+impl SurfacePalette<'_> {
+    /// The pixel at `at`, the reference of `palette.wgsl`.
+    ///
+    /// `tints`: the four color slots. `sample(entry, uv)` reads a surface's
+    /// two layers, `dirt(uv)` the dirt texture (called only with one).
+    ///
+    /// Surfaces meet by height: each counts `b + h * blend * min(8b, 1)` past
+    /// the highest less `blend`, times `min(8b, 1)`. The last factor takes a
+    /// corner's surface to nothing on the edge across from it, so the two
+    /// triangles of that edge agree.
+    pub fn shade(
+        &self,
+        at: &PalettePoint,
+        tints: [Color; MAX_TINTS],
+        mut sample: impl FnMut(u8, [f32; 2]) -> PaletteTexel,
+        mut dirt: impl FnMut([f32; 2]) -> [f32; 4],
+    ) -> PaletteShade {
+        let vary = self.vary();
+        let noise = variation(vary, at.world);
+        let planar = || {
+            let p = nearest_plane(at.world, at.normal);
+            [p[0] / self.span_m(), p[1] / self.span_m()]
+        };
+        // Equal surfaces are one: their weights add.
+        let mut share = at.bary;
+        for i in 1..3 {
+            if let Some(first) = (0..i).find(|&k| at.entries[k] == at.entries[i]) {
+                share[first] += share[i];
+                share[i] = 0.0;
+            }
+        }
+        let blend = self.blend();
+        let mut texels = [None; 3];
+        let mut score = [0.0f32; 3];
+        let mut edge = [0.0f32; 3];
+        for i in 0..3 {
+            let merged = (0..i).any(|k| at.entries[k] == at.entries[i]);
+            let Some(e) = self.entry(at.entries[i] as usize).filter(|_| !merged) else {
+                continue;
+            };
+            let base = if e.project { planar() } else { at.uv };
+            let uv = [base[0] * e.uv_scale, base[1] * e.uv_scale];
+            let mut t = sample(at.entries[i], uv);
+            if e.untile {
+                // `SurfaceLayers::untile_uv`'s turn and scale.
+                let (c, s) = (-0.689_540_5, 0.724_247_1);
+                let k = crate::layers::UNTILE_SCALE;
+                let turned = [
+                    (c * uv[0] - s * uv[1]) * k + 0.5,
+                    (s * uv[0] + c * uv[1]) * k + 0.25,
+                ];
+                let other = sample(at.entries[i], turned);
+                let m = smooth(0.35, 0.65, 0.5 + 0.5 * noise[1]);
+                for (a, b) in t.color.iter_mut().zip(other.color) {
+                    *a += (b - *a) * m;
+                }
+                for (a, b) in t.maps.iter_mut().zip(other.maps) {
+                    *a += (b - *a) * m;
+                }
+            }
+            edge[i] = (share[i] * 8.0).clamp(0.0, 1.0);
+            score[i] = share[i] + t.maps[3] * blend * edge[i];
+            texels[i] = Some((t, e));
+        }
+        let floor = score[0].max(score[1]).max(score[2]) - blend;
+        let mut weights: [f32; 3] = core::array::from_fn(|i| (score[i] - floor).max(0.0) * edge[i]);
+        let sum = weights[0] + weights[1] + weights[2];
+        if sum > 0.0 {
+            weights = weights.map(|w| w / sum);
+        }
+        let mut out = PaletteShade {
+            color: [0.0; 3],
+            normal: [0.0; 2],
+            roughness: 0.0,
+            height: 0.0,
+            gloss: 0.0,
+            occlusion: at.occlusion,
+            weights,
+        };
+        for (texel, w) in texels.iter().zip(weights) {
+            let Some((t, e)) = texel else {
+                continue;
+            };
+            let tint = match e.tint {
+                0 => [1.0; 3],
+                slot => {
+                    let c = tints[slot as usize - 1];
+                    [c.r, c.g, c.b].map(|v| v as f32 / 255.0)
+                }
+            };
+            for k in 0..3 {
+                out.color[k] += w * t.color[k] * tint[k];
+            }
+            out.normal[0] += w * t.maps[0];
+            out.normal[1] += w * t.maps[1];
+            out.roughness += w * t.maps[2];
+            out.height += w * t.maps[3];
+            out.gloss += w * (1.0 - t.maps[2]) * e.gloss;
+        }
+        let bright = 1.0 + vary.brightness * 0.5 * (noise[0] + noise[1]);
+        out.color = turn_hue(out.color, vary.hue * 0.5 * (noise[0] - noise[1])).map(|v| v * bright);
+        if self.dirt().is_some() {
+            let plane = if self.dirt_projected() {
+                nearest_plane(at.world, at.normal)
+            } else {
+                at.uv
+            };
+            let d = dirt([plane[0] * self.dirt_scale(), plane[1] * self.dirt_scale()]);
+            let a = ((at.dirt - (1.0 - d[3])) * 4.0).clamp(0.0, 1.0);
+            for (c, d) in out.color.iter_mut().zip(d) {
+                *c *= 1.0 + (d - 1.0) * a;
+            }
+        }
+        out
+    }
+}
+
+fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }

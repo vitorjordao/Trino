@@ -731,6 +731,8 @@ are in a game, on the command line and here:
 | `batches` | there are too many draw calls: one color is one call |
 | `overdraw` | the GPU is the slow part (the `profiling` skill) |
 | `wire` | triangles are wasted, or too few for a curve |
+| `steps` | a parallax (ADR 0122) costs more than you expect: where its march runs, and how far |
+| `density` | a surface looks blurry or noisy beside its neighbours: texels per meter against `[art]` |
 
 - **In a game's window on the PC:** `TRINO_VIEW=normals`, `TRINO_VIEW=depth:0,20`, with `TRINO_SIM=native`
   for `apps/pc`, which starts in the N64's look. A headless run doesn't read it. In a page: `?view=depth:0,20`.
@@ -1113,6 +1115,9 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   when the manifest bakes the scene with `bake_grading`, grades its environment
   (`Viewport::console_grading`).
 - Add component › Glow; glows draw in both views where the profile has no bloom.
+- Add component › Foliage (rules, area, density, seed; issue #374). The products stage
+  makes the plants off the UI thread; the Scene view draws all of them, the Game view
+  thins them by distance as the preset does. They are drawn still (a scene has no wind).
 - The Accessibility tab's Daltonize sets `preview.cvd_filter`, copied to both views'
   `cvd_filter` each frame (`TRINO_EDITOR_ACCESS=cvd=deuteranopia,cvd_filter=on`).
 - Kittest: `post_section_view_modes_glow_and_the_correction_preview`.
@@ -1194,6 +1199,8 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   its record, so it bakes only what the test changed. Never copy the repository's `assets/` into a
   project by hand: one big asset group, baked again by each test, took the suite on macOS past its
   60 minutes (2027-01-01).
+  A file a test writes under `scenes/` takes a name the manifest has no entry for: the engine's own
+  `[scenes.door]` baked a test's `door` part alone, and the Console got its errors (#381).
 - **A layout audit judges a settled frame** (GitHub #72). Background work (a rebake, a
   file reload, a worker's measurement) lands in whatever frame it finishes in, and
   egui sizes some layouts from the frame before, so that one frame can mix two layouts;

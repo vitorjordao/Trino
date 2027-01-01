@@ -182,9 +182,11 @@ impl TexKey {
     }
 
     /// This key drawn with the palette `slot`, instead of any layers.
-    pub fn with_palette(self, slot: u16) -> TexKey {
+    /// `march`: the id of the material's surface where its parallax marches
+    /// the palette's heights, else 0.
+    pub fn with_palette(self, slot: u16, march: u16) -> TexKey {
         TexKey {
-            layers: 0,
+            layers: march,
             palette: slot,
             ..self
         }

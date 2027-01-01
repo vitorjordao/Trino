@@ -2325,6 +2325,22 @@ since #122.
     Assets › Materials (a palette's surfaces and ball), Inspector › Model › Palette tints.
   - Tests: `crates/platform-pc/tests/{palette,layers2}.rs`, `crates/core/tests/palette.rs`,
     `crates/asset-pipeline/tests/palette_bake.rs`, the `surface palette` self-test step.
+- **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
+  `parallax: (depth_mm, steps, fade, shadow, write_depth)` on a material with `maps.height` or
+  `layers`: the textures are read where the view ray meets the height. PC native and Web; the
+  consoles draw it flat (`scene check` says so where a project ships one).
+  - **Reference:** `trino_core::surface_set::{march, self_shadow, fade_of, steps_for}`
+    (not on the consoles), `crates/platform-pc/tests/common/surface_ref.rs`.
+  - **Shader:** `renderer/surface.wgsl` (`surf_parallax`, `surf_march`, `surf_height_at`,
+    the height sampler the layers share); `write_depth` draws with `_depth` fragment entries
+    built by `renderer/surface.rs::with_depth`, only for sets that ask; while a warm-up is
+    still building one, the draw goes without the written depth (`surface_coming`).
+  - **Quality:** `surface` Low = one shift, Medium = the march, High = with its own shadow.
+  - **Views and shadows:** the `steps` debug view counts the march; every view reads the
+    point the parallax shows (`debug_view_maps.wgsl`). A caster is asked about where the
+    light's ray through that point crosses its face (`surf_lit_at`), or it shadows itself.
+  - Tests: `crates/platform-pc/tests/parallax.rs`, `crates/core/tests/parallax.rs`, the
+    `parallax` self-test step (PC and the browsers; goldens `parallax_*`).
 
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
@@ -2463,6 +2479,28 @@ since #122.
   and, on the consoles and the PC's console profiles, mean vertex colors with the entry's
   tint group as the color slot. The PC and Web shading is not written yet: a palette model
   draws its vertex colors and base texture there.
+- **Foliage, first part (issue #374, ADR 0130):** plants placed by rules, and wind.
+  - **Rules and scatter (`trino_scene::foliage`):** `assets/foliage/<name>.foliage.ron`
+    (species, `keep_off`, margin, seed); `cargo xtask foliage check [--json]`. `scatter`
+    is a pure function over `ScatterWorld` (ground, keep_off, rooms): candidates come
+    from a world grid hashed by cell, so a moved wall changes only the plants near it.
+  - **`TFOL` v1** (`trino_core::foliage`, no_std, no allocation): 8 m patches, bounds,
+    a run per species ordered by rank, 16 bytes a plant; fuzz target `tfol`.
+  - **Wind (`trino_core::wind`):** `Renderer::set_wind` and `set_sway` (defaults, cleared
+    at `begin_frame`, `Caps::wind_sway`: PC native and Web). The GPU T&L sways in the
+    vertex stage; `WindFrame::sway` is the CPU reference, used by the CPU T&L and the
+    shadow casters. No wind: the same frame and pipelines.
+  - **Plants:** `tools/blender/foliage_models.py` → `models/foliage_{grass,fern,ivy,bush}`
+    (24 to 72 triangles, vertex colors, group `foliage`, PC and Web).
+  - **In scenes:** an entity's `foliage: (rules, area: Box|Mesh|Map, density, seed)` is a
+    products stage: on the PC and the Web a `TFOL` blob per area (scene player, `scene
+    shot`, the editor), thinned with distance by `FoliageView` and the preset's
+    `foliage_density`; on the consoles merged 8 m patches under `Caps::max_foliage_tris`
+    (0 on the base N64; past it the bake fails). The editor's Inspector has the Foliage
+    component; self-test step `foliage` (PC, Web).
+  - **Baked scenes:** TSCN v26 names the blobs in the `FOLI` chunk
+    (`trino_core::foliage::foli_ids`); the game draws them.
+  - **Not yet:** plants in exported Rust code, the editor's brush, impostors far away.
 - **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
   panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
   `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no
@@ -3118,6 +3156,14 @@ cargo test --workspace
   clicks, and the dialogs' Name field took the keyboard back from every other field
   (2026-12-14, found with a real keyboard; no test had typed a rename). Ask for the
   focus once, and check `lost_focus()` before asking.
+- **What a program starts for a project ends with the project.** The asset watcher's rebake
+  went on after the editor closed the project, and when the folder was removed under it (a
+  test whose last step saves an asset) it found the baked files gone and baked every one of
+  them again, on every core, beside the next tests: the editor's UI suite took 92 minutes on
+  CI and waits of 30 s ran out (#381). Dropping `watch::Watch` stops the rebake at the next
+  asset. What a view measures again after every edit is remembered by content
+  (`texture::auto::measured`, the editor's `audio::sizes`), or each opened project pays
+  for every texture and sound of every platform.
 - **A bake measures every texture format, so it is slow, and it ran on every start.**
   A project with 263 assets (29 sizes of one font) opened in 77 s each time, most of
   it font atlases measured one by one. Fonts bake on the workers now, and the editor
@@ -3272,6 +3318,11 @@ cargo test --workspace
   worktree) commits it as an embedded repository. Exclude the folder
   (`.git/info/exclude`) or add paths by name.
 
+- **The wind is draw state** (`set_sway`), so a draw that should move must be between
+  `set_sway(k)` and `set_sway(0.0)`, every frame. Flat-shaded, skinned, water and
+  toon-outline draws stand. A new vertex path on the PC (its own WGSL vertex stage, as
+  `toon_outline.wgsl` has) or a new CPU displacement must take the sway too, or shadows
+  and plants part.
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
   through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
   array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,
@@ -4434,3 +4485,17 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
+  can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
+  parallax depth variants). Draw without the feature while the job is still to come, and test
+  it with the ask made late, under `hold_precompile`.
+- **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
+  `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
+  on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same
+  derivatives, and the pictures were all but the same. A level read is wrong in silence:
+  test it minified, against levels that each hold another value (`surf_lod` was once untested:
+  every test texture had one level).
+- **Bench a texture-heavy shader with textures as the bake makes them** (block compressed,
+  with mip chains): uploading 512² RGBA8 without mips made the march cost three times as much
+  and hid where the time went (#366). Alternate the two binaries run by run, and drop runs
+  taken while the clock was climbing (`pp_dpm_sclk`).

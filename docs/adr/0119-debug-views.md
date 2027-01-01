@@ -15,14 +15,15 @@ thumbnail: a sphere of no stated size, where a texture's scale can't be judged.
 ### 1. One list, in the core
 
 `trino_core::DebugView` is the list: `off`, `base`, `normals`, `depth`, `gloss`, `metal`,
-`occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`. Its table (`VIEW_INFO`) holds each one's
+`occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`, `steps` (#366, ADR 0122),
+`density` (#363, ADR 0120). Its table (`VIEW_INFO`) holds each one's
 key, label, sentence, kind of value and whether a console's look has it. The variable, the command
 line, the editor's menus and their legends are made from that table and name no view themselves.
 
 The core is also the reference of the values: `sample_value` is what a view writes for a surface,
 `view_color` the picture of a value, `read_value` and `legend` what a person reads.
 
-**Another view** (`density` in #363, `steps` in #366) is written in these places:
+**Another view** (`steps` in #366) is written in these places:
 
 | Place | What |
 |---|---|
@@ -96,13 +97,24 @@ What follows from it:
 | `batches` | the draw call's number | copies merged into one call have one color |
 | `overdraw` | how many times the pixel was shaded | counts the 3D, shadows once each, and the holes of a cut texture (they were shaded). An upper bound: the GPU may skip more |
 | `wire` | the triangles' edges | over the lit frame |
+| `steps` | samples of a parallax's march | ADR 0122 §9: none past its fade or with none; the shadow's and the normal's reads are not counted |
+| `density` | texels of the surface's own texture per meter of the world | grey within the tolerance of the target, toward blue to a quarter of it, toward red to four times it (`texel_density::view_color`); dark grey (64) without a texture |
+
+**`density`** is worked out per pixel from the screen's derivatives of `uv × texture size` and of the
+world position: `sqrt(texels / area)`, ADR 0120's number, exact inside a triangle because both are
+affine over it. It reads the texture the draw binds, so each submesh reads its own material's; the
+detail and the layers' textures are not it (the reports measure those). The target is what was asked
+(`TRINO_VIEW=density:512[,0.25]`, `--density`, `set_debug_view_density`), else the project's
+`[art] texel_density` for the platform shown with its `tolerance` (a game's window on the PC,
+`scene shot`, the editor), else 512 px/m ±25 %. One target holds for the whole picture: a model's own
+`texel_density` in `[models.*]` is read by the reports, not by the view.
 
 A toon outline's hull is no surface and no view draws it. The ring of a ripple in a console's look is
 light on the water: the views show the water under it, and `wire` shows its edges.
 
 **Per look:** the PC's native profile and the Web have all of them. A console's look has `base`,
 `masks`, `lod` and `wire`: its light is worked out per vertex, and its surfaces have no gloss or
-metal. A GPU that can't draw into a float target has none (`PcRenderer::offers_view`).
+metal. It has no `density` either: its CPU triangles carry no world position. A GPU that can't draw into a float target has none (`PcRenderer::offers_view`).
 `set_debug_view` answers false and leaves the view off.
 
 ### 4. The level of a draw is said, not stored
@@ -125,12 +137,14 @@ level, so of two levels that share a mesh it says the nearer. `scene shot` and a
 
 ### 5. Three ways in
 
-- `TRINO_VIEW=<view>[:near,far]` in a game's window on the PC, `?view=` in a page. A name that is no
+- `TRINO_VIEW=<view>[:near,far]` (`density:<px>[,<tolerance>]`) in a game's window on the PC,
+  `?view=` in a page. A name that is no
   view, or one the look doesn't have, is said in the log, and so is the view that is on. `apps/pc` starts in the N64's look, which
   has four of them: `TRINO_SIM=native` for the rest. A run without a window (`TRINO_HEADLESS`, the
   tests) doesn't read it, so that no machine's environment changes a golden: `scene shot` is for that.
-- `cargo xtask scene shot <scene> --view <view> [--range near,far] [--probe x,y].. [--json]`, with
-  no display. `--json` gives each probe's value and its words, and the legend.
+- `cargo xtask scene shot <scene> --view <view> [--range near,far] [--density px[,tol]]
+  [--probe x,y].. [--json]`, with no display. `--json` gives each probe's value and its words, the
+  legend, and `density`'s target and tolerance.
 - The editor: **Surface view** in the View menu and in the toolbars of the Scene and Game views, the
   value under the pointer and the legend in the picture's corner, `TRINO_EDITOR_VIEW`. A view hides
   the Scene view's grid, and a view still draws only when something changed.
@@ -164,11 +178,12 @@ so that water, liquids, cutoffs, toon bands and outlines are in it. The thumbnai
   | `masks` | 7.40 | 1.62 | 13.56 | 4.60 |
   | `lod` | 7.38 | 0.76 | 13.39 | 3.54 |
   | `batches` | 7.39 | 1.07 | 13.14 | 3.76 |
-  | `overdraw` | 7.27 | 1.76 | not measured | |
-  | `wire` | 7.19 | 1.36 | not measured | |
+  | `overdraw` | 7.27 | 1.76 | 13.99 | 3.68 |
+  | `wire` | 7.19 | 1.36 | 13.62 | 4.18 |
 
-  (`what_a_view_costs_at_1080p`, run before the levels of detail were merged; the run was cut off before
-  its last two rows.)
+  (`what_a_view_costs_at_1080p`, run before the levels of detail were merged. The CPU T&L cells of
+  `overdraw` and `wire` were measured later the same day, alone, with
+  `TRINO_VIEW_COST=overdraw,wire`: median clocks 1,875 and 1,800 MHz.)
 - A new kind of `Segment` or `MeshPass` must be drawn by `draw_view` too, or it is missing from every
   view. `crates/platform-pc/tests/debug_view.rs` holds each view to a ray cast against the scene on
   both T&L paths.

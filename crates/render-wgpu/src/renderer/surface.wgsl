@@ -3,31 +3,14 @@
 // occlusion / roughness / metalness map and a height over a draw's texture
 // and its layers. `trino_core::surface_set` is the CPU reference.
 //
+// A surface with a parallax (issue #366, ADR 0122) is read where the view
+// ray meets the height (`surf_march`), not at the pixel.
+//
 // Appended (surface.rs) to copies of the four modules that light per pixel:
 // the CPU path's and the GPU T&L path's, each in the base and in the linear
 // tier. Those copies read what `surf_pixel` gives in the place of the draw's
 // own texel, normal, gloss and metal; the modules other draws use are not
 // touched.
-
-struct SurfParams {
-    // x: the normal map's strength, yz: what the map's shine and metalness
-    // are multiplied by, w: which maps there are (SURF_*).
-    head: vec4<f32>,
-    // x: the height's span in world units (the layers' relief, else the
-    // map's), y: the parallax's depth, z: where it starts to fade, w: 1 / the
-    // length of the fade.
-    relief: vec4<f32>,
-    // x: the parallax's steps, y: its shadow's, z: the quality level
-    // (`SurfaceSetting`).
-    march: vec4<f32>,
-    // xy: the height map's size in texels.
-    size: vec4<f32>,
-    // A fourth layer (#188) and what comes after it.
-    a3: vec4<f32>,
-    b3: vec4<f32>,
-    proj: vec4<f32>,
-    water: vec4<f32>,
-};
 
 @group(1) @binding(10) var t_surf_normal: texture_2d<f32>;
 @group(1) @binding(11) var t_surf_orm: texture_2d<f32>;
@@ -184,6 +167,143 @@ fn surf_layered(here: SurfHere, base: vec4<f32>, weights: vec4<f32>) -> vec4<f32
     return s;
 }
 
+// What the march reads heights from (`surface_common.wgsl`'s `surf_march`).
+// The three first slots, by the mesh's UV: a fourth or a projected slot has
+// no march (`SurfUniform::of`).
+
+// What the march reads a height from: the height map, or the layers'
+// blended height, of which the two that weigh most here are read along the
+// ray and the others keep what they have at the pixel.
+struct SurfHeights {
+    layered: bool,
+    // Which of the base (1) and the slots (2, 4, 8) are read along the ray.
+    reads: u32,
+    // The base's and the slots' heights at the pixel.
+    at: vec4<f32>,
+    // The slots' weights.
+    w: vec3<f32>,
+};
+
+fn surf_slot_uv(uv: vec2<f32>, i: u32) -> vec2<f32> {
+    return layer_uv(uv, layer_params.a[i]) + layer_params.b[i].yz;
+}
+
+// A slot's height (its alpha) at `uv`.
+fn surf_slot_height(i: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let a = layer_params.a[i];
+    let at = surf_slot_uv(uv, i);
+    let gx = layer_uv(dx, a);
+    let gy = layer_uv(dy, a);
+    if i == 0u {
+        return textureSampleLevel(t_layer0, s_layer, at, surf_lod(gx, gy, textureDimensions(t_layer0))).a;
+    }
+    if i == 1u {
+        return textureSampleLevel(t_layer1, s_layer, at, surf_lod(gx, gy, textureDimensions(t_layer1))).a;
+    }
+    return textureSampleLevel(t_layer2, s_layer, at, surf_lod(gx, gy, textureDimensions(t_layer2))).a;
+}
+
+fn surf_base_height(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let lod = surf_lod(dx, dy, textureDimensions(t_sprite));
+    return layer_luma(textureSampleLevel(t_sprite, s_sprite, uv, lod).rgb);
+}
+
+// The heights of this pixel's surface.
+fn surf_heights(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, weights: vec3<f32>) -> SurfHeights {
+    var h: SurfHeights;
+    h.layered = layer_params.head.x > 0.5;
+    if !h.layered {
+        return h;
+    }
+    let head = layer_params.head;
+    var w = textureSampleGrad(t_layer_mask, s_layer, uv * head.y + layer_params.shift.xy, dx * head.y, dy * head.y).rgb;
+    if head.x > 1.5 {
+        w = w * weights;
+    }
+    let on = vec3<f32>(step(0.5, layer_params.a[0].w), step(0.5, layer_params.a[1].w), step(0.5, layer_params.a[2].w));
+    h.w = clamp(w, vec3<f32>(0.0), vec3<f32>(1.0)) * on;
+    // `march_reads`: the two heaviest of the base's share and the slots.
+    let all = vec4<f32>(1.0 - max(h.w.x, max(h.w.y, h.w.z)), h.w);
+    var read = 0u;
+    for (var n = 0u; n < 2u; n++) {
+        var best = 4u;
+        var most = 0.0;
+        for (var i = 0u; i < 4u; i++) {
+            let at = surf_component(all, i);
+            if (read & (1u << i)) == 0u && at > most {
+                best = i;
+                most = at;
+            }
+        }
+        if best < 4u {
+            read |= 1u << best;
+        }
+    }
+    h.reads = read;
+    if (read & 1u) == 0u {
+        h.at.x = surf_base_height(uv, dx, dy);
+    }
+    if (read & 2u) == 0u && on.x > 0.0 {
+        h.at.y = surf_slot_height(0u, uv, dx, dy);
+    }
+    if (read & 4u) == 0u && on.y > 0.0 {
+        h.at.z = surf_slot_height(1u, uv, dx, dy);
+    }
+    if (read & 8u) == 0u && on.z > 0.0 {
+        h.at.w = surf_slot_height(2u, uv, dx, dy);
+    }
+    return h;
+}
+
+// (A vector is not indexed by a number of the run time: scratch memory.)
+fn surf_component(v: vec4<f32>, i: u32) -> f32 {
+    if i == 0u {
+        return v.x;
+    }
+    if i == 1u {
+        return v.y;
+    }
+    if i == 2u {
+        return v.z;
+    }
+    return v.w;
+}
+
+// The surface's height at `uv`, 0..1.
+fn surf_height_at(h: SurfHeights, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    if !h.layered {
+        let lod = surf_lod(dx, dy, textureDimensions(t_surf_height));
+        return textureSampleLevel(t_surf_height, s_surf, uv, lod).r;
+    }
+    var base = h.at.x;
+    if (h.reads & 1u) != 0u {
+        base = surf_base_height(uv, dx, dy);
+    }
+    var s = vec4<f32>(0.0, 0.0, 0.0, base);
+    if layer_params.a[0].w > 0.5 {
+        var t = h.at.y;
+        if (h.reads & 2u) != 0u {
+            t = surf_slot_height(0u, uv, dx, dy);
+        }
+        s = layer_over(s, vec4<f32>(0.0, 0.0, 0.0, t), h.w.x, layer_params.a[0], layer_params.b[0]);
+    }
+    if layer_params.a[1].w > 0.5 {
+        var t = h.at.z;
+        if (h.reads & 4u) != 0u {
+            t = surf_slot_height(1u, uv, dx, dy);
+        }
+        s = layer_over(s, vec4<f32>(0.0, 0.0, 0.0, t), h.w.y, layer_params.a[1], layer_params.b[1]);
+    }
+    if layer_params.a[2].w > 0.5 {
+        var t = h.at.w;
+        if (h.reads & 8u) != 0u {
+            t = surf_slot_height(2u, uv, dx, dy);
+        }
+        s = layer_over(s, vec4<f32>(0.0, 0.0, 0.0, t), h.w.z, layer_params.a[2], layer_params.b[2]);
+    }
+    return s.w;
+}
+
 // Everything the maps say of a pixel. `n`: the interpolated normal, any
 // length (zero for an unlit draw); `weights`: the vertex color that weighs
 // the layers. `eye` and `to_sun` are for the parallax.
@@ -202,6 +322,18 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec4<f32>,
     p.world = world;
     p.self_shadow = 1.0;
 
+    // How far the fade has taken the march: 1 past its end (or with none),
+    // where nothing of it runs and the surface is a flat one.
+    var faded = 1.0;
+    var heights: SurfHeights;
+    if (maps & SURF_PARALLAX) != 0u {
+        faded = surf_fade(length(eye - world));
+        if faded < 1.0 {
+            heights = surf_heights(uv, dx, dy, weights.rgb);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
+        }
+    }
+
     p.base = textureSampleGrad(t_sprite, s_sprite, p.uv, dx, dy);
     p.surf = vec4<f32>(p.base.rgb, 0.0);
     if layer_params.head.x > 0.5 {
@@ -217,7 +349,16 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec4<f32>,
     } else if (maps & SURF_HEIGHT) != 0u {
         p.surf.w = textureSampleGrad(t_surf_height, s_surf, p.uv, dx, dy).r;
     }
-    let dh = vec2<f32>(dpdx(p.surf.w), dpdy(p.surf.w)) * surf_params.relief.x;
+    // A marched surface's tilt is not read off the screen's differences: they
+    // cross the edges the march uncovers. Two samples of the height itself,
+    // which give way to the differences as the march fades out. (Taken for
+    // every pixel: a derivative needs its block.)
+    var dh = vec2<f32>(dpdx(p.surf.w), dpdy(p.surf.w)) * surf_params.relief.x;
+    if faded < 1.0 && surf_params.relief.x > 0.0 {
+        let at = surf_height_at(heights, p.uv, dx, dy);
+        let own = (vec2<f32>(surf_height_at(heights, p.uv + dx, dx, dy), surf_height_at(heights, p.uv + dy, dx, dy)) - at) * surf_params.relief.x;
+        dh = mix(own, dh, faded);
+    }
 
     // Slopes add up before the direction is unit again: a fine one rides a
     // coarse one. (A height needs no texture direction: layers weighed by the
@@ -245,5 +386,6 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec4<f32>,
         p.metal = orm.b * surf_params.head.z;
     }
     surf_shine = vec2<f32>(p.gloss, p.metal);
+    surf_sun = p.self_shadow;
     return p;
 }

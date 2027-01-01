@@ -4,6 +4,10 @@
 // of the palette's surfaces it is, and a triangle shades them together by
 // height. `SurfacePalette::shade` (trino_core) is the CPU reference.
 //
+// Under a material's parallax (issue #366) the view ray is marched once over
+// the heights of the triangle's surfaces, and everything is then read where
+// it ends.
+//
 // Appended (palette.rs) to copies of the modules that light per pixel, after
 // `surface_common.wgsl`, as the maps of `surface.wgsl` are.
 
@@ -24,6 +28,8 @@ struct PalParams {
 @group(1) @binding(11) var t_pal_maps: texture_2d_array<f32>;
 @group(1) @binding(12) var t_pal_dirt: texture_2d<f32>;
 @group(1) @binding(13) var<uniform> pal: PalParams;
+// The draw's parallax (`SurfUniform::of_palette`; all zero without one).
+@group(1) @binding(14) var<uniform> surf_params: SurfParams;
 @group(1) @binding(15) var s_pal: sampler;
 
 // The core's `sin_turns`.
@@ -108,7 +114,7 @@ fn pal_tap(e: u32, share: f32, at: mat3x2<f32>, planar: mat3x2<f32>, mixed: f32)
     var maps = textureSampleGrad(t_pal_maps, s_pal, t.uv, layer, t.dx, t.dy);
     if (flags & 1u) != 0u {
         let round = mat2x2<f32>(-0.6895405, 0.7242471, -0.7242471, -0.6895405);
-        let turn = round * UNTILE_SCALE;
+        let turn = pal_turn();
         let uv = turn * t.uv + vec2<f32>(0.5, 0.25);
         let dx = turn * t.dx;
         let dy = turn * t.dy;
@@ -145,17 +151,155 @@ fn pal_turn_hue(c: vec3<f32>, turns: f32) -> vec3<f32> {
     return max(c * k + 0.57735026 * (c.brg - c.gbr) * s + vec3<f32>(along), vec3<f32>(0.0));
 }
 
+// What the march reads heights from (`surface_common.wgsl`'s `surf_march`):
+// the triangle's surfaces, of which the two that weigh most here are read
+// along the ray and the third keeps what it has at the pixel.
+struct SurfHeights {
+    e: vec3<u32>,
+    share: vec3<f32>,
+    // Which of the three are read along the ray (bits).
+    reads: u32,
+    at: vec3<f32>,
+    // The pixel's coordinate and its place on the nearest plane, over the
+    // span: a projected surface reads by place.
+    uv: vec2<f32>,
+    planar: vec2<f32>,
+    px: vec2<f32>,
+    py: vec2<f32>,
+    // The texture's directions in the world, and the normal that picks the
+    // plane.
+    t: vec3<f32>,
+    b: vec3<f32>,
+    per_m: vec2<f32>,
+    n: vec3<f32>,
+    mixed: f32,
+};
+
+// Where the coordinate `uv` lies on the nearest plane, over the span.
+fn pal_planar_at(h: SurfHeights, uv: vec2<f32>) -> vec2<f32> {
+    let d = (uv - h.uv) / h.per_m;
+    return h.planar + pal_plane(h.t * d.x - h.b * d.y, h.n) * pal.head.x;
+}
+
+// The height of the surface `e` at `uv`, read as the surface is.
+fn pal_height(h: SurfHeights, e: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let entry = pal.entries[e];
+    let packed = u32(entry.w + 0.5);
+    let layer = packed & 31u;
+    let flags = packed >> 5u;
+    var at = uv;
+    var gx = dx;
+    var gy = dy;
+    if (flags & 2u) != 0u {
+        at = pal_planar_at(h, uv);
+        gx = h.px;
+        gy = h.py;
+    }
+    at *= entry.x;
+    let size = textureDimensions(t_pal_maps);
+    let lod = surf_lod(gx * entry.x, gy * entry.x, size);
+    var z = textureSampleLevel(t_pal_maps, s_pal, at, layer, lod).w;
+    if (flags & 1u) != 0u {
+        let turn = pal_turn();
+        let other = textureSampleLevel(t_pal_maps, s_pal, turn * at + vec2<f32>(0.5, 0.25), layer, lod).w;
+        z = mix(z, other, h.mixed);
+    }
+    return z;
+}
+
+// The surface's height at `uv`, 0..1: the heights of the three, blended as
+// the pixel's colors are.
+fn surf_height_at(h: SurfHeights, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    var z = h.at;
+    if (h.reads & 1u) != 0u {
+        z.x = pal_height(h, h.e.x, uv, dx, dy);
+    }
+    if (h.reads & 2u) != 0u {
+        z.y = pal_height(h, h.e.y, uv, dx, dy);
+    }
+    if (h.reads & 4u) != 0u {
+        z.z = pal_height(h, h.e.z, uv, dx, dy);
+    }
+    let k = pal_blend(h.share, z);
+    return dot(k, z);
+}
+
+fn pal_heights(e: vec3<u32>, share: vec3<f32>, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> SurfHeights {
+    var h: SurfHeights;
+    h.e = e;
+    h.share = share;
+    // The two heaviest that are there.
+    var read = 0u;
+    if share.x > 0.0 {
+        read |= 1u;
+    }
+    if share.y > 0.0 {
+        read |= 2u;
+    }
+    if share.z > 0.0 {
+        read |= 4u;
+    }
+    if read == 7u {
+        if share.x <= share.y && share.x <= share.z {
+            read = 6u;
+        } else if share.y <= share.z {
+            read = 5u;
+        } else {
+            read = 3u;
+        }
+    }
+    h.reads = read;
+    return h;
+}
+
+// The third surface's height at the pixel (`surf_heights`' `at`).
+fn pal_held(h: ptr<function, SurfHeights>, dx: vec2<f32>, dy: vec2<f32>) {
+    let held = *h;
+    if (held.reads & 1u) == 0u && held.share.x > 0.0 {
+        (*h).at.x = pal_height(held, held.e.x, held.uv, dx, dy);
+    }
+    if (held.reads & 2u) == 0u && held.share.y > 0.0 {
+        (*h).at.y = pal_height(held, held.e.y, held.uv, dx, dy);
+    }
+    if (held.reads & 4u) == 0u && held.share.z > 0.0 {
+        (*h).at.z = pal_height(held, held.e.z, held.uv, dx, dy);
+    }
+}
+
+// The turn of an untiled surface's second read.
+fn pal_turn() -> mat2x2<f32> {
+    let round = mat2x2<f32>(-0.6895405, 0.7242471, -0.7242471, -0.6895405);
+    return round * UNTILE_SCALE;
+}
+
+// What each of three surfaces counts for, from their shares and heights.
+fn pal_blend(share: vec3<f32>, z: vec3<f32>) -> vec3<f32> {
+    let edge = clamp(share * 8.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    let score = (share + z * pal.head.y * edge) * step(vec3<f32>(1e-9), share);
+    let floor_at = max(max(score.x, score.y), score.z) - pal.head.y;
+    var k = max(score - floor_at, vec3<f32>(0.0)) * edge;
+    let sum = k.x + k.y + k.z;
+    if sum > 0.0 {
+        k /= sum;
+    }
+    return k;
+}
+
+// The step per pixel of the coordinates of the surface that counts for most
+// (xy along x, zw along y): what a view of the texel density reads.
+var<private> pal_grid: vec4<f32>;
+
 // Everything the palette says of a pixel, as `surf_pixel` says a surface's.
 // `w`: the corners' first two barycentric weights, the dirt and the
-// occlusion; `flat`: e0 | e1 << 4 | e2 << 8 | tint set << 12.
-fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_number: u32) -> SurfPixel {
+// occlusion; `flat`: e0 | e1 << 4 | e2 << 8 | tint set << 12. `eye` and
+// `to_sun` (toward the sun, any length) are for the parallax.
+fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_number: u32, eye: vec3<f32>, to_sun: vec3<f32>) -> SurfPixel {
     let dpx = dpdx(world);
     let dpy = dpdy(world);
     let dx = dpdx(uv);
     let dy = dpdy(uv);
-    let at = mat3x2<f32>(uv, dx, dy);
     let span = pal.head.x;
-    let planar = mat3x2<f32>(
+    var planar = mat3x2<f32>(
         pal_plane(world, n) * span,
         pal_plane(dpx, n) * span,
         pal_plane(dpy, n) * span,
@@ -185,6 +329,35 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
         share.y += share.z;
         share.z = 0.0;
     }
+
+    // One march for all three: what follows reads where the ray ends.
+    var p: SurfPixel;
+    p.uv = uv;
+    p.world = world;
+    p.self_shadow = 1.0;
+    var place = pal_plane(world, n);
+    if (u32(surf_params.head.w + 0.5) & SURF_PARALLAX) != 0u {
+        let f = surf_frame(dpx, dpy, dx, dy, n);
+        if f.ok && surf_fade(length(eye - world)) < 1.0 {
+            var heights = pal_heights(vec3<u32>(e0, e1, e2), share, uv, dx, dy);
+            heights.uv = uv;
+            heights.planar = planar[0];
+            heights.px = planar[1];
+            heights.py = planar[2];
+            heights.t = f.t;
+            heights.b = f.b;
+            heights.per_m = f.per_m;
+            heights.n = f.n;
+            heights.mixed = mixed;
+            pal_held(&heights, dx, dy);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
+            planar[0] = pal_planar_at(heights, p.uv);
+            let moved = (p.uv - uv) / f.per_m;
+            place += pal_plane(f.t * moved.x - f.b * moved.y, n);
+        }
+    }
+    let at = mat3x2<f32>(p.uv, dx, dy);
+
     let t0 = pal_tap(e0, share.x, at, planar, mixed);
     let t1 = pal_tap(e1, share.y, at, planar, mixed);
     let t2 = pal_tap(e2, share.z, at, planar, mixed);
@@ -211,7 +384,7 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
     if pal.head.w > 0.5 {
         var c = at;
         if pal.head.w > 2.5 {
-            c = mat3x2<f32>(pal_plane(world, n), pal_plane(dpx, n), pal_plane(dpy, n));
+            c = mat3x2<f32>(place, pal_plane(dpx, n), pal_plane(dpy, n));
         }
         let s = pal.head.z;
         let d = textureSampleGrad(t_pal_dirt, s_pal, c[0] * s, c[1] * s, c[2] * s);
@@ -219,33 +392,31 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
         color *= mix(vec3<f32>(1.0), d.rgb, a);
     }
 
-    var p: SurfPixel;
-    p.uv = uv;
-    p.world = world;
-    p.self_shadow = 1.0;
     p.base = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     p.surf = vec4<f32>(color, 0.0);
     p.occlusion = w.w;
     p.gloss = gloss;
     p.metal = -1.0;
     p.normal = n;
+    // The directions of the surface that counts for most.
+    var cx = t0.dx;
+    var cy = t0.dy;
+    if k.y > k.x && k.y >= k.z {
+        cx = t1.dx;
+        cy = t1.dy;
+    } else if k.z > k.x && k.z > k.y {
+        cx = t2.dx;
+        cy = t2.dy;
+    }
+    pal_grid = vec4<f32>(cx, cy);
     let n2 = dot(n, n);
     if n2 > 1e-8 {
-        // The directions of the surface that counts for most.
-        var cx = t0.dx;
-        var cy = t0.dy;
-        if k.y > k.x && k.y >= k.z {
-            cx = t1.dx;
-            cy = t1.dy;
-        } else if k.z > k.x && k.z > k.y {
-            cx = t2.dx;
-            cy = t2.dy;
-        }
         let f = surf_frame(dpx, dpy, cx, cy, n);
         if f.ok {
             p.normal = n * inverseSqrt(n2) - surf_map_gradient(maps.xy, f, 1.0);
         }
     }
     surf_shine = vec2<f32>(p.gloss, p.metal);
+    surf_sun = p.self_shadow;
     return p;
 }

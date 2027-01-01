@@ -16,10 +16,12 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 use trino_asset_pipeline::Manifest;
-use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
+use trino_asset_pipeline::products::{self, DirMeshes, MeshSource, Products, Request, Stages};
 
 use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
+use trino_core::foliage::{Foliage, FoliageView};
+use trino_core::quality::QualitySettings;
 use trino_core::{
     Button, Camera3, CellGroups, Color, GroupId, InputState, ModelId, Renderer, SpriteId,
     SpriteParams, Vec2, Vec3,
@@ -76,6 +78,8 @@ pub struct ScenePlayer {
     select: bool,
     /// The quality's, over each effect's cap.
     particle_scale: f32,
+    /// The quality preset's plant density and LOD bias.
+    quality: QualitySettings,
     groups: SceneGroups,
     doors: Doors,
 }
@@ -309,6 +313,7 @@ impl ScenePlayer {
             through: None,
             select: false,
             particle_scale: 1.0,
+            quality: QualitySettings::HIGH,
             groups: SceneGroups::default(),
             doors: Doors::default(),
         };
@@ -349,6 +354,23 @@ impl ScenePlayer {
             eprintln!("scene: {}", p.message);
         }
         self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        // The plants of its foliage are drawn by no item: their meshes too.
+        let plants: std::collections::BTreeSet<u32> = made
+            .blobs
+            .iter()
+            .filter(|b| b.format == "TFOL")
+            .filter_map(|b| Foliage::parse(&b.bytes).ok())
+            .flat_map(|f| f.models().map(|m| m.0).collect::<Vec<_>>())
+            .collect();
+        for name in manifest.models.keys() {
+            let logical = format!("models/{name}");
+            let id = trino_core::asset_id(&logical);
+            if plants.contains(&id)
+                && let Some(tmdl) = meshes.tmdl(&logical)
+            {
+                self.uploads.push((ModelId(id), tmdl.into_owned()));
+            }
+        }
         self.products = made.problems.is_empty().then_some(made);
     }
 
@@ -453,6 +475,7 @@ impl ScenePlayer {
             Target::N64 | Target::N3ds => 1.0,
             _ => platform.quality().particle_scale,
         };
+        self.quality = platform.quality();
         self.access_data.get(platform);
     }
 
@@ -627,6 +650,16 @@ impl ScenePlayer {
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
+            }
+        }
+        // The scene's plants (issue #374).
+        let plants = FoliageView::with_quality(camera.eye, &self.quality);
+        let seen = resolved.plants_seen(visible);
+        for blob in self.products.iter().filter(|_| seen).flat_map(|p| &p.blobs) {
+            if blob.format == "TFOL"
+                && let Ok(foliage) = Foliage::parse(&blob.bytes)
+            {
+                foliage.draw(r, &plants);
             }
         }
         // The entities' effects (issue #339), after what they stand in.

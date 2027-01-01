@@ -8,12 +8,12 @@ use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CELL_ENV_TAG,
     TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_DOORS_TAG, TSCN_ENV_BYTES,
     TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES,
-    TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
-    TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
-    TSCN_PALETTE_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
-    has_material, node_cutoff, node_liquid, node_surface, node_surfaces, node_surfaces_with_cutoff,
-    node_surfaces_with_sets, node_toon,
+    TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_FOLIAGE_VERSION, TSCN_HEADER,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
+    TSCN_NODE_BYTES, TSCN_PALETTE_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
+    TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid, node_surface,
+    node_surfaces, node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -267,7 +267,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let lights_at = out.len();
     // (v27 has v23's pointers, at length 0 without a set; v23 has v22's, at
     // length 0 without a chunk.)
-    let v23 = sets.is_some() || lods;
+    // Plants (v26) sit on v23's layout too.
+    let plants = chunks.get(trino_core::foliage::FOLI_TAG).is_some();
+    let v23 = sets.is_some() || lods || plants;
     let v22 = chunked || v23;
     let v19 = tables || cutoff || toon || v22;
     if lights.is_some() || blocks || types || v19 {
@@ -624,6 +626,10 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         strings.extend_from_slice(section);
         out[sets_at..sets_at + 4].copy_from_slice(&at.to_le_bytes());
         out[sets_at + 4..sets_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    // Plants (v26): v23's layout, and the `FOLI` chunk names their blobs.
+    if plants {
+        version = TSCN_FOLIAGE_VERSION;
     }
     if lods {
         version = TSCN_LODS_VERSION;

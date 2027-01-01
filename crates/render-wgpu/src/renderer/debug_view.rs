@@ -18,12 +18,15 @@ use trino_core::debug_view::{
 use trino_core::render3d::{
     ScreenTri, SurfaceScratch, TexWrap, TnlContext, tessellate_surface, tessellate_water_surface,
 };
+use trino_core::texel_density;
 use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 
 use super::batch::{Segment, TexKey, TriKind};
 use super::cut::{self, Cut, Share};
 use super::gpu_tnl::{self, Faces};
-use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface};
+use super::{
+    OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface, writes_depth,
+};
 
 const VALUES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -33,6 +36,7 @@ const MESH: &str = include_str!("debug_view_mesh.wgsl");
 const PLAIN: &str = include_str!("debug_view_plain.wgsl");
 const MAPS: &str = include_str!("debug_view_maps.wgsl");
 const PALETTE: &str = include_str!("debug_view_palette.wgsl");
+const DEEP: &str = include_str!("debug_view_deep.wgsl");
 
 /// What a draw's textures are, which decides the module that reads them and
 /// its textures' layout.
@@ -294,6 +298,10 @@ impl ViewVertex {
 pub struct Views {
     asked: DebugView,
     range: (f32, f32),
+    /// The target and tolerance of [`DebugView::Density`] that was asked
+    /// for, and the project's, which holds without one.
+    density: Option<(f32, f32)>,
+    project_density: (f32, f32),
     /// This frame's: what was asked when it began.
     now: DebugView,
     lod: LodTag,
@@ -315,6 +323,8 @@ impl Default for Views {
         Views {
             asked: DebugView::Off,
             range: reference::DEFAULT_RANGE,
+            density: None,
+            project_density: reference::DEFAULT_DENSITY,
             now: DebugView::Off,
             lod: LodTag::BASE,
             shows: SHOWS,
@@ -332,6 +342,8 @@ impl Views {
     pub fn take_over(&mut self, old: &Views) {
         self.asked = old.asked;
         self.range = old.range;
+        self.density = old.density;
+        self.project_density = old.project_density;
     }
 
     pub fn begin_frame(&mut self) {
@@ -557,6 +569,8 @@ struct PipeKey {
     mesh: bool,
     /// What its textures are.
     read: Read,
+    /// An opaque draw of a surface that writes the depth of what it shows.
+    deep: bool,
     faces: Faces,
     role: Role,
 }
@@ -626,12 +640,14 @@ pub(crate) fn wgsl(view: DebugView, mesh: bool, read: Read, webgl2: bool) -> Str
         (false, _) => TRI.to_string(),
     };
     let number = view as u32;
-    let (surf, read) = match read {
-        Read::Plain => ("", PLAIN),
-        Read::Maps => (surface::WGSL, MAPS),
-        Read::Palette => (surface::PALETTE_WGSL, PALETTE),
+    // (What marches can write the depth of what it shows.)
+    let (surf, read, deep) = match read {
+        Read::Plain => ("", PLAIN, ""),
+        Read::Maps => (surface::WGSL, MAPS, DEEP),
+        Read::Palette => (surface::PALETTE_WGSL, PALETTE, DEEP),
     };
-    let source = format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}");
+    let source =
+        format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}\n{deep}");
     if webgl2 {
         depth_as_float(&source)
     } else {
@@ -642,6 +658,17 @@ pub(crate) fn wgsl(view: DebugView, mesh: bool, read: Read, webgl2: bool) -> Str
 /// The module that shows the values: the core's palettes as functions, then
 /// `debug_view_show.wgsl`.
 pub(crate) fn show_wgsl() -> String {
+    // The density's colors as bytes, so that the shader rounds as
+    // `texel_density::view_color` does.
+    let bytes = |name: &str, c: [u8; 3]| {
+        let [r, g, b] = c.map(|v| format!("{v}.0"));
+        format!("const {name} = vec3<f32>({r}, {g}, {b});\n")
+    };
+    let of = |c: Color| [c.r, c.g, c.b];
+    let density = bytes("ON_TARGET", of(texel_density::VIEW_ON_TARGET))
+        + &bytes("UNDER", of(texel_density::VIEW_UNDER))
+        + &bytes("OVER", of(texel_density::VIEW_OVER))
+        + &bytes("NO_TEXTURE", reference::NO_TEXTURE);
     let palette = |name: &str, colors: &[[u8; 3]]| {
         let mut s = format!("fn {name}(i: u32) -> vec3<f32> {{\n    switch i {{\n");
         let (last, rest) = colors.split_last().expect("a palette has colors");
@@ -654,7 +681,8 @@ pub(crate) fn show_wgsl() -> String {
         }
         s + &format!("        default: {{ {} }}\n    }}\n}}\n", rgb(last))
     };
-    palette("lod_palette", &LOD_COLORS)
+    density
+        + &palette("lod_palette", &LOD_COLORS)
         + &palette("heat_palette", &HEAT_COLORS)
         + include_str!("debug_view_show.wgsl")
 }
@@ -907,6 +935,12 @@ impl ViewGpu {
             ),
             Role::Holes => ("fs_view", None, wgpu::ColorWrites::empty(), true),
         };
+        // (Those of `debug_view_deep.wgsl`, beside what marches.)
+        let entry = match (key.deep, entry) {
+            (true, "fs_view") => "fs_view_deep",
+            (true, _) => "fs_view_count_deep",
+            (false, _) => entry,
+        };
         let describe = |buffers: &[wgpu::VertexBufferLayout<'_>]| {
             pipes::render(
                 device,
@@ -1021,6 +1055,37 @@ impl PcRenderer {
         self.view.range
     }
 
+    /// The texels per meter [`DebugView::Density`] holds surfaces to, and
+    /// how far over or under is still on target. Goes before the project's
+    /// own ([`set_project_density`](Self::set_project_density)).
+    pub fn set_debug_view_density(&mut self, target: f32, tolerance: f32) {
+        self.view.density = Some((target, tolerance));
+    }
+
+    /// `[art] texel_density` and `tolerance` of the project, for the look
+    /// this renderer draws: what [`DebugView::Density`] holds surfaces to
+    /// when none was asked. [`reference::DEFAULT_DENSITY`] without it.
+    pub fn set_project_density(&mut self, target: f32, tolerance: f32) {
+        self.view.project_density = (target, tolerance);
+    }
+
+    /// What `view` spreads its colors over: the depth's meters, or the
+    /// density's target and tolerance.
+    pub fn debug_view_spread(&self, view: DebugView) -> (f32, f32) {
+        match view {
+            DebugView::Density => self.view.density.unwrap_or(self.view.project_density),
+            _ => self.view.range,
+        }
+    }
+
+    /// [`debug_view_spread`](Self::debug_view_spread), set.
+    pub fn set_debug_view_spread(&mut self, view: DebugView, spread: (f32, f32)) {
+        match view {
+            DebugView::Density => self.set_debug_view_density(spread.0, spread.1),
+            _ => self.set_debug_view_range(spread.0, spread.1),
+        }
+    }
+
     /// What the last frame's view says at a pixel of the picture; `None`
     /// without a view, outside the picture, and where the GPU can't be
     /// waited for (a browser).
@@ -1097,13 +1162,14 @@ impl PcRenderer {
             Ok(asked) => asked,
             Err(why) => return eprintln!("TRINO_VIEW: {why}"),
         };
-        if let Some((near, far)) = range {
-            self.set_debug_view_range(near, far);
+        if let Some(spread) = range {
+            self.set_debug_view_spread(view, spread);
         }
         if !self.set_debug_view(view) {
             eprintln!("TRINO_VIEW: this look has no view `{}`", view.key());
         } else if view.is_active() {
-            eprintln!("TRINO_VIEW: {}", view_says(view, self.view.range));
+            let spread = self.debug_view_spread(view);
+            eprintln!("TRINO_VIEW: {}", view_says(view, spread));
         }
     }
 
@@ -1147,11 +1213,14 @@ impl PcRenderer {
                     }
                     let card = texture.is_some_and(|t| t.wrap == TexWrap::Cutout);
                     let opaque = kind_is_opaque(*kind);
+                    let deep =
+                        opaque && texture.is_some_and(|t| writes_depth(&self.surfaces, t.layers));
                     for &role in roles(view, opaque, card && opaque || kind_is_cut(*kind)) {
                         let key = PipeKey {
                             view,
                             mesh: false,
                             read: Read::of(*texture),
+                            deep,
                             faces: Faces::Both,
                             role,
                         };
@@ -1168,11 +1237,13 @@ impl PcRenderer {
                         let Some(b) = g.view_call(batch, &mut number) else {
                             continue;
                         };
+                        let deep = b.opaque && writes_depth(&self.surfaces, b.layers);
                         for &role in roles(view, b.opaque, b.cutout) {
                             let key = PipeKey {
                                 view,
                                 mesh: true,
                                 read: b.read,
+                                deep,
                                 faces: b.faces,
                                 role,
                             };
@@ -1281,9 +1352,10 @@ impl PcRenderer {
             _ => 1,
         };
         let (near, far) = self.view.range;
+        let (goal, tolerance) = self.debug_view_spread(DebugView::Density);
         let words: [[u32; 4]; 4] = [
             [view.kind().id(), full, 0, 0],
-            [near, far, 0.0, 0.0].map(f32::to_bits),
+            [near, far, goal, tolerance].map(f32::to_bits),
             rgba(BACKGROUND).map(f32::to_bits),
             rgba(WIRE_COLOR).map(f32::to_bits),
         ];
@@ -1314,13 +1386,35 @@ impl PcRenderer {
     }
 }
 
-/// A view and, after a colon, the depth's range in meters: `depth:0,200`.
+/// A view and, after a colon, what it spreads its colors over: the depth's
+/// range in meters (`depth:0,200`), or the density's target in texels per
+/// meter and its tolerance (`density:256`, `density:256,0.1`).
 pub fn parse_view(text: &str) -> Option<(DebugView, Option<(f32, f32)>)> {
-    let (name, range) = match text.split_once(':') {
-        Some((name, range)) => (name, Some(parse_range(range)?)),
+    let Some((name, spread)) = text.split_once(':') else {
+        return Some((DebugView::parse(text)?, None));
+    };
+    let view = DebugView::parse(name)?;
+    let spread = match view {
+        DebugView::Density => parse_density(spread)?,
+        _ => parse_range(spread)?,
+    };
+    Some((view, Some(spread)))
+}
+
+/// `target[,tolerance]`: texels per meter, more than 0, and a share from 0 up
+/// to, not including, 1.
+pub fn parse_density(text: &str) -> Option<(f32, f32)> {
+    let (target, tolerance) = match text.split_once(',') {
+        Some((a, b)) => (a, Some(b)),
         None => (text, None),
     };
-    Some((DebugView::parse(name)?, range))
+    let target: f32 = target.trim().parse().ok()?;
+    let tolerance: f32 = match tolerance {
+        Some(t) => t.trim().parse().ok()?,
+        None => reference::DEFAULT_DENSITY.1,
+    };
+    (target > 0.0 && target.is_finite() && (0.0..1.0).contains(&tolerance))
+        .then_some((target, tolerance))
 }
 
 /// [`parse_view`] for a variable a person wrote: what is wrong with `text`.
@@ -1328,14 +1422,19 @@ pub fn view_named(text: &str) -> Result<(DebugView, Option<(f32, f32)>), String>
     parse_view(text).ok_or_else(|| {
         let names: Vec<_> = DebugView::all().map(DebugView::key).collect();
         let names = names.join(", ");
-        format!("no view `{text}`; there are {names}, and depth:<near>,<far>")
+        format!(
+            "no view `{text}`; there are {names}, and depth:<near>,<far> or \
+             density:<px/m>[,<tolerance>]"
+        )
     })
 }
 
-/// What a log says when a variable or an address turns `view` on.
-pub fn view_says(view: DebugView, (near, far): (f32, f32)) -> String {
+/// What a log says when a variable or an address turns `view` on; the
+/// numbers are [`PcRenderer::debug_view_spread`]'s.
+pub fn view_says(view: DebugView, (a, b): (f32, f32)) -> String {
     let range = match view {
-        DebugView::Depth => format!(", {near} to {far} m"),
+        DebugView::Depth => format!(", {a} to {b} m"),
+        DebugView::Density => format!(", target {a} px/m ±{:.0} %", b * 100.0),
         _ => String::new(),
     };
     let place = match view.kind() {
@@ -1397,6 +1496,21 @@ mod tests {
             let why = view_named(bad).unwrap_err();
             assert!(why.contains("overdraw"), "{why}");
         }
+    }
+
+    #[test]
+    fn a_density_is_named_with_its_target() {
+        let at = |t, k| Some((DebugView::Density, Some((t, k))));
+        assert_eq!(parse_view("density:256"), at(256.0, 0.25));
+        assert_eq!(parse_view("density:64, 0.1"), at(64.0, 0.1));
+        assert_eq!(parse_view("density"), Some((DebugView::Density, None)));
+        for bad in ["density:", "density:0", "density:64,1", "density:inf"] {
+            assert_eq!(parse_view(bad), None, "{bad}");
+        }
+        assert_eq!(
+            view_says(DebugView::Density, (256.0, 0.25)),
+            "debug view `density`, target 256 px/m ±25 %, in the lit frame's place"
+        );
     }
 
     #[test]

@@ -31,7 +31,7 @@ found before you fix anything.
 | Is a dotted line of light under an eave or along a joint the shadow's edge, or a hole? | `TRINO_SHADOWS=off`: if it goes, it is the shadow's. Darker vertex color there hides it. If it stays, overlap the parts |
 | The shade in corners alone | `TRINO_AO=mask` with the scene player (`scene shot` ignores it); the Scene view's AO menu in the editor |
 | Depth, normals, wire of a model | Blender: `view_mode("depth")`, `"normals"`, `"wire"` |
-| The game's own buffers (base color, normals, depth, gloss, metal, occlusion, masks, overdraw, wire) | `cargo xtask scene shot <scene> --view normals`, with `--probe x,y --json` for the values. Texel density is a number, not a picture: `model inspect` |
+| The game's own buffers (base color, normals, depth, gloss, metal, occlusion, masks, overdraw, wire, texel density) | `cargo xtask scene shot <scene> --view normals`, with `--probe x,y --json` for the values. `--view density` paints each surface against the `[art]` target; `model inspect` gives the spread per model |
 | A number for a length or a gap | `measure_tools.py`: `gap`, `section`, `distance`, in centimetres |
 
 The scene player has a window and takes no picture of itself. With no desktop, run it inside

@@ -13,5 +13,10 @@ fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead 
     r.metal = surf_or(p.metal, f32((in.tag.x >> 8u) & 255u) / 255.0);
     r.occlusion = p.occlusion;
     r.uv = p.uv;
+    r.stretch = 1.0 + surf_lift.x / max(surf_lift.y, 1e-6);
+    r.steps = surf_steps;
+    let texels = vec2<f32>(textureDimensions(t_sprite));
+    r.grid = vec4<f32>(dpdx(in.uv * texels), dpdy(in.uv * texels));
+    r.textured = texels.x * texels.y > 1.5;
     return r;
 }

@@ -2815,6 +2815,10 @@ impl App {
             {
                 // A painted mask, a kit, the foliage rules: what the
                 // products are made from is new.
+                if s.starts_with("assets/foliage/") {
+                    let root = self.project.root.clone();
+                    self.lib.load_foliage(&root);
+                }
                 self.project.generation += 1;
                 self.log.toast(
                     Level::Ok,
@@ -7998,6 +8002,16 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         app.census();
     }
     app.keep_products(ui.ctx(), kind);
+    let shown = if kind == ViewKind::Scene {
+        &mut app.scene_view
+    } else {
+        &mut app.game_view
+    };
+    if shown.surface.view == trino_core::DebugView::Density {
+        let (assets, generation) = (app.project.assets_dir(), app.project.generation);
+        let platform = shown.density_platform();
+        shown.surface.density = app.texel.target(&assets, generation, platform);
+    }
     let open = app.open_instances();
     let open_at = app.opened_at();
     let kit_lines =

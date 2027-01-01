@@ -258,8 +258,22 @@ pub fn bake_recorded(
     threads: u32,
     mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
+    bake_recorded_until(assets_root, platform, out_dir, threads, mode, None)
+}
+
+/// [`bake_recorded`] that ends with an error before its next unit once `stop`
+/// is raised. What it baked by then is recorded, so the next bake goes on
+/// from there.
+pub(crate) fn bake_recorded_until(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    threads: u32,
+    mode: BakeMode,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<BakeReport, BakeError> {
     let _turn = crate::record::turn(out_dir);
-    let session = Session::open(assets_root, platform, out_dir, mode);
+    let session = Session::open(assets_root, platform, out_dir, mode).until(stop);
     let result = bake_in(
         &session,
         assets_root,
@@ -1578,8 +1592,13 @@ fn bake_palette(
 }
 
 pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    decode_png_bytes(&bytes, path)
+}
+
+/// [`decode_png`] of bytes already read; `path` only names them in errors.
+pub(crate) fn decode_png_bytes(bytes: &[u8], path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     // Palette (an N64 override keeps its CI palette as an indexed PNG),
     // low-bit gray and 16-bit masters all come out 8 bits a channel.
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);

@@ -901,6 +901,7 @@ impl<'a> Checker<'a> {
             }
         }
         floating(lib, &r, &mut found);
+        plant_problems(self.root, lib, &r, &mut found);
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -1183,8 +1184,8 @@ pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
     out
 }
 
-/// Materials whose maps the project's consoles leave out, and whose texture
-/// does not have their shade either.
+/// What the project's consoles leave out of materials: maps whose shade the
+/// texture does not have either, and parallax.
 fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
     // (Without the list a project is made for the PC and both consoles. The
     // engine's own folder has no file, and ships nothing.)
@@ -1198,6 +1199,11 @@ fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<Str
     }
     let mut out = Vec::new();
     for (logical, def) in &lib.materials {
+        if def.parallax.is_some() {
+            out.push(format!(
+                "{logical}: the consoles draw its surface flat, without the parallax"
+            ));
+        }
         let maps = def.maps.iter().flat_map(|m| m.slots());
         if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
             continue;
@@ -1443,6 +1449,26 @@ fn palette_model(root: &Path, manifest: &Manifest, name: &str) -> Result<usize, 
     let options = manifest.model_options(&assets, platform, name, decl, &memo)?;
     crate::model::bake_model(&source, &options)?;
     Ok(crate::model::surf_facts(&source, &options)?.none)
+}
+
+/// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
+/// answers to: a warning. (Rules that don't load are the products' to say.)
+fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    for item in &r.items {
+        let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
+            continue;
+        };
+        let rules = trino_scene::foliage::rules_path(&def.rules)
+            .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+            .and_then(|text| trino_scene::foliage::FoliageRules::from_ron(&text).ok());
+        let Some(rules) = rules else {
+            continue;
+        };
+        for said in crate::products::foliage::unmatched_keep_off(&rules, r, lib) {
+            let message = format!("{}: {said}", item.name);
+            found.say(Level::Warning, Some(item.owner.clone()), message);
+        }
+    }
 }
 
 /// Models a platform draws that its manifest does not bake for it (the

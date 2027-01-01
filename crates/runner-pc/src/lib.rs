@@ -617,6 +617,20 @@ pub fn sprite_platform(renderer: &PcRenderer) -> trino_asset_pipeline::Platform 
     }
 }
 
+/// `[art] texel_density` of the project's assets for the PC: what the
+/// `density` view holds surfaces to (`TRINO_VIEW=density`). Nothing without
+/// it, and the view takes its default.
+pub fn art_density(assets_root: &std::path::Path, renderer: &mut PcRenderer) {
+    use trino_asset_pipeline::{Manifest, Platform};
+    let Ok(manifest) = Manifest::load(&assets_root.join("manifest.toml")) else {
+        return;
+    };
+    let Some(art) = manifest.art else { return };
+    if let Some(target) = art.texel_density.as_ref().and_then(|t| t.get(Platform::Pc)) {
+        renderer.set_project_density(target, art.tolerance());
+    }
+}
+
 /// The mesh a profile draws of a baked model: its console-graded twin on
 /// the console profiles (the consoles' bake grades its colors, issue #64),
 /// else the model as baked.
@@ -1218,6 +1232,7 @@ impl Host {
                 &cfg.baked_dir(),
             )
             .unwrap_or_else(|e| panic!("asset bake failed: {e}"));
+            art_density(&cfg.assets_dir(), &mut renderer);
         }
         let play = play::PlayHost::of(cfg);
         upload_assets(

@@ -605,6 +605,49 @@ props: Some((
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
 
+## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
+
+Which plants grow, how many per m² and what they keep off. Validate with
+`cargo xtask foliage check [--json]`.
+
+```ron
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 6.0, scale: (0.7, 1.2), slope: (0.0, 35.0),
+            align: 0.3, wind: 1.0, tint: ((255, 255, 255), (225, 240, 180))),
+    ],
+    keep_off: ["wall", "road", "door"], margin: 0.15, seed: 7,
+)
+```
+
+- `per_m2` is before the area's density; raising either only adds plants.
+- `align`: 0 stands upright, 1 lies on the surface (ivy on a wall: `slope: (0.0, 120.0)`).
+- `shadow: true` on a species casts its shape: into the shadow map on the PC and the Web
+  (swaying), flat on receivers on the planar tier (one draw a plant: a few bushes, not a
+  lawn), nothing on the N64's blob tier or from the consoles' merged patches. Off by default.
+- The same rules and seed give the same plants on every host. A painted density map or a
+  changed wall moves only what it touches.
+
+An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
+
+```ron
+(name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
+    platforms: (n3ds: Some((foliage: Some(0.2))), n64: Some((foliage: Some(0.0))))),
+```
+
+- `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),
+  `Mesh("models/x")` (on its surface, but not where another surface is within a metre above
+  it: a house's floor over the lawn), `Map(file: "lawn.png", size: (x, z))` (red channel of
+  a PNG in `assets/foliage/`, white is full).
+- The ground and `keep_off` come from the scene's solid items: tags or collider layers.
+- PC and Web draw every plant instanced; consoles draw merged patches and count their
+  triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
+  PC and Web only, so they don't grow on consoles: name models baked for them (the manifest's
+  `platforms`) in a console game's rules.
+- `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
+  `scene check` fails past the ceiling.
+
 ## Prefab
 
 ```ron
@@ -696,9 +739,12 @@ its own file, not in the scenes that use it.
   `Renderer::set_water(time, ripples)` every frame; a scene played by `apps/pc` or
   the editor gets the clock and the editor's ripples.
 
-- **A portal joins two cells, and what stands in no cell is always drawn.** A room with one door needs a
-  small cell outside the door too (`porch` in `prefabs/old-street/house-a.prefab.ron`), and the room's
-  camera still pays for the street outside: 330 draw calls, more than the street view's 270 (issue #377). Cells don't turn with a prefab.
+- **A portal joins two cells.** Without an exterior cell, what stands in no cell is always drawn,
+  so a room with one door needs a second cell outside it (`porch` in
+  `prefabs/old-street/house-a.prefab.ron`) and the room's camera still pays for the street: 330
+  draw calls there, against 270 in the street view. With `Cell(exterior: true)` the street is a
+  cell, seen from indoors only through an open door or a window, and a house turned about Y turns
+  its cell ("A house with an interior", above).
 - **An instance override has no `materials`**: a prefab placed twice has the same material per submesh.
 - `light.ground_color` costs the N64 its RSP path; a scene with `linear_light` doesn't need it.
 - The consoles' copy of a place is the same scene: big light models under

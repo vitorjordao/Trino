@@ -635,6 +635,11 @@ pub fn tscn(data: &[u8]) {
             for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
                 keep(scene.chunk(tag));
             }
+            // v26's plants (issue #374).
+            let plants = scene.chunk(trino_core::foliage::FOLI_TAG);
+            if let Some(ids) = plants.and_then(trino_core::foliage::foli_ids) {
+                keep(ids.take(4096).count());
+            }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.
             physics_section(&scene.view());
@@ -1251,6 +1256,34 @@ pub fn tcol(data: &[u8]) {
         &Aabb::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
         &mut out,
     ));
+}
+
+/// TFOL: a scene's foliage patches.
+pub fn tfol(data: &[u8]) {
+    let Ok(f) = trino_core::foliage::Foliage::parse(data) else {
+        return;
+    };
+    for i in 0..=f.species_count() {
+        keep(f.species(i).map(|s| s.model.0));
+    }
+    // No plant is two runs', nor a run two patches': the walk is the file's.
+    let mut walked = 0usize;
+    for patch in f.patches() {
+        for run in patch.runs() {
+            assert!((run.species as usize) < f.species_count());
+            keep(run.plant(run.len()).is_none());
+            walked += run.len();
+        }
+    }
+    assert!(walked <= f.plant_count());
+    // What a game does each frame.
+    let eye = trino_core::Vec3::new(0.0, 2.0, 0.0);
+    f.visit(
+        &trino_core::foliage::FoliageView::new(eye),
+        |i, instance| {
+            keep((i, instance.matrix));
+        },
+    );
 }
 
 /// TPHY: the layer matrix.

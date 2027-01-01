@@ -511,6 +511,13 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
             if let Some(p) = &item.particles {
                 add(&p.effect, item.cell);
             }
+            // The plants of an area are drawn with their species' models,
+            // out of doors: they load with the scene's own groups.
+            let foliage = item.art.as_ref().and_then(|a| a.foliage.as_ref());
+            let species = foliage.and_then(|f| lib.foliage_species.get(&f.rules));
+            for model in species.into_iter().flatten() {
+                add(model, trino_core::NO_CELL);
+            }
         }
     }
     // Sounds by path from the file (a resolved source keeps the id only),

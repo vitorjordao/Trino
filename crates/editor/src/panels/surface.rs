@@ -5,7 +5,9 @@
 
 use eframe::egui::{self, RichText};
 use trino_asset_pipeline::texture::TexKind;
-use trino_scene::{LayerBlendDef, LayerDef, LayersDef, MapsDef, MaterialDef, ProjectionDef};
+use trino_scene::{
+    LayerBlendDef, LayerDef, LayersDef, MapsDef, MaterialDef, ParallaxDef, ProjectionDef,
+};
 
 use crate::app::Cmd;
 use crate::panels::pickers;
@@ -221,6 +223,81 @@ pub fn maps_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[String]
         ui.data_mut(|d| d.insert_temp(memory, kept));
         def.maps = Some(maps).filter(|m| !m.is_empty());
     }
+    changed
+}
+
+/// The parallax over a height (`parallax`, issue #366, ADR 0122): depth,
+/// samples, fade, its own shadow and the depth it writes.
+pub fn parallax_editor(ui: &mut egui::Ui, def: &mut MaterialDef) -> bool {
+    let mut changed = false;
+    let height = def.maps.as_ref().is_some_and(|m| !m.height.is_empty()) || def.layers.is_some();
+    // What an untick drops is kept until it is ticked again.
+    let memory = ui.id().with("parallax-last");
+    theme::prop(ui, "Parallax", |ui| {
+        let mut on = def.parallax.is_some();
+        let can = on || height;
+        let tip = "The textures are read where the view ray meets the height, so that what \
+                   stands out hides what lies behind it. PC and Web, at the surface quality \
+                   Low and up; the consoles draw it flat";
+        let r = ui
+            .add_enabled(can, egui::Checkbox::new(&mut on, "Depth by the height"))
+            .on_hover_text(tip)
+            .on_disabled_hover_text("Needs a height map (Maps) or layers");
+        if r.changed() {
+            if on {
+                let last = ui.data(|d| d.get_temp::<ParallaxDef>(memory));
+                def.parallax = Some(last.unwrap_or(ParallaxDef::DEFAULT));
+            } else if let Some(p) = def.parallax.take() {
+                ui.data_mut(|d| d.insert_temp(memory, p));
+            }
+            changed = true;
+        }
+    });
+    let Some(p) = &mut def.parallax else {
+        return changed;
+    };
+    theme::prop(ui, "Depth (mm)", |ui| {
+        let (lo, hi) = ParallaxDef::DEPTH_RANGE;
+        changed |= ui
+            .add(theme::slider(&mut p.depth_mm, lo..=hi).logarithmic(true))
+            .on_hover_text("How far black lies under white, on the real surface")
+            .changed();
+    });
+    theme::prop(ui, "Steps", |ui| {
+        let (lo, hi) = ParallaxDef::STEPS_RANGE;
+        changed |= ui
+            .add(theme::slider(&mut p.steps, lo..=hi))
+            .on_hover_text(
+                "The most samples a pixel takes: all at a grazing angle, a quarter facing it",
+            )
+            .changed();
+    });
+    theme::prop(ui, "Fade (m)", |ui| {
+        let tip = "Where the depth starts to shrink and where it is gone, from the eye";
+        let (start, end) = &mut p.fade;
+        let a = ui.add(theme::drag(start).speed(0.1).suffix(" m"));
+        let b = ui.add(theme::drag(end).speed(0.1).suffix(" m"));
+        if a.on_hover_text(tip).changed() | b.on_hover_text(tip).changed() {
+            *start = start.clamp(0.0, ParallaxDef::FADE_MAX - 0.1);
+            *end = end.clamp(*start + 0.1, ParallaxDef::FADE_MAX);
+            changed = true;
+        }
+    });
+    theme::prop(ui, "Own shadow", |ui| {
+        changed |= ui
+            .checkbox(&mut p.shadow, "Shades itself from the sun")
+            .on_hover_text("Drawn at the surface quality High (the Ultra preset)")
+            .changed();
+    });
+    theme::prop(ui, "Depth buffer", |ui| {
+        changed |= ui
+            .checkbox(&mut p.write_depth, "Write the depth shown")
+            .on_hover_text(
+                "Things standing on it sit in its hollows. Costs the early depth test: for \
+                 the ground, not for walls",
+            )
+            .changed();
+    });
     changed
 }
 

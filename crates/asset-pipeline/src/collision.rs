@@ -14,7 +14,9 @@
 //! The project's layer matrix (`assets/physics.ron`) bakes beside them as
 //! `physics/layers`. Both go out with the UI blobs ([`crate::ui::bake`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use trino_core::Vec3;
 use trino_core::physics::{MeshCollider, tcol_bytes, write_tcol};
@@ -312,6 +314,24 @@ pub fn bake_all(
     }
 }
 
+/// The `TCOL` of every model with a `collision` key, by the id of its
+/// `collision/<name>` blob: what a scene's runs stand on
+/// (`trino_scene::Library::collision`). The PC's, so that a run stands the
+/// same on every target. A model that fails is left out: its bake says why.
+pub fn ground_meshes(assets_root: &Path) -> BTreeMap<u32, Arc<[u8]>> {
+    let Ok(manifest) = Manifest::load(&assets_root.join("manifest.toml")) else {
+        return BTreeMap::new();
+    };
+    manifest
+        .models
+        .iter()
+        .filter_map(|(name, decl)| {
+            let m = bake_model(assets_root, Platform::Pc, name, decl).ok()??;
+            Some((trino_core::asset_id(&m.logical), m.bytes.into()))
+        })
+        .collect()
+}
+
 /// The collision blobs and the layer matrix for [`crate::ui::bake`].
 pub fn blobs(
     root: &Path,
@@ -432,5 +452,26 @@ mod tests {
             CollisionSource::parse("models/x_col.glb"),
             CollisionSource::File("models/x_col.glb".into())
         );
+    }
+
+    #[test]
+    fn a_runs_ground_has_the_models_with_a_collision_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("shared")).unwrap();
+        std::fs::write(
+            dir.path().join("shared/hill.prim.ron"),
+            "(shape: Box(size: (2.0, 1.0, 2.0)), color: (255, 255, 255, 255))",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("manifest.toml"),
+            "version = 1\n[models.hill]\nfile = \"hill.prim.ron\"\ncollision = \"visual\"\n\
+             [models.plain]\nfile = \"hill.prim.ron\"\n",
+        )
+        .unwrap();
+        let meshes = ground_meshes(dir.path());
+        assert_eq!(meshes.len(), 1);
+        let tcol = &meshes[&trino_core::asset_id("collision/hill")];
+        assert_eq!(MeshCollider::parse(tcol).unwrap().triangle_count(), 12);
     }
 }

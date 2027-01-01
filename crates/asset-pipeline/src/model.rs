@@ -3209,6 +3209,7 @@ pub(crate) fn scene_library(
         return Err(format!("scene `{file}`: library error: {e}"));
     }
     facts.fill(&mut lib);
+    lib.collision = crate::collision::ground_meshes(assets_root);
     lib.impostors = crate::impostor::baked(assets_root);
     Ok(lib)
 }
@@ -3319,6 +3320,8 @@ pub struct ModelFacts {
     /// The levels the bake made of each model with `lods` (issue #376),
     /// nearest first: what `lod: Auto` draws.
     pub lods: std::collections::BTreeMap<String, Vec<trino_scene::ModelLod>>,
+    /// The collision meshes ([`crate::collision::ground_meshes`]).
+    pub collision: std::collections::BTreeMap<u32, std::sync::Arc<[u8]>>,
     /// The maps the manifest gives their glTF materials (issue #365, ADR
     /// 0121). None on a console, which draws no surface with maps.
     pub maps: ModelMapsMap,
@@ -3400,6 +3403,7 @@ impl ModelFacts {
     /// Hand it to a scene's library.
     pub fn fill(self, lib: &mut trino_scene::Library) {
         lib.model_bounds = self.bounds;
+        lib.collision = self.collision;
         lib.model_submeshes = self.submeshes;
         lib.model_lods = self.lods;
         lib.model_maps = self.maps;
@@ -3447,10 +3451,13 @@ pub fn platform_model_facts(assets_root: &Path, platform: crate::Platform) -> Mo
     let (pc, made) = (crate::Platform::Pc, |platform, which: Which| {
         baked_facts(assets_root, &manifest, platform, which)
     });
-    if platform == pc {
-        return made(pc, Which::All);
-    }
-    platform_boxes(assets_root, &manifest, platform).with_levels(&made(platform, Which::Levels))
+    let mut facts = if platform == pc {
+        made(pc, Which::All)
+    } else {
+        platform_boxes(assets_root, &manifest, platform).with_levels(&made(platform, Which::Levels))
+    };
+    facts.collision = crate::collision::ground_meshes(assets_root);
+    facts
 }
 
 /// What every platform is told alike: the boxes and submeshes of the PC's

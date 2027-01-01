@@ -43,6 +43,7 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub use merge::{Limits, limits as merge_limits};
 pub(crate) use source::Bakes;
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};

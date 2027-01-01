@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::Manifest;
-use trino_asset_pipeline::model::MeshData;
+use trino_asset_pipeline::model::{MeshData, SubmeshData};
 use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
 use trino_core::BakedScene;
 use trino_core::scene::{lod_start, lod_view};
@@ -1006,4 +1006,246 @@ fn a_merged_piece_before_a_door_leaves_the_door_on_its_node() {
             assert!(front.lod.is_empty(), "{name} {target:?}: {:?}", front.lod);
         }
     }
+}
+
+/// A flat slab whose vertices are see-through: a pane.
+fn glass() -> Vec<u8> {
+    let mut m = MeshData::from_tmdl(&slab(3)).unwrap();
+    for c in &mut m.colors {
+        c[3] = 100;
+    }
+    m.encode().unwrap()
+}
+
+/// Whether `name` still draws past every distance.
+fn always_drawn(applied: &Resolved, name: &str) -> bool {
+    let item = applied.items.iter().find(|i| i.name == name);
+    let item = item.unwrap_or_else(|| panic!("no `{name}`"));
+    item.model.is_some() && item.lod.is_empty()
+}
+
+#[test]
+fn a_proxy_culls_only_what_it_holds() {
+    let mut models = models();
+    models.insert("models/glass".to_string(), glass());
+    let house = |pane: &str| {
+        let wall = entity(
+            "south",
+            [0.0, 1.5, 2.0],
+            [90.0, 0.0, 0.0],
+            [4.0, 1.0, 3.0],
+            r#"model: Some((path: "models/b"))"#,
+        );
+        // A door the game opens, and a skylight well above the wall.
+        let door = upright("door", "a", [1.0, 1.0, 2.1], "static: false,");
+        let pane = entity(
+            "pane",
+            [0.0, 3.5, 0.0],
+            [0.0; 3],
+            [4.0, 1.0, 4.0],
+            &format!(r#"model: Some((path: "models/{pane}"))"#),
+        );
+        a_house(0.0, "proxy: At(30.0)", &[wall, door, pane].concat())
+    };
+    let scene = house("glass");
+    for target in Target::EVERY {
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, target);
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        let made = run(&resolved, target, &models, &repo());
+        let mut applied = resolved.clone();
+        products::apply(&mut applied, &made);
+        // The door is not the proxy's, so it keeps being drawn.
+        assert!(always_drawn(&applied, "house/door"), "{target:?}");
+    }
+    // Glass leaves, and the proxy shows it as an opaque face.
+    let with_glass = proxy_area(&house("glass"), &models);
+    let opaque = proxy_area(&house("c"), &models);
+    assert!((with_glass - opaque).abs() < 0.5, "{with_glass} {opaque}");
+    assert!(with_glass > 20.0, "{with_glass}");
+}
+
+/// A statue: a plinth of one state and a body with a texture of its own.
+fn statue(texture: u32) -> Vec<u8> {
+    let mut m = MeshData::from_tmdl(&slab(1)).unwrap();
+    let body = MeshData::from_tmdl(&slab(12)).unwrap();
+    let (first, verts) = (m.indices.len() as u32, m.positions.len() as u32);
+    m.positions
+        .extend(body.positions.iter().map(|p| [p[0], p[1] + 0.5, p[2]]));
+    m.normals.extend(body.normals);
+    m.colors.extend(body.colors);
+    m.indices.extend(body.indices.iter().map(|i| i + verts));
+    m.uvs = m.positions.iter().map(|p| [p[0], p[2]]).collect();
+    let sub = |first_index, index_count, texture| SubmeshData {
+        first_index,
+        index_count,
+        texture,
+        material: u32::from(texture.is_some()),
+        name: None,
+    };
+    m.submeshes = vec![
+        sub(0, first, None),
+        sub(first, m.indices.len() as u32 - first, Some(texture)),
+    ];
+    m.encode().unwrap()
+}
+
+/// A project whose first ten sprites are all one opaque picture.
+fn ten_pictures() -> (tempfile::TempDir, Vec<u32>) {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = Manifest::load(&repo().join("assets/manifest.toml")).unwrap();
+    let brick = std::fs::read(repo().join("assets/shared").join(&manifest.sprites["brick"].file));
+    let brick = brick.unwrap();
+    let ids = manifest
+        .sprites
+        .iter()
+        .take(10)
+        .map(|(name, decl)| {
+            let at = dir.path().join("assets/shared").join(&decl.file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, &brick).unwrap();
+            trino_core::asset_id(&format!("sprites/{name}"))
+        })
+        .collect();
+    (dir, ids)
+}
+
+#[test]
+fn parts_baked_alone_are_charged() {
+    let (project, textures) = ten_pictures();
+    let mut models = BTreeMap::new();
+    let mut text = String::new();
+    for (i, &t) in textures.iter().enumerate() {
+        models.insert(format!("models/s{i}"), statue(t));
+        text += &piece(&format!("p{i}"), &format!("s{i}"), i as f32 * 0.4, "");
+    }
+    let resolved = resolve_for(&scene(&text), &Library::default(), 0.0, Target::N64);
+    let budget = |kb: u32| {
+        let text = format!("[products]\nmerge_kb = {kb}\n");
+        std::fs::write(project.path().join("trino.toml"), text).unwrap();
+        run(&resolved, Target::N64, &models, project.path())
+    };
+    // Eight KB hold the plinths, not the ten bodies they would bring.
+    let made = budget(8);
+    let bytes: u64 = made.models.iter().map(|m| m.tmdl.len() as u64).sum();
+    assert!(bytes <= 8 * 1024, "{bytes}: {:?}", made.report);
+    // With room for all, the bodies are baked and said.
+    let made = budget(512);
+    assert_eq!(made.models.len(), 11, "{:?}", made.report);
+    let said = &made.report.stages[0].decisions;
+    assert_eq!(
+        said.iter().filter(|d| d.contains("baked alone")).count(),
+        10,
+        "{said:?}"
+    );
+}
+
+/// A flat square whose surface waves: many vertices that matter.
+fn wavy(n: u32) -> Vec<u8> {
+    let mut m = MeshData::from_tmdl(&slab(n)).unwrap();
+    for p in &mut m.positions {
+        p[1] = 0.3 * (p[0] * 40.0).sin() * (p[2] * 40.0).sin();
+    }
+    m.encode().unwrap()
+}
+
+#[test]
+fn a_proxy_counts_against_the_budget_and_the_vertex_limit() {
+    // No room: the building keeps its pieces.
+    let poor = tempfile::tempdir().unwrap();
+    std::fs::write(poor.path().join("trino.toml"), "[products]\nmerge_kb = 0\n").unwrap();
+    let scene = house("At(30.0)");
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let made = run(&resolved, Target::N64, &models(), poor.path());
+    assert!(made.models.is_empty(), "{:?}", made.report);
+    let culls = made.edits.iter().filter(|e| matches!(e.1, Edit::Cull { .. }));
+    assert_eq!(culls.count(), 0, "{:?}", made.edits);
+    let said = format!("{:?}", made.report);
+    assert!(said.contains("over the 0 KB merge budget"), "{said}");
+
+    // More detail than one N64 mesh holds: the proxy is made coarser.
+    let models = BTreeMap::from([("models/w".to_string(), wavy(48))]);
+    let roof = entity(
+        "roof",
+        [0.0, 2.0, 0.0],
+        [0.0; 3],
+        [4.0, 1.0, 4.0],
+        r#"model: Some((path: "models/w"))"#,
+    );
+    let scene = a_house(0.0, "proxy: At(30.0)", &roof);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let made = run(&resolved, Target::N64, &models, &repo());
+    let proxy = made.models.iter().find(|m| m.kind == Kind::Proxy);
+    let mesh = MeshData::from_tmdl(&proxy.expect("a proxy").tmdl).unwrap();
+    let most = products::merge_limits(Target::N64).vertices;
+    assert!(mesh.positions.len() <= most, "{}", mesh.positions.len());
+}
+
+#[test]
+fn on_the_n64_a_light_or_a_long_edge_keeps_pieces_apart() {
+    let draws = |text: &str| {
+        let resolved = resolve_for(&scene(text), &Library::default(), 0.0, Target::N64);
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        let made = run(&resolved, Target::N64, &models(), &repo());
+        made.report.stages[0].draws_after
+    };
+    let lamp = |x: f32, radius: f32| {
+        format!(
+            r#"(name: "lamp", transform: (pos: ({x:?}, 0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                light: Some((radius: {radius:?}))),"#
+        )
+    };
+    let row = |xs: &[f32]| -> String {
+        xs.iter()
+            .enumerate()
+            .map(|(i, &x)| piece(&format!("p{i}"), ["a", "b"][i % 2], x, ""))
+            .collect()
+    };
+    // Two under the lamp and two out of its reach: a draw each pair.
+    let four = row(&[0.6, 1.8, 5.0, 6.2]);
+    assert_eq!(draws(&four), 1);
+    assert_eq!(draws(&format!("{four}{}", lamp(0.6, 1.5))), 2);
+    // Between two pieces it does not reach, the joined one would be lit.
+    let pair = row(&[0.6, 6.4]);
+    assert_eq!(draws(&pair), 1);
+    assert_eq!(draws(&format!("{pair}{}", lamp(3.5, 1.0))), 2);
+    // An edge past the split depth takes a fogged or textured draw off the
+    // RSP, and with it all that joins it.
+    let long: String = ["a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(i, model)| {
+            format!(
+                r#"(name: "p{i}", static: true, transform: (pos: ({i}.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (8.0, 1.0, 1.0)),
+                    model: Some((path: "models/{model}"))),"#
+            )
+        })
+        .collect();
+    assert_eq!(draws(&long), 2);
+}
+
+#[test]
+fn the_pc_counts_copies_over_the_scene_and_caps_the_bytes() {
+    // Five of each mesh in each of four squares: twenty copies each in the
+    // scene, which instance.
+    let text: String = (0..40)
+        .map(|i| {
+            let x = (i / 10) as f32 * 8.0 + (i % 10) as f32 * 0.15 + 1.0;
+            piece(&format!("p{i}"), ["a", "b"][i % 2], x, "")
+        })
+        .collect();
+    let resolved = resolve_for(&scene(&text), &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    assert!(made.models.is_empty(), "{:?}", made.report);
+
+    // The PC and the Web have a cap of their own.
+    let none = tempfile::tempdir().unwrap();
+    let text = "[products]\nmerge_kb = { pc = 0 }\n";
+    std::fs::write(none.path().join("trino.toml"), text).unwrap();
+    let few: String = (0..4)
+        .map(|i| piece(&format!("p{i}"), ["a", "b"][i % 2], i as f32, ""))
+        .collect();
+    let resolved = resolve_for(&scene(&few), &Library::default(), 0.0, Target::Pc);
+    assert!(!run(&resolved, Target::Pc, &models(), &repo()).models.is_empty());
+    let made = run(&resolved, Target::Pc, &models(), none.path());
+    assert!(made.models.is_empty(), "{:?}", made.report);
 }

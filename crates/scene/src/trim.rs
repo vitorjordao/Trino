@@ -226,8 +226,7 @@ impl TrimLayout {
     }
 
     pub fn to_ron(&self) -> String {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).unwrap_or_default()
-            + "\n"
+        ron::ser::to_string_pretty(self, crate::pretty_config()).unwrap_or_default() + "\n"
     }
 
     /// Everything wrong with the layout as text, each naming what it is about.

@@ -312,7 +312,7 @@ pub fn sheet_of(
         root,
         &scenes,
         Family::Pc,
-        trino_render_wgpu::PostView::Game,
+        &crate::post::Look::default(),
         Some(size),
         Some("sheet"),
         0.0,

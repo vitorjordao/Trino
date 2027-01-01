@@ -143,8 +143,7 @@ impl Street {
         }
         let scene = Scene::load(&root.join(SCENE)).unwrap_or_else(|e| panic!("{e}"));
         let mut lib = Library::load(&root);
-        (lib.model_bounds, lib.model_submeshes) =
-            trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+        trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
         Some(Street {
             r,
             scene,

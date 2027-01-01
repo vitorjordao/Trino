@@ -882,7 +882,7 @@ impl Run {
                     }
                     let took = (host.platform.now_micros() - story_at) / 1000;
                     host.platform
-                        .log(&format!("TRINO_STEP:story golden took {took}ms\n"));
+                        .log(&format!("TRINO_STEP:golden frames story took {took}ms\n"));
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {

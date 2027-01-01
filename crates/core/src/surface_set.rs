@@ -702,9 +702,14 @@ mod reference {
 
     /// How the texture coordinate moves per unit of the way down along the
     /// ray of `v` (in the frame), for a depth `depth`: `v` is up, so the
-    /// coordinate goes against it; and the picture's rows go down.
+    /// coordinate goes against it; and the picture's rows go down. `t` and
+    /// `b` are at a right angle only on a picture that is not sheared: the
+    /// ray's way over the surface is split between them (their dual basis).
     fn along(f: &Frame, v: Vec3, depth: f32) -> Vec2 {
-        Vec2::new(-v.x * f.per_m.x * depth, v.y * f.per_m.y * depth)
+        let c = f.t.dot(f.b);
+        let apart = (1.0 - c * c).max(1e-4);
+        let (x, y) = ((v.x - c * v.y) / apart, (v.y - c * v.x) / apart);
+        Vec2::new(-x * f.per_m.x * depth, y * f.per_m.y * depth)
     }
 
     /// Where a pixel's ray meets the surface.

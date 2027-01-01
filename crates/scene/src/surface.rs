@@ -237,7 +237,7 @@ impl ParallaxDef {
     pub const FADE_MAX: f32 = 1000.0;
 
     pub fn core(&self) -> Parallax {
-        let dm = |m: f32| (m.clamp(0.0, Self::FADE_MAX) * 10.0 + 0.5) as u16;
+        let dm = Self::decimetres;
         Parallax {
             depth_mm: self.depth_mm,
             steps: self.steps,
@@ -245,6 +245,11 @@ impl ParallaxDef {
             flags: (self.shadow as u8 * Parallax::SHADOW)
                 | (self.write_depth as u8 * Parallax::WRITE_DEPTH),
         }
+    }
+
+    /// A fade's distance as a blob keeps it.
+    fn decimetres(metres: f32) -> u16 {
+        (metres.clamp(0.0, Self::FADE_MAX) * 10.0 + 0.5) as u16
     }
 
     /// What is out of range, if anything (`scene check`).
@@ -265,8 +270,10 @@ impl ParallaxDef {
             ));
         }
         let (start, end) = self.fade;
-        // (A NaN is in no order.)
-        if !(start >= 0.0 && end <= Self::FADE_MAX && end - start >= 0.1) {
+        // (A NaN is in no order. The ends are compared as they are kept:
+        // `5.1 - 5.0` is under 0.1 in floats.)
+        let apart = Self::decimetres(end) > Self::decimetres(start);
+        if !(start >= 0.0 && end <= Self::FADE_MAX && apart) {
             out.push(format!(
                 "parallax.fade ({start}, {end}) must start at 0 or more and end at least \
                  0.1 m further, at most {} m",

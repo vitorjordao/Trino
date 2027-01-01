@@ -360,6 +360,12 @@ fn a_parallax_reads_writes_bakes_and_says_what_is_wrong() {
         ..d
     };
     says(&with(back), "parallax.fade (10, 10)");
+    // A decimetre apart, as written, is far enough.
+    let close = ParallaxDef {
+        fade: (5.0, 5.1),
+        ..d
+    };
+    assert_eq!(with(close).problems(), Vec::<String>::new());
     let nothing = MaterialDef {
         maps: None,
         ..m.clone()

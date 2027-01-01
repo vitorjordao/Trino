@@ -369,7 +369,12 @@ fn surf_in_frame(f: SurfFrame, v: vec3<f32>) -> vec3<f32> {
 
 // How the coordinate moves per unit of the way down along `v`'s ray.
 fn surf_along(f: SurfFrame, v: vec3<f32>, depth: f32) -> vec2<f32> {
-    return vec2<f32>(-v.x, v.y) * f.per_m * depth;
+    // (`t` and `b` are at a right angle only on a picture that is not
+    // sheared: the ray's way is split between them, their dual basis.)
+    let c = dot(f.t, f.b);
+    let apart = max(1.0 - c * c, 1e-4);
+    let split = vec2<f32>(v.x - c * v.y, v.y - c * v.x) / apart;
+    return vec2<f32>(-split.x, split.y) * f.per_m * depth;
 }
 
 struct SurfHit {

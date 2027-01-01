@@ -214,24 +214,32 @@ fn the_shift_shrinks_to_nothing_across_the_fade() {
 
 #[test]
 fn offset_limiting_never_passes_the_depth_and_the_march_lifts_what_it_reads() {
-    let f = wall(|u, v| (u, v));
+    // Upright, and sheared: the picture's two directions not at right angles.
+    let pictures: [fn(f32, f32) -> (f32, f32); 2] = [|u, v| (u, v), |u, v| (u + 0.5 * v, v)];
     let p = parallax(50, 32);
     let mut dice = Dice(0xdead_beef);
-    for _ in 0..400 {
-        let uv = Vec2::new(dice.next(), dice.next());
-        let v = view(dice.between(0.02, 1.0), dice.next() * TAU);
-        let low = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Low);
-        let shift = (low.uv.x - uv.x).hypot(low.uv.y - uv.y);
-        assert!(shift <= p.depth() * 1.0001, "{shift}");
-        let hit = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Medium);
-        // The point `lift` past the face along the ray is over the texel read:
-        // what the sun's map is asked about, and the depth written.
-        for h in [low, hit] {
-            let moved = v * -h.lift;
-            let (du, dv) = (moved.dot(f.t) * f.per_m.x, -moved.dot(f.b) * f.per_m.y);
-            if v.dot(f.n) >= Parallax::MIN_VIEW_Z {
-                assert!((uv.x + du - h.uv.x).abs() < 1e-5, "{v:?}");
-                assert!((uv.y + dv - h.uv.y).abs() < 1e-5, "{v:?}");
+    for turn in pictures {
+        let f = wall(turn);
+        // The longest the picture gets per metre of wall.
+        let (a, b) = (turn(1.0, 0.0), turn(0.0, 1.0));
+        let stretch = a.0.hypot(a.1) + b.0.hypot(b.1) - 1.0;
+        for _ in 0..400 {
+            let uv = Vec2::new(dice.next(), dice.next());
+            let v = view(dice.between(0.02, 1.0), dice.next() * TAU);
+            let low = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Low);
+            let shift = (low.uv.x - uv.x).hypot(low.uv.y - uv.y);
+            assert!(shift <= p.depth() * stretch * 1.0001, "{shift}");
+            let hit = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Medium);
+            // The point `lift` past the face along the ray is over the texel
+            // read: what the sun's map is asked about, and the depth written.
+            for h in [low, hit] {
+                let moved = v * -h.lift;
+                // (The wall's `u` is its x and its `v` goes down it.)
+                let (du, dv) = turn(moved.x, -moved.y);
+                if v.dot(f.n) >= Parallax::MIN_VIEW_Z {
+                    assert!((uv.x + du - h.uv.x).abs() < 1e-5, "{v:?}");
+                    assert!((uv.y + dv - h.uv.y).abs() < 1e-5, "{v:?}");
+                }
             }
         }
     }

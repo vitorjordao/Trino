@@ -931,6 +931,53 @@ impl MeshData {
         Ok(body)
     }
 
+    /// The static geometry of a baked TMDL, as the scene products read it
+    /// (ADR 0129): positions, normals, colors, UVs, indices, the default
+    /// texture, the submeshes and the color slots. Skeleton, clips and the
+    /// other sections are left behind (no stage reads a mesh that moves).
+    pub fn from_tmdl(bytes: &[u8]) -> Result<MeshData, String> {
+        let mesh = Mesh::from_tmdl(bytes).map_err(|e| format!("TMDL: {e:?}"))?;
+        let n = mesh.vertex_count;
+        let three = |v: Vec3| [v.x, v.y, v.z];
+        let mut out = MeshData {
+            positions: (0..n).map(|i| three(mesh.position(i))).collect(),
+            normals: (0..n).map(|i| three(mesh.normal(i))).collect(),
+            colors: (0..n)
+                .map(|i| {
+                    let c = mesh.color(i);
+                    [c.r, c.g, c.b, c.a]
+                })
+                .collect(),
+            indices: (0..mesh.index_count)
+                .map(|i| mesh.index(i) as u32)
+                .collect(),
+            texture: mesh.default_texture().map(|t| t.0),
+            ..MeshData::default()
+        };
+        if mesh.has_uvs() {
+            out.uvs = (0..n)
+                .map(|i| {
+                    let uv = mesh.uv(i);
+                    [uv.x, uv.y]
+                })
+                .collect();
+        }
+        if mesh.slots_used() != 0 {
+            out.slots = (0..n).map(|i| mesh.slot(i)).collect();
+        }
+        out.submeshes = (0..mesh.submesh_count())
+            .filter_map(|i| mesh.submesh(i))
+            .map(|s| SubmeshData {
+                first_index: s.first_index,
+                index_count: s.index_count,
+                texture: s.texture.map(|t| t.0),
+                material: s.material,
+                name: None,
+            })
+            .collect();
+        Ok(out)
+    }
+
     /// Serialize to TMDL (base arrays + `SKEL`/`ANIM` + `BNDS`).
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         if self.positions.is_empty() {
@@ -2917,6 +2964,24 @@ pub fn bake_scene_with_bounds(
 ) -> Result<Vec<u8>, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let scene = trino_scene::Scene::load(&project.join(file))?;
+    let lib = scene_library(assets_root, file, bounds, submeshes, maps)?;
+    let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
+    if let Some(w) = warnings.first() {
+        return Err(format!("scene `{file}`: {w}"));
+    }
+    Ok(blob)
+}
+
+/// The prefabs and materials a bake resolves the scene `file` against, with
+/// the models' facts.
+pub(crate) fn scene_library(
+    assets_root: &Path,
+    file: &str,
+    bounds: ModelBoundsMap,
+    submeshes: SubmeshCounts,
+    maps: ModelMapsMap,
+) -> Result<trino_scene::Library, String> {
+    let project = assets_root.parent().unwrap_or(Path::new(""));
     let mut lib = trino_scene::Library::load(project);
     if let Some(e) = lib.errors.first() {
         return Err(format!("scene `{file}`: library error: {e}"));
@@ -2925,11 +2990,7 @@ pub fn bake_scene_with_bounds(
     lib.model_submeshes = submeshes;
     lib.model_maps = maps;
     lib.impostors = crate::impostor::baked(assets_root);
-    let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
-    if let Some(w) = warnings.first() {
-        return Err(format!("scene `{file}`: {w}"));
-    }
-    Ok(blob)
+    Ok(lib)
 }
 
 /// [`bake_scene_for`] as a console bake does it (issue #64): with
@@ -3051,43 +3112,65 @@ pub type ModelMapsMap = std::collections::BTreeMap<String, Vec<Option<trino_core
 /// The maps the manifest gives its models' glTF materials (`[models.x]
 /// maps`, issue #365, ADR 0121), by submesh. Only those models are baked.
 pub fn manifest_model_maps(assets_root: &Path) -> ModelMapsMap {
-    match crate::Manifest::load(&assets_root.join("manifest.toml")) {
-        Ok(manifest) => model_maps(assets_root, &manifest),
-        Err(_) => Default::default(),
-    }
+    let Ok(manifest) = crate::Manifest::load(&assets_root.join("manifest.toml")) else {
+        return Default::default();
+    };
+    let platform = crate::Platform::Pc;
+    model_maps(assets_root, platform, &manifest, &|name, decl| {
+        let source = crate::resolve_source(assets_root, platform, &decl.file).ok()?;
+        bake_model(&source, &decl.options_for(platform, name)).ok()
+    })
 }
 
-/// [`manifest_model_maps`] of a manifest already read.
-pub fn model_maps(assets_root: &Path, manifest: &crate::Manifest) -> ModelMapsMap {
-    let of = |decl: &crate::manifest::ModelDecl| {
-        let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file).ok()?;
-        let blob = bake_model(&source, &decl.options()).ok()?;
-        let mesh = trino_core::Mesh::from_tmdl(&blob).ok()?;
-        let names = material_names(&source);
-        let find = |i: usize| {
-            let by_name = names.get(i).and_then(|n| decl.maps.get(n));
-            by_name.or_else(|| decl.maps.get(&format!("#{i}")))
+/// [`manifest_model_maps`] by whoever has the models baked already: `tmdl`
+/// gives the one a manifest's entry makes.
+pub fn model_maps(
+    assets_root: &Path,
+    platform: crate::Platform,
+    manifest: &crate::Manifest,
+    tmdl: &dyn Fn(&str, &crate::manifest::ModelDecl) -> Option<Vec<u8>>,
+) -> ModelMapsMap {
+    let of = |name: &str, decl: &crate::manifest::ModelDecl| {
+        let blob = tmdl(name, decl)?;
+        let names = std::cell::OnceCell::new();
+        let named = |material: usize| {
+            let names = names.get_or_init(|| {
+                let source = crate::resolve_source(assets_root, platform, &decl.file);
+                source.map(|s| material_names(&s)).unwrap_or_default()
+            });
+            names.get(material).cloned()
         };
-        let surface = |m: Option<&crate::manifest::ModelMaps>| m.map(|m| m.surface());
-        Some(match mesh.submesh_count() {
-            // One surface: the one entry there is.
-            0 => vec![surface(decl.maps.values().next())],
-            n => (0..n)
-                .filter_map(|i| mesh.submesh(i))
-                .map(|r| {
-                    surface(match r.material {
-                        trino_core::NO_MATERIAL => decl.maps.get("#default"),
-                        i => find(i as usize),
-                    })
-                })
-                .collect(),
-        })
+        maps_by_submesh(decl, &blob, &|_, material| named(material))
     };
     let models = manifest.models.iter();
     models
         .filter(|(_, decl)| !decl.maps.is_empty())
-        .filter_map(|(name, decl)| Some((format!("models/{name}"), of(decl)?)))
+        .filter_map(|(name, decl)| Some((format!("models/{name}"), of(name, decl)?)))
         .collect()
+}
+
+/// What each submesh of the baked `tmdl` is shaded by: `name` gives the name
+/// of submesh `i`'s glTF material, whose place in the file comes with it.
+pub fn maps_by_submesh(
+    decl: &crate::manifest::ModelDecl,
+    tmdl: &[u8],
+    name: &dyn Fn(usize, usize) -> Option<String>,
+) -> Option<Vec<Option<trino_core::Surface>>> {
+    let mesh = trino_core::Mesh::from_tmdl(tmdl).ok()?;
+    let of = |i: usize| {
+        let maps = match mesh.submesh(i)?.material {
+            trino_core::NO_MATERIAL => decl.maps.get("#default"),
+            at => name(i, at as usize)
+                .and_then(|n| decl.maps.get(&n))
+                .or_else(|| decl.maps.get(&format!("#{at}"))),
+        };
+        Some(maps?.surface())
+    };
+    Some(match mesh.submesh_count() {
+        // One surface: the one entry there is.
+        0 => vec![decl.maps.values().next().map(|m| m.surface())],
+        n => (0..n).map(of).collect(),
+    })
 }
 
 /// The data maps a glTF's own materials name: what to put in `[models.x]

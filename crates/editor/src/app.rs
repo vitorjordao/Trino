@@ -953,6 +953,8 @@ pub struct App {
     pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
+    /// The manifest and the models `lib.model_maps` was made from.
+    maps_of: (u64, u64),
     pub level: LevelEditor,
     pub animate: bool,
     /// The entities' particle effects play in the views, with the animations.
@@ -1104,6 +1106,8 @@ pub struct App {
     /// it is for.
     pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
     budget_job: crate::later::Later<crate::budget::Budgets>,
+    /// The scene's products as the Scene and Game views draw them (#381).
+    products: [crate::products::Shown; 2],
     /// Ripples dropped on water surfaces from the material inspector
     /// ("Drop a ripple"), aged by the real clock: the views ring them out.
     pub ripples: trino_core::RippleBuffer<{ trino_core::MAX_RIPPLES }>,
@@ -1147,7 +1151,6 @@ impl App {
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
         lib.model_submeshes = project.model_submeshes();
-        lib.model_maps = pipeline::manifest_model_maps(&project.assets_dir());
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -1515,6 +1518,7 @@ impl App {
             assets_folders: HashMap::new(),
             assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
+            maps_of: (0, 0),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
             effects: true,
@@ -1633,6 +1637,7 @@ impl App {
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
             budget_job: Default::default(),
+            products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
@@ -1705,6 +1710,7 @@ impl App {
         ViewInput {
             scene: &self.doc.scene,
             resolved: &self.resolved,
+            products: self.products[0].overlay(),
             project: &self.project,
             selected: self.doc.sel.active().map(Vec::as_slice),
             extra: self.doc.sel.others(),
@@ -1780,6 +1786,20 @@ impl App {
             self.census = (of, std::sync::Arc::new(Census::of(&self.doc.scene)));
         }
         self.census.1.clone()
+    }
+
+    /// The maps the manifest gives the models (`[models.x] maps`) follow its
+    /// text and the models. (A line changed there may bake no other byte.)
+    fn follow_maps(&mut self) {
+        let of = (self.groups.rev(), self.project.generation);
+        if std::mem::replace(&mut self.maps_of, of) == of {
+            return;
+        }
+        let manifest = self.groups.manifest.as_ref();
+        let maps = manifest.map(|m| self.project.model_maps(m));
+        if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
+            self.lib.model_maps = maps;
+        }
     }
 
     /// What is made from the scene depends on: the document, the library and
@@ -1879,6 +1899,44 @@ impl App {
     pub fn all_made(&self, unasked: bool) -> bool {
         let of = self.budgets.as_ref().map(|b| b.0);
         of == Some(self.content()) && self.budget_job.idle() && (unasked || self.groups.idle())
+    }
+
+    /// The products (issue #381) `kind`'s view draws, made for what it shows.
+    pub(crate) fn keep_products(&mut self, ctx: &egui::Context, kind: ViewKind) {
+        let (i, target, content, resolved) = match kind {
+            ViewKind::Scene => (
+                0,
+                trino_scene::Target::Pc,
+                self.kept.content(),
+                &self.resolved,
+            ),
+            ViewKind::Game => {
+                let kept = match self.game_is_pc {
+                    true => &self.kept,
+                    false => &self.kept_game,
+                };
+                let target = self.game_view.target();
+                (1, target, kept.content(), &self.resolved_game)
+            }
+        };
+        let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
+        let consoles = &self.console_models.1;
+        self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
+            let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
+            let models = project.models.values();
+            let models = models.filter_map(|m| match consoles.get(&(target, m.id)) {
+                Some(own) => own.clone().map(|b| (m.logical.clone(), b)),
+                None => Some((m.logical.clone(), m.tmdl.to_vec())),
+            });
+            crate::products::Work {
+                resolved: resolved.clone(),
+                lib: trino_scene::Library::clone(lib),
+                models: models.collect(),
+                root: project.root.clone(),
+                file: file.to_string_lossy().into_owned(),
+                target,
+            }
+        });
     }
 
     /// `budgets` for the scene as it is, or on their way for a large one.
@@ -2003,7 +2061,6 @@ impl App {
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
         self.lib.model_submeshes = self.project.model_submeshes();
-        self.lib.model_maps = pipeline::manifest_model_maps(&self.project.assets_dir());
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -2356,7 +2413,6 @@ impl App {
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
                     self.lib.model_submeshes = self.project.model_submeshes();
-                    self.lib.model_maps = pipeline::manifest_model_maps(&self.project.assets_dir());
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -6970,6 +7026,7 @@ impl eframe::App for App {
             ctx.memory_mut(|m| m.surrender_focus(field));
         }
         self.groups.sync(&self.project.manifest_path());
+        self.follow_maps();
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -7497,6 +7554,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation);
         app.census();
     }
+    app.keep_products(ui.ctx(), kind);
     let open = app.open_instances();
     let open_at = app.opened_at();
     let (resolved, index) = match kind {
@@ -7517,6 +7575,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     let input = ViewInput {
         scene: &app.doc.scene,
         resolved,
+        products: app.products[(kind == ViewKind::Game) as usize].overlay(),
         project: &app.project,
         selected: app.doc.sel.active().map(Vec::as_slice),
         extra: app.doc.sel.others(),

@@ -139,6 +139,7 @@ impl World {
         ViewInput {
             scene: &self.scene,
             resolved: &self.resolved,
+            products: None,
             project: &self.project,
             selected: Some(selected),
             extra,

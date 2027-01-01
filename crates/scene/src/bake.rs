@@ -16,7 +16,7 @@ use trino_core::scene::{
 };
 use trino_core::{Color, Shading, Shape};
 
-use crate::{Library, Scene, Target, resolve_for};
+use crate::{Library, Resolved, Scene, Target, resolve_for};
 
 fn f32s(out: &mut Vec<u8>, v: &[f32]) {
     for x in v {
@@ -38,6 +38,15 @@ pub fn to_tscn(scene: &Scene, lib: &Library) -> (Vec<u8>, Vec<String>) {
 /// bake of each platform writes.
 pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Vec<String>) {
     let resolved = resolve_for(scene, lib, 0.0, target);
+    to_tscn_of(scene, &resolved, &Chunks::default())
+}
+
+/// Chunks the scene's products add to a TSCN (issue #381): `(tag, bytes)`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chunks(pub Vec<([u8; 4], Vec<u8>)>);
+
+/// [`to_tscn_for`] of a scene already resolved (and changed by its products).
+pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u8>, Vec<String>) {
     let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
 
     // The props section (v11, issue #174): written only for a scene that
@@ -46,6 +55,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     // table, ADR 0053): without turned boxes and props the blob is the v9
     // one it always was, byte for byte.
     let mut warnings = resolved.warnings.clone();
+    if !chunks.0.is_empty() {
+        warnings.push("TSCN has no chunk directory: the scene products' chunks are lost".into());
+    }
     let props = match crate::props::write_section(&resolved.props) {
         Ok(bytes) if !resolved.props.is_empty() => Some(bytes),
         Ok(_) => None,
@@ -739,9 +751,8 @@ mod tests {
     #[test]
     fn lod_levels_bake_sorted_and_select_by_distance() {
         let mut scene = Scene::new("t");
-        scene
-            .entities
-            .push(Entity::new("tree").with_model(ModelComponent {
+        scene.entities.push(
+            Entity::new("tree").with_model(ModelComponent {
                 lod: vec![
                     crate::LodDef {
                         distance: 40.0,
@@ -753,9 +764,11 @@ mod tests {
                         path: Some("models/tree-far".into()),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
                 ..ModelComponent::new("models/tree")
-            }));
+            }),
+        );
         let (blob, _) = to_tscn(&scene, &Library::default());
         let blob: &'static [u8] = Box::leak(blob.into_boxed_slice());
         let n = BakedScene::parse(blob).unwrap().find("tree").unwrap();

@@ -1,0 +1,723 @@
+//! Scene products (issue #381, ADR 0129): what a scene's environment fields
+//! make at the bake. Decals cut to the surfaces behind them, painted copies,
+//! merged clusters, proxies and foliage patches. The same code runs for the
+//! PC and Web bake, the console builds, `scene export`, `scene shot`,
+//! `scene budget`, `scene check`, `assets report`, the PC's scene player and
+//! the editor.
+//!
+//! Pure: [`generate`] reads the resolved scene and a [`MeshSource`], nothing
+//! else. No clock, no thread order in the output, `trino_core::math3d` for
+//! every root and sine, ordered maps only.
+//!
+//! Runs and `lod: Auto` are not products: `resolve` expands them to ordinary
+//! items.
+//!
+//! The stages run in this order, each from the original items and [`World`],
+//! never from a mesh an earlier stage made (merge takes the masks' results,
+//! proxies the clusters' nodes).
+
+pub(crate) mod bake;
+mod console;
+mod decals;
+mod foliage;
+mod key;
+mod masks;
+mod merge;
+mod proxy;
+mod stored;
+pub mod world;
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+use trino_core::props::NO_NODE;
+use trino_core::{Mat34, ModelId, ModelParams, NO_CELL, asset_id};
+use trino_scene::art::{ArtItem, FoliageArea, MergeDef};
+use trino_scene::bake::Chunks;
+use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Resolved, Target};
+
+use crate::Manifest;
+pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub use stored::{load as load_saved, save as save_text};
+pub use world::{Placed, World, place};
+
+/// +1 whenever any stage would write other bytes for the same input.
+pub const PRODUCTS_VERSION: u32 = 1;
+
+/// Where a stage's meshes and side files come from.
+pub trait MeshSource: Sync {
+    /// The target's baked TMDL of the model `models/<name>` (its logical
+    /// path): what that target draws.
+    fn tmdl(&self, model: &str) -> Option<Cow<'_, [u8]>>;
+    /// FNV-1a (64 bits) of those bytes.
+    fn hash(&self, model: &str) -> Option<u64> {
+        let bytes = self.tmdl(model)?;
+        let mut h = key::Fnv::new();
+        h.bytes(&bytes);
+        Some(h.0)
+    }
+    /// A side file by project path: `paint/...tpnt`, `assets/foliage/...`,
+    /// `kits/...`. `None`: there is none.
+    fn side(&self, path: &str) -> Option<Cow<'_, [u8]>>;
+}
+
+/// A model of [`DirMeshes`]: its file, read and hashed once.
+struct DirModel {
+    path: PathBuf,
+    bytes: OnceLock<Option<Vec<u8>>>,
+    hash: OnceLock<Option<u64>>,
+}
+
+/// The meshes of a baked folder and the side files of its project.
+pub struct DirMeshes {
+    models: BTreeMap<String, DirModel>,
+    project: PathBuf,
+}
+
+impl DirMeshes {
+    /// From the `index.toml` of the baked folder `out_dir`.
+    pub fn read(out_dir: &Path, project: &Path) -> Result<DirMeshes, String> {
+        Ok(DirMeshes::new(
+            out_dir,
+            project,
+            crate::loader::model_files(out_dir)?,
+        ))
+    }
+
+    /// From `(logical path, file name)` pairs, for a bake that has not
+    /// written its index yet.
+    pub fn new(
+        out_dir: &Path,
+        project: &Path,
+        files: impl IntoIterator<Item = (String, String)>,
+    ) -> DirMeshes {
+        let models = files
+            .into_iter()
+            .map(|(logical, file)| {
+                let model = DirModel {
+                    path: out_dir.join(file),
+                    bytes: OnceLock::new(),
+                    hash: OnceLock::new(),
+                };
+                (logical, model)
+            })
+            .collect();
+        DirMeshes {
+            models,
+            project: project.to_path_buf(),
+        }
+    }
+}
+
+impl MeshSource for DirMeshes {
+    fn tmdl(&self, model: &str) -> Option<Cow<'_, [u8]>> {
+        let m = self.models.get(model)?;
+        m.bytes
+            .get_or_init(|| std::fs::read(&m.path).ok())
+            .as_deref()
+            .map(Cow::Borrowed)
+    }
+
+    fn hash(&self, model: &str) -> Option<u64> {
+        *self.models.get(model)?.hash.get_or_init(|| {
+            let bytes = self.tmdl(model)?;
+            let mut h = key::Fnv::new();
+            h.bytes(&bytes);
+            Some(h.0)
+        })
+    }
+
+    fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        std::fs::read(self.project.join(path)).ok().map(Cow::Owned)
+    }
+}
+
+/// Meshes already in memory, by logical path (`models/<name>`).
+pub struct MapMeshes<'a> {
+    pub models: &'a BTreeMap<String, Vec<u8>>,
+    pub project: &'a Path,
+}
+
+impl MeshSource for MapMeshes<'_> {
+    fn tmdl(&self, model: &str) -> Option<Cow<'_, [u8]>> {
+        self.models.get(model).map(|b| Cow::Borrowed(b.as_slice()))
+    }
+
+    fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        std::fs::read(self.project.join(path)).ok().map(Cow::Owned)
+    }
+}
+
+/// Which stages run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Stages(pub u8);
+
+impl Stages {
+    pub const DECALS: Stages = Stages(1);
+    pub const MASKS: Stages = Stages(2);
+    pub const MERGE: Stages = Stages(4);
+    pub const PROXIES: Stages = Stages(8);
+    pub const FOLIAGE: Stages = Stages(16);
+    pub const ALL: Stages = Stages(31);
+
+    pub fn has(self, stage: Stages) -> bool {
+        self.0 & stage.0 != 0
+    }
+}
+
+/// What to make, for which target, from what.
+pub struct Request<'a> {
+    /// [`scene_name`]: names the products.
+    pub scene: &'a str,
+    pub target: Target,
+    pub lib: &'a Library,
+    pub manifest: &'a Manifest,
+    pub meshes: &'a dyn MeshSource,
+    pub stages: Stages,
+    /// The editor's: a run cancelled returns `None` from
+    /// [`generate_or_stop`].
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Decal,
+    Paint,
+    Cluster,
+    Proxy,
+    Foliage,
+}
+
+impl Kind {
+    const ALL: [Kind; 5] = [
+        Kind::Decal,
+        Kind::Paint,
+        Kind::Cluster,
+        Kind::Proxy,
+        Kind::Foliage,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Decal => "decal",
+            Kind::Paint => "paint",
+            Kind::Cluster => "cluster",
+            Kind::Proxy => "proxy",
+            Kind::Foliage => "foliage",
+        }
+    }
+
+    fn from_index(i: u8) -> Result<Kind, String> {
+        let found = Kind::ALL.get(i as usize).copied();
+        found.ok_or_else(|| format!("products: no kind {i}"))
+    }
+}
+
+/// A mesh a stage made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenModel {
+    /// [`gen_name`].
+    pub name: String,
+    pub id: ModelId,
+    pub kind: Kind,
+    pub tmdl: Vec<u8>,
+    pub hash: u64,
+    /// The asset groups it loads with ([`groups_for`]); empty = boot.
+    pub groups: Vec<String>,
+    pub tris: u32,
+    /// How many items it stands for.
+    pub from: u32,
+}
+
+/// A node a stage adds: plain data, stored with the bake unit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenNode {
+    pub name: String,
+    pub matrix: Mat34,
+    /// Into [`Products::models`].
+    pub model: usize,
+    pub cell: u8,
+    pub material: Option<String>,
+    pub params: ModelParams,
+    /// `(distance, model)`, into [`Products::models`]; `None` = cull.
+    pub lod: Vec<(f32, Option<usize>)>,
+    /// Into [`Products::blobs`].
+    pub blob: Option<usize>,
+}
+
+/// Data a stage made that is no mesh: `TPNM` masks, `TFOL` patches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenBlob {
+    pub name: String,
+    pub id: u32,
+    pub format: &'static str,
+    pub bytes: Vec<u8>,
+    pub groups: Vec<String>,
+}
+
+/// What happens to an item of the resolved scene.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// It leaves the export: a static item with nothing else on it, that no
+    /// prop refers to.
+    Drop,
+    /// It stays a marker: its collider, sound, props, name, cell.
+    NoModel,
+    /// It draws `models[model]` instead (a console's painted copy).
+    Model { model: usize, lod: Vec<LodItem> },
+    /// It draws its own model with `blobs[blob]` as its mask stream (PC,
+    /// Web): hosts read it from [`Products::edits`].
+    Mask { blob: usize },
+}
+
+/// What one stage did.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StageReport {
+    pub stage: String,
+    pub inputs: u32,
+    pub tris_in: u64,
+    pub tris_out: u64,
+    pub draws_before: u32,
+    pub draws_after: u32,
+    pub bytes: u64,
+    /// What it decided, a line each.
+    pub decisions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub stages: Vec<StageReport>,
+}
+
+/// An error, in `scene check`, the bake and `scene export` alike.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    /// The entity's index path.
+    pub owner: Vec<usize>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Products {
+    pub key: u64,
+    /// Ascending by name.
+    pub models: Vec<GenModel>,
+    /// Ascending by name.
+    pub blobs: Vec<GenBlob>,
+    /// Ascending by item index, at most one per item.
+    pub edits: Vec<(u32, Edit)>,
+    /// Appended after the items, in stage order then name order; [`apply`]
+    /// makes each a draw item with an empty `owner`.
+    pub nodes: Vec<GenNode>,
+    /// The TSCN chunks the products need.
+    pub chunks: Chunks,
+    pub report: Report,
+    pub problems: Vec<Problem>,
+}
+
+/// What a stage reads.
+#[allow(dead_code)] // Read by the stages as their lanes fill them.
+pub(crate) struct Input<'w, 'r> {
+    pub resolved: &'w Resolved,
+    pub req: &'w Request<'r>,
+    pub world: &'w World<'w>,
+}
+
+/// A product's logical path, `scenes/<scene>/gen/<kind>-<8 hex>`: the hex is
+/// its identity (not a running number), so one more product renames no
+/// other.
+pub fn gen_name(scene: &str, kind: Kind, identity: &str) -> String {
+    format!(
+        "scenes/{scene}/gen/{}-{:08x}",
+        kind.name(),
+        asset_id(identity)
+    )
+}
+
+/// The name of the scene at `file` (relative to the project): its
+/// `[scenes.<name>]` key, else the path without `scenes/` and `.scene.ron`.
+pub fn scene_name<'a>(manifest: &'a Manifest, file: &'a str) -> &'a str {
+    let declared = manifest.scenes.iter().find(|(_, d)| d.file == file);
+    match declared {
+        Some((name, _)) => name,
+        None => {
+            let file = file.strip_prefix("scenes/").unwrap_or(file);
+            file.strip_suffix(".scene.ron").unwrap_or(file)
+        }
+    }
+}
+
+/// Whether an item's fields make a product.
+fn makes(item: &DrawItem) -> bool {
+    let Some(a) = &item.art else { return false };
+    a.decal.is_some()
+        || a.paint.is_some()
+        || !a.auto_masks.is_empty()
+        || a.foliage.is_some()
+        || a.proxy.is_some()
+        || (a.fixed && a.merge != MergeDef::Never && item.model.is_some())
+}
+
+/// The files beside the meshes that an item's fields name.
+fn side_files(art: &ArtItem) -> Vec<String> {
+    let mut files = Vec::new();
+    if let Some(paint) = &art.paint {
+        files.push(format!("{paint}.tpnt"));
+    }
+    if let Some(f) = &art.foliage {
+        files.push(f.rules.clone());
+        if let FoliageArea::Map { file, .. } = &f.area {
+            files.push(format!("assets/foliage/{file}"));
+        }
+    }
+    files
+}
+
+/// Whether the scene makes any product: cheap, for every caller to ask first.
+pub fn wanted(resolved: &Resolved) -> bool {
+    resolved.items.iter().any(makes)
+}
+
+/// The key of the products of `resolved` (design §1.7): equal keys, equal
+/// products.
+pub fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
+    key::key(resolved, req)
+}
+
+/// The products of the resolved scene. A scene that wants none gets the
+/// empty default.
+pub fn generate(resolved: &Resolved, req: &Request<'_>) -> Products {
+    generate_or_stop(resolved, req).unwrap_or_default()
+}
+
+/// [`generate`], `None` when [`Request::cancel`] was set.
+pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Products> {
+    let stopped = || req.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    if stopped() {
+        return None;
+    }
+    if !wanted(resolved) {
+        return Some(Products::default());
+    }
+    let mut out = Products {
+        key: key(resolved, req),
+        ..Products::default()
+    };
+    let world = World::new(resolved, req.meshes);
+    let input = Input {
+        resolved,
+        req,
+        world: &world,
+    };
+    type Stage = fn(&Input<'_, '_>, &mut Products);
+    let stages: [(Stages, Stage); 5] = [
+        (Stages::DECALS, decals::run),
+        (Stages::MASKS, masks::run),
+        (Stages::MERGE, merge::run),
+        (Stages::PROXIES, proxy::run),
+        (Stages::FOLIAGE, foliage::run),
+    ];
+    for (stage, run) in stages {
+        if stopped() {
+            return None;
+        }
+        if req.stages.has(stage) {
+            run(&input, &mut out);
+        }
+    }
+    finish(&mut out);
+    (!stopped()).then_some(out)
+}
+
+/// Sort what the stages made, point the edits and nodes at the new places,
+/// and say what clashes.
+fn finish(p: &mut Products) {
+    fn sort<T>(v: &mut Vec<T>, name: impl Fn(&T) -> &str) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..v.len()).collect();
+        order.sort_by(|&a, &b| name(&v[a]).cmp(name(&v[b])).then(a.cmp(&b)));
+        let mut new_of_old = vec![0; v.len()];
+        for (new, &old) in order.iter().enumerate() {
+            new_of_old[old] = new;
+        }
+        let mut taken: Vec<Option<T>> = std::mem::take(v).into_iter().map(Some).collect();
+        v.extend(order.iter().filter_map(|&old| taken[old].take()));
+        new_of_old
+    }
+    let model = sort(&mut p.models, |m| &m.name);
+    let blob = sort(&mut p.blobs, |b| &b.name);
+    // (An index past the list is a stage's bug; it stays past it.)
+    let at = |map: &[usize], i: usize| map.get(i).copied().unwrap_or(i);
+    for (_, e) in &mut p.edits {
+        match e {
+            Edit::Model { model: m, .. } => *m = at(&model, *m),
+            Edit::Mask { blob: b } => *b = at(&blob, *b),
+            Edit::Drop | Edit::NoModel => {}
+        }
+    }
+    for n in &mut p.nodes {
+        n.model = at(&model, n.model);
+        n.blob = n.blob.map(|b| at(&blob, b));
+        for (_, m) in &mut n.lod {
+            *m = m.map(|m| at(&model, m));
+        }
+    }
+    p.edits.sort_by_key(|(item, _)| *item);
+    let mut clashes = Vec::new();
+    for pair in p.edits.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            clashes.push(format!("two scene products change item {}", pair[0].0));
+        }
+    }
+    let names = p.models.iter().map(|m| &m.name);
+    let mut names: Vec<&String> = names.chain(p.blobs.iter().map(|b| &b.name)).collect();
+    names.sort();
+    for pair in names.windows(2) {
+        if pair[0] == pair[1] {
+            clashes.push(format!("two scene products are named `{}`", pair[0]));
+        }
+    }
+    p.problems
+        .extend(clashes.into_iter().map(|message| Problem {
+            owner: Vec::new(),
+            message,
+        }));
+}
+
+/// Put the products in the resolved scene: the edits in place, the nodes
+/// after the items, dropped items out. The original items keep their order,
+/// and the props' node indices follow.
+pub fn apply(resolved: &mut Resolved, products: &Products) {
+    let n = resolved.items.len();
+    // Each item's node index before.
+    let mut next = 0u32;
+    let before: Vec<Option<u32>> = resolved
+        .items
+        .iter()
+        .map(|i| {
+            i.exported().then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect();
+    let mut dropped = vec![false; n];
+    for (index, edit) in &products.edits {
+        let i = *index as usize;
+        let Some(item) = resolved.items.get_mut(i) else {
+            continue;
+        };
+        match edit {
+            Edit::Drop => dropped[i] = true,
+            Edit::NoModel => {
+                item.model = None;
+                item.lod.clear();
+                item.surfaces.clear();
+                item.liquid = None;
+                item.toon = None;
+                item.surface = None;
+                item.sets.clear();
+            }
+            Edit::Model { model, lod } => {
+                if let Some(m) = products.models.get(*model) {
+                    item.model = Some((m.id, m.name.clone()));
+                    item.lod.clone_from(lod);
+                }
+            }
+            Edit::Mask { .. } => {}
+        }
+    }
+    // Node indices after, for what the props refer to.
+    let mut next = 0u32;
+    let mut after = Vec::new();
+    for (i, item) in resolved.items.iter().enumerate() {
+        let new = (!dropped[i] && item.exported()).then(|| {
+            next += 1;
+            next - 1
+        });
+        if let Some(old) = before[i] {
+            if after.len() <= old as usize {
+                after.resize(old as usize + 1, NO_NODE);
+            }
+            after[old as usize] = new.unwrap_or(NO_NODE);
+        }
+    }
+    let moved = |i: u32| after.get(i as usize).copied().unwrap_or(NO_NODE);
+    for p in &mut resolved.props {
+        p.node = moved(p.node);
+        remap(&mut p.fields, &moved);
+    }
+    resolved.props.retain(|p| p.node != NO_NODE);
+    // And the item indices `art` holds.
+    let mut kept = 0u32;
+    let place: Vec<Option<u32>> = dropped
+        .iter()
+        .map(|&d| {
+            (!d).then(|| {
+                kept += 1;
+                kept - 1
+            })
+        })
+        .collect();
+    if dropped.contains(&true) {
+        let moved = |i: u32| place.get(i as usize).copied().flatten();
+        for item in &mut resolved.items {
+            if let Some(art) = &mut item.art {
+                art.proxy_root = art.proxy_root.and_then(moved);
+                art.run = art.run.and_then(moved);
+            }
+        }
+        let mut i = 0;
+        resolved.items.retain(|_| {
+            i += 1;
+            !dropped[i - 1]
+        });
+    }
+    for node in &products.nodes {
+        let Some(m) = products.models.get(node.model) else {
+            continue;
+        };
+        let lod = node
+            .lod
+            .iter()
+            .map(|&(distance, model)| LodItem {
+                distance,
+                draw: match model.and_then(|i| products.models.get(i)) {
+                    Some(m) => LodDraw::Model(m.id, m.name.clone()),
+                    None => LodDraw::Cull,
+                },
+            })
+            .collect();
+        resolved
+            .items
+            .push(generated(node, (m.id, m.name.clone()), lod));
+    }
+}
+
+fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
+    let node = |n: &mut u32| {
+        if *n != NO_NODE {
+            *n = moved(*n);
+        }
+    };
+    for f in fields {
+        match &mut f.value {
+            PropValue::Entity(n) => node(n),
+            PropValue::Entities(v) => v.iter_mut().for_each(node),
+            PropValue::Struct(s) => remap(s, moved),
+            PropValue::Structs(v) => v.iter_mut().for_each(|s| remap(s, moved)),
+            // (A block is its entry in the props section, which stays.)
+            _ => {}
+        }
+    }
+}
+
+/// The draw item of a generated node: a model and nothing else.
+fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> DrawItem {
+    DrawItem {
+        owner: Vec::new(),
+        name: node.name.clone(),
+        tags: Vec::new(),
+        matrix: node.matrix,
+        model: Some(model),
+        params: node.params,
+        material: node.material.clone(),
+        sprite: None,
+        collider: None,
+        lod,
+        sound: None,
+        cell: node.cell,
+        vis: None,
+        receiver: None,
+        glow: None,
+        light: None,
+        particles: None,
+        camera: None,
+        character: None,
+        anim_graph: None,
+        from_prefab: false,
+        semantic: [0; 4],
+        semantic_names: Default::default(),
+        outline: None,
+        props: None,
+        more_props: Vec::new(),
+        surfaces: Vec::new(),
+        liquid: None,
+        toon: None,
+        surface: None,
+        sets: Vec::new(),
+        alpha_cutoff: None,
+        art: None,
+    }
+}
+
+/// The asset groups of a product: a product of one cell loads with that
+/// cell's first group, any other with its scene's own.
+pub fn groups_for(
+    manifest: &Manifest,
+    scene_logical: &str,
+    cell_groups: &[Vec<String>],
+    cell: Option<u8>,
+) -> Vec<String> {
+    let first = cell
+        .filter(|&c| c != NO_CELL)
+        .and_then(|c| cell_groups.get(c as usize))
+        .and_then(|g| g.first());
+    match first {
+        Some(g) if g == crate::groups::BOOT => Vec::new(),
+        Some(g) => vec![g.clone()],
+        None => manifest.bundles_of(scene_logical),
+    }
+}
+
+/// What every bake calls: resolve the scene `file` of `project`, make its
+/// products, apply them and write the TSCN. `grade`: a console's
+/// `bake_grading` LUT. Any warning or product problem is an error.
+pub fn bake_scene(
+    project: &Path,
+    file: &str,
+    req: &Request<'_>,
+    grade: Option<&trino_core::Lut<'_>>,
+) -> Result<(Vec<u8>, Products), String> {
+    let (scene, mut resolved) = resolve_scene(project, file, req.lib, req.target, grade)?;
+    let products = generate(&resolved, req);
+    let blob = write_tscn(file, &scene, &mut resolved, &products)?;
+    Ok((blob, products))
+}
+
+/// The scene `file` of `project`, graded, and resolved for `target`.
+pub(crate) fn resolve_scene(
+    project: &Path,
+    file: &str,
+    lib: &Library,
+    target: Target,
+    grade: Option<&trino_core::Lut<'_>>,
+) -> Result<(trino_scene::Scene, Resolved), String> {
+    let mut scene = trino_scene::Scene::load(&project.join(file))?;
+    if let Some(lut) = grade {
+        scene.environment = scene.environment.graded(lut);
+    }
+    let resolved = trino_scene::resolve_for(&scene, lib, 0.0, target);
+    Ok((scene, resolved))
+}
+
+/// Apply the products and write the TSCN of a [`resolve_scene`].
+pub(crate) fn write_tscn(
+    file: &str,
+    scene: &trino_scene::Scene,
+    resolved: &mut Resolved,
+    products: &Products,
+) -> Result<Vec<u8>, String> {
+    if let Some(p) = products.problems.first() {
+        return Err(format!("scene `{file}`: {}", p.message));
+    }
+    apply(resolved, products);
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, resolved, &products.chunks);
+    match warnings.first() {
+        Some(w) => Err(format!("scene `{file}`: {w}")),
+        None => Ok(blob),
+    }
+}

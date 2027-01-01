@@ -200,6 +200,20 @@ impl Project {
         self.models.values().map(count).collect()
     }
 
+    /// What `manifest` gives each model's submeshes to be shaded by
+    /// (`Library::model_maps`), of the models as they are loaded.
+    pub fn model_maps(&self, manifest: &pipeline::Manifest) -> pipeline::ModelMapsMap {
+        let models = manifest.models.iter().filter(|(_, d)| !d.maps.is_empty());
+        models
+            .filter_map(|(name, decl)| {
+                let m = self.models.get(&format!("models/{name}"))?;
+                let called = |i: usize, _| m.submeshes.get(i).cloned();
+                let maps = pipeline::maps_by_submesh(decl, &m.tmdl, &called)?;
+                Some((m.logical.clone(), maps))
+            })
+            .collect()
+    }
+
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).
     pub fn model_bounds(&self) -> BTreeMap<String, trino_scene::ModelBounds> {
         self.models

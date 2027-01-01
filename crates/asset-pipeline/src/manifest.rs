@@ -214,10 +214,18 @@ pub struct BlobDecl {
     /// #64), the mood a PC or Web build gets from the post stack.
     #[serde(default)]
     pub bake_grading: bool,
+    /// `[scenes.*]` only: `false` bakes the scene's products (issue #381)
+    /// and no TSCN, for a game that ships exported code.
+    #[serde(default = "yes")]
+    pub blob: bool,
     /// Where this asset came from (`crate::origin`, issue #403). Read by tools
     /// only: never affects baked bytes or the bake record.
     #[serde(default)]
     pub origin: crate::origin::OriginField,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -841,6 +849,7 @@ impl Manifest {
         }
         manifest
             .check_grading()
+            .and_then(|_| manifest.check_blob_key())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         manifest
             .check_groups()
@@ -928,6 +937,22 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// `blob = false` is a scene's key.
+    fn check_blob_key(&self) -> Result<(), String> {
+        for (section, decls) in [
+            ("blobs", &self.blobs),
+            ("particles", &self.particles),
+            ("luts", &self.luts),
+        ] {
+            if let Some((name, _)) = decls.iter().find(|(_, d)| !d.blob) {
+                return Err(format!(
+                    "[{section}.{name}]: `blob = false` is for [scenes.*] only"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Every `grading` names a declared LUT; `bake_grading` is on scenes
     /// only.
     fn check_grading(&self) -> Result<(), String> {

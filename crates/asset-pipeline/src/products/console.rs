@@ -1,0 +1,107 @@
+//! A scene of a console bake (`cargo xtask build n64|3ds`): its TSCN per
+//! hardware tier, and the files its products add to the image.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use trino_core::{HwTier, asset_id};
+
+use super::{MapMeshes, Products, Request, Stages, bake_scene, scene_name};
+use crate::{Manifest, Platform, TierBlob, manifest::BlobDecl};
+
+/// A file a product adds to a console image.
+pub struct ConsoleFile {
+    /// [`super::gen_name`].
+    pub logical: String,
+    pub id: u32,
+    /// The index.tsv kind: `model` (a TMDL) or `blob`.
+    pub kind: &'static str,
+    /// `None`: both tiers load it.
+    pub tier: Option<HwTier>,
+    pub bytes: Vec<u8>,
+    /// Empty = boot.
+    pub groups: Vec<String>,
+}
+
+pub struct ConsoleScene {
+    pub tscn: Vec<TierBlob>,
+    /// In name order, a `base` before its `expanded` twin.
+    pub files: Vec<ConsoleFile>,
+}
+
+/// Bake the scene `decl` for a console, graded when it asks, with the
+/// products made from `models` (the image's TMDL by logical path).
+pub fn console_scene(
+    assets_root: &Path,
+    manifest: &Manifest,
+    decl: &BlobDecl,
+    platform: Platform,
+    models: &BTreeMap<String, Vec<u8>>,
+) -> Result<ConsoleScene, String> {
+    let project = assets_root.parent().unwrap_or(Path::new(""));
+    let lut = crate::model::scene_grading(assets_root, manifest, decl, platform)?;
+    let lut = lut.as_deref().map(trino_core::Lut::parse).transpose();
+    let lut = lut.map_err(|e| format!("{}: {e:?}", decl.file))?;
+    let (bounds, submeshes) = crate::model::manifest_model_facts(assets_root);
+    // (No console draws a surface with maps.)
+    let maps = Default::default();
+    let lib = crate::model::scene_library(assets_root, &decl.file, bounds, submeshes, maps)?;
+    let meshes = MapMeshes { models, project };
+    let scene = scene_name(manifest, &decl.file);
+    // Base first, then the expanded tier (`tier_twins`' order).
+    let mut made: Vec<Products> = Vec::new();
+    let tscn = crate::tier_twins(platform, |target| {
+        let req = Request {
+            scene,
+            target,
+            lib: &lib,
+            manifest,
+            meshes: &meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        let (blob, products) = bake_scene(project, &decl.file, &req, lut.as_ref())?;
+        made.push(products);
+        Ok(blob)
+    })?;
+    Ok(ConsoleScene {
+        tscn,
+        files: files(&made),
+    })
+}
+
+/// One untagged file where the tiers made the same bytes, else one a tier.
+fn files(made: &[Products]) -> Vec<ConsoleFile> {
+    type Of<'a> = (&'static str, &'a [u8], &'a [String]);
+    // Logical name → what each tier made of it.
+    let mut named: BTreeMap<&str, [Option<Of<'_>>; 2]> = BTreeMap::new();
+    for (tier, products) in made.iter().enumerate().take(2) {
+        for m in &products.models {
+            named.entry(&m.name).or_default()[tier] = Some(("model", &m.tmdl, &m.groups));
+        }
+        for b in &products.blobs {
+            named.entry(&b.name).or_default()[tier] = Some(("blob", &b.bytes, &b.groups));
+        }
+    }
+    let mut out = Vec::new();
+    for (name, [base, expanded]) in named {
+        let file = |tier: Option<HwTier>, (kind, bytes, groups): Of<'_>| ConsoleFile {
+            logical: name.to_string(),
+            id: asset_id(name),
+            kind,
+            tier,
+            bytes: bytes.to_vec(),
+            groups: groups.to_vec(),
+        };
+        let one_tier = made.len() < 2;
+        match (base, expanded) {
+            (Some(b), _) if one_tier => out.push(file(None, b)),
+            (Some(b), Some(e)) if b.1 == e.1 => out.push(file(None, b)),
+            (b, e) => {
+                out.extend(b.map(|b| file(Some(HwTier::Base), b)));
+                out.extend(e.map(|e| file(Some(HwTier::Expanded), e)));
+            }
+        }
+    }
+    out
+}

@@ -386,6 +386,8 @@ pub fn plan_of_the_rest(
     }
     let mut bounds = BTreeMap::new();
     let mut submeshes = BTreeMap::new();
+    // What the scenes' products are made from (issue #381).
+    let mut baked_models = BTreeMap::new();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
         // Not in this build, or only on the other tier.
@@ -405,6 +407,7 @@ pub fn plan_of_the_rest(
             submeshes.insert(logical.clone(), ranges);
         }
         add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
+        baked_models.insert(logical, blob);
     }
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
@@ -428,18 +431,67 @@ pub fn plan_of_the_rest(
     if let Some(e) = library.iter().flat_map(|lib| &lib.errors).next() {
         return Err(format!("library error: {e}"));
     }
-    let maps = crate::model::model_maps(assets_root, &manifest);
+    let mut generated = Vec::new();
+    // (No console draws a surface with maps.)
+    let maps = match platform {
+        Platform::Pc | Platform::Web => {
+            crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
+                baked_models.get(&format!("models/{name}")).cloned()
+            })
+        }
+        _ => Default::default(),
+    };
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
-        match crate::model::bake_scene_with_bounds(
+        let made = crate::model::scene_library(
             assets_root,
             &decl.file,
             bounds.clone(),
             submeshes.clone(),
             maps.clone(),
-            target,
-        ) {
-            Ok(blob) => add(&logical, "blob", MemoryCategory::Data, blob.len() as u64),
+        )
+        .and_then(|lib| {
+            let meshes = crate::products::MapMeshes {
+                models: &baked_models,
+                project,
+            };
+            let req = crate::products::Request {
+                scene: name,
+                target,
+                lib: &lib,
+                manifest: &manifest,
+                meshes: &meshes,
+                stages: crate::products::Stages::ALL,
+                cancel: None,
+            };
+            crate::products::bake_scene(project, &decl.file, &req, None)
+        });
+        match made {
+            Ok((blob, products)) => {
+                if decl.blob {
+                    add(&logical, "blob", MemoryCategory::Data, blob.len() as u64);
+                }
+                let models = products.models.into_iter();
+                let models = models.map(|m| (m.name, "model", m.tmdl.len(), m.groups));
+                let blobs = products.blobs.into_iter();
+                let blobs = blobs.map(|b| (b.name, "blob", b.bytes.len(), b.groups));
+                for (logical, kind, bytes, mut groups) in models.chain(blobs) {
+                    if groups.is_empty() {
+                        groups.push(crate::groups::BOOT.to_string());
+                    }
+                    let category = match kind {
+                        "model" => MemoryCategory::Meshes,
+                        _ => MemoryCategory::Data,
+                    };
+                    generated.push(AssetMemory {
+                        logical,
+                        kind,
+                        category,
+                        groups,
+                        bytes: bytes as u64,
+                    });
+                }
+            }
             Err(why) => unbaked.push((decl.file.clone(), why)),
         }
     }
@@ -470,6 +522,7 @@ pub fn plan_of_the_rest(
             b.bytes.len() as u64,
         );
     }
+    assets.extend(generated);
     let plan = MemoryPlan {
         platform,
         tier,

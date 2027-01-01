@@ -1,0 +1,185 @@
+//! The key of a scene's products (design §1.7): a hash of everything the
+//! stages read. A bake unit with the same key wrote the same files.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use trino_core::props::NO_NODE;
+use trino_scene::{DrawItem, PropField, PropValue, Resolved};
+
+use super::world::{facts, solid_item};
+use super::{PRODUCTS_VERSION, Request, makes, side_files};
+
+/// FNV-1a, 64 bits; what is written as text goes in as its bytes.
+pub(crate) struct Fnv(pub u64);
+
+impl Fnv {
+    pub fn new() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+
+    pub fn bytes(&mut self, b: &[u8]) {
+        for &x in b {
+            self.0 ^= x as u64;
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    pub fn u32(&mut self, v: u32) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    pub fn u64(&mut self, v: u64) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    /// A string with its length, so two never run into one.
+    pub fn str(&mut self, s: &str) {
+        self.u32(s.len() as u32);
+        self.bytes(s.as_bytes());
+    }
+}
+
+impl std::fmt::Write for Fnv {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.bytes(s.as_bytes());
+        Ok(())
+    }
+}
+
+/// [`super::key`].
+pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
+    let mut h = Fnv::new();
+    h.u32(PRODUCTS_VERSION);
+    h.u32(req.target.index() as u32);
+    h.bytes(&[req.stages.0]);
+    // The merge's cost model.
+    if matches!(
+        req.target,
+        trino_scene::Target::N64 | trino_scene::Target::N64Expanded
+    ) {
+        h.u32(trino_core::perf::N64_COST.us_per_rsp_draw.to_bits());
+    }
+    // Where a product goes (`groups_for`).
+    let _ = write!(
+        h,
+        "{:?}{:?}",
+        resolved.cell_groups,
+        req.manifest.bundles_of(&format!("scenes/{}", req.scene))
+    );
+    // What a prop refers to can't be dropped.
+    let referred = referred(resolved);
+    let mut models: BTreeMap<&str, Option<(u64, bool)>> = BTreeMap::new();
+    for (i, item) in resolved.items.iter().enumerate() {
+        let model = item.model.as_ref().and_then(|(_, name)| {
+            *models.entry(name.as_str()).or_insert_with(|| {
+                // (The hash counts even for bytes that hold no mesh.)
+                let hash = req.meshes.hash(name)?;
+                let mesh = req.meshes.tmdl(name);
+                let opaque = mesh.and_then(|b| facts(&b)).is_some_and(|f| f.1);
+                Some((hash, opaque))
+            })
+        });
+        if !makes(item) && !solid_item(item, model.is_some_and(|m| m.1)) {
+            continue;
+        }
+        // (The edits name items by index.)
+        h.u32(i as u32);
+        hash_item(&mut h, item, model.map(|m| m.0), referred.contains(&i), req);
+    }
+    h.0
+}
+
+fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, req: &Request<'_>) {
+    h.str(&item.name);
+    for row in &item.matrix.m {
+        for v in row {
+            h.u32(v.to_bits());
+        }
+    }
+    h.bytes(&[item.cell]);
+    h.str(item.model.as_ref().map_or("", |(_, n)| n.as_str()));
+    h.u64(model.unwrap_or(0));
+    h.str(item.material.as_deref().unwrap_or(""));
+    // (The clip's time changes every frame and no stage reads it.)
+    let mut params = item.params;
+    let moves = params.anim.take().is_some();
+    let _ = write!(
+        h,
+        "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+        item.surfaces,
+        item.surface,
+        item.sets,
+        item.alpha_cutoff,
+        item.lod,
+        item.tags,
+        item.collider,
+        item.art,
+        item.props.is_some(),
+    );
+    // What keeps an item from being dropped.
+    for held in [
+        referred,
+        moves,
+        item.sprite.is_some(),
+        item.sound.is_some(),
+        item.light.is_some(),
+        item.glow.is_some(),
+        item.vis.is_some(),
+        item.camera.is_some(),
+        item.particles.is_some(),
+        item.character.is_some(),
+        item.anim_graph.is_some(),
+        item.receiver.is_some(),
+        item.liquid.is_some(),
+    ] {
+        h.bytes(&[held as u8]);
+    }
+    let Some(art) = &item.art else { return };
+    if let Some(decal) = &art.decal {
+        let _ = write!(h, "{:?}", req.lib.materials.get(&decal.material));
+    }
+    for path in side_files(art) {
+        h.str(&path);
+        match req.meshes.side(&path) {
+            Some(bytes) => {
+                h.u32(bytes.len() as u32);
+                h.bytes(&bytes);
+            }
+            None => h.u32(u32::MAX),
+        }
+    }
+}
+
+/// The items a prop of some entity refers to.
+fn referred(resolved: &Resolved) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    for p in &resolved.props {
+        walk(&p.fields, &mut nodes);
+    }
+    let mut out = BTreeSet::new();
+    let mut next = 0u32;
+    for (i, item) in resolved.items.iter().enumerate() {
+        if item.exported() {
+            if nodes.contains(&next) {
+                out.insert(i);
+            }
+            next += 1;
+        }
+    }
+    out
+}
+
+fn walk(fields: &[PropField<u32>], out: &mut BTreeSet<u32>) {
+    for f in fields {
+        match &f.value {
+            PropValue::Entity(n) if *n != NO_NODE => {
+                out.insert(*n);
+            }
+            PropValue::Entities(v) => out.extend(v.iter().copied().filter(|&n| n != NO_NODE)),
+            PropValue::Struct(s) => walk(s, out),
+            PropValue::Structs(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+}

@@ -1017,7 +1017,8 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
                     },
                     ..Default::default()
                 },
-            ],
+            ]
+            .into(),
             ..trino_scene::ModelComponent::new("models/c64_boar")
         });
         h.state_mut().cmds.push(Cmd::Create {

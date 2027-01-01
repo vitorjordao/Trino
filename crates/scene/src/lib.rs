@@ -32,6 +32,7 @@
 
 pub mod access;
 pub mod anim;
+pub mod art;
 pub mod authored;
 pub mod bake;
 pub mod budget;
@@ -99,7 +100,10 @@ use trino_core::SpriteId;
 /// v15: a particle effect and a camera on an entity (`particles`, `camera`,
 /// issue #339, ADR 0107). v14: more types of field in the blocks (issue #326, ADR 0098): `Enum`,
 /// `Flags`, `Struct`, `Block`, `Curve`.
-/// v13: several blocks of props on an entity, each on or off (`blocks`, issue
+/// v18: the environment fields of issue #381 ([`art`]: `static`, `merge`,
+/// `proxy`, `decal`, `paint`, `auto_masks`, `kit`, `run`, `loosen`,
+/// `foliage`, `ground`, `lod: Auto` and their platform choices). v17: a level's
+/// `parts` (issue #337). v13: several blocks of props on an entity, each on or off (`blocks`, issue
 /// #325, ADR 0097). v12: an exact rotation beside the angles (`transform.quat`, issue #327,
 /// ADR 0096). v11: what a prefab instance can change in a part grows (its place, its
 /// shadow, its collider: issue #175, ADR 0092). v10: a `light` on an entity (issue #176, ADR 0088). v9: typed game data on entities (`props`, issue #174, ADR 0053): a
@@ -127,7 +131,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 17;
+pub const SCENE_VERSION: u32 = 18;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -1273,6 +1277,56 @@ pub struct Entity {
     /// and baked scenes and the editor's simulation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<OutlineComponent>,
+    /// Never moves, and is the scenery's to bake (v18, issue #381): written
+    /// `static: true`. Inherited; `false` takes a subtree out.
+    #[serde(
+        rename = "static",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub fixed: Option<bool>,
+    /// Whether its draws may be joined with others'. Inherited (v18).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub merge: Option<art::MergeDef>,
+    /// What its subtree, a building, is drawn as from far away (v18).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub proxy: Option<art::ProxyDef>,
+    /// A material projected on what is behind it (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal: Option<art::DecalDef>,
+    /// The paint over its model, a `.tpnt` file without the extension (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<String>,
+    /// Masks computed at the bake, under the paint (v18).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_masks: Vec<art::AutoMask>,
+    /// The part of a kit it was placed from (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<art::KitRef>,
+    /// A kit's run placed along one of its props (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<art::RunDef>,
+    /// A seeded turn, offset and scale over its transform (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loosen: Option<art::LoosenDef>,
+    /// Plants scattered over an area of it (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage: Option<art::FoliageDef>,
+    /// The ground it is (v18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground: Option<String>,
     /// An animation graph that animates its model (issue #65): Play and
     /// the scene player run it with no game code. Not in TSCN or the
     /// exported code yet: a console game drives its graph itself.
@@ -1328,6 +1382,17 @@ impl Entity {
             camera: None,
             character: None,
             outline: None,
+            fixed: None,
+            merge: None,
+            proxy: None,
+            decal: None,
+            paint: None,
+            auto_masks: Vec::new(),
+            kit: None,
+            run: None,
+            loosen: None,
+            foliage: None,
+            ground: None,
             anim_graph: None,
             props: None,
             blocks: Vec::new(),
@@ -1570,8 +1635,9 @@ pub struct ModelComponent {
     /// fake objects make good far levels), an `impostor` (a pre-rendered
     /// billboard, 2 triangles) or nothing. Sorted by distance on resolve;
     /// each level can move or drop out per platform.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lod: Vec<LodDef>,
+    /// `Auto` or `Auto(..)` (v18) asks the engine to make them.
+    #[serde(default, skip_serializing_if = "art::LodChain::is_default")]
+    pub lod: art::LodChain,
     /// Colors of the model's color slots (issue #96): a semantic color of
     /// `assets/palettes.ron`, which follows the player's color-vision mode,
     /// or a literal color. Slots left out keep their baked color.
@@ -1770,7 +1836,7 @@ impl ModelComponent {
             material: None,
             tint: None,
             anim: None,
-            lod: Vec::new(),
+            lod: art::LodChain::default(),
             palette: Vec::new(),
             materials: Vec::new(),
         }
@@ -2041,6 +2107,7 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
+            // v17 is v18 without the fields of issue #381,
             // v16 is v17 without `parts` (issue #337), v15 is v16 without
             // what issue #334 adds to an override, v14 is v15
             // without the components of issue #339,
@@ -2053,7 +2120,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=16 => {
+            2..=17 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2078,7 +2145,9 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if !self.parts.is_empty() {
+        if uses(art::uses) {
+            18
+        } else if !self.parts.is_empty() {
             17
         } else if uses(uses_parts) {
             16
@@ -2897,7 +2966,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 17));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 18));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

@@ -53,12 +53,14 @@ fn textures(project: &Path) {
     for y in 0..128u32 {
         for x in 0..128u32 {
             let (face, block) = bond(x, y);
-            // A small deterministic grain, and a shade per block.
+            // A small deterministic grain, and a shade per block. The height has
+            // none: noise there makes the slopes, and so the light, differ
+            // between GPUs by more than the goldens allow.
             let grain = (x.wrapping_mul(73) ^ y.wrapping_mul(151)) % 13;
             let shade = 118 + (block * 37 % 40) + grain;
             let stone = (shade as f32 * face + 86.0 * (1.0 - face)) as u8;
             color.extend([stone, stone, stone.saturating_add(6), 255]);
-            let h = (40.0 + face * (205.0 + grain as f32 - 12.0 * (block % 3) as f32)) as u8;
+            let h = (40.0 + face * (205.0 - 12.0 * (block % 3) as f32)) as u8;
             height.extend([h, h, h, 255]);
         }
     }
@@ -174,6 +176,10 @@ fn shot(project: &Path, name: &str, text: &str) -> Option<(u32, u32, Vec<u8>)> {
         .args(["--project", project.to_str().unwrap()])
         .current_dir(root())
         .env_remove("TRINO_PROJECT")
+        // Lavapipe filters 8-bit textures in bytes unless told not to, which
+        // moves the slopes a normal is derived from (the goldens' limits hold
+        // without it). Other drivers don't read this.
+        .env("GALLIVM_PERF", "no_aos_sampling")
         .output()
         .expect("spawn xtask");
     let said = format!(
@@ -284,7 +290,7 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
         ),
         (
             "object",
-            "(eye: (-1.9, 1.9, -1.0), target: (-1.0, 1.0, -0.2), fov: 40.0)",
+            "(eye: (-1.4, 1.75, -1.0), target: (-1.1, 1.02, -0.22), fov: 38.0)",
             "",
             Box::new(|s| {
                 vec![

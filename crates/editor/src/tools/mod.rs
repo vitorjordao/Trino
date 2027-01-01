@@ -16,12 +16,14 @@
 //! | [`prop_gizmo`] | the gizmos a project's schema gives its props |
 //! | [`targets`] | the vertices and the surfaces a drag lands on |
 //! | [`wire`] | the wireframe view |
+//! | [`brush`] | masks painted on the selected instances |
 //!
 //! The viewport calls [`Tools`]; nothing here is worked out while no drag
 //! goes on, but the center of the selection once per change of the scene
 //! (not of what plays in it), and with vertex snap on the vertex under the
 //! mouse.
 
+pub mod brush;
 pub mod drag;
 pub mod gizmo;
 pub mod group;

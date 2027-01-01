@@ -1,0 +1,97 @@
+//! The paint brush (issue #372): a stroke writes its file and names the
+//! entity, one undo takes both back, and a stroke over two instances of one
+//! model paints both. With the helpers of [`crate::ui_tests`], `#[ignore]`d
+//! the same way.
+
+use std::path::Path;
+
+use eframe::egui::Key;
+use trino_asset_pipeline::paint::{Channel, Paint};
+use trino_core::Vec3;
+
+use crate::ui_tests::{evidence, find, leave_temp_project, wait_for};
+use crate::ui_tests_tools::{WIDE, crate_at, drag, editor, proj, select};
+
+const DIR: &str = "paint/showcase";
+
+fn paint_of(tmp: &Path, name: &str) -> Option<Paint> {
+    let bytes = std::fs::read(tmp.join(format!("{DIR}/{name}.tpnt"))).ok()?;
+    Some(Paint::parse(&bytes).expect("a paint file"))
+}
+
+fn dirt(paint: &Paint) -> usize {
+    (paint.channels().filter(|(c, _)| *c == Channel::Dirt))
+        .map(|(_, t)| t.iter().filter(|t| t.cover > 0).count())
+        .sum()
+}
+
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_brush_stroke_is_one_step_and_paints_every_selected_instance() {
+    let entities = vec![
+        crate_at("Left", [-1.0, 0.0, 0.0]),
+        crate_at("Right", [1.0, 0.0, 0.0]),
+    ];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left", "Right"]);
+    h.key_press(Key::B);
+    h.run_steps(3);
+    assert!(h.state().scene_view.brush.on, "B takes the brush");
+    {
+        // Wide enough to reach both crates from between them.
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    let scene_before = h.state().doc.scene.clone();
+    // Across both tops, starting on a crate.
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    let path = [top(-1.0), top(0.0), top(1.0)];
+    assert!(paint_of(tmp.path(), "Left").is_none());
+    drag(&mut h, &path);
+    wait_for(&mut h, "the paint files", |_| {
+        tmp.path().join(format!("{DIR}/Right.tpnt")).is_file()
+    });
+    evidence(&mut h, "paint_stroke.png");
+    for name in ["Left", "Right"] {
+        let paint = paint_of(tmp.path(), name).expect("painted");
+        assert!(dirt(&paint) > 0, "{name} has dirt");
+    }
+    let scene = &h.state().doc.scene;
+    for name in ["Left", "Right"] {
+        let entity = scene.get(&find(scene, name)).unwrap();
+        assert_eq!(entity.paint.as_deref(), Some(&*format!("{DIR}/{name}")));
+    }
+    // Still the selection, and no box select under the brush.
+    assert_eq!(h.state().doc.selection().len(), 2);
+
+    // One undo takes back the lines and both files, and there is no more.
+    let painted = h.state().doc.scene.clone();
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
+    h.run_steps(5);
+    assert!(h.state().doc.scene == scene_before, "the lines went back");
+    assert!(paint_of(tmp.path(), "Left").is_none(), "and the files");
+    assert!(paint_of(tmp.path(), "Right").is_none());
+    assert!(!h.state().doc.can_undo(), "one step");
+    h.key_press_modifiers(
+        eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT,
+        Key::Z,
+    );
+    h.run_steps(5);
+    assert!(h.state().doc.scene == painted, "redone");
+    assert!(dirt(&paint_of(tmp.path(), "Left").unwrap()) > 0);
+
+    // A second stroke, erasing, changes no line: a step of the file alone.
+    h.state_mut().scene_view.brush.settings.tool = trino_asset_pipeline::paint::Tool::Erase;
+    let before = std::fs::read(tmp.path().join(format!("{DIR}/Left.tpnt"))).unwrap();
+    drag(&mut h, &path);
+    let read = || std::fs::read(tmp.path().join(format!("{DIR}/Left.tpnt"))).unwrap();
+    wait_for(&mut h, "the erased file", |_| read() != before);
+    assert!(h.state().doc.scene == painted);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
+    h.run_steps(5);
+    assert_eq!(read(), before, "the stroke alone went back");
+    leave_temp_project(&repo);
+}

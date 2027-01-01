@@ -124,10 +124,17 @@ impl Mark {
     }
 }
 
-/// What a step did besides its scene: to a prefab's file, which had one text
-/// and has another.
+/// What a step did besides its scene, to files.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Beside {
+pub enum Beside {
+    /// To a prefab's file, which had one text and has another.
+    Prefab(PrefabBeside),
+    /// A brush stroke's paint files (issue #372).
+    Paint(Vec<PaintBeside>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrefabBeside {
     pub logical: String,
     pub file: PathBuf,
     /// The text it had and has; `None`: there was no file.
@@ -138,10 +145,32 @@ pub struct Beside {
     pub known: Option<Box<Prefab>>,
 }
 
+/// A `.tpnt` file: its `paint:` path, and what it held and holds (`None`:
+/// there was no file).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintBeside {
+    pub path: String,
+    pub was: Option<Vec<u8>>,
+    pub now: Option<Vec<u8>>,
+}
+
 impl Beside {
     fn back(self) -> Beside {
-        let (was, now) = (self.now, self.was);
-        Beside { was, now, ..self }
+        match self {
+            Beside::Prefab(p) => {
+                let (was, now) = (p.now, p.was);
+                Beside::Prefab(PrefabBeside { was, now, ..p })
+            }
+            Beside::Paint(files) => Beside::Paint(
+                files
+                    .into_iter()
+                    .map(|f| {
+                        let (was, now) = (f.now, f.was);
+                        PaintBeside { was, now, ..f }
+                    })
+                    .collect(),
+            ),
+        }
     }
 }
 
@@ -641,6 +670,16 @@ impl Doc {
         self.beside = Some(beside);
         if !self.commit(true) {
             self.beside = None;
+        }
+    }
+
+    /// A step of `beside` alone, or with the edits not committed yet: a
+    /// stroke on an entity the scene names already changes no line of it.
+    pub fn commit_beside(&mut self, beside: Beside) {
+        self.beside = Some(beside);
+        if !self.commit(true) {
+            self.push_undo();
+            self.let_go();
         }
     }
 

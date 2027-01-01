@@ -250,6 +250,9 @@ pub enum ViewAction {
     SetTransforms(Vec<(Vec<usize>, Transform)>),
     /// The same, of a collider, a light, a prop or the sun (the Shape tool).
     SetShape(knobs::Edit),
+    /// A brush stroke ended: its paint files, and the scene's `paint:` lines,
+    /// as one undo step (issue #372).
+    Paint(Vec<crate::tools::brush::PaintedFile>),
     /// The session's snap steps become the project's (`assets/editor.ron`).
     SaveSnapSteps,
     Drop(AssetPayload, Vec3),
@@ -401,6 +404,8 @@ pub struct Viewport {
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
+    /// The paint brush (issue #372); the Scene view's.
+    pub brush: Box<crate::tools::brush::Brush>,
     /// The frame it was last drawn in.
     drawn: u64,
     /// Delete is held on after it took a point of a path out.
@@ -494,6 +499,8 @@ struct RenderKey {
     lod_preview: Option<(Vec<usize>, f32)>,
     /// The key of the products drawn (issue #381).
     products: u64,
+    /// The brush's version (issue #372).
+    paint: u64,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -671,6 +678,7 @@ impl Viewport {
             hovered_by: None,
             camera_was: None,
             box_start: None,
+            brush: Default::default(),
             drawn: 0,
             deleting: false,
             deleted_at: None,
@@ -713,6 +721,7 @@ impl Viewport {
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));
             self.uploaded_gen = project.generation;
             self.uploaded_products = 0;
+            self.brush.forget();
             self.profile = profile;
             self.quality_applied = None;
             self.reregister();
@@ -1253,7 +1262,15 @@ impl Viewport {
             for m in &o.models {
                 self.renderer.upload_mesh(m.id, m.tmdl.clone());
             }
+            for (id, blob) in &o.mask_blobs {
+                self.renderer.upload_mask(*id, blob);
+            }
             self.uploaded_products = o.key;
+        }
+        // The brush's masks go over the products' until those have the paint.
+        self.brush.products(input.products.map(|o| o.key));
+        for (id, blob) in self.brush.uploads() {
+            self.renderer.upload_mask(id, &blob);
         }
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
@@ -1281,11 +1298,20 @@ impl Viewport {
         let lod = &mut drew.lod;
         let overlay = input.products;
         let shown = input.resolved.items.iter().enumerate();
+        // Each item with the painted mask it draws (issue #372).
+        let brush = &self.brush;
         let shown = shown
             .filter(|(i, _)| !overlay.is_some_and(|o| o.hidden.contains(i)))
-            .map(|(_, item)| item)
-            .chain(overlay.into_iter().flat_map(|o| &o.extra));
-        for item in shown.filter(|_| *look == Look::Shaded) {
+            .map(|(i, item)| {
+                let mask = brush.mask(i);
+                let mask = mask.or_else(|| overlay.and_then(|o| o.masks.get(&i).copied()));
+                (mask, item)
+            })
+            .chain(overlay.into_iter().flat_map(|o| {
+                let masks = o.extra_masks.iter().copied().chain(std::iter::repeat(None));
+                masks.zip(&o.extra)
+            }));
+        for (mask, item) in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
             };
@@ -1350,7 +1376,9 @@ impl Viewport {
                 ..trino_core::scene::NodeAccess::NONE
             };
             let item = flashing.as_ref().unwrap_or(item);
+            r.set_draw_mask(mask);
             item.draw_with(r, *id, &place(&item.matrix), &params, &access);
+            r.set_draw_mask(None);
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
@@ -1628,6 +1656,7 @@ impl Viewport {
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
             products: input.products.map_or(0, |o| o.key),
+            paint: self.brush.version,
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
@@ -1802,8 +1831,10 @@ impl Viewport {
         let busy = self.tools.busy();
         let mode = busy.unwrap_or(self.gizmo);
         let hand = self.hand && busy.is_none();
-        let shaping = mode == GizmoMode::Shape;
-        let gizmo = if hand || sel_item.is_none() || !editing || shaping {
+        // The brush has the left button while it is on (issue #372).
+        let brushing = self.brush.on && editing && !input.prefab && self.play.is_none() && !hand;
+        let shaping = mode == GizmoMode::Shape && !brushing;
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping || brushing {
             None
         } else {
             self.tools.gizmo(mode, &proj, input)
@@ -1881,6 +1912,11 @@ impl Viewport {
         }
         if self.tools.dragging() && !ui.input(|i| i.pointer.primary_down()) {
             self.tools.end();
+        }
+
+        let painting = brushing && self.brush.input(ui, &response, &proj, input, &mut actions);
+        if !brushing && self.brush.painting() {
+            self.brush.forget();
         }
 
         // ---- camera controls (Unity's Scene view) -----------------------
@@ -1991,6 +2027,7 @@ impl Viewport {
             if response.drag_started_by(egui::PointerButton::Primary)
                 && !alt
                 && !self.hand
+                && !painting
                 && press_handle.is_none()
                 && !on_dot
             {
@@ -2090,6 +2127,7 @@ impl Viewport {
             None => None,
         };
         if response.clicked_by(egui::PointerButton::Primary)
+            && !painting
             && !on_dot
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
@@ -2291,6 +2329,10 @@ impl Viewport {
         if let Some(dots) = &dots {
             let at = ui.input(|i| i.pointer.interact_pos());
             self.tools.draw_shape(&painter, &proj, dots, at);
+        }
+        if brushing {
+            self.brush.draw(&painter, &proj, mouse);
+            self.brush.panel(ui, image_rect);
         }
 
         // ---- drag & drop from the Assets panel ------------------------------
@@ -3091,7 +3133,7 @@ impl Viewport {
                             ] {
                                 if theme::toggle_icon(
                                     ui,
-                                    !self.hand && self.gizmo == mode,
+                                    !self.hand && !self.brush.on && self.gizmo == mode,
                                     glyph,
                                     tip,
                                 )
@@ -3099,12 +3141,24 @@ impl Viewport {
                                 {
                                     self.gizmo = mode;
                                     self.hand = false;
+                                    self.brush.on = false;
                                 }
+                            }
+                            if theme::toggle_icon(
+                                ui,
+                                self.brush.on,
+                                icon::PAINT_BRUSH,
+                                "Paint brush (B): masks on the selected instances",
+                            )
+                            .clicked()
+                            {
+                                self.brush.on = !self.brush.on;
+                                self.hand = false;
                             }
                             ui.separator();
                             // (Before the grid, the colliders, the clips, the
                             // effects.)
-                            if self.tools.toolbar(ui, self.gizmo, 4) {
+                            if self.tools.toolbar(ui, self.gizmo, 5) {
                                 actions.push(ViewAction::SaveSnapSteps);
                             }
                             if theme::toggle_icon(ui, self.show_grid, icon::GRID_FOUR, "Grid (G)")

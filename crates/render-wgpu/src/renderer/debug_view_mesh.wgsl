@@ -1,0 +1,42 @@
+// The views over the GPU T&L's meshes (debug_view.wgsl): the vertex stage of
+// every other draw (`mesh_vertex`), with the draw's tag beside its instance.
+
+@vertex
+fn vs_view(
+    v: MeshIn,
+    inst: InstIn,
+    @location(15) tag: vec2<u32>,
+    @builtin(vertex_index) index: u32,
+) -> ViewVary {
+    let m = mesh_vertex(v, inst);
+    var out: ViewVary;
+    out.clip = m.out.clip;
+    out.uv = m.out.uv;
+    out.view_z = m.view.z;
+    out.world = m.world;
+    out.normal = m.normal;
+    if (tag.x & 0x100000u) != 0u {
+        // Water, lifted as `vs_mesh_water` lifts it.
+        let si = (tag.x >> 21u) & 7u;
+        let h = water_height(si, m.world.xz);
+        let p = m.view + h * ctx.view_up.xyz;
+        out.clip = vec4<f32>(p.x * ctx.proj.x, p.y * ctx.proj.y, p.z - ctx.proj.z, p.z);
+        out.uv = v.uv + water_sets.sets[si].scroll.xy;
+        out.view_z = p.z;
+        out.world.y += h;
+    }
+    out.base = m.base;
+    out.raw = vec4<f32>(v.color) / 255.0;
+    out.tag = tag;
+    out.tex = vec2<f32>(m.out.params.y, 0.0);
+    out.corner = view_corner(index);
+    return out;
+}
+
+fn view_texel(uv: vec2<f32>, mode: u32) -> vec4<f32> {
+    return textureSample(t_sprite, s_sprite, uv);
+}
+
+fn view_detail(uv: vec2<f32>, scale: f32, mode: u32) -> vec4<f32> {
+    return detail_factor(uv, scale);
+}

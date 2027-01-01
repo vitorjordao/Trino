@@ -1,0 +1,848 @@
+//! The debug views on the PC renderer (issue #362, ADR 0119) against the
+//! core's reference: a ray caster here finds the surface at each probed pixel
+//! and `trino_core::debug_view::sample_value` says what every view must write
+//! there, on both T&L paths and under the base and the linear light. Then a
+//! golden per view, the counts of draw calls and of fragments, and what a
+//! view leaves alone: the lit frame, its pipelines, render targets, the HUD.
+//!
+//! GPU-gated like the goldens; `TRINO_BLESS=1` rewrites them.
+
+mod common;
+
+use std::path::PathBuf;
+
+use trino_core::debug_view::{self as reference, DebugProbe, DebugSample, DebugView, LodTag};
+use trino_core::lit::LinearLight;
+use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Light};
+use trino_core::{
+    AmbientOcclusion, BillboardParams, Color, DynVertex, DynamicMesh, Mat34, Material, ModelId,
+    ModelParams, Rect, RenderTarget, Renderer, ShadowCast, ShadowPlane, ShadowSettings, SpriteId,
+    SurfaceLayers, TexFilter, Vec2, Vec3, Water,
+};
+use trino_platform_pc::{PcRenderer, SimProfile};
+
+const W: u32 = 320;
+const H: u32 = 180;
+
+const FLOOR: ModelId = ModelId(0x3621);
+const BOX: ModelId = ModelId(0x3622);
+const LEAF: ModelId = ModelId(0x3623);
+const PANE: ModelId = ModelId(0x3624);
+const POOL: ModelId = ModelId(0x3625);
+const CHECKS: SpriteId = SpriteId(0x3631);
+const HOLES: SpriteId = SpriteId(0x3632);
+
+/// One GPU test at a time (parallel headless devices crash some drivers).
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// --- the scene --------------------------------------------------------------
+
+/// A corner of a mesh here: place, normal, color, UV.
+type Corner = (Vec3, Vec3, Color, Vec2);
+
+/// Two triangles of four corners in order around it, all of one normal but
+/// where `bend` leans the last two.
+fn quad(p: [Vec3; 4], colors: [Color; 4], bend: Vec3) -> Vec<[Corner; 3]> {
+    let n = (p[1] - p[0]).cross(p[2] - p[0]).normalized();
+    let uv = [(0.0, 1.0), (0.0, 0.0), (1.0, 0.0), (1.0, 1.0)];
+    let c: [Corner; 4] = std::array::from_fn(|i| {
+        let n = if i < 2 { n } else { (n + bend).normalized() };
+        (p[i], n, colors[i], Vec2::new(uv[i].0, uv[i].1))
+    });
+    vec![[c[0], c[1], c[2]], [c[0], c[2], c[3]]]
+}
+
+const ORANGE: Color = Color::rgb(230, 150, 60);
+
+fn tris(model: ModelId) -> Vec<[Corner; 3]> {
+    let v = Vec3::new;
+    let flat = [Color::WHITE; 4];
+    match model {
+        FLOOR => {
+            let p = [
+                v(-6., 0., -4.),
+                v(-6., 0., 8.),
+                v(6., 0., 8.),
+                v(6., 0., -4.),
+            ];
+            // Its colors are weights under a layered material.
+            let c = [
+                Color::rgb(255, 40, 40),
+                Color::rgb(40, 255, 40),
+                Color::rgb(40, 40, 255),
+                Color::rgb(200, 200, 40),
+            ];
+            quad(p, c, Vec3::ZERO)
+        }
+        BOX => [
+            [v(0., 1., 0.), v(0., 1., 1.), v(1., 1., 1.), v(1., 1., 0.)],
+            [v(0., 0., 0.), v(0., 1., 0.), v(1., 1., 0.), v(1., 0., 0.)],
+            [v(1., 0., 1.), v(1., 1., 1.), v(0., 1., 1.), v(0., 0., 1.)],
+            [v(0., 0., 1.), v(0., 1., 1.), v(0., 1., 0.), v(0., 0., 0.)],
+            [v(1., 0., 0.), v(1., 1., 0.), v(1., 1., 1.), v(1., 0., 1.)],
+        ]
+        .into_iter()
+        .flat_map(|p| {
+            let p = p.map(|p| p - v(0.5, 0.0, 0.5));
+            quad(p, [ORANGE; 4], v(0.3, 0.2, -0.1))
+        })
+        .collect(),
+        LEAF | PANE => {
+            let p = [v(-1., 0., 0.), v(-1., 2., 0.), v(1., 2., 0.), v(1., 0., 0.)];
+            quad(p, flat, Vec3::ZERO)
+        }
+        _ => {
+            let p = [
+                v(-1., 0., -1.),
+                v(-1., 0., 1.),
+                v(1., 0., 1.),
+                v(1., 0., -1.),
+            ];
+            quad(p, [Color::rgb(40, 130, 220); 4], Vec3::ZERO)
+        }
+    }
+}
+
+fn blob(model: ModelId) -> Vec<u8> {
+    let mut verts = Vec::new();
+    for t in tris(model) {
+        for (p, n, c, uv) in t {
+            verts.push(DynVertex {
+                uv,
+                ..DynVertex::new(p, n, c)
+            });
+        }
+    }
+    let idx: Vec<u16> = (0..verts.len() as u16).collect();
+    let mesh = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&verts, &idx)
+    };
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut blob).unwrap();
+    blob
+}
+
+const TEX: u32 = 4;
+
+fn checks() -> Vec<u8> {
+    (0..TEX * TEX)
+        .flat_map(|i| {
+            let on = (i % TEX + i / TEX).is_multiple_of(2);
+            if on {
+                [250, 240, 230, 255]
+            } else {
+                [120, 130, 140, 255]
+            }
+        })
+        .collect()
+}
+
+/// A hole in every other texel: a mask.
+fn holes() -> Vec<u8> {
+    (0..TEX * TEX)
+        .flat_map(|i| {
+            let on = (i % TEX + i / TEX).is_multiple_of(2);
+            if on { [90, 200, 70, 255] } else { [0, 0, 0, 0] }
+        })
+        .collect()
+}
+
+const CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 2.6, -5.5),
+    target: Vec3::new(0.0, 0.7, 0.5),
+    fov_y: 55.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
+};
+
+fn sun() -> Light {
+    Light {
+        dir: Vec3::new(0.5, -0.8, 0.45),
+        ..DEFAULT_LIGHT
+    }
+}
+
+struct Item {
+    model: ModelId,
+    matrix: Mat34,
+    params: ModelParams,
+    lod: LodTag,
+}
+
+fn item(model: ModelId, at: [f32; 3], yaw: f32, scale: [f32; 3], params: ModelParams) -> Item {
+    let v = |a: [f32; 3]| Vec3::new(a[0], a[1], a[2]);
+    let turn = Vec3::new(0.0, yaw, 0.0);
+    Item {
+        model,
+        matrix: Mat34::from_rotation_scale_translation(turn, v(scale), v(at)),
+        params,
+        lod: LodTag::BASE,
+    }
+}
+
+/// What the ray caster knows: textures read by the nearest texel, a mask, one
+/// pane that blends over the rest, boxes of two levels.
+fn items() -> Vec<Item> {
+    let point = ModelParams {
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    let boxed = ModelParams {
+        gloss: 200,
+        metal: 128,
+        tint: Color::rgb(255, 200, 180),
+        ..ModelParams::DEFAULT
+    };
+    vec![
+        item(FLOOR, [0.0; 3], 0.0, [1.0; 3], ModelParams::DEFAULT),
+        item(BOX, [-1.7, 0.0, 0.6], 0.5, [1.0, 1.6, 1.0], boxed),
+        Item {
+            lod: LodTag::level(2),
+            ..item(
+                BOX,
+                [0.4, 0.0, 2.6],
+                -0.4,
+                [1.3; 3],
+                ModelParams {
+                    texture: Some(CHECKS),
+                    gloss: 60,
+                    ..point
+                },
+            )
+        },
+        item(
+            LEAF,
+            [2.2, 0.0, 1.0],
+            0.3,
+            [1.0; 3],
+            ModelParams {
+                texture: Some(HOLES),
+                double_sided: true,
+                ..point
+            },
+        ),
+        item(
+            PANE,
+            [0.2, 0.0, -1.0],
+            0.0,
+            [0.4, 0.5, 1.0],
+            ModelParams {
+                tint: Color::rgba(90, 160, 250, 110),
+                gloss: 255,
+                ..ModelParams::DEFAULT
+            },
+        ),
+    ]
+}
+
+fn renderer(profile: SimProfile) -> Option<PcRenderer> {
+    let mut r = common::headless(profile)?;
+    if profile.is_native() {
+        r.set_internal_size(W, H);
+    }
+    for m in [FLOOR, BOX, LEAF, PANE, POOL] {
+        r.upload_mesh(m, blob(m));
+    }
+    r.upload_sprite(CHECKS, TEX, TEX, &checks());
+    r.upload_sprite(HOLES, TEX, TEX, &holes());
+    Some(r)
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tier {
+    Base,
+    Linear,
+}
+
+fn begin(r: &mut PcRenderer, tier: Tier) {
+    r.begin_frame(Color::rgb(60, 80, 110));
+    r.set_camera(&CAMERA);
+    r.set_light(&sun());
+    if tier == Tier::Linear {
+        r.set_linear_light(Some(&LinearLight::from_light(&sun())));
+    }
+}
+
+fn draw(r: &mut PcRenderer, items: &[Item]) {
+    for i in items {
+        r.set_draw_lod(i.lod);
+        r.draw_model_matrix(i.model, &i.matrix, Material::VertexLit, &i.params);
+    }
+    r.set_draw_lod(LodTag::BASE);
+}
+
+fn frame(r: &mut PcRenderer, tier: Tier) -> Vec<u8> {
+    begin(r, tier);
+    draw(r, &items());
+    r.end_frame();
+    r.read_offscreen()
+}
+
+/// The scene of the goldens: what the ray caster does not know too (layers
+/// weighed by colors, water, a card, a shadow, occlusion, a HUD).
+fn full_frame(r: &mut PcRenderer) -> Vec<u8> {
+    begin(r, Tier::Base);
+    r.set_shadows(Some(&ShadowSettings {
+        tier_max: trino_core::ShadowTier::Planar,
+        ..ShadowSettings::DEFAULT
+    }));
+    r.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+    r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+    r.set_water(0.5, &[]);
+    static PAINT: SurfaceLayers = SurfaceLayers::painted();
+    let layers = r.surface_layers(&PAINT);
+    let mut items = items();
+    items[0].params.layers = layers;
+    for i in &mut items[1..3] {
+        i.params.shadow = ShadowCast::Mesh;
+    }
+    draw(r, &items);
+    let water = ModelParams {
+        gloss: 170,
+        water: Some(Water::DEFAULT),
+        ..ModelParams::DEFAULT
+    };
+    let pool = Mat34::from_rotation_scale_translation(
+        Vec3::ZERO,
+        Vec3::new(1.0, 1.0, 0.7),
+        Vec3::new(-0.6, 0.05, -1.9),
+    );
+    r.draw_model_matrix(POOL, &pool, Material::VertexLit, &water);
+    r.set_draw_lod(LodTag::impostor(0));
+    let card = BillboardParams {
+        size: Vec2::new(1.2, 1.2),
+        ..BillboardParams::DEFAULT
+    };
+    r.draw_billboard(HOLES, Vec3::new(-3.4, 0.7, 2.0), &card);
+    r.set_draw_lod(LodTag::BASE);
+    r.fill_rect(Rect::new(4.0, 4.0, 40.0, 10.0), Color::rgb(250, 220, 40));
+    r.end_frame();
+    r.read_offscreen()
+}
+
+// --- the reference ----------------------------------------------------------
+
+struct Hit {
+    sample: DebugSample,
+    /// What must be the same all over a pixel for a probe to be fair: the
+    /// triangle and the texel.
+    place: (usize, usize, u32),
+}
+
+/// The nearest surface through the point (`x`, `y`) of the picture, in
+/// pixels.
+fn cast(items: &[Item], x: f32, y: f32) -> Option<Hit> {
+    let front = (CAMERA.target - CAMERA.eye).normalized();
+    let right = Vec3::new(0.0, 1.0, 0.0).cross(front).normalized();
+    let up = front.cross(right);
+    let half = CAMERA.fov_y * 0.5;
+    // (The core's own sine and cosine: they set the focal length.)
+    let tan = trino_core::math3d::sin(half) / trino_core::math3d::cos(half);
+    let (sx, sy) = (x / W as f32 * 2.0 - 1.0, 1.0 - y / H as f32 * 2.0);
+    let ray = front + right * (sx * tan * W as f32 / H as f32) + up * (sy * tan);
+    let mut best: Option<Hit> = None;
+    for (i, it) in items.iter().enumerate() {
+        for (t, tri) in tris(it.model).iter().enumerate() {
+            let p = tri.map(|c| it.matrix.transform_point(c.0));
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            let facing = ray.dot(n);
+            if facing == 0.0 || facing > 0.0 && !it.params.double_sided {
+                continue;
+            }
+            // `ray` is one meter deep, so the distance is the view depth.
+            let z = (p[0] - CAMERA.eye).dot(n) / facing;
+            let q = CAMERA.eye + ray * z;
+            let area = n.dot(n);
+            let weigh = |a: Vec3, b: Vec3| (b - a).cross(q - a).dot(n) / area;
+            let w = [weigh(p[1], p[2]), weigh(p[2], p[0]), weigh(p[0], p[1])];
+            if z <= 0.0 || w.iter().any(|w| *w < 0.0) {
+                continue;
+            }
+            if best.as_ref().is_some_and(|b| b.sample.view_z <= z) {
+                continue;
+            }
+            let mix = |f: &dyn Fn(&Corner) -> f32| (0..3).map(|k| f(&tri[k]) * w[k]).sum::<f32>();
+            let (u, v) = (mix(&|c| c.3.x), mix(&|c| c.3.y));
+            let cell = |u: f32| (u * TEX as f32).floor().rem_euclid(TEX as f32) as u32;
+            let at = cell(v) * TEX + cell(u);
+            let texels = match it.params.texture {
+                Some(HOLES) => holes(),
+                Some(_) => checks(),
+                None => vec![255; (TEX * TEX * 4) as usize],
+            };
+            let texel = &texels[at as usize * 4..][..4];
+            if texel[3] < 128 {
+                continue;
+            }
+            let tint = it.params.tint;
+            let color = [
+                mix(&|c| c.2.r as f32) / 255.0,
+                mix(&|c| c.2.g as f32) / 255.0,
+                mix(&|c| c.2.b as f32) / 255.0,
+            ];
+            let tint = [tint.r, tint.g, tint.b].map(|c| c as f32 / 255.0);
+            // Each corner's goes to the world, of length one, and then mixes.
+            let turned = |k: usize| it.matrix.transform_normal(tri[k].1).normalized() * w[k];
+            let normal = turned(0) + turned(1) + turned(2);
+            let drawn = it.params.texture.is_some();
+            best = Some(Hit {
+                sample: DebugSample {
+                    base: [0, 1, 2].map(|k| color[k] * tint[k] * texel[k] as f32 / 255.0),
+                    normal,
+                    view_z: z,
+                    gloss: it.params.gloss as f32 / 255.0,
+                    metal: it.params.metal as f32 / 255.0,
+                    masks: color,
+                    lod: it.lod,
+                    ..DebugSample::default()
+                },
+                place: (i, t, if drawn { at } else { 0 }),
+            });
+        }
+    }
+    best
+}
+
+/// The pixels to probe, with the surface at each one's center: a grid, less
+/// those an edge or a texel's border crosses.
+fn probes(items: &[Item]) -> Vec<(u32, u32, Option<Hit>)> {
+    let mut out = Vec::new();
+    for y in (4..H).step_by(7) {
+        for x in (5..W).step_by(9) {
+            let at = |dx: f32, dy: f32| cast(items, x as f32 + dx, y as f32 + dy);
+            let center = at(0.5, 0.5);
+            let place = center.as_ref().map(|h| h.place);
+            let clear = [(-0.1, -0.1), (1.1, -0.1), (-0.1, 1.1), (1.1, 1.1)]
+                .iter()
+                .all(|&(dx, dy)| at(dx, dy).map(|h| h.place) == place);
+            if clear {
+                out.push((x, y, center));
+            }
+        }
+    }
+    out
+}
+
+/// How far a value may be from the reference.
+fn tolerance(view: DebugView, z: f32) -> f32 {
+    match view {
+        // Half floats, and the rasterizer's sub-pixel grid on a floor seen
+        // at a low angle.
+        DebugView::Depth => 0.004 * z.max(1.0),
+        DebugView::Normals => 0.006,
+        _ => 2.0 / 255.0,
+    }
+}
+
+#[test]
+fn every_view_writes_what_the_core_says_on_both_paths_and_tiers() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    eprintln!("drawn with {}", r.adapter_info());
+    let items = items();
+    let probes = probes(&items);
+    let hit = |i: usize| {
+        let on = |h: &Option<Hit>| h.as_ref().is_some_and(|h| h.place.0 == i);
+        probes.iter().filter(|p| on(&p.2)).count()
+    };
+    for i in 0..items.len() {
+        assert!(hit(i) >= 3, "item {i} has {} probes", hit(i));
+    }
+    let sky = probes.iter().filter(|p| p.2.is_none()).count();
+    assert!(sky > 10, "{sky} probes of the sky");
+    let views = [
+        DebugView::Base,
+        DebugView::Normals,
+        DebugView::Depth,
+        DebugView::Gloss,
+        DebugView::Metal,
+        DebugView::Occlusion,
+        DebugView::Masks,
+        DebugView::Lod,
+    ];
+    for tier in [Tier::Base, Tier::Linear] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for view in views {
+                assert!(r.set_debug_view(view));
+                let picture = frame(&mut r, tier);
+                let stats = r.stats().tnl;
+                assert_eq!(stats.pc_gpu_draws > 0, hw, "{tier:?}: the path asked for");
+                let values = r.read_view_values().unwrap();
+                assert_eq!(values.len(), (W * H) as usize);
+                let one = r.read_view_value(W - 1, H - 1);
+                assert_eq!(one.as_ref(), values.last());
+                let mut worst = 0.0f32;
+                for (x, y, hit) in &probes {
+                    let got = values[(y * W + x) as usize];
+                    let want = match hit {
+                        Some(h) => reference::sample_value(view, &h.sample),
+                        None => [0.0; 4],
+                    };
+                    let z = hit.as_ref().map_or(1.0, |h| h.sample.view_z);
+                    let far = match view {
+                        // The two floats are one number.
+                        DebugView::Depth => (got[0] + got[1] - want[0] - want[1]).abs(),
+                        _ => (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f)),
+                    };
+                    worst = worst.max(far / tolerance(view, z));
+                    assert!(
+                        far <= tolerance(view, z) && got[3] == want[3],
+                        "{} at {x},{y} ({tier:?}, gpu path {hw}): {got:?}, the core says \
+                         {want:?} of {:?}",
+                        view.key(),
+                        hit.as_ref().map(|h| h.place)
+                    );
+                    // And what the screen shows of it.
+                    let range = r.debug_view_range();
+                    let shown = reference::view_color(view, got, range, [0.0; 3]);
+                    let shown = reference::to_bytes(shown);
+                    let at = ((y * W + x) * 4) as usize;
+                    for (a, b) in picture[at..at + 3].iter().zip(shown) {
+                        let off = a.abs_diff(b);
+                        assert!(off <= 1, "{} shows {a}, not {b}", view.key());
+                    }
+                }
+                eprintln!(
+                    "{:<10} {tier:?} gpu={hw}: {} probes, worst {:.0}% of the tolerance",
+                    view.key(),
+                    probes.len(),
+                    worst * 100.0
+                );
+            }
+        }
+    }
+}
+
+/// The same through wgpu's GL backend, whose shaders are GLSL as a browser's
+/// on WebGL2 are (`native_gl.rs` says why a child process and why Linux).
+#[test]
+#[cfg(target_os = "linux")]
+fn every_view_writes_the_same_through_opengl() {
+    let _one = gpu();
+    if renderer(SimProfile::Native).is_none() {
+        return;
+    }
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "every_view_writes_what_the_core_says_on_both_paths_and_tiers",
+            "--nocapture",
+        ])
+        .env("VK_DRIVER_FILES", "/dev/null")
+        .env("VK_ICD_FILENAMES", "/dev/null")
+        .env_remove("TRINO_REQUIRE_GPU")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "through OpenGL:\n{text}");
+    if text.contains("skipping GPU test") {
+        assert!(
+            std::env::var("TRINO_REQUIRE_GPU").is_err(),
+            "TRINO_REQUIRE_GPU set but there is no GL adapter (Mesa's EGL)"
+        );
+        return;
+    }
+    let with = text.lines().find(|l| l.contains("drawn with"));
+    assert!(with.is_some_and(|l| l.contains("Gl")), "{text}");
+}
+
+// --- goldens ----------------------------------------------------------------
+
+fn golden(name: &str, size: (u32, u32), rgba: &[u8]) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/pc");
+    let path = dir.join(format!("{name}.png"));
+    if std::env::var("TRINO_BLESS").is_ok_and(|v| v == "1") {
+        common::write_png(&path, size.0, size.1, rgba);
+        return;
+    }
+    let file = std::fs::File::open(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; TRINO_BLESS=1 writes it", path.display()));
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut want = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut want).unwrap();
+    assert_eq!((info.width, info.height), size, "{name}");
+    // An edge may fall on the next pixel on another GPU.
+    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 8);
+    let off = rgba.chunks(4).zip(want.chunks(4));
+    let off = off.filter(|(a, b)| far(a, b)).count();
+    let most = (size.0 * size.1) as usize / 100;
+    if off > most {
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/evidence/debug-view")
+            .join(format!("{name}.png"));
+        common::write_png(&out, size.0, size.1, rgba);
+        panic!("{name}: {off} pixels differ (at most {most}), see {out:?}");
+    }
+}
+
+#[test]
+fn every_view_has_its_golden() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    for view in DebugView::all() {
+        r.set_debug_view_range(0.0, 15.0);
+        assert!(r.set_debug_view(view));
+        let picture = full_frame(&mut r);
+        golden(&format!("view_{}", view.key()), (W, H), &picture);
+        // Every kind of draw is in it: the floor, a box, the water, the card.
+        for (x, y) in [(20, 150), (105, 90), (140, 150), (74, 69)] {
+            let value = r.read_view(x, y);
+            let drawn = value.is_some_and(|v| v != DebugProbe::Background);
+            assert_eq!(drawn, view.is_active(), "{} at {x},{y}", view.key());
+        }
+        // The HUD stays on top.
+        let hud = ((8 * W + 10) * 4) as usize;
+        assert_eq!(picture[hud..hud + 3], [250, 220, 40], "{}", view.key());
+    }
+}
+
+/// A console's look has the views its console has, drawn from the triangles
+/// its own T&L made.
+#[test]
+fn a_consoles_look_offers_the_views_it_has() {
+    let _one = gpu();
+    for (profile, name) in [(SimProfile::N64, "n64"), (SimProfile::N3ds, "3ds")] {
+        let Some(mut r) = renderer(profile) else {
+            return;
+        };
+        for view in DebugView::active() {
+            assert_eq!(r.set_debug_view(view), view.on_consoles(), "{}", view.key());
+            if !view.on_consoles() {
+                assert_eq!(r.debug_view(), DebugView::Off);
+                continue;
+            }
+            let picture = frame(&mut r, Tier::Base);
+            let (w, h) = r.internal_size();
+            golden(&format!("view_{}_{name}", view.key()), (w, h), &picture);
+        }
+        // Its own picture is the one it was.
+        r.set_debug_view(DebugView::Lod);
+        frame(&mut r, Tier::Base);
+        r.set_debug_view(DebugView::Off);
+        let after = frame(&mut r, Tier::Base);
+        let Some(mut other) = renderer(profile) else {
+            return;
+        };
+        assert!(after == frame(&mut other, Tier::Base), "{name}");
+    }
+}
+
+// --- counts -----------------------------------------------------------------
+
+/// Three panes one behind the other over a floor, and a mask in front.
+#[test]
+fn overdraw_counts_what_was_shaded_whatever_it_hid() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let pane = |z: f32| {
+        let glass = ModelParams::tinted(Color::rgba(90, 160, 250, 110));
+        item(PANE, [0.0, 0.0, z], 0.0, [1.0; 3], glass)
+    };
+    let holed = items().remove(3).params;
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        r.set_debug_view(DebugView::Overdraw);
+        begin(&mut r, Tier::Base);
+        draw(&mut r, &[pane(0.0), pane(1.0), pane(2.0)]);
+        draw(&mut r, &[item(LEAF, [3.0, 0.0, 0.0], 0.0, [1.0; 3], holed)]);
+        r.end_frame();
+        let count = |r: &PcRenderer, x, y| r.read_view(x, y).unwrap();
+        // The middle of the panes, one of them beside the others, and the sky.
+        assert_eq!(count(&r, W / 2, H / 2), DebugProbe::Count(3), "gpu {hw}");
+        assert_eq!(count(&r, 4, 4), DebugProbe::Background, "gpu {hw}");
+        // A hole was shaded as much as a leaf: no gap in the mask's square.
+        let (at, _) = CAMERA
+            .world_to_screen(Vec3::new(3.0, 1.0, 0.0), Vec2::new(W as f32, H as f32))
+            .map(|p| ((p.x as u32, p.y as u32), ()))
+            .unwrap();
+        for dx in 0..24 {
+            let got = count(&r, at.0 - 12 + dx, at.1);
+            assert_eq!(got, DebugProbe::Count(1), "gpu {hw}, {dx}");
+        }
+    }
+}
+
+#[test]
+fn batches_gives_each_draw_call_its_own_number() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_debug_view(DebugView::Batches);
+    let boxed = |x: f32, params| item(BOX, [x, 0.0, 0.0], 0.0, [1.0; 3], params);
+    let textured = ModelParams {
+        texture: Some(CHECKS),
+        ..ModelParams::DEFAULT
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        begin(&mut r, Tier::Base);
+        draw(
+            &mut r,
+            &[
+                boxed(-2.0, ModelParams::DEFAULT),
+                boxed(0.0, ModelParams::DEFAULT),
+                boxed(2.0, textured),
+            ],
+        );
+        r.end_frame();
+        let calls = r.frame_times().draw_calls;
+        let screen = Vec2::new(W as f32, H as f32);
+        let id = |x: f32| {
+            let p = CAMERA.world_to_screen(Vec3::new(x, 0.5, -0.5), screen);
+            let p = p.unwrap();
+            match r.read_view(p.x as u32, p.y as u32) {
+                Some(DebugProbe::Batch(id)) => id,
+                other => panic!("{other:?}"),
+            }
+        };
+        let (a, b, c) = (id(-2.0), id(0.0), id(2.0));
+        assert_eq!(a, b, "two copies of a mesh are one call (gpu {hw})");
+        assert_ne!(a, c, "another texture is another call (gpu {hw})");
+        assert!(a < calls && c < calls, "{a} and {c} of {calls}");
+    }
+}
+
+/// The edges of the wire view are where the triangles' edges are.
+#[test]
+fn wire_draws_the_edges_over_the_lit_frame() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        r.set_debug_view(DebugView::Off);
+        let lit = frame(&mut r, Tier::Base);
+        r.set_debug_view(DebugView::Wire);
+        let wire = frame(&mut r, Tier::Base);
+        let values = r.read_view_values().unwrap();
+        let (mut on, mut off) = (0, 0);
+        for (x, y, hit) in probes(&items()) {
+            let Some(hit) = hit else { continue };
+            let edge = values[(y * W + x) as usize][0];
+            let at = ((y * W + x) * 4) as usize;
+            let (a, b) = (&lit[at..at + 3], &wire[at..at + 3]);
+            if edge == 0.0 {
+                assert_eq!(a, b, "{x},{y} is {:?}", hit.place);
+                off += 1;
+            } else {
+                on += 1;
+            }
+        }
+        assert!(off > 40, "{off} probes off the edges, {on} on them");
+        // The floor's diagonal, and the near side of a box's top.
+        let screen = Vec2::new(W as f32, H as f32);
+        let corner = items()[1].matrix.transform_point(Vec3::new(0.0, 1.0, -0.5));
+        for p in [Vec3::new(-2.5, 0.0, -0.5), corner] {
+            let p = CAMERA.world_to_screen(p, screen).unwrap();
+            let near = (-1..=1).any(|dy| {
+                let value = r.read_view_value(p.x as u32, (p.y as i32 + dy) as u32);
+                value.unwrap()[0] > 0.5
+            });
+            assert!(near, "no edge at {p:?} (gpu {hw})");
+        }
+    }
+}
+
+// --- what a view leaves alone -----------------------------------------------
+
+#[test]
+fn no_view_is_the_old_frame_and_not_one_pipeline_more() {
+    let _one = gpu();
+    let (Some(mut never), Some(mut r)) =
+        (renderer(SimProfile::Native), renderer(SimProfile::Native))
+    else {
+        return;
+    };
+    let built = |r: &PcRenderer| {
+        let c = r.pipeline_counts();
+        c.render_thread + c.precompiled
+    };
+    let plain = full_frame(&mut never);
+    full_frame(&mut r);
+    assert_eq!(built(&r), built(&never));
+    let before = built(&r);
+    for view in DebugView::active() {
+        r.set_debug_view(view);
+        full_frame(&mut r);
+    }
+    assert!(built(&r) > before, "a view builds its own");
+    r.set_debug_view(DebugView::Off);
+    let off = built(&r);
+    assert!(full_frame(&mut r) == plain, "the frame after the views");
+    assert_eq!(built(&r), off);
+    assert_eq!(r.read_view(W / 2, H / 2), None);
+}
+
+/// A mirror's picture is the game's under any view, and the screen's view is
+/// of the screen's own triangles.
+#[test]
+fn a_render_target_keeps_its_picture() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let target = RenderTarget::new("targets/view-test", 96, 64);
+    let both = |r: &mut PcRenderer| {
+        begin(r, Tier::Base);
+        assert!(r.begin_target(&target, Color::rgb(10, 20, 30)));
+        r.set_camera(&CAMERA);
+        draw(r, &items());
+        r.end_target();
+        r.set_camera(&CAMERA);
+        draw(r, &items());
+        r.end_frame();
+        (r.read_target(&target).unwrap(), r.read_offscreen())
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        r.set_debug_view(DebugView::Off);
+        let (mirror, _) = both(&mut r);
+        r.set_debug_view(DebugView::Normals);
+        let (under, screen) = both(&mut r);
+        assert!(mirror == under, "the target under a view (gpu {hw})");
+        assert!(screen == frame(&mut r, Tier::Base), "the screen (gpu {hw})");
+    }
+}
+
+/// MSAA, a render scale, the post stack and the sun's map are the lit
+/// frame's: the view is the same picture with them.
+#[test]
+fn a_view_is_the_same_whatever_lights_the_frame() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_debug_view(DebugView::Normals);
+    let want = frame(&mut r, Tier::Base);
+    r.set_msaa(true);
+    assert!(frame(&mut r, Tier::Base) == want, "MSAA");
+    for tier in [Tier::Base, Tier::Linear] {
+        begin(&mut r, tier);
+        r.set_post(Some(&trino_core::PostSettings::default()));
+        r.set_shadows(Some(&ShadowSettings::DEFAULT));
+        let mut items = items();
+        items[1].params.shadow = ShadowCast::Mesh;
+        draw(&mut r, &items);
+        r.end_frame();
+        assert!(r.read_offscreen() == want, "post and shadows, {tier:?}");
+    }
+    r.set_msaa(false);
+    let mut quality = trino_core::QualitySettings::HIGH;
+    quality.render_scale = 0.5;
+    r.apply_quality(&quality);
+    assert!(frame(&mut r, Tier::Base) == want, "half the scale");
+}

@@ -15,6 +15,7 @@ mod bench;
 pub(crate) mod blend;
 mod cpu_tnl;
 mod cvd;
+pub(crate) mod debug_view;
 mod depth_blit;
 mod draw_report;
 mod family;
@@ -857,6 +858,8 @@ pub struct PcRenderer {
     shadows: ShadowFrame,
     shadow_game: Option<ShadowSettings>,
     shadow_view: ShadowView,
+    /// The debug view (`set_debug_view`, `TRINO_VIEW`; ADR 0119).
+    view: debug_view::Views,
     pending_shadow: Vec<(ScreenTri, shadow::ShadowRun)>,
     shadow_pipes: Option<shadow::ShadowPipes>,
     shadow_pipes_ms: Option<shadow::ShadowPipes>,
@@ -2586,6 +2589,7 @@ impl PcRenderer {
         {
             r.set_shadow_view(view);
         }
+        r.view_from_env();
         Ok(r)
     }
 
@@ -3433,6 +3437,7 @@ impl PcRenderer {
                 .ok()
                 .and_then(|v| ShadowView::parse(&v))
                 .unwrap_or_default(),
+            view: Default::default(),
             pending_shadow: Vec::new(),
             shadow_pipes: None,
             shadow_pipes_ms: None,
@@ -6085,6 +6090,25 @@ impl PcRenderer {
         self.ao_view
     }
 
+    /// What the occlusion of a picture of `size` is worked out with.
+    fn ao_uniform(&self, ao: AmbientOcclusion, mask: bool, size: (u32, u32)) -> ao::AoUniform {
+        use trino_core::math3d::{cos, sin};
+        let half = self.camera.fov_y * 0.5;
+        let fog = self.light.fog;
+        ao::AoUniform {
+            size,
+            focal: cos(half) / sin(half) * size.1 as f32 * 0.5,
+            near: self.camera.near_plane(),
+            ao,
+            fog: if fog.enabled() {
+                (fog.near, fog.far)
+            } else {
+                (0.0, 0.0)
+            },
+            mask,
+        }
+    }
+
     /// The AO this frame runs with, and whether it shows as the mask: the
     /// game's, its quality replaced (or the pass dropped) by the quality
     /// settings', then the view's override.
@@ -6896,14 +6920,20 @@ impl PcRenderer {
     /// Read `tex` back, waiting for the GPU; `None` where the backend
     /// can't wait (a browser's WebGPU).
     fn try_read_texture(&self, tex: &wgpu::Texture, size: (u32, u32)) -> Option<Vec<u8>> {
-        // A browser's WebGPU maps only after the script yields: give up
-        // before allocating. A dropped buffer isn't freed there until the
-        // page's GC runs, and a probe per pixel leaked enough mapped
-        // read-backs that Chromium on SwiftShader destroyed the device.
-        if cfg!(target_arch = "wasm32") && !self.webgl2 {
+        // Give up before allocating. A dropped buffer isn't freed in a
+        // browser until the page's GC runs, and a probe per pixel leaked
+        // enough mapped read-backs that Chromium on SwiftShader destroyed
+        // the device.
+        if !self.can_wait() {
             return None;
         }
         let (buffer, padded) = self.copy_to_readback(tex, size);
+        self.read_buffer(&buffer, |data| unpad_rows(data, size, padded))
+    }
+
+    /// `read` a buffer that what was submitted fills, waiting for the GPU;
+    /// `None` where that can't be done.
+    fn read_buffer<R>(&self, buffer: &wgpu::Buffer, read: impl FnOnce(&[u8]) -> R) -> Option<R> {
         let slice = buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
@@ -6919,7 +6949,13 @@ impl PcRenderer {
         };
         mapped.expect("failed to map readback buffer");
         let data = slice.get_mapped_range();
-        Some(unpad_rows(&data, size, padded))
+        Some(read(&data))
+    }
+
+    /// Whether the caller can wait for the GPU: a browser's WebGPU maps a
+    /// buffer only after the script yields.
+    fn can_wait(&self) -> bool {
+        !cfg!(target_arch = "wasm32") || self.webgl2
     }
 
     pub fn internal_size(&self) -> (u32, u32) {
@@ -7215,6 +7251,8 @@ impl PcRenderer {
                 }
                 self.tag_pending(before, n, job.texture);
                 self.tag_mix(before, n, &job.params, job.cutoff);
+                let view = chunk.view.get(at..at + n).unwrap_or(&[]);
+                self.view.add(before, view, &self.pending_tris);
                 if n > 0
                     && let Some(glow) = chunk.glow.get(at..at + n)
                     && cpu_tnl::glows(&job.params)
@@ -7330,6 +7368,7 @@ impl PcRenderer {
         self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
+        self.view.end_batch();
     }
 
     /// Append `order`'s triangles as GPU vertices and commands, a command
@@ -7375,6 +7414,7 @@ impl PcRenderer {
                 (None, Mode::Multiply) => TriKind::LitMultiply,
             },
         };
+        self.view.level(&self.tri_verts);
         let mut run_start = self.tri_verts.len() as u32;
         let mut run = order.first().map(|(t, _, s, b, _)| (*t, kind(s, *b)));
         for (tex, tri, surf, blend, index) in order {
@@ -7405,6 +7445,16 @@ impl PcRenderer {
                 run_start = self.tri_verts.len() as u32;
                 run = Some((*tex, k));
             }
+            // The texture's mode bits, the detail layer's scale.
+            let look = tex.map_or([0; 2], |t| {
+                let detail = t.detail.filter(|d| self.sprites.contains_key(&d.sprite.0));
+                [
+                    (t.filter == TexFilter::Point) as u16
+                        | ((t.wrap == TexWrap::Clamp) as u16) << 1,
+                    detail.map_or(0, |d| d.scale() as u16),
+                ]
+            });
+            self.view.push(tri, *index as usize, (*tex, look), k, cut);
             for i in 0..3 {
                 let p = tri.pts[i];
                 let mut v = TriVertex {
@@ -7419,14 +7469,7 @@ impl PcRenderer {
                     gloss: 0.0,
                     set: 0.0,
                     tex: match tex {
-                        Some(t) => [
-                            (t.filter == TexFilter::Point) as u16
-                                | ((t.wrap == TexWrap::Clamp) as u16) << 1
-                                | cut << 8,
-                            t.detail
-                                .filter(|d| self.sprites.contains_key(&d.sprite.0))
-                                .map_or(0, |d| d.scale() as u16),
-                        ],
+                        Some(_) => [look[0] | cut << 8, look[1]],
                         None => [0; 2],
                     },
                     weights: paint[i],
@@ -8414,6 +8457,7 @@ impl PcRenderer {
             self.queue.write_buffer(&self.tri_buf, 0, tri_bytes);
         }
         self.times.upload_bytes += tri_bytes.len() as u32;
+        self.view.level(&self.tri_verts);
         self.tri_verts.clear();
         let tri2d_bytes: &[u8] = bytemuck::cast_slice(&self.tri2d_verts);
         if !tri2d_bytes.is_empty() {
@@ -8540,15 +8584,21 @@ impl PcRenderer {
         // light pass goes before the scene, and nothing is composited.
         let linear_map = map.filter(|_| self.linear.is_some() || !self.linear_sets.is_empty());
         let map = if linear_map.is_some() { None } else { map };
-        let split =
-            if ao.is_some() || atmos.is_some() || scaled || map.is_some() || post_frame.is_some() {
-                segments
-                    .iter()
-                    .rposition(|s| matches!(s, Segment::Tris { .. } | Segment::Meshes { .. }))
-                    .map(|i| i + 1)
-            } else {
-                None
-            };
+        let view = !second && self.view.on();
+        let split = if ao.is_some()
+            || atmos.is_some()
+            || scaled
+            || map.is_some()
+            || post_frame.is_some()
+            || view
+        {
+            segments
+                .iter()
+                .rposition(|s| matches!(s, Segment::Tris { .. } | Segment::Meshes { .. }))
+                .map(|i| i + 1)
+        } else {
+            None
+        };
         // A scaled frame without 3D (a menu) draws on the picture alone.
         let scene_pass = scaled && split.is_some();
         let (first_part, rest) = segments.split_at(split.unwrap_or(segments.len()));
@@ -8882,22 +8932,7 @@ impl PcRenderer {
             } else {
                 self.internal_size
             };
-            let half = self.camera.fov_y * 0.5;
-            let focal =
-                trino_core::math3d::cos(half) / trino_core::math3d::sin(half) * h as f32 * 0.5;
-            let fog = self.light.fog;
-            let params = ao::AoUniform {
-                size: (w, h),
-                focal,
-                near: self.camera.near_plane(),
-                ao: settings,
-                fog: if fog.enabled() {
-                    (fog.near, fog.far)
-                } else {
-                    (0.0, 0.0)
-                },
-                mask,
-            };
+            let params = self.ao_uniform(settings, mask, (w, h));
             let (color, scene_depth) = match (&self.scene, scene_pass) {
                 (Some(t), true) => (&t.color_view, &t.depth_view),
                 _ => (&self.offscreen_view, &self.depth_view),
@@ -9046,6 +9081,11 @@ impl PcRenderer {
                 self.times.upscales += 1;
             }
         }
+        if let Some(end) = split.filter(|_| view) {
+            // (All of the 3D: `first_part` is what follows the depth's copy.)
+            self.draw_view(&mut encoder, &segments[..end], ao.map(|(a, _)| a));
+        }
+        self.view.forget();
         if split.is_some() && !rest.is_empty() {
             if let Some(z) = &mut zones {
                 z.mark(&mut encoder, "2d");
@@ -9074,7 +9114,7 @@ impl PcRenderer {
         // N64 Video Interface: dedither the finished 16-bit frame, then put
         // it back where every consumer (window blit, editor, readback)
         // reads it.
-        if self.n64_look && self.vi_dedither && !second {
+        if self.n64_look && self.vi_dedither && !second && !self.view.covers() {
             if let Some(z) = &mut zones {
                 z.mark(&mut encoder, "vi");
             }
@@ -10214,6 +10254,7 @@ impl PcRenderer {
                 cutout: accepted[0].4,
                 back_faces: self.back_faces,
                 pass: accepted[0].3,
+                view: self.view.note(),
             },
             &insts,
         );
@@ -10237,6 +10278,7 @@ impl PcRenderer {
                     cutout: false,
                     back_faces: false,
                     pass: gpu_tnl::MeshPass::Opaque,
+                    view: self.view.note(),
                 },
                 &insts,
             );
@@ -10614,6 +10656,7 @@ impl Renderer for PcRenderer {
         self.warm_poll();
         self.free_doomed_textures();
         self.clear = clear;
+        self.view.begin_frame();
         self.stereo.begin();
         self.screen = 0;
         self.main_cmds = 0;
@@ -11142,6 +11185,10 @@ impl Renderer for PcRenderer {
         self.tex_filter = self.resolve_filter(filter);
     }
 
+    fn set_draw_lod(&mut self, lod: trino_core::LodTag) {
+        self.view.set_lod(lod);
+    }
+
     fn lod_bias(&self) -> f32 {
         self.quality.lod_bias
     }
@@ -11544,6 +11591,7 @@ impl Renderer for PcRenderer {
                         cutout: false,
                         back_faces: false,
                         pass: gpu_tnl::MeshPass::Water,
+                        view: self.view.note(),
                     },
                     &[inst],
                 );
@@ -11582,6 +11630,7 @@ impl Renderer for PcRenderer {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    view: self.view.note(),
                 });
                 return;
             }
@@ -11634,6 +11683,9 @@ impl Renderer for PcRenderer {
             self.times.tnl_us += micros(t0);
             self.frame_stats.tnl.add(&tnl);
             let added = self.pending_tris.len() - before;
+            let draw = (&mesh, matrix, params);
+            let tris = (before, &self.pending_tris[..]);
+            (self.view).trace(&ctx, &mut self.surf_scratch, draw, Some(set), tris);
             self.tag_pending(before, added, texkey);
             return;
         }
@@ -11857,6 +11909,7 @@ impl Renderer for PcRenderer {
                         cutout,
                         back_faces: self.back_faces,
                         pass: drawn,
+                        view: self.view.note(),
                     },
                     &[inst],
                 );
@@ -11882,6 +11935,7 @@ impl Renderer for PcRenderer {
                             cutout: false,
                             back_faces: false,
                             pass: gpu_tnl::MeshPass::Opaque,
+                            view: self.view.note(),
                         },
                         &[inst],
                     );
@@ -11949,6 +12003,7 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                view: self.view.note(),
             });
             // Emit the opaque hull before the main job when there is no `both`
             // record (so front faces win equal-depth ties), or after `both`'s
@@ -11980,6 +12035,7 @@ impl Renderer for PcRenderer {
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
+                view: self.view.note(),
             });
             if both.is_some()
                 && let Some(hj) = hull_job
@@ -12028,6 +12084,9 @@ impl Renderer for PcRenderer {
         };
         let added = &mut self.pending_tris[before..];
         trino_core::surface::place(&self.caps, params, offset, added);
+        let draw = (&mesh, matrix, params);
+        let tris = (before, &self.pending_tris[..]);
+        (self.view).trace(&ctx, &mut self.surf_scratch, draw, None, tris);
         self.times.tnl_us += micros(t0);
         self.frame_stats.tnl.add(&tnl);
         if self.profile == SimProfile::N64 {
@@ -12537,11 +12596,13 @@ impl Renderer for PcRenderer {
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                view: self.view.note(),
             });
             return;
         }
         let before = self.pending_tris.len();
         self.pending_tris.extend_from_slice(&tris);
+        self.view.cards(before, &self.pending_tris);
         self.tag_pending(before, 2, texture);
     }
 
@@ -12781,6 +12842,8 @@ impl Renderer for PcRenderer {
         }
         // The simulated slider is up only under a preview mode.
         let hw = match self.stereo_view {
+            // (A debug view is one picture.)
+            _ if self.view.on() => 0.0,
             StereoView::Off => 0.0,
             _ => self.stereo_slider,
         };
@@ -13518,6 +13581,15 @@ mod webgl2_tests {
                 assert!(n > 0, "{name}{twin}");
             }
         }
+        // The debug views' (ADR 0119), on each T&L path.
+        for view in trino_core::DebugView::active() {
+            for mesh in [false, true] {
+                let n = glsl_es_300(&debug_view::wgsl(view, mesh, true))
+                    .unwrap_or_else(|e| panic!("view {} (mesh: {mesh}): {e}", view.key()));
+                assert!(n > 0, "{}", view.key());
+            }
+        }
+        glsl_es_300(&debug_view::show_wgsl()).unwrap_or_else(|e| panic!("show a view: {e}"));
         let raw = glsl_es_300(SCENE_WGSL).unwrap_err();
         assert!(raw.contains("fs_water"), "{raw}");
         // The GPU T&L path's water reads the same depth copy: the same.

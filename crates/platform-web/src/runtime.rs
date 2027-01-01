@@ -67,6 +67,9 @@ pub struct WebConfig {
     /// The color-vision simulation view (`?cvd=deuteranopia`, a review
     /// tool like the PC's `TRINO_CVD`).
     pub cvd: trino_core::CvdMode,
+    /// What the surfaces are made of in the lit frame's place, and its range
+    /// in meters (`?view=depth:0,20`, the PC's `TRINO_VIEW`; ADR 0119).
+    pub view: Option<(trino_core::DebugView, Option<(f32, f32)>)>,
     /// A pinned wall clock (`?unix=<seconds>`, the PC's `TRINO_UNIX_TIME`).
     pub unix: Option<u64>,
     /// Read and store the player's key bindings in `localStorage`
@@ -150,6 +153,9 @@ impl WebConfig {
                 .get("cvd")
                 .and_then(|m| trino_core::CvdMode::parse(&m))
                 .unwrap_or_default(),
+            view: query
+                .get("view")
+                .and_then(|v| trino_render_wgpu::parse_view(&v)),
             unix: query.get("unix").and_then(|v| v.trim().parse().ok()),
             keep_input: !deterministic,
             max_dt: trino_core::frame_time::MAX_DT,
@@ -1404,6 +1410,12 @@ fn set_up(renderer: &mut PcRenderer, config: &WebConfig) {
     renderer.watch_memory();
     renderer.set_msaa(config.msaa);
     renderer.set_cvd_view(config.cvd);
+    if let Some((view, range)) = config.view {
+        if let Some((near, far)) = range {
+            renderer.set_debug_view_range(near, far);
+        }
+        renderer.set_debug_view(view);
+    }
 }
 
 /// The context is back, empty (issue #287): a new renderer on it that goes on

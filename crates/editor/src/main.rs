@@ -60,6 +60,7 @@ mod gizmo;
 mod groups;
 mod index;
 mod kept;
+mod kit;
 #[cfg(test)]
 mod large_project;
 #[cfg(test)]
@@ -117,6 +118,8 @@ mod ui_tests_hierarchy;
 mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_kept;
+#[cfg(test)]
+mod ui_tests_kit;
 #[cfg(test)]
 mod ui_tests_large;
 #[cfg(test)]

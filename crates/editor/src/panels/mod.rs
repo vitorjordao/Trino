@@ -6,6 +6,7 @@ pub mod audio;
 pub mod hierarchy;
 pub mod impostor;
 pub mod inspector;
+pub mod kit;
 pub mod localization;
 pub mod lod;
 pub mod marks;

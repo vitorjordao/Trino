@@ -200,6 +200,9 @@ pub struct ViewInput<'a> {
     ),
     /// The audio inspector's caption preview (issue #96): the queue, the
     /// string tables and the language the editor previews in.
+    /// The Kit tab's picked part (issue #370): the box it would go in, as
+    /// line segments. A click places it instead of selecting.
+    pub kit: Option<&'a [[Vec3; 2]]>,
     pub captions: Option<(
         &'a crate::access::CaptionPreview,
         &'a trino_scene::i18n::Langs,
@@ -262,6 +265,10 @@ pub enum ViewAction {
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
     OpenBudget,
+    /// The pointer's ray while a kit's part is picked.
+    KitPointer(Vec3, Vec3),
+    /// A click there: put the part.
+    KitPlace(Vec3, Vec3),
 }
 
 pub struct Stats {
@@ -1781,7 +1788,22 @@ impl Viewport {
         let mode = busy.unwrap_or(self.gizmo);
         let hand = self.hand && busy.is_none();
         let shaping = mode == GizmoMode::Shape;
-        let gizmo = if hand || sel_item.is_none() || !editing || shaping {
+        // A part picked in the Kit tab takes the pointer: no handles to hit.
+        let placing = input.kit.is_some() && editing && !hand && self.play.is_none();
+        if placing {
+            if let Some(m) = mouse {
+                let (from, dir) = proj.ray(m);
+                actions.push(ViewAction::KitPointer(from, dir));
+            }
+            if response.clicked_by(egui::PointerButton::Primary)
+                && !ui.input(|i| i.modifiers.alt)
+                && let Some(at) = response.interact_pointer_pos()
+            {
+                let (from, dir) = proj.ray(at);
+                actions.push(ViewAction::KitPlace(from, dir));
+            }
+        }
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping || placing {
             None
         } else {
             self.tools.gizmo(mode, &proj, input)
@@ -2069,6 +2091,7 @@ impl Viewport {
         };
         if response.clicked_by(egui::PointerButton::Primary)
             && !on_dot
+            && !placing
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
             && let Some(at) = response.interact_pointer_pos()
@@ -2269,6 +2292,14 @@ impl Viewport {
         if let Some(dots) = &dots {
             let at = ui.input(|i| i.pointer.interact_pos());
             self.tools.draw_shape(&painter, &proj, dots, at);
+        }
+
+        if placing && let Some(lines) = input.kit {
+            for [a, b] in lines {
+                if let (Some(p), Some(q)) = (proj.project(*a), proj.project(*b)) {
+                    painter.line_segment([p, q], Stroke::new(1.5, c::ACCENT));
+                }
+            }
         }
 
         // ---- drag & drop from the Assets panel ------------------------------

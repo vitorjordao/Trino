@@ -9096,13 +9096,15 @@ pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
         .blob(DOOR_SCENE)
         .ok_or("door: scene blob missing")?;
     let baked = BakedScene::parse(bytes).map_err(|_| "door: scene does not parse")?;
-    let mut cells: Cells<2> = Cells::from_nodes(baked.nodes());
+    // (The capacities and the `EntityStore` draw below are the ones other
+    // steps use: the base N64 has no room for a second copy of the code.)
+    let mut cells: Cells<4> = Cells::from_nodes(baked.nodes());
     if (cells.cell_count(), cells.portal_count()) != (2, 1) || cells.exterior() != Some(0) {
         return Err("door: expected the street, one room and one door");
     }
     let def = baked.doors().next().ok_or("door: no door in the blob")?;
     cells.set_preload(def.portal, def.preload);
-    let mut groups = CellGroups::<1>::new(0);
+    let mut groups = CellGroups::<4>::new(0);
     groups.add(1, LEVEL);
     let mut door = Door::new(def.portal, false, def.limit);
     let caps = *host.parts().0.caps();
@@ -9113,22 +9115,17 @@ pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
         fov_y: 1.05,
         ..Camera3::DEFAULT
     };
+    let mut world: EntityStore<32> = EntityStore::new();
+    if world.spawn_iter(baked.nodes()) != baked.nodes().count() {
+        return Err("door: the scene has more nodes than the step holds");
+    }
     // Models drawn from `eye` under the mask `visible`.
     let draws = |host: &mut dyn GroupHost, eye: Vec3, visible: u64| {
         let renderer = host.parts().0;
         renderer.begin_frame(Color::BLACK);
         renderer.set_camera(&camera(eye));
         renderer.set_light(&DEFAULT_LIGHT);
-        for node in baked.nodes() {
-            trino_core::scene::draw_nodes_in(
-                renderer,
-                core::slice::from_ref(&node),
-                &trino_core::Mat34::IDENTITY,
-                0.0,
-                eye,
-                visible,
-            );
-        }
+        world.draw_in(renderer, &trino_core::Mat34::IDENTITY, 0.0, eye, visible);
         renderer.end_frame();
         renderer.stats().models
     };

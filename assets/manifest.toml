@@ -1873,7 +1873,10 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# A roof's tiles are at 335 px/m, as its texture has the courses the geometry models (12
+# over 3 m); its boards and timbers at 445 to 510.
 [models.street_roof_a]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_a.glb"
 mirror_x = true
 submeshes = true
@@ -1883,7 +1886,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_b]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_b.glb"
 mirror_x = true
 submeshes = true
@@ -1904,7 +1909,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_verge_a]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_verge_a.glb"
 mirror_x = true
 submeshes = true
@@ -1915,7 +1922,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_verge_b]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_verge_b.glb"
 mirror_x = true
 submeshes = true
@@ -2195,7 +2204,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
+# The hills, seen from 40 m and more.
 [models.street_far]
+texel_density = { pc = 255 }
 file = "models/old_street/street_far.glb"
 mirror_x = true
 submeshes = true

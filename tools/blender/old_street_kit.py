@@ -1027,7 +1027,8 @@ def barrel():
         for j, ((ra, za), (rb, zb)) in enumerate(zip(prof, prof[1:])):
             pts = [(ra * math.cos(a0), ra * math.sin(a0), za), (ra * math.cos(a1), ra * math.sin(a1), za),
                    (rb * math.cos(a1), rb * math.sin(a1), zb), (rb * math.cos(a0), rb * math.sin(a0), zb)]
-            m.face(pts, "planks", [(za, i / 12), (za, (i + 0.9) / 12), (zb, (i + 0.9) / 12), (zb, i / 12)], c)
+            u, v = (za / 2.4, zb / 2.4), (i / 12, i / 12 + 0.05)
+            m.face(pts, "planks", [(u[0], v[0]), (u[0], v[1]), (u[1], v[1]), (u[1], v[0])], c)
     core = [(r * 0.985, z) for r, z in prof]
     m.lathe(core, n, "iron", col=(0.10, 0.08, 0.07))
     for t in (0.07, 0.24, 0.76, 0.93):

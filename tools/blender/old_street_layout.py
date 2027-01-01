@@ -214,7 +214,7 @@ def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None
                 if flip:
                     q.reverse()
                 pts = [P[k] for k in q]
-                uv = [(p[0] / 2.0, p[1] / 2.0) for p in pts]
+                uv = [(p[0] / 1.4, p[1] / 1.4) for p in pts]
                 m.face(pts, "grass", uv, [C[k][0] + C[k][1] for k in q], out=(0, 0, 1))
     return m
 

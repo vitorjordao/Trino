@@ -127,6 +127,20 @@ on 9,900 static posts.
 | the world the stage cuts against | 0.76 ms |
 | the 100 cuts (1,682 triangles, one mesh) | 3.9 ms |
 
+What the editor's UI thread does while a projector is dragged, medians of nine on the same
+runner (`the_ui_threads_share_of_a_drag`, 10,001 items):
+
+| What | Time |
+|---|---|
+| copying the resolved scene for a job (what it did) | 4.4 ms |
+| bringing the job's own copy up to date, one item moved (what it does) | 1.9 ms |
+| the hash that says the overlay's indices still hold | 0.27 ms |
+
+So the frame that starts a job pays about 2.2 ms, still a little over the 2 ms aimed at.
+The rest of it is the comparison of 10,000 items; taking the changed ranges from the
+editor's kept resolve would remove it, but an open prefab instance renames owners outside
+that record.
+
 `cargo xtask scene check` on the whole repository, five runs each, alternating: 0.84 s on
 `main` before the products stage, on the epic before this branch and with it; the
 differences are within the runs' spread.

@@ -225,7 +225,7 @@ instance (palette entry, dirt, occlusion, wet). The mesh stays shared.
     model: Some((path: "models/house")),
     // From the surroundings, at the bake, in this order.
     auto_masks: [
-        Ground(height: 0.6),                  // dirt rising from the ground under it
+        Ground(height: 0.6),                  // dirt rising from the ground under it (see below)
         Occlusion(strength: 0.5, distance: 1.0), // darker against neighbours
         Wet(below: 0.3),                      // below a world height
         Moss(up: 0.7, north: 0.3, strength: 0.6), // faces up and north (-Z)
@@ -244,6 +244,13 @@ cargo xtask scene shot scenes/town.scene.ron --out target/shot.png
 cargo xtask scene check            # each console tier's memory with its painted copies
 ```
 
+- `Ground` measures only from flat, solid items tagged `ground` or named `ground`,
+  `ground-*`, `ground_*` (any part of the name path): tag the street's paving, or the mask
+  gives nothing and `scene check` says so.
+- One `.tpnt` per instance: a copy of an entity (duplicate, a prefab placed twice) gets its
+  own file at the next stroke or `fill`. `paint:` must start with `paint/` or `assets/`.
+- A surface whose layers are weighed by vertex colors (`vertex_weights`) shows no paint on
+  the PC and the Web; palette `entry` paint changes no color without a palette.
 - `--channel entry|dirt|occlusion|wet`; `--value` 0..1 (`entry`: 0..15); `--where` compares
   a world coordinate (`x`, `y`, `z`) of the vertex; `--cover` below 1 mixes with what is
   under it. `fill` adds the `paint:` line itself (an override on a prefab instance).

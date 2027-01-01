@@ -920,3 +920,38 @@ fn vertex_weights_cost() {
         }
     }
 }
+
+/// A painted mask (issue #372) over colors that weigh layers recolors nothing,
+/// and the draw stays on the GPU path.
+#[test]
+fn a_painted_mask_leaves_weights_and_their_path_alone() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    upload(&mut r, [255, 255, 255, 0]);
+    r.upload_mesh(PAINTED, floor_blob());
+    let vertices = Mesh::from_tmdl(&floor_blob()).unwrap().colors().len();
+    let mask = trino_asset_pipeline::paint::mask_blob(PAINTED, &vec![[0, 255, 0, 0]; vertices]);
+    assert!(r.upload_mask(9, &mask));
+    let mut draw = |mask: Option<u32>| {
+        r.begin_frame(CLEAR);
+        r.set_camera(&camera());
+        r.set_light(&DEFAULT_LIGHT);
+        let params = ModelParams {
+            texture: Some(BASE),
+            filter: TexFilter::Bilinear,
+            layers: r.surface_layers(&painted_layers()),
+            ..UNLIT
+        };
+        r.set_draw_mask(mask);
+        r.draw_model_matrix(PAINTED, &Mat34::IDENTITY, Material::VertexLit, &params);
+        r.set_draw_mask(None);
+        r.end_frame();
+        (r.read_offscreen(), r.stats().tnl.pc_gpu_draws)
+    };
+    let (bare, painted) = (draw(None), draw(Some(9)));
+    assert_eq!(bare.1, 1);
+    assert_eq!(painted.1, 1, "still on the GPU path");
+    assert_eq!(painted.0, bare.0);
+}

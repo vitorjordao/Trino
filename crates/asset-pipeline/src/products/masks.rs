@@ -301,6 +301,13 @@ fn one(
         let identity = format!("{name}/{:016x}/{}", hash(bytes), groups.join(","));
         gen_name(req.scene, Kind::Paint, &identity)
     };
+    if item.colors_weigh_layers() {
+        report.decisions.push(format!(
+            "{}: its material blends layers by vertex color: those parts draw unpainted on \
+             the PC and the Web",
+            item.name
+        ));
+    }
     if matches!(req.target, Target::Pc | Target::Web) {
         // (Its model is drawn as it was: a mask changes no triangle.)
         report.tris_out += tris;

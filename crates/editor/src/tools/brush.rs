@@ -251,6 +251,13 @@ impl Brush {
                     continue;
                 }
             };
+            if item.colors_weigh_layers() {
+                self.said.push(format!(
+                    "{}: its material blends layers by vertex color: paint does not show on \
+                     those parts on the PC and the Web",
+                    item.name
+                ));
+            }
             let named = item.art.as_ref().and_then(|a| a.paint.as_deref());
             let wanted = format!("paint/{scene}/{}", item.name.replace('/', "."));
             let taken = |p: &str| {

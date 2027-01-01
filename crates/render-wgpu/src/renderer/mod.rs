@@ -12284,7 +12284,9 @@ impl Renderer for PcRenderer {
             let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
             let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
             let active = self.gpu_tnl_active();
-            let decided = match mask {
+            // (Colors that weigh surface layers are not a color: no mask
+            // recolors them, and the draw stays where it was.)
+            let decided = match mask.as_ref().filter(|_| !painted) {
                 // Its colors are the mask's: the CPU path reads them.
                 Some(_) => Err(PcGpuReject::Painted),
                 None => pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active),

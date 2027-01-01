@@ -1234,6 +1234,7 @@ impl Fields for Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = now;
@@ -1249,6 +1250,11 @@ impl Fields for Override {
             said,
         );
         Fields::write(&was.tint, tint, &mut to.tint, at.field("tint"), said);
+        // (A list, given whole.)
+        let tints = at.field("palette_tint");
+        if was.palette_tint != *palette_tint || said.contains(&tints) {
+            to.palette_tint.clone_from(palette_tint);
+        }
         Fields::write(
             &was.visible,
             visible,
@@ -1313,6 +1319,7 @@ impl Fields for Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = a;
@@ -1335,7 +1342,11 @@ impl Fields for Override {
         if more {
             out(at.field("added"));
         }
-        let any = any || more;
+        let tinted = *palette_tint != b.palette_tint;
+        if tinted {
+            out(at.field("palette_tint"));
+        }
+        let any = any || more || tinted;
         if any {
             out(at);
         }

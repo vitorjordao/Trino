@@ -616,13 +616,14 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 );
                 let s = &b.shadows;
                 let shadows = format!(
-                    "{{\"tier\":\"{}\",\"casters\":{},\"blobs\":{},\"planar\":{},\"mapped\":{},\"over_budget\":{},\"receivers\":{}}}",
+                    "{{\"tier\":\"{}\",\"casters\":{},\"blobs\":{},\"planar\":{},\"mapped\":{},\"over_budget\":{},\"undrawn\":{},\"receivers\":{}}}",
                     s.tier.key(),
                     s.casters,
                     s.blobs,
                     s.planar,
                     s.mapped,
                     s.over_budget,
+                    s.undrawn,
                     s.receivers
                 );
                 let texel = texel

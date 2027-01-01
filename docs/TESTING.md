@@ -789,6 +789,7 @@ the wgpu backend and read pixels back.
 | `scene shot skips an unchanged bake (issue #381; TRINO_BAKE=full bakes all)` | `xtask/tests/post_cli.rs::a_second_shot_leaves_the_bake_alone` |
 | `scene check asks for the platforms the project builds (trino.toml [project] platforms), all in the engine's own folder (issue #381)` | `crates/asset-pipeline/tests/scene_check.rs::only_the_platforms_a_project_builds_are_asked_for` |
 | `scene check warns of a camera under a surface or inside a solid, not of one in a room or of the repository's scenes; --json (issue #381)` | `crates/asset-pipeline/tests/scene_check.rs::a_camera_under_the_ground_or_inside_a_solid_is_named`, `xtask/tests/scene_cli.rs::scene_check_says_it_in_json`, `xtask/tests/scene_cli.rs::scene_check_accepts_every_repo_scene` |
+| `scene budget counts the blob and planar shadows the frame draws, none without a receiver under the caster (issue #381)` | `xtask/tests/scene_budget.rs::shadow_casters_are_counted_per_tier_like_the_renderer` |
 | `The TRINO_SCENE player loads the groups a scene requires and its cells' (issue #381)` | `apps/pc/src/scene_player.rs::a_grouped_model_draws_in_the_player` |
 | `An outside write wakes the idle editor window (issue #381)` | `crates/editor/src/ui_tests.rs::an_outside_write_wakes_the_idle_window` |
 | `Platform variants: RON both ways, v2 → v3 scene and v1 → v2 prefab migration` | `crates/scene/tests/platform_variants.rs::variants_round_trip_through_ron_both_ways`, `crates/scene/tests/platform_variants.rs::v2_scenes_and_v1_prefabs_migrate` |

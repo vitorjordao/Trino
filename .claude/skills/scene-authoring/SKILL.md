@@ -222,7 +222,8 @@ rules in mind:
   its center draws nothing. A big receiver box above the floor (a bridge's collider)
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
-  planar, mapped, over budget, receivers).
+  planar, mapped, over budget, receivers; blobs and planar are the ones drawn from the
+  scene's camera, the rest are counted as drawing none).
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.

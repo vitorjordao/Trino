@@ -92,6 +92,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   draws none.
 - **The scene player (`TRINO_SCENE`) loads the scene's asset groups** (GitHub #381): what it
   `requires`, and its cells' as they come into view. A grouped model drew nothing there.
+- **`cargo xtask scene budget` counts the blob and planar shadows the frame draws** (GitHub
+  #381). A caster with no receiver under it (a slope) or whose shadow is out of sight was
+  counted, and on the N64 charged, though the consoles draw nothing for it. `--json` has
+  `shadows.undrawn`.
 - **A variant's `visible: Some(false)` takes an entity's look, not its collider** (GitHub #381,
   [ADR 0009](docs/adr/0009-platform-aware-authoring.md) §1: only `disabled` removes gameplay).
   Until now the platform lost the collider, character, props and cells too, and a floor hidden on

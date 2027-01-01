@@ -659,6 +659,7 @@ Blender.
 cargo xtask blender smoke        # build a prop and a rigid character, export, run the gates
 cargo xtask blender castle64     # rebuild castle64's Blender-authored models from code
 cargo xtask blender lamplighter --sheet   # draw art/lamplighter/ and check that its views agree
+cargo xtask blender old-street   # rebuild the old street: its kit, ground, prefabs and scene (docs/OLD_STREET.md)
 ```
 
 `blender smoke` skips cleanly when Blender is not installed; `blender castle64` fails.

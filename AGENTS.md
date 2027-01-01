@@ -2298,6 +2298,19 @@ since #122.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
 
+- **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
+  the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
+  room behind a door, six cameras as entities. It is photographed again as each feature lands, so nothing
+  in it moves.
+  - **Sources:** `tools/blender/old_street*.py` (`cargo xtask blender old-street [--only a,b] [--layout]
+    [--paint]`): the kit (a function per part, `snap.*` empties), the layout, the writer of the scene and
+    its prefabs. `tools/old_street_textures.py` fetches the CC0 texture sets. All in the asset group
+    `old_street`, which only that scene requires; projects made from a demo don't get it.
+  - **Pictures and numbers:** `cargo test -p xtask --test old_street_shots -- --ignored --nocapture`
+    (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`.
+  - **Baseline:** 270 draw calls and 5.8 MiB of textures in the street view, but 63 ms at 1080p High on a
+    Renoir integrated GPU (30 to 40 ms in the other views) against 16.6; the N64 about 260 ms by estimate.
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,
@@ -2612,6 +2625,16 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A PC bake encodes the 3DS preview from the PC's master**, even where `assets/3ds/` overrides it: `ETC1` for
+  eleven textures, six of them 1024², took a clean bake of the old street from 28 to 256 s of CPU. Where the
+  preview does not matter, give the 3DS `RGB565`; and store a big art group on the PC
+  (`compression = { pc = "none" }`: 15 s more).
+- **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
+  ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
+- **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a
+  scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
+- **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
+  textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

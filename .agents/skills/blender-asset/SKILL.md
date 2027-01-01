@@ -347,6 +347,25 @@ about the origin.
 - Report: what changed (mesh/colors/rig/clips), the `inspect` numbers, what is left, and how
   to see it (editor Scene view, `TRINO_SCENE=... cargo run -p trino-app-pc`).
 
+## Lessons from the old street (2027-01-01, issue #361)
+
+A place made by script, one function per part: `tools/blender/old_street_kit.py` (parts),
+`old_street_layout.py` (where they stand), `old_street_scene.py` (writes the prefabs and the scene).
+
+- **Compose in grey first**, from the real cameras. A preview of the scene files in Blender's EEVEE takes
+  half a minute; the engine's picture is the one that counts.
+- **Seed every irregularity from whole numbers** (`rnd(part, i, k)`), never from `random` or the clock: two
+  runs must write the same bytes, or the diff of a `.glb` says nothing.
+- **A straight beam, kerb or ridge reads as a box.** Give each one a bend, a twist and a worn edge of its
+  own, and let neighbours overlap by 1–2 cm: parts that only touch show a hairline of sky.
+- **On a slope, parts that follow the street lean with it** (`pose_on_slope`); upright ones look like teeth.
+  Walls stay upright and go down: a foundation 4 m deep hides any slope.
+- **Leaves are cards with the normals of a ball** around the plant (`Mesh.leaves`): with each card's own
+  normal a bush is half black.
+- **A stone that stands out of the wall wears one stone of the texture** (`ONE_STONE`), not a piece of four.
+- **Say how many metres one repeat of a texture covers** in one table (`TILE`), and map by it everywhere.
+- The N64 takes about 16 repeats of a 64 texel picture to a face (UVs out of range otherwise).
+
 ## Lessons from an external project's asset set (2026-10-14, 64 models + 38 console variants)
 
 - **Export and inspect:**

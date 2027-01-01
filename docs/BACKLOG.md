@@ -346,6 +346,19 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Running — environment art (epic GitHub #381), step 1: the old street (2027-01-01, #361, ADR 0118)
+
+| What | Where it is checked |
+|---|---|
+| The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
+
+Left: no PC view meets 16.6 ms at 1080p High on the reference integrated GPU (63 ms in the street, 30 to 40
+elsewhere), and the time by pass is not measured yet; the consoles and the browser have no host that plays the scene, so the N64's and the 3DS's frames are
+estimates and WebGL2 is not measured; nobody walks through the door yet (#377); a person has not compared
+the targets' pictures. Found on the way: the scene
+player (`TRINO_SCENE`) never loads the asset groups a scene `requires`, so this scene is empty there; and the PC's bake encodes the 3DS preview of a texture from the PC's
+master even where `assets/3ds/` has its own (the N64's format already follows the N64's).
+
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 
 | What | Where it is checked |

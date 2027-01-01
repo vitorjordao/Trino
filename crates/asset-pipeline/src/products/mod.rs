@@ -352,6 +352,8 @@ pub struct Products {
     pub chunks: Chunks,
     pub report: Report,
     pub problems: Vec<Problem>,
+    /// Said and not refused: the scene bakes, maybe not as it was meant.
+    pub warnings: Vec<Problem>,
 }
 
 /// What a stage reads.

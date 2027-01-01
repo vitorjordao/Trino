@@ -11,7 +11,7 @@
 //! each receiver vertex is multiplied into that receiver's colors, and the
 //! masks stage writes the copy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use trino_core::math3d::cos;
 use trino_core::physics::Aabb;
@@ -39,6 +39,8 @@ pub(crate) type Burns = BTreeMap<u32, Vec<[u8; 4]>>;
 pub struct Cut {
     /// Positions in the world.
     pub mesh: MeshData,
+    /// Per triangle, the cell of the receiver it lies on.
+    pub cells: Vec<u8>,
     /// The receivers that are not `static` it would lie on, ascending: they
     /// move away from under it, and nothing of them is cut.
     pub loose: Vec<u32>,
@@ -313,6 +315,7 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
     let (mut poly, mut next) = (Vec::new(), Vec::new());
     for item in receivers(world, &at, &decal.on, layers) {
         let stands = fixed(&world.resolved().items[item as usize]);
+        let cell = world.resolved().items[item as usize].cell;
         let mut hit = false;
         world.triangles(item, &mut |p, n, c, _| {
             let face = (p[1] - p[0]).cross(p[2] - p[0]).normalized();
@@ -367,6 +370,7 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                         });
                         out.mesh.indices.push(id);
                     }
+                    out.cells.push(cell);
                 }
             }
         });
@@ -375,6 +379,38 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
         }
     }
     out
+}
+
+impl Cut {
+    /// The mesh in one part per cell of what it lies on: a decal is drawn,
+    /// and loaded, with its receiver and not with its projector.
+    fn by_cell(self) -> BTreeMap<u8, MeshData> {
+        let cells: BTreeSet<u8> = self.cells.iter().copied().collect();
+        if cells.len() < 2 {
+            return cells.into_iter().map(|c| (c, self.mesh.clone())).collect();
+        }
+        let from = &self.mesh;
+        let part = |cell: u8| {
+            let mut to = MeshData::default();
+            let mut moved = vec![None; from.positions.len()];
+            let tris = from.indices.chunks(3).zip(&self.cells);
+            for (tri, _) in tris.filter(|(_, c)| **c == cell) {
+                for &i in tri {
+                    let i = i as usize;
+                    let id = *moved[i].get_or_insert_with(|| {
+                        to.positions.push(from.positions[i]);
+                        to.normals.push(from.normals[i]);
+                        to.colors.push(from.colors[i]);
+                        to.uvs.push(from.uvs[i]);
+                        to.positions.len() as u32 - 1
+                    });
+                    to.indices.push(id);
+                }
+            }
+            to
+        };
+        cells.into_iter().map(|c| (c, part(c))).collect()
+    }
 }
 
 /// A decal's texture, decoded.
@@ -615,11 +651,25 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 cut.tris()
             ));
         }
-        if cut.tris() > 0 {
+        let outside = cut.cells.iter().find(|&&c| {
+            c != item.cell && c != trino_core::NO_CELL && item.cell != trino_core::NO_CELL
+        });
+        if let Some(&other) = outside {
+            let (theirs, own) = (cell_name(input, other), cell_name(input, item.cell));
+            out.warnings.push(Problem {
+                owner: item.owner.clone(),
+                message: format!(
+                    "{}: the decal lies on a surface of cell `{theirs}`, outside its own cell \
+                     `{own}`: that part is drawn with `{theirs}`",
+                    item.name
+                ),
+            });
+        }
+        for (cell, mesh) in cut.by_cell() {
             let group = groups
-                .entry((decal.order, decal.material.as_str(), item.cell))
+                .entry((decal.order, decal.material.as_str(), cell))
                 .or_default();
-            group.parts.push(cut.mesh);
+            group.parts.push(mesh);
             group.decals += 1;
         }
     }

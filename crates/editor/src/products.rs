@@ -137,7 +137,12 @@ impl Overlay {
             hidden,
             extra,
             models: made.models,
-            problems: made.problems.into_iter().map(|p| p.message).collect(),
+            problems: made
+                .problems
+                .into_iter()
+                .chain(made.warnings)
+                .map(|p| p.message)
+                .collect(),
         }
     }
 }

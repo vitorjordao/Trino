@@ -1091,10 +1091,13 @@ fn product_problems(
             stages: Stages::ALL,
             cancel: None,
         };
-        for p in products::generate(&resolved, &req).problems {
+        let made = products::generate(&resolved, &req);
+        let refused = made.problems.into_iter().map(|p| (Level::Error, p));
+        let warned = made.warnings.into_iter().map(|p| (Level::Warning, p));
+        for (level, p) in refused.chain(warned) {
             if said.insert((p.owner.clone(), p.message.clone())) {
-                let at = (!p.owner.is_empty()).then_some(&p.owner[..]);
-                found.error(at, format!("[{}] {}", target.key(), p.message));
+                let at = (!p.owner.is_empty()).then(|| p.owner.clone());
+                found.say(level, at, format!("[{}] {}", target.key(), p.message));
             }
         }
     }

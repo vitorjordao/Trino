@@ -252,6 +252,8 @@ struct Saved {
     chunks: Vec<([u8; 4], Vec<u8>)>,
     report: Report,
     problems: Vec<(Vec<usize>, String)>,
+    #[serde(default)]
+    warnings: Vec<(Vec<usize>, String)>,
 }
 
 fn surface(bytes: &[u8]) -> Result<trino_core::Surface, String> {
@@ -340,6 +342,11 @@ pub fn save(p: &Products) -> Result<String, String> {
         report: p.report.clone(),
         problems: p
             .problems
+            .iter()
+            .map(|x| (x.owner.clone(), x.message.clone()))
+            .collect(),
+        warnings: p
+            .warnings
             .iter()
             .map(|x| (x.owner.clone(), x.message.clone()))
             .collect(),
@@ -444,6 +451,11 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
         report: saved.report,
         problems: saved
             .problems
+            .into_iter()
+            .map(|(owner, message)| Problem { owner, message })
+            .collect(),
+        warnings: saved
+            .warnings
             .into_iter()
             .map(|(owner, message)| Problem { owner, message })
             .collect(),

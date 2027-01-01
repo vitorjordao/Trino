@@ -414,6 +414,62 @@ fn a_baked_scene_keeps_the_order_of_its_decals() {
 }
 
 #[test]
+fn a_decal_is_in_the_cell_of_what_it_lies_on() {
+    let dir = project();
+    let cell = |name: &str, inside: &str| {
+        format!(
+            "(name: \"{name}\", vis: Some(Cell(size: (10.0, 10.0, 10.0))), \
+             children: [{inside}]),\n"
+        )
+    };
+    let cell_of = |m: &Made, name: &str| {
+        let found = m.resolved.items.iter().find(|i| i.name.ends_with(name));
+        found.unwrap().cell
+    };
+    let cells = |m: &Made| {
+        let nodes = m.out.nodes.iter().map(|n| n.cell);
+        nodes.collect::<BTreeSet<u8>>()
+    };
+    let warned = |m: &Made| {
+        let warnings = m.out.warnings.iter();
+        warnings.map(|w| w.message.clone()).collect::<Vec<_>>()
+    };
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+
+    // Outside every cell, as a drop in the editor leaves it: the mesh goes
+    // with the wall, and is culled and loaded with it.
+    let room = cell("room", ROOM);
+    let m = made(dir.path(), &format!("{room}{mark}"));
+    assert_eq!(said(&m), [""; 0]);
+    assert_ne!(cell_of(&m, "wall"), trino_core::NO_CELL);
+    assert_eq!(cells(&m), [cell_of(&m, "wall")].into());
+    assert_eq!(warned(&m), [""; 0]);
+
+    // In another cell than the wall: the same, and said.
+    let away = cell("away", &mark);
+    let m = made(dir.path(), &format!("{room}{away}"));
+    assert_eq!(said(&m), [""; 0]);
+    assert_eq!(cells(&m), [cell_of(&m, "wall")].into());
+    let [warning] = &warned(&m)[..] else {
+        panic!("{:?}", warned(&m));
+    };
+    assert!(
+        warning.contains("cell `room`, outside its own cell `away`"),
+        "{warning}"
+    );
+
+    // Over a wall of a cell and one of none: a mesh for each.
+    let (front, rest) = ROOM.split_once("(name: \"side\"").unwrap();
+    let scene = format!("{}(name: \"side\"{rest}{}", cell("room", front), corner());
+    let m = made(dir.path(), &scene);
+    assert_eq!(said(&m), [""; 0]);
+    assert_eq!(cells(&m), [cell_of(&m, "wall"), trino_core::NO_CELL].into());
+    let tris: u32 = decals(&m.out).iter().map(|d| d.tris).sum();
+    let whole = made(dir.path(), &format!("{ROOM}{}", corner()));
+    assert_eq!(tris, decals(&whole.out)[0].tris);
+}
+
+#[test]
 fn a_decal_lands_only_where_it_is_asked() {
     let dir = project();
     let at = [2.0, 2.0, 0.0];

@@ -453,7 +453,7 @@ impl<const N: usize> EntityStore<N> {
         eye: Vec3,
         visible: u64,
     ) {
-        self.draw_in_opts(renderer, root, time, eye, visible, None);
+        self.draw_in_opts(renderer, root, time, eye, visible, LodStates::NONE);
     }
 
     /// [`Self::draw_in`] that knows what each slot drew last
@@ -466,31 +466,27 @@ impl<const N: usize> EntityStore<N> {
         time: f32,
         eye: Vec3,
         visible: u64,
-        mut lod: Option<LodStates>,
+        lod: LodStates,
     ) {
         let scales = (renderer.lod_bias(), renderer.lod_view());
-        let fades = lod.is_some() && renderer.set_lod_fade(None);
+        let fade = lod.fade(renderer);
         for (i, slot) in self.slots.iter().enumerate() {
-            let state = match &mut lod {
-                Some(s) => s.levels.get_mut(i).map(|l| (l, s.dt)),
-                None => None,
-            };
+            let mut state = lod.levels.get_mut(i);
             let Some(e) = slot
                 .as_ref()
                 .filter(|e| e.visible && crate::vis::in_view(e.cell, visible))
             else {
-                if let Some((state, _)) = state {
+                if let Some(state) = state {
                     *state = LodState::NEW;
                 }
                 continue;
             };
-            let mut state = state;
-            if let Some((state, _)) = &mut state {
+            if let Some(state) = &mut state {
                 state.claim(self.generations[i]);
             }
             let (pick, _, from) = e
                 .lod
-                .step_at(e.model, e.position() - eye, scales, state, fades);
+                .step_at(e.model, e.position() - eye, scales, state, fade);
             // Culled by distance; a marker without a model may still glow.
             if pick == LodPick::None && from.is_none() && (e.model.is_some() || e.glow.is_none()) {
                 continue;

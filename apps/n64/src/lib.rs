@@ -68,6 +68,15 @@ mod n64 {
             }
         }
         if N64Assets::exists("/test_mode") {
+            street_bench(trino_platform_n64::N64Host {
+                renderer,
+                audio,
+                input,
+                platform,
+            });
+        }
+        #[allow(unreachable_code)]
+        if N64Assets::exists("/test_mode") {
             run_self_test(&mut game, &mut renderer, &mut audio, &mut platform);
         } else {
             // The player's progress on the EEPROM (issue #121).
@@ -83,6 +92,57 @@ mod n64 {
             platform,
         };
         host.run_named(&mut game, "n64-castle64")
+    }
+
+    /// A measurement, never committed: baked scenes drawn from their cameras.
+    struct Bench {
+        nodes: alloc::vec::Vec<trino_core::SceneNode>,
+        camera: trino_core::Camera3,
+        light: trino_core::Light,
+        clear: trino_core::Color,
+    }
+
+    impl Game for Bench {
+        fn update(&mut self, _: &InputState, _: &mut dyn trino_core::Audio, _: f32) {}
+
+        fn render(&mut self, r: &mut dyn trino_core::Renderer) {
+            r.begin_frame(self.clear);
+            r.set_camera(&self.camera);
+            r.set_light(&self.light);
+            let (root, eye) = (trino_core::Mat34::IDENTITY, self.camera.eye);
+            trino_core::scene::draw_nodes(r, &self.nodes, &root, 0.0, eye);
+            r.end_frame();
+        }
+    }
+
+    #[inline(never)]
+    fn street_bench(mut host: trino_platform_n64::N64Host) -> ! {
+        for view in ["street", "wall"] {
+            for variant in ["plain", "static", "proxy"] {
+                let name = format!("scenes/zz-{variant}-{view}");
+                let id = trino_core::BlobId::from_path(&name);
+                let bytes = trino_core::Platform::blob(&host.platform, id);
+                let Some(scene) = bytes.and_then(|b| trino_core::BakedScene::parse(b).ok()) else {
+                    runtime::log(&format!("TRINO_BENCH:{name} missing\n"));
+                    continue;
+                };
+                let mut bench = Bench {
+                    nodes: scene.nodes().collect(),
+                    camera: scene.camera(),
+                    light: scene.light(),
+                    clear: scene.clear(),
+                };
+                runtime::log(&format!("TRINO_BENCH:{name} nodes={}\n", bench.nodes.len()));
+                host.measure(&mut bench, 4, 1.0 / 60.0, |_| InputState::default());
+                let r = host.measure(&mut bench, 30, 1.0 / 60.0, |_| InputState::default());
+                host.report_frames(&name, &r);
+            }
+        }
+        runtime::log("TRINO_TEST_PASS\n");
+        loop {
+            trino_core::Renderer::begin_frame(&mut host.renderer, trino_core::Color::BLACK);
+            trino_core::Renderer::end_frame(&mut host.renderer);
+        }
     }
 
     /// The `asset groups` step's backends and the loader's frame.

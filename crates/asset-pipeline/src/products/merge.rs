@@ -14,15 +14,15 @@ use trino_core::quality::QualitySettings;
 use trino_core::scene::LOD_RETURN;
 use trino_core::shadow::{ShadowCast, ShadowTier};
 use trino_core::{
-    Blend, LayersId, Mat34, Mesh, ModelParams, NO_CELL, SpriteAlpha, SpriteId, Surface, Vec3,
-    asset_id,
+    Blend, LayersId, Mat34, Mesh, ModelParams, NO_CELL, Shading, SpriteAlpha, SpriteId, Surface,
+    Vec3, asset_id,
 };
 use trino_scene::art::MergeDef;
 use trino_scene::{DrawItem, LodDraw, Target};
 
 use super::{
-    Edit, GenModel, GenNode, Input, Kind, MeshSource, Products, Request, StageReport, gen_name,
-    groups_for, held_by, key,
+    Edit, GenModel, GenNode, Input, Kind, MeshSource, Products, Request, StageReport, Stages,
+    gen_name, groups_for, held_by, key, proxy,
 };
 use crate::model::MeshData;
 use crate::simplify::SOCKET;
@@ -61,8 +61,8 @@ pub fn limits(target: Target) -> Limits {
     }
 }
 
-/// The most times one mesh may be in a PC or Web cluster: past it, its copies
-/// already draw as one instanced call, and merging them only costs memory.
+/// The most copies of one mesh a PC or Web scene may have for them to be
+/// merged: past it they are better left to draw as instanced calls.
 const MOST_COPIES: u32 = 8;
 
 /// What a draw costs the CPU, microseconds, measured on the reference street
@@ -71,18 +71,22 @@ const MOST_COPIES: u32 = 8;
 const PC_US_PER_DRAW: f32 = 0.6;
 const WEB_US_PER_DRAW: f32 = 1.5;
 
-/// The console budget of merged copies, KB (`[products] merge_kb` of
-/// `trino.toml`), by tier.
+/// The budget of a scene's merged copies and proxies, KB (`[products]
+/// merge_kb` of `trino.toml`): memory on a console, memory and download on
+/// the PC and the Web.
 fn default_merge_kb(target: Target) -> u64 {
     match target {
         Target::N64 => 64,
         Target::N64Expanded => 256,
+        Target::Pc => 16_384,
+        Target::Web => 4_096,
         _ => 512,
     }
 }
 
 /// `[products] merge_kb` of the project's `trino.toml`: one number for every
-/// console, or a table by target (`n64`, `n64_expanded`, `3ds`, `n3ds_new`).
+/// console, or a table by target (`n64`, `n64_expanded`, `3ds`, `n3ds_new`,
+/// `pc`, `web`).
 pub(crate) fn merge_kb(meshes: &dyn MeshSource, target: Target) -> Result<u64, String> {
     let default = default_merge_kb(target);
     let Some(text) = meshes.side("trino.toml") else {
@@ -102,12 +106,16 @@ pub(crate) fn merge_kb(meshes: &dyn MeshSource, target: Target) -> Result<u64, S
             .ok_or_else(bad)
     };
     match value.as_table() {
-        None => number(value),
+        None => {
+            let all = number(value)?;
+            let console = matches!(target.base(), Target::N64 | Target::N3ds);
+            Ok(if console { all } else { default })
+        }
         Some(by) => {
-            const KEYS: [&str; 4] = ["n64", "n64_expanded", "3ds", "n3ds_new"];
+            const KEYS: [&str; 6] = ["n64", "n64_expanded", "3ds", "n3ds_new", "pc", "web"];
             if let Some(unknown) = by.keys().find(|k| !KEYS.contains(&k.as_str())) {
                 return Err(format!(
-                    "trino.toml: `[products] merge_kb` has no target `{unknown}` (n64, n64_expanded, 3ds, n3ds_new)"
+                    "trino.toml: `[products] merge_kb` has no target `{unknown}` (n64, n64_expanded, 3ds, n3ds_new, pc, web)"
                 ));
             }
             match by.get(target.key()) {
@@ -245,6 +253,34 @@ struct Part {
     /// A caster that joins no other: a cluster of its own, about the pivot of
     /// its proxy.
     alone: bool,
+    /// On the N64, the scene's lights that reach the part: a lit draw is the
+    /// CPU's.
+    lit: Vec<usize>,
+}
+
+/// A local light of the scene: where it is and how far it reaches.
+pub(super) type Lamp = (Vec3, f32);
+
+/// Whether `lamp` reaches the sphere around the box `lo`..`hi`.
+fn reaches(lamp: &Lamp, lo: Vec3, hi: Vec3) -> bool {
+    let (half, to) = ((hi - lo) * 0.5, (lo + hi) * 0.5 - lamp.0);
+    sqrt(to.dot(to)) < lamp.1 + sqrt(half.dot(half))
+}
+
+/// The longest edge of what `sub` of `data` draws under `matrix`.
+fn longest_edge(data: &MeshData, sub: Option<usize>, matrix: &Mat34) -> f32 {
+    let (first, count) = range(data, sub);
+    let corners = data.indices[first..first + count].as_chunks::<3>().0;
+    let at = |i: u32| {
+        let [x, y, z] = data.positions[i as usize];
+        matrix.transform_point(Vec3::new(x, y, z))
+    };
+    corners.iter().fold(0.0f32, |most, t| {
+        let [a, b, c] = t.map(at);
+        [a - b, b - c, c - a]
+            .iter()
+            .fold(most, |most, e| most.max(sqrt(e.dot(*e))))
+    })
 }
 
 /// The matrix that only moves to `p`.
@@ -460,6 +496,7 @@ fn parts_of(
     req: &Request<'_>,
     sources: &mut Sources,
     textures: &mut BTreeMap<u32, bool>,
+    lamps: &[Lamp],
 ) -> Result<Vec<Part>, &'static str> {
     let art = item.art.as_ref().ok_or("is not static")?;
     let Some((_, model)) = &item.model else {
@@ -490,6 +527,14 @@ fn parts_of(
     ];
     if let Some((_, why)) = why.iter().find(|(is, _)| *is) {
         return Err(why);
+    }
+    // (The PC bake adds a graded twin of such a model for its console
+    // looks; a joined mesh would have none.)
+    let graded = model
+        .strip_prefix("models/")
+        .and_then(|name| req.manifest.models.get(name));
+    if req.target == Target::Pc && graded.is_some_and(|d| d.grading.is_some()) {
+        return Err("is graded for the consoles, whose looks on the PC draw it apart");
     }
     sources.load(req, model);
     let Some(source) = sources.get(model) else {
@@ -639,6 +684,26 @@ fn parts_of(
         if most > limit.vertices {
             return Err("is too big to merge");
         }
+        // The N64 draws a long edge in a textured or fogged draw on the CPU,
+        // split, and the whole draw with it. The bake knows neither the fog
+        // nor the camera, so such a piece joins nothing.
+        let n64 = req.target.base() == Target::N64 && art.merge != MergeDef::Always;
+        if n64 {
+            let meshes = std::iter::once(Some((model.clone(), sub)))
+                .chain(part_levels.iter().map(|l| l.mesh.clone()));
+            let long = meshes.flatten().any(|(name, sub)| {
+                sources.get(&name).is_some_and(|s| {
+                    longest_edge(&s.data, sub, &item.matrix) > trino_core::render3d::DEPTH_SPLIT
+                })
+            });
+            if long {
+                return Err("has an edge long enough to be split, which takes a draw off the RSP");
+            }
+        }
+        // Likewise a local light: what it reaches is the CPU's.
+        let lit: Vec<usize> = (0..lamps.len())
+            .filter(|&i| n64 && params.shading != Shading::Unlit && reaches(&lamps[i], lo, hi))
+            .collect();
         params.texture = None;
         params.submesh = 0;
         params.anim = None;
@@ -654,7 +719,7 @@ fn parts_of(
             .collect();
         // (No product spans two cells: a room's pieces hide with it.)
         let state = format!(
-            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}{}{:?}",
+            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}{}{:?}{lit:?}",
             item.alpha_cutoff,
             item.cell,
             caster.map(|_| index),
@@ -674,6 +739,7 @@ fn parts_of(
             hi,
             vertices: most,
             alone: caster.is_some(),
+            lit,
         });
     }
     Ok(out)
@@ -986,17 +1052,36 @@ fn build(
     })
 }
 
-/// Of one cluster: whether it is baked, what to say, and which items alone
-/// leave it when not all do.
-type Verdict = (Option<bool>, String, Option<Vec<u32>>);
+/// Of one cluster: whether it is baked (`None`: one part outside every
+/// proxy, which is baked only beside the rest of its item), and what to say
+/// of it.
+type Verdict = (Option<bool>, String);
 
-/// Whether a cluster is baked (`None`: one part outside every proxy, which
-/// is baked only beside the rest of its item), and what to say of it.
+/// The lone clusters each item brings when it merges: its other parts, each a
+/// new mesh of its own.
+fn lone_parts(
+    made: &[(Cluster, Made)],
+    out: &[Verdict],
+    parts: &[Part],
+) -> BTreeMap<u32, Vec<usize>> {
+    let mut lone: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, ((c, _), v)) in made.iter().zip(out).enumerate() {
+        if v.0.is_none() {
+            lone.entry(parts[c.parts[0]].item).or_default().push(i);
+        }
+    }
+    lone
+}
+
+/// Which clusters are baked, within `budget` KB less the `reserved` bytes the
+/// proxies take.
 fn decide(
     made: &[(Cluster, Made)],
     parts: &[Part],
     req: &Request<'_>,
     budget: u64,
+    reserved: u64,
+    lamps: &[Lamp],
 ) -> Vec<Verdict> {
     let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
     let us = match req.target.base() {
@@ -1016,91 +1101,110 @@ fn decide(
         }
         s
     };
+    // The clusters the budget decides, below, in the order of what they buy.
+    let mut open = vec![false; made.len()];
     let mut out: Vec<Verdict> = made
         .iter()
-        .map(|(c, m)| {
+        .enumerate()
+        .map(|(i, (c, m))| {
             let n = c.parts.len();
-            let moved = n == 1 && parts[c.parts[0]].alone;
+            let first = &parts[c.parts[0]];
+            let moved = n == 1 && first.alone;
             if n < 2 && !moved {
-                return (None, String::new(), None);
+                return (None, String::new());
             }
             if moved {
+                open[i] = true;
                 let said = format!(
                     "{}: a caster moved to its proxy's pivot, {:.1} KB",
                     m.identity,
                     m.bytes as f64 / 1024.0
                 );
-                // (It saves no draw: on a console, what clusters leave of the
-                // budget.)
-                return (Some(!console), said, None);
+                return (Some(false), said);
             }
-            if parts[c.parts[0]].always {
+            if first.always {
                 let said = format!("merged {} (`merge: Always`)", describe(m, n));
-                return (Some(true), said, None);
+                return (Some(true), said);
             }
-            if console {
-                // (Decided below, in the order of what they buy.)
-                return (Some(false), describe(m, n), None);
+            if !console {
+                let one = |p: &Part| (&p.mesh, p.sub) == (&first.mesh, first.sub);
+                if c.parts.iter().all(|&i| one(&parts[i])) {
+                    let why = "copies of one mesh already draw as one instanced call";
+                    let said = format!("kept apart {}: {why}", describe(m, n));
+                    return (Some(false), said);
+                }
             }
-            let mut copies: BTreeMap<(&str, Option<usize>), u32> = BTreeMap::new();
-            for &i in &c.parts {
-                *copies.entry((&parts[i].mesh, parts[i].sub)).or_default() += 1;
-            }
-            // A mesh more than 8 times in it instances already: its items
-            // leave, and the rest is packed again.
-            let over: Vec<u32> = (c.parts.iter())
-                .filter(|&&i| copies[&(parts[i].mesh.as_str(), parts[i].sub)] > MOST_COPIES)
-                .map(|&i| parts[i].item)
-                .collect();
-            let rest = copies.values().filter(|&&n| n <= MOST_COPIES).count();
-            if copies.len() < 2 {
-                let why = "copies of one mesh already draw as one instanced call";
+            // (Its members share the lamps that reach them; the joined box
+            // may reach one that none of them does.)
+            let (lo, hi) = box_of(parts, c);
+            let lit = req.target.base() == Target::N64
+                && first.params.shading != Shading::Unlit
+                && (0..lamps.len()).any(|l| !first.lit.contains(&l) && reaches(&lamps[l], lo, hi));
+            if lit {
+                let why = "a light would reach the joined draw and take it off the RSP";
                 let said = format!("kept apart {}: {why}", describe(m, n));
-                return (Some(false), said, None);
+                return (Some(false), said);
             }
-            if !over.is_empty() {
-                let why = "a mesh is in it more than 8 times and already instances";
-                let said = format!("kept apart {}: {why}", describe(m, n));
-                return (Some(false), said, (rest > 0).then_some(over));
-            }
-            (Some(true), format!("merged {}", describe(m, n)), None)
+            open[i] = true;
+            (Some(false), describe(m, n))
         })
         .collect();
-    if console {
-        let mut order: Vec<usize> = (0..made.len())
-            .filter(|&i| out[i].0 == Some(false))
-            .collect();
-        // Most draws saved per byte first.
-        order.sort_by(|&a, &b| {
-            let rate =
-                |i: usize| (made[i].0.parts.len() - 1) as f64 / made[i].1.bytes.max(1) as f64;
-            rate(b)
-                .total_cmp(&rate(a))
-                .then_with(|| made[a].1.identity.cmp(&made[b].1.identity))
-        });
-        let mut used: u64 = made
-            .iter()
-            .zip(&out)
-            .filter(|(_, v)| v.0 == Some(true))
-            .map(|((_, m), _)| m.bytes)
-            .sum();
-        for i in order {
-            let bytes = made[i].1.bytes;
-            let said = std::mem::take(&mut out[i].1);
-            out[i] = if used + bytes <= budget * 1024 {
-                used += bytes;
-                let merged = made[i].0.parts.len() > 1;
-                let said = if merged {
-                    format!("merged {said}")
-                } else {
-                    said
-                };
-                (Some(true), said, None)
-            } else {
-                let said = format!("kept apart {said}: over the {budget} KB merge budget");
-                (Some(false), said, None)
-            };
+    let lone = lone_parts(made, &out, parts);
+    // The lone parts a cluster's items bring that none brought before.
+    let brings = |i: usize, paid: &BTreeSet<usize>| -> BTreeSet<usize> {
+        let items = made[i].0.parts.iter().map(|&p| parts[p].item);
+        items
+            .filter_map(|item| lone.get(&item))
+            .flatten()
+            .copied()
+            .filter(|l| !paid.contains(l))
+            .collect()
+    };
+    let cost = |i: usize, brought: &BTreeSet<usize>| -> u64 {
+        made[i].1.bytes + brought.iter().map(|&l| made[l].1.bytes).sum::<u64>()
+    };
+    let room = (budget * 1024).saturating_sub(reserved);
+    let mut paid: BTreeSet<usize> = BTreeSet::new();
+    let mut used = 0u64;
+    for (i, v) in out.iter().enumerate() {
+        if v.0 == Some(true) {
+            let brought = brings(i, &paid);
+            used += cost(i, &brought);
+            paid.extend(brought);
         }
+    }
+    let mut order: Vec<usize> = (0..made.len()).filter(|&i| open[i]).collect();
+    // Most draws saved per byte first.
+    order.sort_by_cached_key(|&i| {
+        let saved = (made[i].0.parts.len() - 1) as u64;
+        let bytes = cost(i, &brings(i, &BTreeSet::new())).max(1);
+        (
+            std::cmp::Reverse(saved * (1 << 32) / bytes),
+            made[i].1.identity.clone(),
+        )
+    });
+    for i in order {
+        let brought = brings(i, &paid);
+        let bytes = cost(i, &brought);
+        let said = std::mem::take(&mut out[i].1);
+        out[i] = if used + bytes <= room {
+            used += bytes;
+            paid.extend(brought);
+            match made[i].0.parts.len() {
+                1 => (Some(true), said),
+                _ => (Some(true), format!("merged {said}")),
+            }
+        } else {
+            let said = format!("kept apart {said}: over the {budget} KB merge budget");
+            (Some(false), said)
+        };
+    }
+    for l in paid {
+        out[l].1 = format!(
+            "{}: a part baked alone beside its item's merged ones, {:.1} KB",
+            made[l].1.identity,
+            made[l].1.bytes as f64 / 1024.0
+        );
     }
     out
 }
@@ -1120,7 +1224,16 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     };
     let mut sources = Sources::default();
     let mut textures = BTreeMap::new();
-    let mut parts = Vec::new();
+    let lamps: Vec<Lamp> = (resolved.items.iter())
+        .filter_map(|i| i.light.map(|l| l.at(&i.matrix)))
+        .map(|l| (l.pos, l.radius))
+        .collect();
+    // (The proxies' meshes come out of the budget first.)
+    let reserved = match req.stages.has(Stages::PROXIES) {
+        true => proxy::bytes(input.proxies()),
+        false => 0,
+    };
+    let mut parts: Vec<Part> = Vec::new();
     let mut alone: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut candidates = 0u32;
     // Draws the candidates make as they are.
@@ -1132,7 +1245,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             continue;
         }
         candidates += 1;
-        match parts_of(item, i as u32, req, &mut sources, &mut textures) {
+        match parts_of(item, i as u32, req, &mut sources, &mut textures, &lamps) {
             Ok(found) => {
                 before += found.len() as u32;
                 for p in &found {
@@ -1151,6 +1264,27 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     if candidates == 0 {
         return;
     }
+    // On the PC and the Web the copies of a mesh instance wherever they
+    // are: joining some would only add draws and memory.
+    let mut repeated = 0u32;
+    if !matches!(req.target.base(), Target::N64 | Target::N3ds) {
+        let mut copies: BTreeMap<(&str, Option<usize>, Option<u32>), u32> = BTreeMap::new();
+        for p in &parts {
+            *copies.entry((&p.mesh, p.sub, p.texture)).or_default() += 1;
+        }
+        let out_of: BTreeSet<u32> = (parts.iter())
+            .filter(|p| !p.always && copies[&(p.mesh.as_str(), p.sub, p.texture)] > MOST_COPIES)
+            .map(|p| p.item)
+            .collect();
+        if !out_of.is_empty() {
+            *alone
+                .entry("is one of many copies of a mesh, which instance as they are")
+                .or_default() += out_of.len() as u32;
+            repeated = parts.iter().filter(|p| out_of.contains(&p.item)).count() as u32
+                - out_of.len() as u32;
+            parts.retain(|p| !out_of.contains(&p.item));
+        }
+    }
     let limit = limits(req.target);
     let mut skip: BTreeSet<u32> = BTreeSet::new();
     let mut said = Vec::new();
@@ -1168,19 +1302,16 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 }
             }
         }
-        let verdicts = decide(&made, &parts, req, budget);
+        let verdicts = decide(&made, &parts, req, budget, reserved, &lamps);
         // An item is merged whole or not at all: one with a part in a cluster
         // that stays apart leaves, and the rest are packed again.
         let mut merged: BTreeSet<u32> = BTreeSet::new();
         let mut out_of: BTreeSet<u32> = BTreeSet::new();
-        for ((c, _), (yes, _, only)) in made.iter().zip(&verdicts) {
+        for ((c, _), (yes, _)) in made.iter().zip(&verdicts) {
             let items = c.parts.iter().map(|&i| parts[i].item);
             match yes {
                 Some(true) => merged.extend(items),
-                Some(false) => match only {
-                    Some(only) => out_of.extend(only),
-                    None => out_of.extend(items),
-                },
+                Some(false) => out_of.extend(items),
                 None => {}
             }
         }
@@ -1191,8 +1322,8 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         said.extend(
             verdicts
                 .into_iter()
-                .filter(|(yes, ..)| *yes == Some(false))
-                .map(|(_, line, _)| line),
+                .filter(|(yes, _)| *yes == Some(false))
+                .map(|(_, line)| line),
         );
         skip.extend(out_of);
     };
@@ -1207,7 +1338,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     let mut draws_merged = 0u32;
     let mut items_merged: BTreeSet<u32> = BTreeSet::new();
     let referred = key::referred(resolved);
-    for ((cluster, m), (yes, line, _)) in made.into_iter().zip(verdicts) {
+    for ((cluster, m), (yes, line)) in made.into_iter().zip(verdicts) {
         // A cluster of one part is baked only for an item that is merged.
         let alone = yes.is_none() && !merged.contains(&parts[cluster.parts[0]].item);
         if alone {
@@ -1234,7 +1365,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         .iter()
         .filter(|p| !items_merged.contains(&p.item))
         .count() as u32;
-    report.draws_after = draws_merged + apart + alone.values().sum::<u32>();
+    report.draws_after = draws_merged + apart + repeated + alone.values().sum::<u32>();
     for &i in &items_merged {
         let item = &resolved.items[i as usize];
         let edit = match held_by(item, referred.contains(&(i as usize))) {
@@ -1242,6 +1373,13 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             Some(_) => Edit::NoModel,
         };
         out.edits.push((i, edit));
+    }
+    if req.target.base() == Target::N64 && !items_merged.is_empty() {
+        report.decisions.push(
+            "a merged draw that reaches the near plane or the guard band is the CPU's whole: \
+             that depends on the camera, which the bake does not know"
+                .into(),
+        );
     }
     for (why, n) in &alone {
         report.decisions.push(format!(

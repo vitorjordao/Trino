@@ -1,0 +1,7 @@
+// A piece of `kits/old_street.kit.ron`.
+(
+    version: 2,
+    root: (name: "gable", children: [
+        (name: "piece", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_gable", lod: Auto)), shadow: Some((cast: Mesh)), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true))), kit: Some((kit: "kits/old_street", part: "gable"))),
+    ]),
+)

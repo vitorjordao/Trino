@@ -113,10 +113,33 @@ longer than its camera and twice its fade, so the preview is not the black of it
 (the gate is 32 768). The story step is opt-in and needs the Pak: its ROM's `.text` is
 30 KB larger than the default one.
 
-**The recap over a real level** (PC, release, the old street of #361 at 8 ms of loading a
-frame; `cargo test --release -p trino-runner-pc --test story_priority -- --ignored
---nocapture`). Alone, the street is ready 4 frames after it is asked for and its longest
-frame is 82.9 ms. Under the recap the first panel is up after 2 frames, the street is ready
-after 6, and the longest frame while loading is 87.9 ms. That frame is the street's own
-first load step, which the loader cannot split, so a recap over this level is not free of a
-long frame yet. The street has no interior group of its own.
+**The recap over a real level** (the old street of #361, whole: it has no interior
+group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
+the loaders before and after alternated in one `trun --bench` call, two runs of each
+(`cargo test --release -p trino-app-pc recap -- --ignored --nocapture`):
+
+| under the recap | before | after |
+|---|---|---|
+| frames until the street is ready | 7–9 | 105–114 |
+| longest frame while it loads | 94–135 ms | 14–15 ms |
+| first frame that draws the street, after the recap | 83–109 ms | 105–117 ms |
+| a steady frame of the street | 52–58 ms | 52–58 ms |
+
+The load itself is covered. What is left is the renderer's own first frame of the scene
+(the meshes and textures are up by then: the load does that). A host hides it by drawing
+the level once under the last panel, which the measurement now does; timed in a later call
+on the same machine, that frame is 74–86 ms and the cut to the street 18–21 ms against a
+steady 20–32 ms. Either way one frame is long; drawn under the recap it is a still panel
+that waits. What that first frame spends its time on was not broken down. Without a recap
+the longest frame while loading went from 126–155 ms to 96–105 ms. No asset alone took
+more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
+pump is 8.5 ms (`group_stream.rs`).
+
+**The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded
+over animation frames in Chromium on CI's software GPU, without drawing it: with block
+compressed textures it is ready after 8 frames, the longest frame 19 ms against 17 ms
+idle and the longest pump 15 ms; without (`noblocks`, RGBA8) after 12 frames, with a
+pump of 53 ms and 8 frames over 20 ms. That one is over budget and is not fixed here.
+
+**Consoles:** their loaders did not change, and were measured with a stand-in level group
+only.

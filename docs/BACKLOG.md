@@ -132,11 +132,11 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **Story scene follow-ups (#380, ADR 0136)** (S–M each).
-  - A recap over the old street's load (#361) has one long frame on the PC: the group's
-    first load step takes about 83 ms of an 8 ms budget, with or without a story
-    (`story_priority.rs::the_recap_covers_the_old_street_load`). The loader needs a step it
-    can split. The street has no interior group of its own, and the consoles are measured
-    with a stand-in level group only.
+  - The first frame that draws the old street (#361) is about 55 ms longer than the ones
+    after it on the PC, load or no load; find what the renderer builds on first use there
+    (`scene_player.rs::the_recap_covers_the_old_street_load`).
+  - The Web without block compression uploads one of the street's textures in a 53 ms
+    pump; the consoles' recap is measured with a stand-in level group only.
   - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
   - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware

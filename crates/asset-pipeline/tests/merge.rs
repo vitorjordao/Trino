@@ -1,0 +1,376 @@
+//! What static merging must not change (issue #378, ADR 0134): collision,
+//! sounds, names and tags stay where they were, a game's targets are refused,
+//! and the decision follows each platform's costs.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::model::MeshData;
+use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
+use trino_core::BakedScene;
+use trino_scene::bake::to_tscn_of;
+use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A flat square facing +Y, `n` by `n` quads.
+fn slab(n: u32) -> Vec<u8> {
+    let mut m = MeshData::default();
+    for z in 0..=n {
+        for x in 0..=n {
+            let at = |i: u32| i as f32 / n as f32 - 0.5;
+            m.positions.push([at(x), 0.0, at(z)]);
+            m.normals.push([0.0, 1.0, 0.0]);
+            m.colors.push([200, 190, 180, 255]);
+        }
+    }
+    for z in 0..n {
+        for x in 0..n {
+            let a = z * (n + 1) + x;
+            let b = a + n + 1;
+            m.indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    m.encode().unwrap()
+}
+
+fn models() -> BTreeMap<String, Vec<u8>> {
+    BTreeMap::from([
+        ("models/a".to_string(), slab(2)),
+        ("models/b".to_string(), slab(3)),
+    ])
+}
+
+fn scene(entities: &str) -> Scene {
+    Scene::from_ron(&format!(
+        r#"(version: 18, name: "s", entities: [{entities}])"#
+    ))
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A `static` model at `x`, with `extra` fields.
+fn piece(name: &str, model: &str, x: f32, extra: &str) -> String {
+    format!(
+        r#"(name: "{name}", static: true, transform: (position: ({x:?}, 0.0, 0.0)),
+            model: Some((path: "models/{model}")), {extra}),"#
+    )
+}
+
+fn run(
+    resolved: &Resolved,
+    target: Target,
+    models: &BTreeMap<String, Vec<u8>>,
+    project: &Path,
+) -> Products {
+    let manifest = Manifest::load(&repo().join("assets/manifest.toml")).unwrap();
+    let lib = Library::default();
+    let meshes = MapMeshes { models, project };
+    let req = Request {
+        scene: "s",
+        target,
+        lib: &lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages(Stages::MERGE.0 | Stages::PROXIES.0),
+        cancel: None,
+    };
+    let made = products::generate(resolved, &req);
+    assert!(made.problems.is_empty(), "{:?}", made.problems);
+    made
+}
+
+fn baked(scene: &Scene, resolved: &Resolved) -> BakedScene {
+    let (bytes, warnings) = to_tscn_of(scene, resolved, &Default::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    BakedScene::parse(Box::leak(bytes.into_boxed_slice())).unwrap()
+}
+
+/// What a game reads of a node that has more than a model.
+fn kept(s: &BakedScene) -> Vec<String> {
+    s.nodes()
+        .filter(|n| n.collider.is_some() || n.sound.is_some() || !n.tags.is_empty())
+        .map(|n| {
+            format!(
+                "{} {:?} {:?} {:?} {:?}",
+                n.name, n.matrix, n.collider, n.sound, n.tags
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn collision_sounds_and_names_stay() {
+    let solid = r#"collider: Some((shape: Box(size: (1.0, 0.2, 1.0))))"#;
+    let text = [
+        piece("floor0", "a", 0.0, solid),
+        piece("floor1", "b", 1.1, solid),
+        piece(
+            "fountain",
+            "a",
+            2.2,
+            r#"sound: Some((sound: "sounds/jump"))"#,
+        ),
+        piece("marked", "b", 3.3, r#"tags: ["well"]"#),
+        piece("bare0", "a", 4.4, ""),
+        piece("bare1", "b", 5.5, ""),
+    ]
+    .concat();
+    let scene = scene(&text);
+    let models = models();
+    for target in Target::EVERY {
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, target);
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        let plain = baked(&scene, &resolved);
+        let made = run(&resolved, target, &models, &repo());
+        assert!(!made.models.is_empty(), "{target:?}: {:?}", made.report);
+        let mut applied = resolved.clone();
+        products::apply(&mut applied, &made);
+        let merged = baked(&scene, &applied);
+        assert_eq!(kept(&plain), kept(&merged), "{target:?}");
+        assert_eq!(
+            format!("{:?}", plain.physics()),
+            format!("{:?}", merged.physics()),
+            "{target:?}: collision"
+        );
+        // The bare ones leave, the rest stay as markers.
+        let edits: Vec<&Edit> = made.edits.iter().map(|e| &e.1).collect();
+        assert_eq!(
+            edits.iter().filter(|e| ***e == Edit::Drop).count(),
+            2,
+            "{target:?}: {edits:?}"
+        );
+        assert!(merged.find("bare0").is_none());
+        assert!(merged.find("fountain").is_some_and(|n| n.model.is_none()));
+    }
+}
+
+#[test]
+fn the_scene_check_refuses_what_a_game_moves_or_looks_up() {
+    let text = [
+        piece("spins", "a", 0.0, r#"anim_graph: Some("anim/x")"#),
+        piece(
+            "door",
+            "a",
+            1.0,
+            r#"props: Some((kind: "door", fields: []))"#,
+        ),
+        piece("leaf", "a", 2.0, ""),
+        // A prop that names `leaf`: a door's part.
+        r#"(name: "hinge", props: Some((kind: "hinge", fields: [(key: "leaf", value: Entity("leaf"))]))),"#
+            .to_string(),
+        piece(
+            "gone",
+            "a",
+            3.0,
+            r#"platforms: (n64: Some((visible: Some(false))))"#,
+        ),
+    ]
+    .concat();
+    let resolved = resolve_for(&scene(&text), &Library::default(), 0.0, Target::Pc);
+    let said = resolved.warnings.join("\n");
+    for (entity, why) in [
+        ("spins", "`anim_graph`"),
+        ("door", "`props`"),
+        ("leaf", "prop that refers to it"),
+        ("gone", "`visible`"),
+    ] {
+        assert!(
+            resolved
+                .warnings
+                .iter()
+                .any(|w| w.starts_with(entity) && w.contains(why)),
+            "{entity}: {said}"
+        );
+    }
+}
+
+#[test]
+fn the_decision_follows_the_platform() {
+    let row = |n: u32, extra: &str| {
+        // (All of them in one square of the ground.)
+        let step = if n > 6 { 0.3 } else { 1.1 };
+        let text: String = (0..n)
+            .map(|i| {
+                let model = ["a", "b"][i as usize % 2];
+                piece(&format!("p{i}"), model, i as f32 * step, extra)
+            })
+            .collect();
+        resolve_for(&scene(&text), &Library::default(), 0.0, Target::Pc)
+    };
+    let models = models();
+    let draws = |r: &Resolved, target: Target, models: &BTreeMap<String, Vec<u8>>| {
+        let made = run(r, target, models, &repo());
+        made.report.stages[0].draws_after
+    };
+
+    // PC: two meshes, few copies of each: one draw.
+    assert_eq!(draws(&row(6, ""), Target::Pc, &models), 1);
+    // Twenty copies of each instance already.
+    assert_eq!(draws(&row(40, ""), Target::Pc, &models), 40);
+    // One mesh repeated instances already too.
+    let one = BTreeMap::from([
+        ("models/a".to_string(), slab(2)),
+        ("models/b".to_string(), slab(2)),
+    ]);
+    let same = {
+        let text: String = (0..6)
+            .map(|i| piece(&format!("p{i}"), "a", i as f32, ""))
+            .collect();
+        resolve_for(&scene(&text), &Library::default(), 0.0, Target::Pc)
+    };
+    assert_eq!(draws(&same, Target::Pc, &one), 6);
+    // The consoles merge copies too: fewer commands.
+    assert_eq!(draws(&same, Target::N64, &one), 1);
+    // `Never` and `Always`.
+    assert_eq!(draws(&row(6, "merge: Never,"), Target::Pc, &models), 6);
+    assert_eq!(draws(&row(40, "merge: Always,"), Target::Pc, &models), 1);
+
+    // A console's budget is `trino.toml`'s.
+    let poor = tempfile::tempdir().unwrap();
+    std::fs::write(poor.path().join("trino.toml"), "[products]\nmerge_kb = 0\n").unwrap();
+    let made = run(&row(6, ""), Target::N64, &models, poor.path());
+    assert!(made.models.is_empty(), "{:?}", made.report);
+    assert!(
+        made.report.stages[0]
+            .decisions
+            .iter()
+            .any(|d| d.contains("over the 0 KB merge budget")),
+        "{:?}",
+        made.report.stages[0].decisions
+    );
+}
+
+/// A house on a ground: a roof, four walls, a cellar under the ground, a
+/// table inside its room and a door that moves.
+fn house(proxy: &str) -> Scene {
+    let part = |name: &str, model: &str, at: &str, extra: &str| {
+        format!(
+            r#"(name: "{name}", transform: (position: {at}, {extra}), model: Some((path: "models/{model}"))),"#
+        )
+    };
+    let parts = [
+        part("roof", "a", "(0.0, 3.0, 0.0)", "scale: (4.0, 1.0, 4.0)"),
+        part(
+            "south",
+            "b",
+            "(0.0, 1.5, 2.0)",
+            "rotation: (90.0, 0.0, 0.0), scale: (4.0, 1.0, 3.0)",
+        ),
+        part(
+            "north",
+            "b",
+            "(0.0, 1.5, -2.0)",
+            "rotation: (-90.0, 0.0, 0.0), scale: (4.0, 1.0, 3.0)",
+        ),
+        part(
+            "east",
+            "b",
+            "(2.0, 1.5, 0.0)",
+            "rotation: (0.0, 0.0, -90.0), scale: (3.0, 1.0, 4.0)",
+        ),
+        part(
+            "west",
+            "b",
+            "(-2.0, 1.5, 0.0)",
+            "rotation: (0.0, 0.0, 90.0), scale: (3.0, 1.0, 4.0)",
+        ),
+        part("cellar", "a", "(0.0, -1.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
+        part("table", "a", "(0.0, 1.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
+    ]
+    .concat();
+    let ground = part("ground", "a", "(0.0, 0.0, 0.0)", "scale: (40.0, 1.0, 40.0)");
+    scene(&format!(
+        r#"{ground}
+        (name: "house", static: true, proxy: {proxy}, transform: (position: (6.0, 0.0, 0.0)),
+            collider: Some((shape: Box(size: (4.0, 3.0, 4.0)))), children: [
+            {parts}
+            (name: "room", transform: (position: (0.0, 1.5, 0.0)), vis: Some(Cell(size: (3.8, 2.8, 3.8)))),
+            (name: "door", static: false, transform: (position: (1.0, 1.0, 2.1)),
+                model: Some((path: "models/a"))),
+        ]),"#
+    ))
+}
+
+#[test]
+fn a_proxy_replaces_a_building_without_a_jump() {
+    let scene = house("At(30.0)");
+    let models = models();
+    for target in Target::EVERY {
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, target);
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        let made = run(&resolved, target, &models, &repo());
+
+        let proxies: Vec<_> = (0..made.models.len())
+            .filter(|&i| made.models[i].kind == Kind::Proxy)
+            .collect();
+        assert_eq!(proxies.len(), 1, "{target:?}: {:?}", made.report);
+        let proxy = &made.models[proxies[0]];
+        // The roof and walls at most: no cellar, no table, no door.
+        assert!(
+            proxy.tris > 0 && proxy.tris <= 80,
+            "{target:?}: {}",
+            proxy.tris
+        );
+        let (lo, hi) = trino_core::Mesh::from_tmdl(&proxy.tmdl)
+            .unwrap()
+            .aabb()
+            .unwrap();
+        assert!(lo.y > -0.1 && hi.y < 3.1, "{target:?}: {lo:?} {hi:?}");
+        assert!(hi.x > 1.8 && lo.x < -1.8, "{target:?}: {lo:?} {hi:?}");
+
+        let node = made
+            .nodes
+            .iter()
+            .find(|n| n.lod.iter().any(|l| l.2 == Some(proxies[0])))
+            .unwrap();
+        assert_eq!(node.model, None);
+        assert_eq!(node.lod, [(30.0, 0.0, Some(proxies[0]))]);
+        // The clusters leave at the distance the proxy comes, measured from
+        // its origin.
+        let clusters: Vec<_> = made.nodes.iter().filter(|n| n.root.is_some()).collect();
+        assert!(!clusters.is_empty(), "{target:?}");
+        for c in clusters {
+            assert_eq!(c.matrix, node.matrix, "{target:?}");
+            assert_eq!(c.lod.last(), Some(&(30.0, 0.0, None)), "{target:?}");
+        }
+        // Everything under the house that still draws leaves too, never
+        // before.
+        let root = resolved.items.iter().position(|i| i.name == "house");
+        let root = root.unwrap() as u32;
+        let mut applied = resolved.clone();
+        products::apply(&mut applied, &made);
+        for item in &resolved.items {
+            let under = item.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
+            if !under || item.model.is_none() {
+                continue;
+            }
+            let Some(now) = applied.items.iter().find(|i| i.name == item.name) else {
+                continue;
+            };
+            if now.model.is_some() {
+                let cull = now.lod.last().expect("a cull level");
+                assert!(cull.distance >= 30.0, "{target:?}: {}", now.name);
+            }
+        }
+        assert_eq!(
+            format!("{:?}", baked(&scene, &resolved).physics()),
+            format!("{:?}", baked(&scene, &applied).physics()),
+            "{target:?}: collision"
+        );
+    }
+
+    // `Auto` switches where its error is a pixel, past the building.
+    let scene = house("Auto");
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models, &repo());
+    let level = made
+        .nodes
+        .iter()
+        .flat_map(|n| &n.lod)
+        .find(|l| l.2.is_some());
+    let (distance, reach, _) = *level.expect("a proxy");
+    assert!(distance > 5.0 && reach > 0.0, "{distance} {reach}");
+}

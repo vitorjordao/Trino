@@ -1,5 +1,527 @@
-//! Proxies: one cheap mesh for a building seen from far (issue #378).
+//! Proxies: a building seen from afar is one light mesh (issue #378,
+//! ADR 0134).
+//!
+//! Everything under a `proxy` entity leaves at one distance `D`, and one mesh
+//! takes its place: the static pieces' lightest levels, less the faces nobody
+//! can see from afar, simplified, colored by the means of their textures.
+//! Everything is measured from the entity's origin, so the clusters under it
+//! (merge bakes them about that origin) and the proxy switch on one frame.
 
-use super::{Input, Products};
+use std::collections::BTreeMap;
 
-pub(crate) fn run(_input: &Input<'_, '_>, _out: &mut Products) {}
+use trino_core::math3d::{cos, sin, sqrt};
+use trino_core::shadow::ShadowCast;
+use trino_core::vis::VisVolume;
+use trino_core::{Blend, Color, Mat34, ModelId, ModelParams, Shading, Vec3, asset_id};
+use trino_scene::art::ProxyDef;
+use trino_scene::{DrawItem, LodDraw};
+
+use super::merge::{Sources, baked, drawn_subs, origin, range, texture_source};
+use super::{
+    Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name, groups_for, key,
+};
+use crate::ao::{Bvh, V3};
+use crate::model::MeshData;
+use crate::simplify::{LockMode, SimplifyOptions, simplify};
+
+/// A triangle of the proxy before the faces are chosen.
+struct Face {
+    corners: [u32; 3],
+    double: bool,
+}
+
+#[derive(Default)]
+struct Soup {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[u8; 4]>,
+    faces: Vec<Face>,
+    double: bool,
+    unlit: bool,
+    lit: bool,
+    casts: bool,
+}
+
+fn mul(a: u8, b: u8) -> u8 {
+    ((a as u32 * b as u32 + 127) / 255) as u8
+}
+
+/// The color one vertex of a part shows on average: its own, its color
+/// slot's, its draw's tint and glow, its texture's mean.
+fn shown(c: [u8; 4], slot: u8, params: &ModelParams, mean: [u8; 3]) -> [u8; 4] {
+    let mut out = [c[0], c[1], c[2], 255];
+    if let Some(palette) = params.palette
+        && let Some(entry) = (slot as usize).checked_sub(1).and_then(|s| palette.get(s))
+    {
+        out = [
+            mul(out[0], entry.r),
+            mul(out[1], entry.g),
+            mul(out[2], entry.b),
+            255,
+        ];
+    }
+    let tint = [params.tint.r, params.tint.g, params.tint.b];
+    let glow = [params.emissive.r, params.emissive.g, params.emissive.b];
+    for k in 0..3 {
+        out[k] = mul(mul(out[k], tint[k]), mean[k]).saturating_add(glow[k]);
+    }
+    out
+}
+
+/// The mean color of a texture, weighted by alpha; white when it can't be
+/// read.
+fn mean_of(input: &Input<'_, '_>, id: u32, seen: &mut BTreeMap<u32, [u8; 3]>) -> [u8; 3] {
+    *seen.entry(id).or_insert_with(|| {
+        let pixels = texture_source(input.req, id)
+            .and_then(|b| crate::bake::decode_png_bytes(&b, "texture").ok());
+        let Some((_, _, rgba)) = pixels else {
+            return [255; 3];
+        };
+        let (mut sum, mut weight) = ([0u64; 3], 0u64);
+        for p in rgba.as_chunks::<4>().0 {
+            let a = p[3] as u64;
+            for k in 0..3 {
+                sum[k] += p[k] as u64 * a;
+            }
+            weight += a;
+        }
+        match weight {
+            0 => [255; 3],
+            w => sum.map(|s| ((s + w / 2) / w) as u8),
+        }
+    })
+}
+
+/// Add what a static item shows from afar to the soup.
+fn gather(
+    soup: &mut Soup,
+    input: &Input<'_, '_>,
+    item: &DrawItem,
+    pivot: Vec3,
+    sources: &mut Sources,
+    means: &mut BTreeMap<u32, [u8; 3]>,
+) {
+    let Some((_, model)) = &item.model else {
+        return;
+    };
+    // The lightest mesh the item has.
+    let level = item.lod.iter().rev().find_map(|l| match &l.draw {
+        LodDraw::Model(id, name) => Some((*id, name)),
+        _ => None,
+    });
+    let (name, own) = match level {
+        Some((id, name)) => (name, item.is_own(id)),
+        None => (model, true),
+    };
+    if item.params.water.is_some() || item.liquid.is_some() {
+        return;
+    }
+    sources.load(input.req, name);
+    let Some(source) = sources.get(name) else {
+        return;
+    };
+    for (sub, params) in drawn_subs(item, &source.data) {
+        let sub = if own {
+            sub
+        } else {
+            sub.filter(|&s| s < source.data.submeshes.len())
+        };
+        // (Glass and light from afar show what is behind them.)
+        if params.blend != Blend::Alpha || params.tint.a < 255 {
+            continue;
+        }
+        let (_, count) = range(&source.data, sub);
+        if count == 0 {
+            continue;
+        }
+        let texture = if source.data.uvs.is_empty() {
+            None
+        } else {
+            let own = sub
+                .and_then(|s| source.data.submeshes.get(s))
+                .and_then(|s| s.texture);
+            params.texture.map(|t| t.0).or(own).or(source.data.texture)
+        };
+        let mean = texture.map_or([255; 3], |t| mean_of(input, t, means));
+        let part = baked(
+            source,
+            sub,
+            &item.matrix,
+            pivot,
+            input.req.target,
+            false,
+            true,
+        );
+        let first = soup.positions.len() as u32;
+        for (i, &c) in part.colors.iter().enumerate() {
+            let slot = part.slots.get(i).copied().unwrap_or(0);
+            soup.colors.push(shown(c, slot, &params, mean));
+        }
+        soup.positions.extend(part.positions);
+        soup.normals.extend(part.normals);
+        for t in part.indices.as_chunks::<3>().0 {
+            soup.faces.push(Face {
+                corners: t.map(|i| i + first),
+                double: params.double_sided,
+            });
+        }
+        soup.double |= params.double_sided;
+        match params.shading {
+            Shading::Unlit => soup.unlit = true,
+            _ => soup.lit = true,
+        }
+        soup.casts |= params.shadow != ShadowCast::None;
+    }
+}
+
+/// Sixteen fixed directions to look from: around, a little above and well
+/// above.
+fn outside() -> [V3; 16] {
+    let mut out = [[0.0; 3]; 16];
+    for (i, d) in out.iter_mut().enumerate() {
+        let turn = core::f32::consts::TAU;
+        let (k, high) = (i / 2, i % 2 == 1);
+        let around = turn * (k as f32 / 8.0 + if high { 1.0 / 16.0 } else { 0.0 });
+        let up = turn * if high { 50.0 } else { 8.0 } / 360.0;
+        *d = [cos(up) * cos(around), sin(up), cos(up) * sin(around)];
+    }
+    out
+}
+
+fn sub3(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Keep the faces that can be seen: above the ground, outside every room, and
+/// reached from at least one outside direction.
+fn visible(soup: &Soup, ground: Option<f32>, rooms: &[(V3, V3)]) -> Vec<bool> {
+    let corners: Vec<[V3; 3]> = soup
+        .faces
+        .iter()
+        .map(|f| f.corners.map(|i| soup.positions[i as usize]))
+        .collect();
+    let buried = |t: &[V3; 3]| ground.is_some_and(|g| t.iter().all(|p| p[1] < g - 0.01));
+    let indoors = |t: &[V3; 3]| {
+        rooms.iter().any(|(lo, hi)| {
+            t.iter()
+                .all(|p| (0..3).all(|k| p[k] > lo[k] && p[k] < hi[k]))
+        })
+    };
+    let mut keep: Vec<bool> = corners.iter().map(|t| !buried(t) && !indoors(t)).collect();
+    // What is left is what hides what.
+    let solid: Vec<[V3; 3]> = corners
+        .iter()
+        .zip(&keep)
+        .filter_map(|(t, &k)| k.then_some(*t))
+        .collect();
+    let bvh = Bvh::new(&solid);
+    let directions = outside();
+    for (i, t) in corners.iter().enumerate() {
+        if !keep[i] {
+            continue;
+        }
+        let n = cross(sub3(t[1], t[0]), sub3(t[2], t[0]));
+        let len = sqrt(dot(n, n));
+        if len <= 1e-12 {
+            keep[i] = false;
+            continue;
+        }
+        let n = n.map(|v| v / len);
+        let middle: V3 = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+        let near = |p: V3| -> V3 { std::array::from_fn(|k| p[k] * 0.9 + middle[k] * 0.1) };
+        let samples = [middle, near(t[0]), near(t[1]), near(t[2])];
+        let double = soup.faces[i].double;
+        keep[i] = directions.iter().any(|d| {
+            let facing = dot(n, *d);
+            if facing.abs() <= 0.02 || (facing < 0.0 && !double) {
+                return false;
+            }
+            let side = if facing < 0.0 { -1e-3 } else { 1e-3 };
+            samples.iter().any(|s| {
+                let from: V3 = std::array::from_fn(|k| s[k] + n[k] * side);
+                bvh.nearest(&solid, from, *d, 1e5).is_none()
+            })
+        });
+    }
+    keep
+}
+
+/// The soup's kept faces as a mesh, with only the vertices they use.
+fn mesh_of(soup: &Soup, keep: &[bool]) -> MeshData {
+    let mut out = MeshData::default();
+    let mut of_old = vec![u32::MAX; soup.positions.len()];
+    for (f, _) in soup.faces.iter().zip(keep).filter(|(_, k)| **k) {
+        for v in f.corners {
+            let v = v as usize;
+            if of_old[v] == u32::MAX {
+                of_old[v] = out.positions.len() as u32;
+                out.positions.push(soup.positions[v]);
+                out.normals.push(soup.normals[v]);
+                out.colors.push(soup.colors[v]);
+            }
+            out.indices.push(of_old[v]);
+        }
+    }
+    out
+}
+
+/// A level measured from the proxy's pivot: `(distance, reach)`.
+type Switch = (f32, f32);
+
+/// The mesh of the proxy of `root`, and the distance it takes over.
+fn generate_one(
+    input: &Input<'_, '_>,
+    root: u32,
+    wanted: Option<f32>,
+    sources: &mut Sources,
+    means: &mut BTreeMap<u32, [u8; 3]>,
+) -> Result<(GenModel, GenNode, Switch, String), String> {
+    let resolved = input.resolved;
+    let req = input.req;
+    let under = |i: &DrawItem| i.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
+    let item = &resolved.items[root as usize];
+    let pivot = origin(&item.matrix);
+    let mut soup = Soup::default();
+    let mut members = 0u32;
+    for member in resolved.items.iter().filter(|i| under(i)) {
+        if member.art.as_ref().is_some_and(|a| a.fixed) && member.model.is_some() {
+            members += 1;
+            gather(&mut soup, input, member, pivot, sources, means);
+        }
+    }
+    let name = &item.name;
+    if soup.faces.is_empty() {
+        return Err(format!(
+            "{name}: `proxy` with nothing static and opaque under it"
+        ));
+    }
+    // The ground under the entity: the highest thing under it that is not
+    // its own. (From a little above it: an entity sits on its ground, or a
+    // foundation sinks into it.)
+    let from = Vec3::new(pivot.x, pivot.y + 0.5, pivot.z);
+    let ground = input
+        .world
+        .ray(from, Vec3::new(0.0, -1.0, 0.0), 1_000.0, &|i| {
+            resolved.items.get(i as usize).is_some_and(|i| !under(i))
+        })
+        .map(|(t, _, _)| from.y - t - pivot.y);
+    let rooms: Vec<(V3, V3)> = resolved
+        .items
+        .iter()
+        .filter(|i| under(i))
+        .filter_map(|i| {
+            let half = match i.vis? {
+                VisVolume::Cell { half } | VisVolume::Room { half, .. } => half,
+                _ => return None,
+            };
+            let c = origin(&i.matrix) - pivot;
+            // (The walls stand on the room's faces: only what is clear of
+            // them is indoors.)
+            let half = [half.x - 0.05, half.y - 0.05, half.z - 0.05];
+            let c = [c.x, c.y, c.z];
+            Some((
+                std::array::from_fn(|k| c[k] - half[k]),
+                std::array::from_fn(|k| c[k] + half[k]),
+            ))
+        })
+        .collect();
+    let keep = visible(&soup, ground, &rooms);
+    let mesh = mesh_of(&soup, &keep);
+    if mesh.indices.is_empty() {
+        return Err(format!(
+            "{name}: `proxy` with no face to be seen from outside"
+        ));
+    }
+    let radius = mesh
+        .positions
+        .iter()
+        .fold(0.0f32, |r, p| r.max(sqrt(dot(*p, *p))));
+    // One pixel of the nominal picture, at one metre of error.
+    let at = Mat34::from_translation(pivot);
+    let unit = (Vec3::ZERO, Vec3::ZERO);
+    let per_metre = trino_scene::auto_level(&at, &unit, 1.0, 1.0).0;
+    let error = match wanted {
+        Some(d) => (d / per_metre).clamp(0.02, 1.0),
+        None => (radius / 50.0).clamp(0.05, 0.5),
+    };
+    let made = simplify(
+        &mesh,
+        &SimplifyOptions {
+            max_error: error,
+            lock: LockMode::None,
+            ..SimplifyOptions::default()
+        },
+    );
+    let (distance, reach) = match wanted {
+        Some(d) => (d, 0.0),
+        None => (error * per_metre + radius, radius.max(1e-3)),
+    };
+    let data = made.mesh;
+    let tmdl = data.encode().map_err(|e| format!("{name}: proxy: {e}"))?;
+    let logical = gen_name(req.scene, Kind::Proxy, name);
+    let mut h = key::Fnv::new();
+    h.bytes(&tmdl);
+    let said = format!(
+        "proxy {name}: {members} entities, {} tris, {} seen, {} simplified ({:.2} m of error), {:.1} KB, from {distance:.1} m",
+        soup.faces.len(),
+        mesh.indices.len() / 3,
+        made.output_tris,
+        error,
+        tmdl.len() as f64 / 1024.0
+    );
+    let scene = format!("scenes/{}", req.scene);
+    let model = GenModel {
+        id: ModelId(asset_id(&logical)),
+        name: logical,
+        kind: Kind::Proxy,
+        hash: h.0,
+        tris: (data.indices.len() / 3) as u32,
+        from: members,
+        tmdl,
+        groups: groups_for(req.manifest, &scene, &resolved.cell_groups, Some(item.cell)),
+    };
+    let mut params = ModelParams::DEFAULT;
+    params.double_sided = soup.double;
+    if soup.unlit && !soup.lit {
+        params.shading = Shading::Unlit;
+    }
+    if soup.casts {
+        params.shadow = ShadowCast::Auto {
+            blob_radius: radius,
+        };
+    }
+    params.tint = Color::WHITE;
+    let node = GenNode {
+        name: format!("gen/proxy-{:08x}", asset_id(name)),
+        matrix: at,
+        model: None,
+        cell: item.cell,
+        material: None,
+        params,
+        lod: Vec::new(),
+        blob: None,
+        alpha_cutoff: None,
+        root: None,
+        authored: None,
+    };
+    Ok((model, node, (distance, reach), said))
+}
+
+/// Make the proxy of one root leave `switch` to what is under it: the
+/// clusters, and every item merge left as it was.
+fn leave_at(input: &Input<'_, '_>, out: &mut Products, root: u32, (distance, reach): Switch) {
+    for node in out.nodes.iter_mut().filter(|n| n.root == Some(root)) {
+        node.lod.retain(|&(d, r, _)| d + r < distance + reach);
+        node.lod.push((distance, reach, None));
+    }
+    let pivot = origin(&input.resolved.items[root as usize].matrix);
+    for (i, item) in input.resolved.items.iter().enumerate() {
+        let under = item.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
+        let i = i as u32;
+        let gone = out
+            .edits
+            .iter()
+            .any(|(e, edit)| *e == i && matches!(edit, Edit::Drop | Edit::NoModel));
+        if !under || item.model.is_none() || gone {
+            continue;
+        }
+        // Measured from its own origin: never gone before the proxy is
+        // there.
+        let away = origin(&item.matrix) - pivot;
+        let distance = distance + sqrt(away.dot(away));
+        out.edits.push((i, Edit::Cull { distance, reach }));
+    }
+}
+
+pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
+    let resolved = input.resolved;
+    let roots: Vec<(u32, &ProxyDef)> = resolved
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let art = item.art.as_ref()?;
+            let proxy = art.proxy.as_ref()?;
+            (art.proxy_root == Some(i as u32)).then_some((i as u32, proxy))
+        })
+        .collect();
+    if roots.is_empty() {
+        return;
+    }
+    let mut report = StageReport {
+        stage: "proxies".into(),
+        inputs: roots.len() as u32,
+        ..StageReport::default()
+    };
+    let mut sources = Sources::default();
+    let mut means = BTreeMap::new();
+    let mut nodes = Vec::new();
+    for (root, proxy) in roots {
+        let item = &resolved.items[root as usize];
+        let owner = item.owner.clone();
+        let under = resolved.items.iter().filter(|i| {
+            i.art.as_ref().and_then(|a| a.proxy_root) == Some(root) && i.model.is_some()
+        });
+        report.draws_before += under.count() as u32;
+        if let ProxyDef::Model(path, distance) = proxy {
+            if input.req.meshes.tmdl(path).is_none() {
+                out.problems.push(Problem {
+                    owner,
+                    message: format!("{}: `proxy` names no model `{path}`", item.name),
+                });
+                continue;
+            }
+            report.decisions.push(format!(
+                "proxy {}: `{path}` from {distance:.1} m",
+                item.name
+            ));
+            report.draws_after += 1;
+            nodes.push(GenNode {
+                name: format!("gen/proxy-{:08x}", asset_id(&item.name)),
+                matrix: item.matrix,
+                model: None,
+                cell: item.cell,
+                material: None,
+                params: ModelParams::DEFAULT,
+                lod: Vec::new(),
+                blob: None,
+                alpha_cutoff: None,
+                root: None,
+                authored: Some((*distance, path.clone())),
+            });
+            leave_at(input, out, root, (*distance, 0.0));
+            continue;
+        }
+        let wanted = match proxy {
+            ProxyDef::At(d) => Some(*d),
+            _ => None,
+        };
+        match generate_one(input, root, wanted, &mut sources, &mut means) {
+            Ok((model, mut node, switch, said)) => {
+                report.decisions.push(said);
+                report.draws_after += 1;
+                report.tris_out += model.tris as u64;
+                report.bytes += model.tmdl.len() as u64;
+                node.lod.push((switch.0, switch.1, Some(out.models.len())));
+                out.models.push(model);
+                nodes.push(node);
+                leave_at(input, out, root, switch);
+            }
+            Err(message) => out.problems.push(Problem { owner, message }),
+        }
+    }
+    out.nodes.extend(nodes);
+    out.report.stages.push(report);
+}

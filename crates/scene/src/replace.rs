@@ -9,6 +9,7 @@ use crate::changes::{
     Change, below, child_path, each_ref, first_places, fitting, is_relative, nameable,
     own_differences, pairs, relative,
 };
+use crate::clip::each_outward_portal;
 use crate::platform::{on, once};
 use crate::prefab::{Override, PrefabInstance};
 use crate::resolve::name_matches;
@@ -151,14 +152,14 @@ impl Library {
         let mut trees = Vec::new();
         for (name, moved) in &names.moved {
             for m in moved {
-                trees.push((name, m, names.tree(name, m, doors)));
+                trees.push((name, m, names.tree(name, m, doors, self)));
             }
         }
         let asked = paths.iter().enumerate().rev();
         let asked: HashMap<&[usize], usize> = asked.map(|(i, p)| (&p[..], i)).collect();
         trees.sort_by_key(|(_, m, _)| asked.get(&m.path[..]).copied());
+        each_outward_portal(&mut scene.entities, self, &mut |n| rename(n, doors));
         for e in &mut scene.entities {
-            each_entity(e, &mut |e| rename(e, doors));
             each_ref(e, false, &mut |r, _| {
                 if !is_relative(r) {
                     *r = names.follow(r);
@@ -313,11 +314,12 @@ impl Names<'_> {
 
     /// The tree of `m`, at `name`, with its names as they are after: its own
     /// from its root.
-    fn tree(&self, name: &str, m: &Moved, doors: &Doors) -> Entity {
+    fn tree(&self, name: &str, m: &Moved, doors: &Doors, lib: &Library) -> Entity {
         let root = format!("{name}/{}", self.root);
         let mut tree = m.tree.clone();
         tree.children.retain(|c| !m.stay.contains(&c.name));
-        each_entity(&mut tree, &mut |e| rename(e, doors));
+        let all = std::slice::from_mut(&mut tree);
+        each_outward_portal(all, lib, &mut |n| rename(n, doors));
         each_ref(&mut tree, false, &mut |r, nested| {
             if is_relative(r) {
                 return; // (An instance's own, from its root as before.)
@@ -567,14 +569,10 @@ fn cells_of(e: &Entity) -> Option<[&String; 2]> {
     }
 }
 
-/// Have a portal call its cells as `doors` says.
-fn rename(e: &mut Entity, doors: &Doors) {
-    if let Some(VisComponent::Portal { a, b, .. }) = &mut e.vis {
-        for name in [a, b] {
-            if let Some(to) = doors.get(name) {
-                name.clone_from(to);
-            }
-        }
+/// Call a portal's cell as `doors` says.
+fn rename(name: &mut String, doors: &Doors) {
+    if let Some(to) = doors.get(name) {
+        name.clone_from(to);
     }
 }
 
@@ -591,16 +589,6 @@ fn visit(e: &Entity, f: &mut dyn FnMut(&Entity)) {
     let added = overrides.flat_map(|o| &o.added);
     for c in added.chain(&e.children) {
         visit(c, f);
-    }
-}
-
-/// `e`, what is under it, and what the instances in it add.
-fn each_entity(e: &mut Entity, f: &mut dyn FnMut(&mut Entity)) {
-    f(e);
-    let overrides = e.prefab.iter_mut().flat_map(|i| &mut i.overrides);
-    let added = overrides.flat_map(|o| &mut o.added);
-    for c in added.chain(&mut e.children) {
-        each_entity(c, f);
     }
 }
 

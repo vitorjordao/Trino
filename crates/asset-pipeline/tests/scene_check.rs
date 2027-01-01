@@ -1804,3 +1804,45 @@ fn a_link_to_a_level_is_that_level_only_with_the_same_parts() {
     assert_eq!(tag.len(), 1, "{:#?}", r.problems);
     assert_eq!(tag[0].levels.len(), 2, "{:#?}", tag[0]);
 }
+
+/// A portal name that fits two cells is said, with the portal's name, and
+/// refuses nothing (issue #360).
+#[test]
+fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let room = |name: &str, x: f32| {
+        format!(
+            "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0)), \
+             vis: Some(Cell(size: (4.0, 4.0, 4.0))))"
+        )
+    };
+    let scene = format!(
+        "(version: 13, name: \"s\", entities: [
+            (name: \"east\", children: [{}]),
+            (name: \"west\", children: [{}]),
+            {},
+            (name: \"door\", vis: Some(Portal(size: (0.2, 2.0, 1.0), a: \"hall\", b: \"yard\"))),
+        ])",
+        room("hall", 0.0),
+        room("hall", 8.0),
+        room("yard", 4.0),
+    );
+    write(root, "scenes/s.scene.ron", &scene);
+    let r = check(root);
+    let [p] = &r.problems[..] else {
+        panic!("{:?}", r.problems);
+    };
+    assert_eq!(
+        (p.level, p.entity.as_deref(), p.resolved),
+        (Level::Warning, Some(&[3][..]), true),
+        "{p:?}"
+    );
+    assert!(
+        p.message.starts_with(
+            "door: portal name `hall` fits the cells `east/hall`, `west/hall` — it joins"
+        ),
+        "{}",
+        p.message
+    );
+}

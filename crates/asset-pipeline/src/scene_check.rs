@@ -763,12 +763,24 @@ impl<'a> Checker<'a> {
                     found.error(there.warned(i), format!("[{}] {w}", t.key()));
                 }
             }
+            // (The same for what is said and not refused.)
+            for (i, n) in there.notes.iter().enumerate() {
+                if !r.notes.contains(n) {
+                    let at = there.noted(i).map(<[usize]>::to_vec);
+                    found.say(Level::Warning, at, format!("[{}] {n}", t.key()));
+                }
+            }
         }
         for (i, w) in r.warnings.iter().enumerate() {
             if self.of_variants.contains(w) {
                 continue;
             }
             found.error(r.warned(i), w.clone());
+            found.out.last_mut().expect("just said").resolved = true;
+        }
+        for (i, n) in r.notes.iter().enumerate() {
+            let at = r.noted(i).map(<[usize]>::to_vec);
+            found.say(Level::Warning, at, n.clone());
             found.out.last_mut().expect("just said").resolved = true;
         }
         if let Some(manifest) = &self.manifest {

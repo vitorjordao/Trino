@@ -49,9 +49,9 @@ fn tuft() -> Vec<u8> {
 
 const SCENE: &str = r#"(version: 18, name: "yard", entities: [
     (name: "ground", model: Some((path: "models/ground"))),
-    (name: "road", tags: ["road"], position: (0.0, 0.01, 0.0), model: Some((path: "models/road"))),
-    (name: "room", position: (-6.0, 1.5, -6.0), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
-    (name: "lawn", position: (0.0, 1.0, 0.0),
+    (name: "road", tags: ["road"], transform: (pos: (0.0, 0.01, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/road"))),
+    (name: "room", transform: (pos: (-6.0, 1.5, -6.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+    (name: "lawn", transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
         foliage: Some((rules: "foliage/lawn", area: Box((18.0, 4.0, 18.0))))),
 ])"#;
 
@@ -208,7 +208,7 @@ fn a_console_merges_patches_under_its_triangle_ceiling() {
     // With the entity's 3DS density lowered it fits: a mesh and a node a patch.
     let lower = SCENE.replace(
         r#"(name: "lawn", "#,
-        r#"(name: "lawn", platforms: (n3ds: (foliage: 0.2)), "#,
+        r#"(name: "lawn", platforms: (n3ds: Some((foliage: 0.2))), "#,
     );
     let (resolved, made) = yard.make(&lower, Target::N3ds);
     assert_eq!(made.problems, []);
@@ -329,8 +329,8 @@ fn a_street_on_a_slope_grows_ten_thousand_plants_around_its_house() {
     ]);
     let scene = r#"(version: 18, name: "street", entities: [
         (name: "hill", model: Some((path: "models/hill"))),
-        (name: "street", tags: ["road"], position: (0.0, 0.01, 0.0), model: Some((path: "models/street"))),
-        (name: "house", tags: ["wall"], position: (10.0, 0.7, 10.0), model: Some((path: "models/house"))),
+        (name: "street", tags: ["road"], transform: (pos: (0.0, 0.01, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street"))),
+        (name: "house", tags: ["wall"], transform: (pos: (10.0, 0.7, 10.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/house"))),
         (name: "verge", foliage: Some((rules: "foliage/lawn", area: Box((56.0, 20.0, 56.0)), density: 1.5))),
     ])"#;
     let (_, made) = yard.make(scene, Target::Pc);

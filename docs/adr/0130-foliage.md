@@ -82,7 +82,10 @@ console patches exist.
 density, seed)` on an entity, with `platforms.<p>.foliage` multiplying the density. The stage
 (`trino_asset_pipeline::products`, ADR 0129) answers `ScatterWorld` from the scene: the ground
 is the highest solid item's triangle under the point within the area's height, `keep_off`
-matches tags and collider layers (colliders as their world boxes), a room is an interior cell.
+matches tags and collider layers (colliders as their world boxes), a room is an interior cell
+(not an exterior one). A kept-off model's triangles block over the whole model's height, so
+nothing grows inside a house with no floor; the same rule keeps plants from under the deck of
+a kept-off bridge.
 A density map is the red channel of a PNG in `assets/foliage/`.
 
 - **PC and Web:** one `TFOL` blob per area, in the scene's asset groups. The scene player,

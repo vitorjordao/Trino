@@ -499,9 +499,9 @@ Which plants grow, how many per m² and what they keep off. Validate with
 An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
 
 ```ron
-(name: "lawn", transform: (position: (0, 0, 4)),
+(name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
     foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
-    platforms: (n3ds: (foliage: 0.2), n64: (foliage: 0.0))),
+    platforms: (n3ds: Some((foliage: 0.2)), n64: Some((foliage: 0.0)))),
 ```
 
 - `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),
@@ -510,7 +510,8 @@ An entity scatters them (scene v18; the editor's Inspector › Add component ›
 - The ground and `keep_off` come from the scene's solid items: tags or collider layers.
 - PC and Web draw every plant instanced; consoles draw merged patches and count their
   triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
-  PC and Web only: a console scene sets `foliage: 0.0` for them or brings its own models.
+  PC and Web only, so they don't grow on consoles: name models baked for them (the manifest's
+  `platforms`) in a console game's rules.
 - `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
   `scene check` fails past the ceiling.
 

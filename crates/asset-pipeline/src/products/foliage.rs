@@ -10,8 +10,8 @@ use std::path::Path;
 
 use trino_core::math3d::Quat;
 use trino_core::physics::Aabb;
-use trino_core::{Color, Mat34, ModelId, ModelParams, NO_CELL, Vec3, VisVolume, asset_id};
-use trino_scene::DrawItem;
+use trino_core::{Color, Mat34, ModelId, ModelParams, NO_CELL, Vec3, VisFlags, VisVolume, asset_id};
+use trino_scene::{DrawItem, Target};
 use trino_scene::art::{FoliageArea, FoliageDef};
 use trino_scene::foliage::{
     Area, DensityMap, FoliageRules, Hit, MAP_REACH, Plant, ScatterWorld, encode, foli_chunk,
@@ -187,7 +187,11 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 "foliage: {tris} triangles of plants on {}, the most is {most} \
                  (`Caps::max_foliage_tris`): lower an area's `platforms.{}.foliage`",
                 target.label(),
-                target.key()
+                // The variant block's field, not the manifest's key.
+                match target {
+                    Target::N3ds => "n3ds",
+                    t => t.key(),
+                }
             ),
         });
     }
@@ -350,12 +354,25 @@ fn around(points: &[Vec3]) -> (Vec3, Vec3) {
     (min, max)
 }
 
-/// The boxes of the interior cells: nothing grows in them.
+/// The boxes of the interior cells: nothing grows in them. (A room flagged
+/// `EXTERIOR` is the out of doors.)
 fn rooms(items: &[DrawItem]) -> Vec<Aabb> {
     items
         .iter()
         .filter_map(|item| match item.vis {
-            Some(VisVolume::Cell { half }) => {
+            Some(v @ (VisVolume::Cell { half } | VisVolume::Room { half, .. }))
+                if v.flags().0 & VisFlags::EXTERIOR == 0 =>
+            {
+                // A turned room's half extents are along its own axes.
+                let half = if v.flags().0 & VisFlags::TURNED != 0 {
+                    let row = |r: usize| {
+                        let m = &item.matrix.m[r];
+                        m[0].abs() * half.x + m[1].abs() * half.y + m[2].abs() * half.z
+                    };
+                    Vec3::new(row(0), row(1), row(2))
+                } else {
+                    half
+                };
                 let c = item.matrix.transform_point(Vec3::ZERO);
                 Some(Aabb {
                     min: c - half,
@@ -373,14 +390,17 @@ struct Bins {
     cells: BTreeMap<(i32, i32), Vec<u32>>,
     wide: Vec<u32>,
     triangles: Vec<[Vec3; 3]>,
+    /// Beside each triangle: the heights its thing spans.
+    spans: Vec<(f32, f32)>,
 }
 
 impl Bins {
     /// Keep `t`, findable within `grow` metres of it across XZ.
-    fn add(&mut self, t: [Vec3; 3], grow: f32) {
+    fn add(&mut self, t: [Vec3; 3], grow: f32, span: (f32, f32)) {
         let (min, max) = around(&t);
         let index = self.triangles.len() as u32;
         self.triangles.push(t);
+        self.spans.push(span);
         let at = |v: f32| (v / BIN).floor() as i32;
         let (x0, x1) = (at(min.x - grow), at(max.x + grow));
         let (z0, z1) = (at(min.z - grow), at(max.z + grow));
@@ -396,12 +416,12 @@ impl Bins {
     }
 
     /// The triangles that may reach `(x, z)`.
-    fn near(&self, x: f32, z: f32) -> impl Iterator<Item = &[Vec3; 3]> {
+    fn near(&self, x: f32, z: f32) -> impl Iterator<Item = (&[Vec3; 3], (f32, f32))> {
         let key = ((x / BIN).floor() as i32, (z / BIN).floor() as i32);
         let here = self.cells.get(&key).map_or(&[][..], Vec::as_slice);
         here.iter()
             .chain(&self.wide)
-            .map(|&i| &self.triangles[i as usize])
+            .map(|&i| (&self.triangles[i as usize], self.spans[i as usize]))
     }
 }
 
@@ -484,7 +504,7 @@ impl<'a> Under<'a> {
             world.triangles(i, &mut |p, _, _, _| {
                 let (min, max) = around(&p);
                 if touches(min, max) {
-                    under.ground.add(p, 0.0);
+                    under.ground.add(p, 0.0, (min.y, max.y));
                 }
             });
         }
@@ -507,13 +527,22 @@ impl<'a> Under<'a> {
                 continue;
             }
             if item.model.is_some() {
+                // The whole thing's heights, so that what stands inside a
+                // house is under its roof whether or not it has a floor.
+                let mut all = Vec::new();
+                let mut span = (f32::MAX, f32::MIN);
                 world.triangles(i as u32, &mut |p, _, _, _| {
                     let (min, max) = around(&p);
-                    let grown = Vec3::new(margin, 0.0, margin);
-                    if touches(min - grown, max + grown) {
-                        under.off.add(p, margin);
-                    }
+                    span = (span.0.min(min.y), span.1.max(max.y));
+                    all.push(p);
                 });
+                let grown = Vec3::new(margin, 0.0, margin);
+                for p in all {
+                    let (min, max) = around(&p);
+                    if touches(min - grown, max + grown) {
+                        under.off.add(p, margin, span);
+                    }
+                }
             } else if let Some(c) = &item.collider {
                 under.off_boxes.push(c.world_aabb(&item.matrix));
             }
@@ -525,7 +554,7 @@ impl<'a> Under<'a> {
 impl ScatterWorld for Under<'_> {
     fn ground(&self, x: f32, z: f32, top: f32, bottom: f32) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for t in self.ground.near(x, z) {
+        for (t, _) in self.ground.near(x, z) {
             if let Some(y) = height(t, x, z)
                 && y <= top
                 && y >= bottom
@@ -541,9 +570,8 @@ impl ScatterWorld for Under<'_> {
     }
 
     fn keep_off(&self, p: Vec3, _names: &[String], margin: f32) -> bool {
-        let close = self.off.near(p.x, p.z).any(|t| {
-            let (min, max) = around(t);
-            level(p, min.y, max.y, margin) && distance2(t, p.x, p.z) <= margin * margin
+        let close = self.off.near(p.x, p.z).any(|(t, (low, high))| {
+            level(p, low, high, margin) && distance2(t, p.x, p.z) <= margin * margin
         });
         close
             || self.off_boxes.iter().any(|b| {

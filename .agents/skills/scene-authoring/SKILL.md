@@ -499,9 +499,9 @@ Which plants grow, how many per m² and what they keep off. Validate with
 An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
 
 ```ron
-(name: "lawn", transform: (position: (0, 0, 4)),
+(name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
     foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
-    platforms: (n3ds: (foliage: 0.2), n64: (foliage: 0.0))),
+    platforms: (n3ds: Some((foliage: 0.2)), n64: Some((foliage: 0.0)))),
 ```
 
 - `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),

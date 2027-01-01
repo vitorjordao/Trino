@@ -515,6 +515,42 @@ fn dirt_factors(rgba: &[u8]) -> [[u8; 3]; 256] {
     })
 }
 
+fn opaque(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+}
+
+/// What bakes but is probably not meant: a `maps` texture without alpha has
+/// no height, and a dirt without alpha no pattern (`model inspect` says so).
+pub fn warnings(
+    assets_root: &Path,
+    manifest: &Manifest,
+    logical: &str,
+) -> Result<Vec<String>, String> {
+    let (def, _) = load_def(assets_root, manifest, logical)?;
+    let read = |sprite: &str| master(assets_root, manifest, Platform::Pc, sprite);
+    let mut out = Vec::new();
+    for e in def.by_index() {
+        if let Some(maps) = &e.maps
+            && opaque(&read(maps)?.2)
+        {
+            out.push(format!(
+                "`{logical}`: entry `{}` maps `{maps}` has no alpha: its height is the highest \
+                 everywhere, and it wins every blend",
+                e.name
+            ));
+        }
+    }
+    if let Some(dirt) = &def.dirt
+        && opaque(&read(dirt)?.2)
+    {
+        out.push(format!(
+            "`{logical}`: dirt `{dirt}` has no alpha: its alpha is the pattern the dirt comes \
+             through by"
+        ));
+    }
+    Ok(out)
+}
+
 /// The palettes one bake has read for its models: each is decoded once per
 /// platform, however many models name it.
 #[derive(Default)]

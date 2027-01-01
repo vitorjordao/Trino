@@ -198,6 +198,7 @@ struct Declared {
 /// The surface palette a model names: its logical path and entry names.
 struct DeclaredPalette {
     logical: String,
+    warnings: Vec<String>,
     entries: Vec<(u8, String)>,
 }
 
@@ -236,6 +237,7 @@ fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
         .map(|logical| {
             let (def, _) = trino_asset_pipeline::palette::load_def(&assets, &manifest, logical)?;
             Ok::<_, String>(DeclaredPalette {
+                warnings: trino_asset_pipeline::palette::warnings(&assets, &manifest, logical)?,
                 logical: logical.clone(),
                 entries: def
                     .by_index()
@@ -482,6 +484,7 @@ impl Report {
             );
             out.free += usize::from(free > 0);
         }
+        self.warnings.extend(palette.warnings.iter().cloned());
         if facts.none > 0 {
             self.warnings.push(format!(
                 "{} vertices have no surface value (`_ENTRY`, `_SURF` or `COLOR_1`): entry 0",

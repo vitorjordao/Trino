@@ -758,10 +758,12 @@ pub fn report_project(
     platforms: &[crate::Platform],
 ) -> Result<Vec<TextureEntry>, String> {
     let manifest = crate::Manifest::load(&assets_root.join("manifest.toml"))?;
+    // A `palette_only` sprite has no texture of its own.
     let logicals = manifest
         .sprites
-        .keys()
-        .map(|n| format!("sprites/{n}"))
+        .iter()
+        .filter(|(_, d)| !d.palette_only)
+        .map(|(n, _)| format!("sprites/{n}"))
         .chain(manifest.fonts.keys().map(|n| format!("fonts/{n}")));
     Ok(logicals
         .map(|logical| {

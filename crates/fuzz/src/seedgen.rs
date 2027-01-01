@@ -146,6 +146,30 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
     out
 }
 
+/// A palette model's one triangle, with its `SURF`.
+#[cfg(feature = "host")]
+fn surf_triangle() -> Vec<u8> {
+    let mut out = b"TMDL".to_vec();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(&3u32.to_le_bytes());
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [0.0f32, 0.0, 1.0].repeat(3) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&[255; 12]);
+    for i in [0u16, 1, 2] {
+        out.extend_from_slice(&i.to_le_bytes());
+    }
+    out.extend_from_slice(b"SURF");
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&trino_core::asset_id("surfaces/seed").to_le_bytes());
+    out.extend_from_slice(&[0, 0, 255, 0, 2, 200, 10, 0, 0, 0, 128, 1]);
+    out
+}
+
 /// Host-side writers: LZ4 blocks, a 3DS T3AU sound, lobby lines, a ggrs
 /// message.
 #[cfg(feature = "host")]
@@ -181,6 +205,8 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         };
         let blob = palette::blob("surfaces/seed", &def, &textures);
         out.push(("tpal", "two".to_string(), blob));
+        // A palette model's triangle, so the `tmdl` target reads `SURF`.
+        out.push(("tmdl", "surf".to_string(), surf_triangle()));
     }
     // A sprite as its BC blocks alone (issue #309), which only a package's bake
     // writes: the PC loader's kind byte, then a mipmapped `TBCS` file.

@@ -423,6 +423,15 @@ fn with_added(
     }
 }
 
+/// Every `"sprites/.."` a RON text names.
+fn sprite_names(ron: &str) -> impl Iterator<Item = String> + '_ {
+    ron.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| s.starts_with("sprites/"))
+        .map(str::to_string)
+}
+
 impl<'a> Checker<'a> {
     /// The project itself: what did not load, and its prefabs.
     pub fn new(root: &'a Path, lib: &'a Library) -> Checker<'a> {
@@ -465,6 +474,28 @@ impl<'a> Checker<'a> {
             of_variants: lib.said_of_variants(),
             report,
         };
+        if let Some(manifest) = &check.manifest {
+            for (name, material) in &lib.materials {
+                for sprite in sprite_names(&material.to_ron()) {
+                    if manifest.is_palette_only(&sprite) {
+                        check.report.problems.push(Problem {
+                            level: Level::Error,
+                            file: None,
+                            entity: None,
+                            name: String::new(),
+                            message: format!(
+                                "material `{name}` draws `{sprite}`, which is `palette_only`: it \
+                                 is not baked"
+                            ),
+                            resolved: false,
+                            across: None,
+                            levels: Vec::new(),
+                            shared: false,
+                        });
+                    }
+                }
+            }
+        }
         for (logical, prefab) in &lib.prefabs {
             let file = Library::prefab_file(root, logical);
             // (A variant's own: its base says what is wrong with the base.)
@@ -780,6 +811,21 @@ impl<'a> Checker<'a> {
         if let Some(manifest) = &self.manifest {
             for (at, w) in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(Some(&at), w);
+            }
+        }
+        if let Some(manifest) = &self.manifest {
+            for item in &r.items {
+                if let Some(s) = &item.sprite
+                    && manifest.is_palette_only(&s.path)
+                {
+                    found.error(
+                        Some(&item.owner),
+                        format!(
+                            "{}: draws `{}`, which is `palette_only`: it is not baked",
+                            item.name, s.path
+                        ),
+                    );
+                }
             }
         }
         self.undeclared(&mut found);

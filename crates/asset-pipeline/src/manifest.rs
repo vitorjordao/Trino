@@ -828,6 +828,14 @@ impl Manifest {
 impl Manifest {
     /// Models name declared palettes, and a `palette_only` sprite is named
     /// by nothing that draws it.
+    /// Is `logical` (`sprites/<name>`) declared `palette_only`: baked only
+    /// into its palette, so nothing else can draw it.
+    pub fn is_palette_only(&self, logical: &str) -> bool {
+        logical
+            .strip_prefix("sprites/")
+            .is_some_and(|n| self.sprites.get(n).is_some_and(|d| d.palette_only))
+    }
+
     fn check_palettes(&self) -> Result<(), String> {
         for name in self.palettes.keys() {
             if name.is_empty() || name.contains('/') {
@@ -836,11 +844,7 @@ impl Manifest {
                 ));
             }
         }
-        let only = |sprite: &str| {
-            sprite
-                .strip_prefix("sprites/")
-                .is_some_and(|n| self.sprites.get(n).is_some_and(|d| d.palette_only))
-        };
+        let only = |sprite: &str| self.is_palette_only(sprite);
         for (name, m) in &self.models {
             if let Some(p) = &m.palette
                 && !p
@@ -859,6 +863,13 @@ impl Manifest {
                 if m.palette.is_none() {
                     return Err(format!("`models/{name}`: surf needs `palette`"));
                 }
+            }
+            // Toon shading needs the vertex stream the surfaces take.
+            if m.palette.is_some() && (m.outline_normals || m.outline_hull.is_some()) {
+                return Err(format!(
+                    "`models/{name}`: a palette model has no outline (`outline_normals`, \
+                     `outline_hull`)"
+                ));
             }
             if m.palette.is_some() && !m.textures.is_empty() {
                 return Err(format!(

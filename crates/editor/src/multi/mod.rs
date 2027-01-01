@@ -646,6 +646,10 @@ fn defaults(e: &Entity) -> [Entity; 2] {
     new.camera = e.camera.map(|_| Default::default());
     new.character = e.character.as_ref().map(|_| Default::default());
     new.outline = e.outline.as_ref().map(|_| OutlineComponent::default());
+    new.decal = e
+        .decal
+        .as_ref()
+        .map(|d| crate::dress::new_decal(&d.material));
     new.anim_graph = e.anim_graph.as_ref().map(|g| AnimGraphComponent {
         graph: g.graph.clone(),
         state: None,
@@ -712,7 +716,7 @@ pub fn portal(a: String, b: String) -> VisComponent {
 
 /// The fields that name something or say which one an entity is: a new one has
 /// none to be put back to, and a reset leaves them alone.
-const NO_DEFAULT: [&str; 13] = [
+const NO_DEFAULT: [&str; 14] = [
     "visible",
     "tags",
     "model.path",
@@ -726,6 +730,7 @@ const NO_DEFAULT: [&str; 13] = [
     "vis.b",
     "platforms",
     "anim_graph.graph",
+    "decal.material",
 ];
 
 /// Whether [`reset`] can put the field at `at` of a component back.

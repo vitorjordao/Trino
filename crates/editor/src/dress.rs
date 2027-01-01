@@ -314,7 +314,13 @@ pub fn projector(material: &str, at: Vec3, out: Vec3) -> Entity {
         out.x.atan2(out.z)
     };
     e.transform.rot = [tenth(pitch), tenth(yaw), 0.0];
-    e.decal = Some(DecalDef {
+    e.decal = Some(new_decal(material));
+    e
+}
+
+/// The decal a dropped material makes, and what a reset puts back.
+pub(crate) fn new_decal(material: &str) -> DecalDef {
+    DecalDef {
         material: material.to_string(),
         size: [1.0, 1.0, 0.5],
         angle: 60.0,
@@ -322,8 +328,7 @@ pub fn projector(material: &str, at: Vec3, out: Vec3) -> Entity {
         order: 0,
         on: Vec::new(),
         rect: None,
-    });
-    e
+    }
 }
 
 /// Where the ray meets what is drawn of a mesh: the distance and the submesh.

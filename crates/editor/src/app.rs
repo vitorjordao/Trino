@@ -863,6 +863,9 @@ pub struct Tally {
 /// Follow one more folder, its subfolders too when the flag says so.
 type WatchFolder = Box<dyn FnMut(&Path, bool) -> bool>;
 
+/// The manifest the budgets cut decals with, by what the assets were.
+type ManifestKept = ((u64, u64), Option<std::sync::Arc<pipeline::Manifest>>);
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -1141,6 +1144,7 @@ pub struct App {
     /// it is for.
     pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
     budget_job: crate::later::Later<crate::budget::Budgets>,
+    manifest_kept: Option<ManifestKept>,
     /// The scene's products as the Scene and Game views draw them (#381).
     products: [crate::products::Shown; 2],
     /// Ripples dropped on water surfaces from the material inspector
@@ -1709,6 +1713,7 @@ impl App {
             console_models: (u64::MAX, Default::default()),
             texel: Default::default(),
             budget_job: Default::default(),
+            manifest_kept: None,
             products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
@@ -1961,12 +1966,28 @@ impl App {
     /// where a console has its own.
     pub fn platform_budgets(&self) -> crate::budget::Budgets {
         let consoles = &self.console_models.1;
-        crate::budget::budgets_of(&self.doc.scene, &self.lib, &|t, id| match consoles
+        let manifest = self.budget_manifest();
+        let decals = manifest
+            .as_deref()
+            .map(|m| (m, self.project.root.as_path()));
+        crate::budget::budgets_of(&self.doc.scene, &self.lib, decals, &|t, id| match consoles
             .get(&(t, id.0))
         {
             Some(own) => own.as_deref(),
             None => self.project.model_by_id(id).map(|m| m.tmdl.as_slice()),
         })
+    }
+
+    /// The manifest the budgets cut decals with: kept while the assets are
+    /// the same, read again otherwise.
+    fn budget_manifest(&self) -> Option<std::sync::Arc<pipeline::Manifest>> {
+        let of = (self.project.generation, self.sources_rev);
+        match &self.manifest_kept {
+            Some((kept, manifest)) if *kept == of => manifest.clone(),
+            _ => pipeline::Manifest::load(&self.project.manifest_path())
+                .ok()
+                .map(std::sync::Arc::new),
+        }
     }
 
     /// The budgets are the scene's as it is, and no thread works on more.
@@ -2026,12 +2047,18 @@ impl App {
             self.budgets = None;
         }
         let have = self.budgets.as_ref().map(|b| b.0);
+        if have != Some(content) {
+            let of = (self.project.generation, self.sources_rev);
+            let manifest = self.budget_manifest();
+            self.manifest_kept = Some((of, manifest));
+        }
         if self.resolved.items.len() <= crate::later::IN_FRAME {
             if have != Some(content) {
                 self.budgets = Some((content, self.platform_budgets()));
             }
             return;
         }
+        let (manifest, root) = (self.budget_manifest(), self.project.root.clone());
         let made = self.budget_job.frame(ctx, content, have, || {
             let (scene, lib) = (self.doc.scene.clone(), self.lib.shared());
             let consoles = self.console_models.1.clone();
@@ -2039,7 +2066,10 @@ impl App {
             let models: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =
                 models.map(|m| (m.id, m.tmdl.clone())).collect();
             move || {
-                crate::budget::budgets_of(&scene, &lib, &|t, id| match consoles.get(&(t, id.0)) {
+                let decals = manifest.as_deref().map(|m| (m, root.as_path()));
+                crate::budget::budgets_of(&scene, &lib, decals, &|t, id| match consoles
+                    .get(&(t, id.0))
+                {
                     Some(own) => own.as_deref(),
                     None => models.get(&id.0).map(|m| m.as_slice()),
                 })
@@ -8378,10 +8408,11 @@ mod tests {
             own_lods: m.own_lods(&project),
             ..Library::default()
         };
-        let budgets = crate::budget::budgets_of(&scene, &lib, &|t, id| match m.get(&(t, id.0)) {
-            Some(own) => own.as_deref(),
-            None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
-        });
+        let budgets =
+            crate::budget::budgets_of(&scene, &lib, None, &|t, id| match m.get(&(t, id.0)) {
+                Some(own) => own.as_deref(),
+                None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
+            });
         let level = |t| crate::budget::budget_of(&budgets, t).lod[1];
         for t in [Target::N64, Target::N64Expanded] {
             assert_eq!(level(t), u32::from(n64 < as_pc), "{t:?}");

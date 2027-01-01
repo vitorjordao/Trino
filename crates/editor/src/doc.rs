@@ -683,6 +683,13 @@ impl Doc {
         }
     }
 
+    /// The step just recorded did this besides: what its undo turns back.
+    pub fn amend_beside(&mut self, beside: Beside) {
+        if let Some(step) = self.undo.last_mut() {
+            step.3 = Some(beside);
+        }
+    }
+
     /// What the last undo or redo is to do besides the scene, asked once.
     pub fn take_asked(&mut self) -> Option<Beside> {
         self.asked.take()

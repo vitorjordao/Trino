@@ -2,7 +2,7 @@
 //! menus / toolbar / status bar, file sync (hot reload of scenes, prefabs,
 //! materials and assets), shortcuts and undo.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::Receiver;
@@ -848,6 +848,10 @@ pub struct Tally {
 /// watches.
 const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
 
+/// A paint file written since a document's last save: what the save left and
+/// what the editor wrote since (`None`: no file).
+type Unsaved = (Option<Vec<u8>>, Option<Vec<u8>>);
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -1028,6 +1032,8 @@ pub struct App {
     /// project (`None`: taken away), and the content whose paint folders are
     /// followed.
     painted: std::collections::HashMap<String, Option<Vec<u8>>>,
+    /// Per document, the paint files written since its last save.
+    unsaved_paint: BTreeMap<PathBuf, BTreeMap<String, Unsaved>>,
     painted_of: Option<crate::kept::Content>,
     /// The window was asked for the clipboard: what for, and in which pass.
     pasting: Option<(PasteTo, u64)>,
@@ -1590,6 +1596,7 @@ impl App {
             watched,
             written: Default::default(),
             painted: Default::default(),
+            unsaved_paint: Default::default(),
             painted_of: None,
             pasting: None,
             watch: Default::default(),
@@ -2339,6 +2346,7 @@ impl App {
                 self.log.toast(Level::Error, e);
                 continue;
             }
+            self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
             written.push(crate::doc::PaintBeside {
                 path: f.path,
                 was: f.was,
@@ -2367,10 +2375,49 @@ impl App {
                 self.log.toast(Level::Warn, why);
                 continue;
             }
-            if let Err(e) = self.write_paint(&f.path, f.was.as_deref()) {
-                self.log.toast(Level::Error, e);
+            match self.write_paint(&f.path, f.was.as_deref()) {
+                Ok(()) => self.note_paint(&f.path, f.now, f.was),
+                Err(e) => self.log.toast(Level::Error, e),
             }
         }
+    }
+
+    /// The document in front wrote a paint file: `before` is what its last
+    /// save left there, unless it wrote the file already.
+    fn note_paint(&mut self, path: &str, before: Option<Vec<u8>>, now: Option<Vec<u8>>) {
+        let of = self.unsaved_paint.entry(self.doc.path.clone()).or_default();
+        let entry = of.entry(path.to_string());
+        entry.or_insert((before, None)).1 = now;
+    }
+
+    /// The paint files of the document at `doc` go back to what its last save
+    /// left, each that still has what the editor wrote. The ones that moved.
+    fn discard_paint(&mut self, doc: &Path) -> Vec<crate::doc::PaintBeside> {
+        let mut moved = Vec::new();
+        let files = self.unsaved_paint.remove(doc).unwrap_or_default();
+        for (path, (saved, ours)) in files {
+            if saved == ours {
+                continue;
+            }
+            let there = std::fs::read(self.project.root.join(format!("{path}.tpnt"))).ok();
+            if there != ours {
+                let why = format!("{path}.tpnt changed since: it stays");
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
+            match self.write_paint(&path, saved.as_deref()) {
+                Ok(()) => moved.push(crate::doc::PaintBeside {
+                    path,
+                    was: ours,
+                    now: saved,
+                }),
+                Err(e) => self.log.toast(Level::Error, e),
+            }
+        }
+        if !moved.is_empty() {
+            self.scene_view.brush.forget();
+        }
+        moved
     }
 
     /// Write (or take away) a paint file of the editor's own: the products
@@ -3866,6 +3913,12 @@ impl App {
                     .revert(text.clone())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.written.insert(path.clone(), text);
+                // The strokes since the save go with the edits, and come back
+                // with them.
+                let strokes = self.discard_paint(&path);
+                if !strokes.is_empty() {
+                    self.doc.amend_beside(crate::doc::Beside::Paint(strokes));
+                }
                 for why in self.doc.broken_parts() {
                     self.log.toast(Level::Error, why);
                 }
@@ -4193,6 +4246,7 @@ impl App {
     /// Bring `doc` to front: the scene that was there stays open in its
     /// tab, with its edits and its Scene view.
     pub(crate) fn show_scene(&mut self, doc: Doc) {
+        self.unsaved_paint.remove(&doc.path);
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -4274,6 +4328,10 @@ impl App {
                 }
             }
         }
+        if failed.is_none() {
+            // (A stroke on an entity the scene names leaves it clean.)
+            self.unsaved_paint.clear();
+        }
         if !saved.is_empty() {
             self.check_files(saved);
         }
@@ -4329,6 +4387,7 @@ impl App {
         }
         wrote.extend(written.iter().map(|w| w.file.clone()));
         self.note_written(written);
+        self.unsaved_paint.remove(path);
         Ok(())
     }
 
@@ -6454,7 +6513,19 @@ impl App {
                     self.log.toast(Level::Error, e);
                 }
             },
-            Some(false) => self.leave_now(ctx, to),
+            Some(false) => {
+                let discarded: Vec<PathBuf> = match (to, tab) {
+                    (Leave::Tab, Some(i)) => vec![self.open_docs[i].path.clone()],
+                    _ => {
+                        let unsaved = self.docs().filter(|d| d.dirty());
+                        unsaved.map(|d| d.path.clone()).collect()
+                    }
+                };
+                for doc in discarded {
+                    self.discard_paint(&doc);
+                }
+                self.leave_now(ctx, to)
+            }
             None if cancel => {
                 self.closing = None;
                 self.closing_tab = None;

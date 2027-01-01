@@ -10,8 +10,8 @@ use egui_kittest::Harness;
 use trino_asset_pipeline::paint::{Channel, Paint, Texel};
 use trino_core::Vec3;
 
-use crate::app::App;
-use crate::ui_tests::{evidence, find, leave_temp_project, wait_for};
+use crate::app::{App, Cmd};
+use crate::ui_tests::{click, evidence, find, leave_temp_project, wait_for};
 use crate::ui_tests_tools::{WIDE, crate_at, drag, editor, proj, select};
 
 const DIR: &str = "paint/showcase";
@@ -236,5 +236,88 @@ fn a_stroke_never_writes_over_an_outside_edit() {
             .any(|e| e.text.contains("changed while you painted")),
         "and the editor says so"
     );
+    leave_temp_project(&repo);
+}
+
+/// A stroke's file is written at once, its scene's line waits for the save:
+/// what discards the scene's edits puts the file back too, and the undo of a
+/// revert paints it again.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn discarding_the_scene_takes_back_its_paint() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    let path = [top(-0.2), top(0.2)];
+    let file = tmp.path().join(format!("{DIR}/Left.tpnt"));
+    drag(&mut h, &path);
+    wait_for(&mut h, "the file", |_| file.is_file());
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(5);
+    let saved = std::fs::read(&file).unwrap();
+
+    // Another channel, on an instance the scene names already: then reverted.
+    h.state_mut().scene_view.brush.settings.channel = Channel::Occlusion;
+    drag(&mut h, &path);
+    wait_for(&mut h, "the second stroke", |_| {
+        std::fs::read(&file).unwrap() != saved
+    });
+    let twice = std::fs::read(&file).unwrap();
+    h.state_mut().cmds.push(Cmd::Revert);
+    h.run_steps(5);
+    assert_eq!(std::fs::read(&file).unwrap(), saved, "reverted");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
+    h.run_steps(5);
+    assert_eq!(std::fs::read(&file).unwrap(), twice, "and brought back");
+
+    // An edit of the scene, then leaving without saving.
+    h.state_mut().doc.scene.entities[0].transform.pos[0] = 3.0;
+    h.state_mut().doc.commit(true);
+    h.state_mut().cmds.push(Cmd::Quit);
+    h.run_steps(5);
+    click(&mut h, "Don't Save");
+    h.run_steps(5);
+    assert_eq!(std::fs::read(&file).unwrap(), saved, "discarded");
+    leave_temp_project(&repo);
+}
+
+/// A scene that changes under the brush (an outside reload) has its entities
+/// elsewhere: the stroke is dropped, nothing is written.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_scene_that_changes_mid_stroke_drops_the_stroke() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    let p = proj(&h);
+    let at = p.project(Vec3::new(0.0, 1.0, 0.0)).expect("on screen");
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.run_steps(1);
+    assert!(h.state().scene_view.brush.painting());
+    let other = crate_at("First", [3.0, 0.0, 0.0]);
+    h.state_mut().doc.scene.entities.insert(0, other);
+    h.state_mut().doc.commit(true);
+    h.run_steps(3);
+    assert!(!h.state().scene_view.brush.painting(), "dropped");
+    h.drop_at(at);
+    h.run_steps(3);
+    assert!(paint_of(tmp.path(), "Left").is_none());
+    assert!(paint_of(tmp.path(), "First").is_none());
     leave_temp_project(&repo);
 }

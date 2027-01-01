@@ -542,8 +542,9 @@ fn the_fade_does_not_pop() {
         [0.5 + 0.2 * w(2.0, 1.0), 0.5 + 0.2 * w(1.0, -2.0), 0.5, 1.0]
     };
     for linear in [None, Some(linear())] {
-        // The fade window slides past a still eye (a set each frame), which
-        // is what walking away does, with nothing else moving.
+        // The fade window slides past a still eye (a set each frame), from
+        // the full depth to past the end, which is what walking away does,
+        // with nothing else moving.
         let at = |i: u32| {
             // The eye is about 2.6 m off: t goes from 0 to past 1.
             let start = 30 - i.min(29) as u16;
@@ -570,16 +571,13 @@ fn the_fade_does_not_pop() {
             }
             last = Some(frame);
         }
-        // The end is the wall with no parallax at all.
-        let mut plain = at(29);
-        plain.panels[0].surface.parallax = None;
-        plain.panels[0].surface.maps = height_only(SMOOTH);
         eprintln!(
             "fade, linear {}: worst {worst}, over 4: {far:.4}",
             linear.is_some()
         );
-        assert!(worst <= 24, "{worst}");
-        assert!(far < 0.01, "{far}");
+        // The stated amount (ADR 0122 §2): a GPU measures 2 and 3.
+        assert!(worst <= 8, "{worst}");
+        assert!(far == 0.0, "{far}");
     }
 }
 

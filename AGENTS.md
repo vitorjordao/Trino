@@ -4226,3 +4226,8 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
+  `textureSampleGrad` inside the parallax loop cost 0.3 to 0.7 ms more at 1080p on a Renoir
+  iGPU than `textureSampleLevel` with the level worked out from the same derivatives. Judge
+  such a change with the two binaries run alternately: runs whose untouched frame reads
+  10 ms instead of 7.5 ran at a lower clock.

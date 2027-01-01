@@ -244,6 +244,11 @@ shipping a 3D game first**, then by cost:
   - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
   - Silhouettes stay flat: displacement is #368's comparison.
   - The base tier's sun map follows the flat face without `write_depth`.
+  - The march at the High preset costs 2.7 ms at 1080p on a Renoir iGPU with 57 % of the frame
+    marched, over the issue's proposed 2 ms (ADR 0122 › Measurements); WebGL2's cost is not
+    measured.
+  - A steps view for people, as a `DebugView` of #362.
+  - The reference street takes none of it yet.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
@@ -848,7 +853,7 @@ run.
 | The PC renderer and the Web: its own `TexKey` (the core's `TexBind` and the slot of the draw's set in an interned table); group 1 gains three slots, a control, a sampler and a 112-byte uniform per cached bind group; `layered()` in the CPU and GPU T&L shaders; relief by Mikkelsen's surface gradient on the per-pixel tier; bind groups dropped when any of their sprites is re-uploaded | `crates/platform-pc/tests/surface_layers.rs` (7, `the_renderer_interns_layers_by_value`): both paths match `shade`, zero weights draw the base, untiling, console profiles byte for byte, relief by the sun's side; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
 
 Not done (ADR 0047): scene files and the editor, a fixed two-layer blend on the consoles,
-triplanar and parallax.
+triplanar (parallax over layers came with ADR 0122).
 
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 

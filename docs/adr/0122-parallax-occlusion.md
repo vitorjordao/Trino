@@ -24,9 +24,14 @@ and the baked scene's surface block (TSCN v23) already had room for it, so no fo
 
 The depth is `depth_m · (1 − t)`, `t = clamp((dist − start) / (end − start), 0, 1)`. The step
 count is `clamp(ceil(mix(steps, steps / 4, view.z) · (1 − t)), 4, steps)`: all the steps grazing,
-a quarter facing, fewer as the depth shrinks. At `t = 1` there is no march at all (a uniform
-branch), not a march of depth zero. Texels per pixel would have tied the depth to the resolution
+a quarter facing, fewer as the depth shrinks. At `t = 1` there is no march at all (the function
+returns), not a march of depth zero. Texels per pixel would have tied the depth to the resolution
 and to the render scale, so a wall's depth would change with the quality preset.
+
+Nothing changes at the end: the surface's normal keeps coming from three reads of its height, as
+it does while marching (those reads are the one cost left past the fade). Walking a 60 mm relief
+from full depth to past the end in 30 steps changed no pixel by more than 3 of 255 from one step
+to the next (the test holds it to 8).
 
 ### 3. Linear search and a secant
 

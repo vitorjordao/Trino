@@ -175,6 +175,9 @@ pub enum Cmd {
     },
     Delete(Vec<usize>),
     Duplicate(Vec<usize>),
+    /// GameObject › Wrap Selection in a Cell: a room around the selected
+    /// entities, its children (issue #377).
+    WrapInCell,
     Reparent {
         from: Vec<usize>,
         to: Option<Vec<usize>>,
@@ -1074,6 +1077,9 @@ pub struct App {
     /// The cells whose physics the Scene view treats as loaded (issue #115,
     /// bits; `TRINO_EDITOR_PHYSICS_CELLS=0b011`).
     pub physics_cells: u64,
+    /// The doors the views show open (issue #377; View › Preview doors open,
+    /// a portal's Preview open, `TRINO_EDITOR_DOORS=open`).
+    pub doors: crate::interior::DoorPreview,
     /// Dev hook `TRINO_EDITOR_PLAY=here`: start Play here on the first frame.
     play_here_on_start: bool,
     /// The scene entities' animation graphs (posed in place) and the clock
@@ -1699,6 +1705,10 @@ impl App {
                 Ok("here" | "record")
             ) || std::env::var_os("TRINO_EDITOR_REPLAY").is_some(),
             simulate_controller: std::env::var("TRINO_EDITOR_PHYSICS").as_deref() == Ok("sim"),
+            doors: crate::interior::DoorPreview {
+                all: std::env::var("TRINO_EDITOR_DOORS").is_ok_and(|v| v == "open"),
+                ..Default::default()
+            },
             physics_cells: std::env::var("TRINO_EDITOR_PHYSICS_CELLS")
                 .ok()
                 .and_then(|v| match v.strip_prefix("0b") {
@@ -1824,6 +1834,7 @@ impl App {
             rev: self.rev,
             scene_rev: self.scene_rev,
             content: self.kept.content(),
+            doors: &self.doors,
             animate: self.animate,
             lod_preview: self.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
             budgets: self.budgets.as_ref().map(|b| &b.1),
@@ -3292,6 +3303,7 @@ impl App {
                 self.log.info(format!("deleted {}", e.name));
             }
             Cmd::Duplicate(path) => self.duplicate(vec![path], 1.0)?,
+            Cmd::WrapInCell => self.wrap_in_cell(ctx)?,
             Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
             Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MoveInFile { paths, at, whose } => {
@@ -4467,7 +4479,7 @@ impl App {
     }
 
     /// Take entities to a place among the children of `to`.
-    fn move_to(
+    pub(crate) fn move_to(
         &mut self,
         paths: Vec<Vec<usize>>,
         to: Option<Vec<usize>>,
@@ -4918,6 +4930,15 @@ impl App {
                 ui.menu_button(format!("{}  Create", icon::PLUS), |ui| {
                     crate::panels::hierarchy::create_menu(self, ui, None);
                 });
+                if item(
+                    ui,
+                    sel.is_some(),
+                    icon::CUBE_TRANSPARENT,
+                    "Wrap Selection in a Cell",
+                    "",
+                ) {
+                    self.cmds.push(Cmd::WrapInCell);
+                }
                 ui.separator();
                 if item(
                     ui,
@@ -4989,6 +5010,7 @@ impl App {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
                 ui.checkbox(&mut self.scene_view.choice.level_lights, "Level lights (L)");
+                ui.checkbox(&mut self.doors.all, "Preview doors open");
                 ui.checkbox(
                     &mut self.scene_view.choice.pins,
                     "Pins of empty entities (I)",
@@ -5472,6 +5494,7 @@ impl App {
                     .resolved
                     .warnings
                     .iter()
+                    .chain(&self.resolved.notes)
                     .chain(away)
                     .map(String::as_str)
                     .collect();
@@ -7969,6 +7992,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         rev: app.rev,
         scene_rev: app.scene_rev,
         content: kept.content(),
+        doors: &app.doors,
         animate: app.animate,
         lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
         budgets: app.budgets.as_ref().map(|b| &b.1),

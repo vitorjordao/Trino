@@ -290,6 +290,8 @@ shipping a 3D game first**, then by cost:
     TSCN v9's physics section). Left: TSCN chunks per cell (the scene's nodes still load
     whole), a distance trigger for exteriors, castle64's interior split into grouped rooms
     on the consoles.
+    From #377 (ADR 0133): a level holds 64 cells (a `u64` mask), one per house; a street
+    of many houses wants a 128-bit mask on the PC, or one cell per house placed often.
 12. **Audio**: Doppler and occlusion through portals, only if a game needs them. From
     #53 (ADR 0021 follow-ups): tracker music (XM/MOD; libdragon's `xm64`) on every target;
     Opus on the PC and the Web; ~~stereo masters~~ **done** for music on the PC and the Web (#197, ADR 0074);

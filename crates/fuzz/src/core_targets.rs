@@ -624,6 +624,13 @@ pub fn tscn(data: &[u8]) {
                 keep(node.outline());
             }
             // v22's chunks (issue #377): each by its tag.
+            keep(scene.validate_vis().is_ok());
+            for door in scene.doors().take(4096) {
+                keep(door);
+            }
+            for cell in 0..64 {
+                keep(scene.cell_env(cell));
+            }
             for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
                 keep(scene.chunk(tag));
             }

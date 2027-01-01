@@ -421,6 +421,10 @@ fn a_cell_is_not_moved_into_the_place_of_a_hidden_twin_of_another() {
         size: [1.0; 3],
         a: "yard/room".into(),
         b: "other".into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     s.entities = vec![
         with("yard", vec![cell("room"), hidden]),
@@ -498,6 +502,8 @@ fn cell(name: &str) -> Entity {
     e.vis = Some(VisComponent::Cell {
         size: [1.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     e
 }
@@ -508,6 +514,10 @@ fn portal(a: &str, b: &str) -> Entity {
         size: [1.0; 3],
         a: a.into(),
         b: b.into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     e
 }

@@ -1791,6 +1791,8 @@ fn asset_groups_chips_requires_cells_and_memory() {
         Some(trino_scene::VisComponent::Cell {
             size: [8.0, 4.0, 8.0],
             groups: vec!["selftest_level2".into()],
+            exterior: false,
+            environment: None
         })
     );
     assert!(

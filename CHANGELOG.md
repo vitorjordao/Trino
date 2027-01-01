@@ -120,6 +120,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
   measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
   `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.
+- **A portal finds its cells in its own instance first** (every target, GitHub #360). A prefab
+  with rooms and a doorway, placed twice, joined the second doorway to the first house's rooms;
+  each now joins its own. A name that only fits outside the instance resolves as before, and a
+  name that fits two cells is a problem said with the portal's name.
 - **An entity's level of detail holds on for 10 % of its distance** (every target,
   [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
@@ -369,6 +373,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
   #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
   collider is on the PC and not on a console the project builds.
+- **Houses with interiors** ([ADR 0133](docs/adr/0133-house-interiors.md), GitHub #377). The
+  street is a cell (`Cell(exterior: true)`) seen from a room only through an open door or window.
+  A portal takes `open`, `preload`, `limit` and `stand_in`; `Door` opens it without showing an
+  empty room (a room loads before its door opens, or the door opens covered). Cells and portals
+  turn about Y with their entity. A cell takes an `environment` (ambient light, fog, exposure on
+  the PC and the Web), blended across a doorway. The scene player opens doors by nearness and by
+  A, once their rooms' asset groups are loaded, the editor previews them open and wraps a selection in a cell, `scene check` refuses rooms
+  that leave a gap at their doorway, and `assets check` budgets a street one house at a time.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

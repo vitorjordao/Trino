@@ -28,6 +28,9 @@
 
 #![cfg_attr(any(target_os = "none", target_os = "horizon"), no_std)]
 
+// (The self-test's `door` step keeps a copy of a scene blob.)
+extern crate alloc;
+
 pub mod bot;
 pub mod curves_gen;
 pub mod entity_layout;

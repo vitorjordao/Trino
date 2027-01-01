@@ -487,6 +487,27 @@ props: Some((
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
 
+## Static pieces and proxies (ADR 0134)
+
+```
+(name: "house", static: true, proxy: Auto, children: [
+    (name: "wall", model: Some((asset: "models/wall"))),
+    (name: "door", static: false, model: Some((asset: "models/door"))),   // it opens
+]),
+```
+
+- `static` (inherited): nothing moves, hides, animates or looks it up. `scene check` refuses it
+  with animation, a character, `props`, a `platforms` `visible`/`disabled`, or a prop that refers
+  to it.
+- A static piece with nothing else on it leaves the export: a game that finds it by name needs it
+  not `static`, or a tag.
+- `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in
+  `trino.toml` is the consoles' memory for merged meshes.
+- What does not merge: anything translucent, water, toon, outlines, layers, decals, impostors,
+  skeletons, markers, blob casters, and casters on a target with no shadow map.
+- `cargo xtask scene budget <scene> --platform n64` prints every decision with its reason;
+  `--no-products` gives the numbers before.
+
 ## Prefab
 
 ```ron

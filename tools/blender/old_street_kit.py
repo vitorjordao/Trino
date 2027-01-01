@@ -619,6 +619,9 @@ def verge(name, flip):
     return m
 
 
+RIDGE_Z = 0.03
+
+
 def roof_ridge():
     """Half-round tiles in mortar along 3 m of ridge. Its origin is on the rafters' meeting."""
     m = Mesh("roof_ridge")
@@ -626,19 +629,23 @@ def roof_ridge():
     for i in range(n):
         x0, x1 = -HALF + CELL * i / n - 0.03, -HALF + CELL * (i + 1) / n + 0.02
         c = mul(CLAY, spread(0.72, 1.08, i, 380))
-        r0, r1 = 0.155 + spread(0, 0.01, i, 381), 0.135
+        r0, r1 = 0.180 + spread(0, 0.01, i, 381), 0.158
         for j in range(6):
             a0, a1 = math.pi * (j / 6) , math.pi * ((j + 1) / 6)
             pts = []
             for x, r, a in ((x0, r0, a0), (x1, r1, a0), (x1, r1, a1), (x0, r0, a1)):
                 sag = -0.055 * (1.0 - min(1.0, (x / HALF) ** 2))
-                pts.append((x, math.cos(a) * r, 0.085 + math.sin(a) * r * 0.95 + sag))
+                pts.append((x, math.cos(a) * r, RIDGE_Z + math.sin(a) * r * 0.95 + sag))
             u = i * 0.25
             m.face(pts, "tiles", [(u, j / 24 + 0.02), (u + 0.12, j / 24 + 0.02), (u + 0.12, j / 24 + 0.06), (u, j / 24 + 0.06)], c,
                    out=(0, math.cos((a0 + a1) / 2), math.sin((a0 + a1) / 2)))
         sag = -0.055 * (1.0 - min(1.0, (x0 / HALF) ** 2))
-        m.face([(x0, math.cos(math.pi * j / 6) * r0, 0.085 + math.sin(math.pi * j / 6) * r0 * 0.95 + sag) for j in range(7)], "tiles",
+        m.face([(x0, math.cos(math.pi * j / 6) * r0, RIDGE_Z + math.sin(math.pi * j / 6) * r0 * 0.95 + sag) for j in range(7)], "tiles",
                col=mul(c, 0.6), out=(-1, 0, 0))
+        for s in (-1, 1):   # bedded in mortar
+            sags = [-0.055 * (1.0 - min(1.0, (x / HALF) ** 2)) for x in (x0, x1)]
+            m.face([(x0, s * 0.150, RIDGE_Z + 0.01 + sags[0]), (x1, s * 0.150, RIDGE_Z + 0.01 + sags[1]), (x1, s * 0.172, RIDGE_Z - 0.12 + sags[1]), (x0, s * 0.172, RIDGE_Z - 0.12 + sags[0])],
+                   "tiles", [(u, 0.02), (u + 0.12, 0.02), (u + 0.12, 0.05), (u, 0.05)], (0.62, 0.60, 0.56), out=(0, s, 0.2), smooth=False)
     m.socket("ridge.side", (-HALF, 0, 0), 180)
     m.socket("ridge.side", (HALF, 0, 0), 0)
     return m
@@ -649,8 +656,8 @@ def ridge_end(name, flip):
     +x end, `b` on the -x end."""
     q = Mesh("end")
     c = mul(CLAY, 0.92)
-    R = lambda r: [(math.cos(math.pi * j / 6) * r, 0.085 + math.sin(math.pi * j / 6) * r * 0.95) for j in range(7)]
-    a, b = R(0.135), R(0.160)
+    R = lambda r: [(math.cos(math.pi * j / 6) * r, RIDGE_Z + math.sin(math.pi * j / 6) * r * 0.95) for j in range(7)]
+    a, b = R(0.158), R(0.185)
     for j in range(6):
         q.face([(-0.02, *a[j]), (0.30, *b[j]), (0.30, *b[j + 1]), (-0.02, *a[j + 1])], "tiles",
                [(0.0, j / 24 + 0.02), (0.11, j / 24 + 0.02), (0.11, j / 24 + 0.06), (0.0, j / 24 + 0.06)], c, out=(0, a[j][0] + a[j + 1][0], 1))
@@ -966,6 +973,7 @@ def card(m, place, pts, picture, c, foot=0.64):
 def ivy_card():
     """Ivy on a wall at y = 0: 2.4 m high, leaves over leaves."""
     m = Mesh("ivy_card")
+    m.leaves = (0.0, 1.2, 0.9)
     n, h = 11, 2.4
     for i in range(n):
         x, z = spread(-0.55, 0.55, 700, i, 1), h * (i + 0.5) / n
@@ -980,6 +988,7 @@ def ivy_card():
 def grass_card():
     """A tuft for a wall's foot: four cards crossed."""
     m = Mesh("grass_card")
+    m.leaves = (0.0, 0.0, -0.5)
     w, h = 0.66, 0.44
     for i in range(4):
         k = spread(0.75, 1.1, 720, i, 3)
@@ -991,6 +1000,7 @@ def grass_card():
 def tree():
     """An old apple tree: a leaning trunk, limbs, and boughs of leaves as cards."""
     m = Mesh("tree")
+    m.leaves = (0.16, 0.05, 2.3)
     bark = (0.62, 0.54, 0.46)
     m.beam((0, 0, -0.3), (0.16, 0.05, 1.7), 0.34, 0.32, up=(0, -1, 0), bend=(0.10, 0.03), seg=5, bevel=0.10, seed=800, col=bark, taper=0.72, rough=0.02, ends=False)
     tips = []
@@ -1015,6 +1025,7 @@ def tree():
 def bush():
     """A round bush for a garden's edge: leaves only."""
     m = Mesh("bush")
+    m.leaves = (0.0, 0.0, -0.4)
     for i in range(16):
         a, r = 2 * math.pi * rnd(840, i, 1), 0.5 * math.sqrt(rnd(840, i, 2))
         w = spread(0.6, 0.95, 840, i, 3)

@@ -5,10 +5,11 @@
     python3 tools/old_street_textures.py --cache <folder> --only stone,brick
 
 Each set is five files under assets/shared/old_street/: `<set>_color.png` (1024, or 512 where it
-repeats within a metre or two; 256 colors),
+repeats within a metre or two; 64 colors),
 `<set>_normal.png` (512, OpenGL: green up), `<set>_height.png` (512, gray), `<set>_rough.png`
 and `<set>_ao.png` (256, gray). The manifest declares the colors; the others wait for the
-surface sets of issue #365. The consoles' own small colors go to assets/{n64,3ds}/old_street/.
+surface sets of issue #365. The consoles' own small colors go to assets/{n64,3ds}/old_street/, lighter: nothing there
+lifts a lit wall above its texture.
 Needs ImageMagick 7 (`magick`). The downloads stay in the cache folder.
 """
 import argparse
@@ -25,7 +26,7 @@ SETS = {
     "brick": ("church_bricks_03", []),
     "cobbles": ("cobblestone_floor_04", ["-modulate", "104,92"]),
     "tiles": ("clay_roof_tiles_03", ["-modulate", "104,80"]),
-    "planks": ("weathered_brown_planks", ["-modulate", "128,80"]),
+    "planks": ("weathered_brown_planks", ["-modulate", "126,62,104"]),
     "timber": ("rough_wood", ["-modulate", "118,90"]),
     "grass": ("forrest_ground_01", ["-modulate", "108,90"]),
 }
@@ -66,11 +67,11 @@ def main():
         def source(kind):
             return get(files[kind]["1k"]["png"]["url"], a.cache / f"{theirs}_{kind}.png")
         color = source("Diffuse")
-        magick(color, "-alpha", "off", "-depth", 8, *tone, "-resize", "512x512" if name in SMALL else "1024x1024", "-dither", "FloydSteinberg", "-colors", 256, *PLAIN, f"PNG8:{out / f'{name}_color.png'}")
+        magick(color, "-alpha", "off", "-depth", 8, *tone, "-resize", "512x512" if name in SMALL else "1024x1024", "+dither", "-colors", 64, *PLAIN, f"PNG8:{out / f'{name}_color.png'}")
         for side, size, colors in (("n64", "64x64", 16), ("3ds", "256x256", 256)):
             there = ROOT / "assets" / side / "old_street"
             there.mkdir(parents=True, exist_ok=True)
-            magick(color, "-alpha", "off", "-depth", 8, *tone, "-filter", "Box", "-resize", size,
+            magick(color, "-alpha", "off", "-depth", 8, *tone, "-gamma", 1.45, "-filter", "Box", "-resize", size,
                    "-dither", "FloydSteinberg", "-colors", colors, *PLAIN, f"PNG8:{there / f'{name}_color.png'}")
         if name in COLOR_ONLY:
             continue

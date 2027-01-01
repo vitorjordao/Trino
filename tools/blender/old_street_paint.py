@@ -169,10 +169,10 @@ class Front:
             d, k = self.depth, max(1, self.size // 64)
             dark = np.zeros_like(d)
             for dx, dy in ((k, k), (2 * k, 2 * k), (k, 0), (0, k), (-k, 0), (3 * k, 2 * k)):
-                near = np.roll(np.roll(d, dy, 0), dx, 1) if False else np.roll(np.roll(d, -dy, 0), dx, 1)
+                near = np.roll(np.roll(d, -dy, 0), dx, 1)
                 dark += np.clip((d - near - 0.02) * 5, 0, 1)
             rgb = rgb * (1 - 0.085 * np.clip(dark, 0, 6))[..., None]
-        return rgb[::-1]
+        return np.clip(rgb, 0, 1)[::-1] ** (1 / 1.4)   # light: no sun lifts it on a console
 
 
 def facades(textures, size=256):

@@ -136,6 +136,13 @@ def room(h, dx, front, name):
         part("stool-1", "stool", 0.55, -0.85, 0.0, 82.0), part("stool-2", "stool", 1.95, -1.0, 0.0, 91.0),
         part("barrel-1", "barrel", 2.25, 2.0, 0.0, 20.0), part("barrel-2", "barrel", 1.72, 2.25, 0.0, 65.0, size=0.82),
         part("barrel-3", "barrel", -2.2, 2.1, 0.0, 130.0, size=0.9),
+        part("barrel-4", "barrel", -2.42, -0.45, 0.0, 50.0), part("barrel-5", "barrel", -2.5, 0.28, 0.0, 210.0, size=0.8),
+        part("shelf", "plank", 1.0, -2.62, 1.52), part("shelf-high", "plank", 1.0, -2.62, 1.98),
+        *(part(f"keg-{i + 1}", "barrel", x, -2.61, z, 40.0 * i, size=k) for i, (x, z, k) in enumerate(
+            ((0.25, 1.56, 0.30), (0.52, 1.56, 0.24), (1.30, 1.56, 0.33), (1.62, 1.56, 0.26), (0.62, 2.02, 0.27), (1.10, 2.02, 0.22), (1.72, 2.02, 0.30)))),
+        *(ent(f"lean-{i + 1}", f"transform: (pos: ({n(-2.55 + 0.02 * i)}, 1.09, {n(-1.42 + 0.26 * i)}), rot: (0.0, 0.0, {n(95 + i)}), scale: (1.0, 1.0, 1.0))",
+              'model: Some((path: "models/street_plank"))') for i in range(2)),
+        lantern("wall-lantern", -0.42, -2.74, 2.0, 180.0),
         ent("candle", pose(1.25, -0.9, 1.10), "light: Some((color: (255, 204, 150), intensity: 1.1, radius: 4.0))"),
     ]
     room_low = ent("room-light", pose(0, mid, 0), 'model: Some((path: "models/street_room_low"))', ONLY_CONSOLE)
@@ -319,9 +326,9 @@ def scene():
     name: "old-street",
     requires: ["boot", "old_street"],
     environment: (
-        clear: (226, 206, 180),
+        clear: (168, 192, 218),
         camera: (eye: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), target: ({n(target[0])}, {n(target[2])}, {n(target[1])}), fov: 52.0),
-        light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 222, 176), ambient: 0.42, ambient_color: (150, 170, 205), ground_color: (128, 108, 86)),
+        light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 232, 196), ambient: 0.86, ambient_color: (222, 226, 236), ground_color: (128, 108, 86)),
         fog: Some((color: (224, 204, 180), near: 24.0, far: 520.0)),
         ao: Some((radius: 0.55, intensity: 1.0)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),

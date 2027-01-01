@@ -8,9 +8,9 @@
     name: "old-street",
     requires: ["boot", "old_street"],
     environment: (
-        clear: (226, 206, 180),
+        clear: (168, 192, 218),
         camera: (eye: (-0.9, 1.006, -9.0), target: (0.319, 5.208, 12.068), fov: 52.0),
-        light: (dir: (0.561, -0.454, 0.692), color: (255, 222, 176), ambient: 0.42, ambient_color: (150, 170, 205), ground_color: (128, 108, 86)),
+        light: (dir: (0.561, -0.454, 0.692), color: (255, 232, 196), ambient: 0.86, ambient_color: (222, 226, 236), ground_color: (128, 108, 86)),
         fog: Some((color: (224, 204, 180), near: 24.0, far: 520.0)),
         ao: Some((radius: 0.55, intensity: 1.0)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),

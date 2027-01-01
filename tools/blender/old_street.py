@@ -82,6 +82,18 @@ def build(m):
     mesh.color_attributes.render_color_index = 0
     mesh.set_sharp_from_angle(angle=SHARP)
     mesh.update()
+    if m.leaves:
+        ball, normals = (-m.leaves[0], -m.leaves[1], m.leaves[2]), []
+        for poly, (f, _) in zip(mesh.polygons, kept):
+            for i in poly.loop_indices:
+                if f[1] != "leaf":
+                    normals.append(tuple(mesh.corner_normals[i].vector))
+                    continue
+                v = mesh.vertices[mesh.loops[i].vertex_index].co
+                d = [v[k] - ball[k] for k in range(3)]
+                far = math.sqrt(sum(k * k for k in d)) or 1.0
+                normals.append(tuple(k / far for k in d))
+        mesh.normals_split_custom_set(normals)
     obj = bpy.data.objects.new(m.name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     for name, p, deg in m.sockets:

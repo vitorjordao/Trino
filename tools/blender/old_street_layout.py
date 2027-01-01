@@ -161,7 +161,7 @@ def inside_house(x, y):
     return None
 
 
-GREEN, DRY, DIRT = (0.58, 0.78, 0.40), (0.92, 0.84, 0.54), (0.80, 0.66, 0.52)
+GREEN, DRY, DIRT = (0.50, 0.66, 0.35), (0.80, 0.72, 0.44), (0.76, 0.62, 0.48)
 
 
 def soil(s, d, x, y):
@@ -175,12 +175,13 @@ def soil(s, d, x, y):
     moss = smooth(0.1, 0.6, fbm(x * 0.5, y * 0.5, 913)) * (1 - dirt)
     c = lerp(lerp(GREEN, DRY, dry), DIRT, dirt)
     k = 0.92 + 0.10 * fbm(x * 0.6, y * 0.6, 914)
-    return tuple(min(1.0, v * k) for v in c), (dirt, dry, moss)
+    c = lerp(tuple(min(1.0, v * k) for v in c), land_tone(x, y), smooth(9.0, 17.0, abs(d)))
+    return c, (dirt, dry, moss)
 
 
 def near_rows(coarse):
-    right = [2.25, 2.46, 2.78, 3.05, 3.55, 4.3, 5.4, 6.8, 8.4, 10.2, 12.0, 14.4, 17.0]
-    left = [-2.25, -2.46, -2.78, -3.20, -3.22, -3.6, -4.1, -4.8, -5.6, -6.8, -8.4, -10.2, -12.0, -14.4, -17.0]
+    right = [2.25, 2.46, 2.78, 3.05, 3.55, 4.3, 5.4, 6.8, 8.4, 10.2, 12.0, 14.4, 17.0, 21.0]
+    left = [-2.25, -2.46, -2.78, -3.20, -3.22, -3.6, -4.1, -4.8, -5.6, -6.8, -8.4, -10.2, -12.0, -14.4, -17.0, -21.0]
     return ([2.25, 3.05, 8.0, 17.0], [-2.25, -3.20, -3.22, -5.6, -17.0]) if coarse else (right, left)
 
 
@@ -201,6 +202,8 @@ def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None
         floor_ = inside_house(x, y)
         if floor_ is not None:
             z = min(z, floor_ - 0.45)
+        if abs(d) > 17.0:
+            z -= 1.2   # the last strip dives under the hills: no edge to see
         return (x, y, z)
     for ds, flip in ((right, False), (left, True)):
         P = {(s, d): point(s, d) for s in ss for d in ds}
@@ -229,6 +232,13 @@ def cobbles(name="street_cobbles", s0=-30.0, s1=58.0, coarse=False, mesh=None):
     return m
 
 
+def land_tone(x, y):
+    """The hills' color: grass, dry patches, woods far off."""
+    wood = smooth(0.02, 0.22, fbm(x * 0.022 + 7, y * 0.022, 930) + 0.1 * noise2(x * 0.2, y * 0.2, 931))
+    e = lerp((0.54, 0.67, 0.37), (0.74, 0.69, 0.43), smooth(-0.2, 0.4, fbm(x * 0.03, y * 0.03, 932)))
+    return lerp(e, (0.34, 0.42, 0.26), wood * smooth(30, 60, math.hypot(x, y - 20)))
+
+
 def far_land(name="street_far", cell=8.0, size=200.0):
     """The hills, under the near ground where that lies over them."""
     m = Mesh(name)
@@ -239,14 +249,9 @@ def far_land(name="street_far", cell=8.0, size=200.0):
     def z(x, y):
         e = math.sqrt(min((x - a) ** 2 + (y - b) ** 2 for a, b in line))
         return hills(x, y) - 2.5 * smooth(19.0, 13.0, e)
-
-    def tone(x, y):
-        wood = smooth(0.02, 0.22, fbm(x * 0.022 + 7, y * 0.022, 930) + 0.1 * noise2(x * 0.2, y * 0.2, 931))
-        e = lerp((0.70, 0.78, 0.48), (0.86, 0.80, 0.54), smooth(-0.2, 0.4, fbm(x * 0.03, y * 0.03, 932)))
-        return lerp(e, (0.34, 0.42, 0.26), wood * smooth(30, 60, math.hypot(x, y - 20)))
     xs, ys = steps(cx - size, cx + size, n), steps(cy - size, cy + size, n)
     Z = {(x, y): z(x, y) for x in xs for y in ys}
-    m.sheet(xs, ys, lambda x, y: (x, y, Z[x, y]), "grass", uv=lambda x, y: (x / 2.0, y / 2.0), col=tone)
+    m.sheet(xs, ys, lambda x, y: (x, y, Z[x, y]), "grass", uv=lambda x, y: (x / 2.0, y / 2.0), col=land_tone)
     return m
 
 
@@ -260,7 +265,7 @@ def sky(name="street_sky", r=230.0):
 
     def tone(a, e):
         t = smooth(0.0, 1.0, e / (math.pi / 2)) ** 0.55
-        c = lerp((0.96, 0.84, 0.70), (0.42, 0.58, 0.80), min(1.0, 1.5 * t))
+        c = lerp((0.98, 0.84, 0.66), (0.26, 0.47, 0.80), min(1.0, 1.5 * t))
         glow = math.exp(-((math.atan2(math.sin(a - sun), math.cos(a - sun)) / 0.9) ** 2)) * math.exp(-e * 2.2)
         c = lerp(c, (1.0, 0.86, 0.62), 0.7 * glow)
         u, v = math.cos(a) / (e + 0.25), math.sin(a) / (e + 0.25)
@@ -554,7 +559,7 @@ def light_room():
     m = Mesh("street_room_low")
     r, h = 2.65, 3.06
     warm = (0.78, 0.66, 0.50)
-    near_fire = lambda x, y, z: 0.42 + 0.75 * math.exp(-((x) ** 2 + (y - 2.2) ** 2 + (z - 0.6) ** 2) / 7.0)
+    near_fire = lambda x, y, z: 0.74 + 0.60 * math.exp(-((x) ** 2 + (y - 2.2) ** 2 + (z - 0.6) ** 2) / 7.0)
     tone = lambda c: lambda p: tuple(min(1.0, c[k] * near_fire(*p) * (1.0, 0.92, 0.82)[k]) for k in range(3))
 
     def plane(us, vs, at_, mat, c, flip=False, uv=1.5):

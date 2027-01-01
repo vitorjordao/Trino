@@ -118,6 +118,7 @@ class Mesh:
         self.faces = []      # (points, material, uvs, colors, smooth)
         self.sockets = []    # (name, point, facing in degrees about Z)
         self.shade = None    # fn(point, normal, material) -> multiplier or (r, g, b)
+        self.leaves = None   # a point: leaves take the light of a ball around it, not each card its own
         self.lift = None     # fn(point) -> point, for a part placed inside another's mesh
 
     def socket(self, kind, p, deg=0.0):

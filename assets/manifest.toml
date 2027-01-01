@@ -1095,10 +1095,11 @@ groups = ["lamplighter"]
 # set keeps its normal, roughness, occlusion and height maps beside its color, for the
 # surface sets of issue #365 (`tools/old_street_textures.py` fetches and resizes them).
 [groups.old_street]
+compression = { pc = "none" }   # big, and only looked at from a working copy
 
 [sprites.street_stone]
 file = "old_street/stone_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1110,7 +1111,7 @@ license = "CC0-1.0"
 
 [sprites.street_plaster]
 file = "old_street/plaster_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1122,7 +1123,7 @@ license = "CC0-1.0"
 
 [sprites.street_brick]
 file = "old_street/brick_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1134,7 +1135,7 @@ license = "CC0-1.0"
 
 [sprites.street_cobbles]
 file = "old_street/cobbles_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1146,7 +1147,7 @@ license = "CC0-1.0"
 
 [sprites.street_tiles]
 file = "old_street/tiles_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1158,7 +1159,7 @@ license = "CC0-1.0"
 
 [sprites.street_planks]
 file = "old_street/planks_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1170,7 +1171,7 @@ license = "CC0-1.0"
 
 [sprites.street_timber]
 file = "old_street/timber_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1182,7 +1183,7 @@ license = "CC0-1.0"
 
 [sprites.street_grass]
 file = "old_street/grass_color.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
@@ -1194,25 +1195,25 @@ license = "CC0-1.0"
 
 [sprites.street_leaf]
 file = "old_street/leaf_color.png"
-formats = { pc = "BC3", n64 = "CI4", 3ds = "RGBA5551" }
+formats = { pc = "BC3", n64 = "CI4", 3ds = "RGBA5551", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
 [sprites.street_low_upper]
 file = "old_street/low_upper.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
 [sprites.street_low_lower]
 file = "old_street/low_lower.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
 [sprites.street_low_tiles]
 file = "old_street/low_tiles.png"
-formats = { pc = "BC1", n64 = "CI4", 3ds = "ETC1" }
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 

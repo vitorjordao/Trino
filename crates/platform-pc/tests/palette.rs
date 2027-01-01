@@ -18,7 +18,8 @@ use trino_core::{
     ModelId, ModelParams, PaletteRef, Parallax, PrecompileRequest, QualitySettings, Renderer,
     Shading, Surface, SurfaceSetting, Vec2, Vec3,
 };
-use trino_platform_pc::{MemoryPolicy, PaletteArray, PcRenderer, SimProfile};
+use trino_platform_pc::renderer::MemoryPolicy;
+use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
 const SIZE: (u32, u32) = (240, 160);
 const SIDE: u32 = 4;

@@ -2533,9 +2533,8 @@ pub(super) fn surface_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    (vs, fs): (&'static str, [&'static str; 3]),
-    // The entries the opaque passes take instead, writing depth.
-    deep: Option<[&'static str; 2]>,
+    // `deep`: the entries the opaque passes take instead, writing depth.
+    (vs, fs, deep): (&'static str, [&'static str; 3], Option<[&'static str; 2]>),
     samples: u32,
     format: wgpu::TextureFormat,
     // A palette's draws read their stream in slot 2.

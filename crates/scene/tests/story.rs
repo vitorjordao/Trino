@@ -480,6 +480,29 @@ fn a_panel_is_asked_ahead_and_the_group_behind_is_not() {
 }
 
 #[test]
+fn a_skip_stops_the_panels_loads_so_the_group_behind_is_read_first() {
+    let [p1, p2, behind] = ["p1", "p2", "interior"].map(|n| GroupId::from_name(n).0);
+    let mut rig = Rig::new();
+    rig.loads.slow = 600;
+    // The first panel's group is the game's and in; the second is on its way.
+    rig.loads.asked.push((p1, 10_000));
+    rig.player.start(Some(GroupId(behind)));
+    rig.run(30);
+    assert_eq!(rig.player.state(), StoryState::Playing);
+    assert!(rig.loads.freed.is_empty());
+    rig.player.skip(&mut rig.heard);
+    rig.step(StoryButtons::default());
+    assert_eq!(rig.player.state(), StoryState::Waiting);
+    assert_eq!(
+        rig.loads.freed,
+        [p2],
+        "neither the game's nor the one behind"
+    );
+    let events = rig.run(600);
+    assert_eq!(events.last().map(|e| e.1), Some(StoryEvent::Finished));
+}
+
+#[test]
 fn a_group_the_game_loaded_stays_loaded() {
     let mut rig = Rig::new();
     rig.loads.load_group(GroupId::from_name("p1"));

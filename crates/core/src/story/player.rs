@@ -236,6 +236,9 @@ pub struct StoryPlayer {
     /// paused starts them when it goes on.
     sound_due: bool,
     music: u32,
+    /// Skipped before the panel's picture was in memory: nothing of it to
+    /// draw while the group behind loads.
+    blank: bool,
 }
 
 impl StoryPlayer {
@@ -257,6 +260,7 @@ impl StoryPlayer {
             voice_sound: 0,
             sound_due: false,
             music: 0,
+            blank: false,
         }
     }
 
@@ -344,6 +348,7 @@ impl StoryPlayer {
         // A skip from a pause menu goes on to the end.
         self.paused = false;
         self.stop_voice(audio);
+        self.blank = self.state == StoryState::Loading;
         self.state = StoryState::Waiting;
         self.skip = 0.0;
         self.skipping = false;
@@ -423,6 +428,7 @@ impl StoryPlayer {
         if self.state == StoryState::Loading && self.poll_panel(story, platform) {
             self.state = StoryState::Playing;
             self.sound_due = true;
+            self.blank = false;
             if event == StoryEvent::None && self.t == 0.0 {
                 event = StoryEvent::Panel(self.panel);
             }
@@ -431,6 +437,11 @@ impl StoryPlayer {
             self.sound_due = false;
             let panel = story.panel(self.panel as usize);
             self.start_sound(story, &panel, audio, env.lang);
+        }
+        // No panel is to come: what is still on its way stops, so the group
+        // behind is the one read.
+        if self.state == StoryState::Waiting {
+            self.drop_unread(platform);
         }
         if self.state == StoryState::Waiting && !self.paused && behind {
             self.finish(platform, audio);
@@ -475,7 +486,7 @@ impl StoryPlayer {
         renderer.fill_rect(full, Color::BLACK);
         // The panel's own layers, once they are in memory. While the next
         // group loads, the screen stays black (the fade in follows).
-        if self.state != StoryState::Loading {
+        if self.state != StoryState::Loading && !self.blank {
             let camera = camera_at(story, &panel, self.t, env.access.reduce_motion);
             for j in 0..panel.layers as usize {
                 let layer = story.layer(&panel, j);
@@ -758,6 +769,21 @@ impl StoryPlayer {
         for held in &mut self.held {
             if *held != 0 && *held != want[0] && *held != want[1] && *held != self.wait {
                 platform.unload_group(GroupId(*held));
+                *held = 0;
+            }
+        }
+    }
+
+    /// Free what the story asked for and does not have yet (a skip). What is
+    /// in memory stays, and on screen, until the story ends.
+    fn drop_unread(&mut self, platform: &mut dyn Platform) {
+        for held in &mut self.held {
+            let group = GroupId(*held);
+            if *held != 0
+                && *held != self.wait
+                && matches!(platform.group_state(group), LoadState::Loading { .. })
+            {
+                platform.unload_group(group);
                 *held = 0;
             }
         }

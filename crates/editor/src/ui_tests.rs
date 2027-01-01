@@ -30,7 +30,7 @@ fn the_app_is_small_enough_to_move() {
     assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
 }
 
-/// Runs from the repo root (the editor's asset root is the cwd).
+/// Runs from the engine's content (the editor's asset root is the cwd).
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn hierarchy_select_palette_duplicate_and_undo() {
@@ -38,7 +38,7 @@ fn hierarchy_select_palette_duplicate_and_undo() {
     let tmp = tempfile::tempdir().unwrap();
     let scene = tmp.path().join("flow.scene.ron");
     std::fs::copy(repo.join("scenes/showcase.scene.ron"), &scene).unwrap();
-    std::env::set_current_dir(&repo).unwrap();
+    std::env::set_current_dir(engine_content(&repo)).unwrap();
     // SAFETY: this test only runs with --ignored --test-threads=1 (see the
     // module docs), so no other thread reads or writes the environment.
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", &scene) };
@@ -128,6 +128,44 @@ pub(crate) fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
     }
 }
 
+/// The engine's content as the tests' projects start with it, already baked:
+/// a copy made once for the process, without the old street, whose bake takes
+/// longer than all the others' together and which no test here opens. A
+/// project copies the baked folder and its record too, so that opening it
+/// bakes only what the test changed.
+fn engine_content(repo: &std::path::Path) -> &'static std::path::Path {
+    static CONTENT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    CONTENT.get_or_init(|| {
+        let content = repo.join("target/test-projects/engine");
+        let dirs = [
+            "assets",
+            "scenes",
+            "prefabs",
+            "ui",
+            "examples/platformer/src",
+        ];
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(content.join(dir));
+            copy_tree(&repo.join(dir), &content.join(dir));
+        }
+        trino_scaffold::leave_out_the_street(&content).unwrap();
+        let (assets, baked) = (content.join("assets"), content.join("target/assets/pc"));
+        let pc = trino_asset_pipeline::Platform::Pc;
+        trino_asset_pipeline::bake_and_stamp(&assets, pc, &baked).unwrap();
+        content
+    })
+}
+
+/// A project of a test's own in `dst`: a copy of [`engine_content`] without its
+/// stamp, so that its first opening goes by the record on every system. (A
+/// test that opens the editor in the shared folder leaves one there, and it
+/// matches the copy where a copy keeps the files' times: macOS.)
+fn copy_engine_content(repo: &std::path::Path, dst: &std::path::Path) {
+    copy_tree(engine_content(repo), dst);
+    let stamp = trino_asset_pipeline::stamp::stamp_path(&dst.join("target/assets/pc"));
+    std::fs::remove_file(stamp).unwrap();
+}
+
 pub(crate) fn find(scene: &trino_scene::Scene, name: &str) -> Vec<usize> {
     let mut found = None;
     scene.walk(|p, e| {
@@ -155,13 +193,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         .unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    for dir in ["assets", "scenes", "prefabs"] {
-        copy_tree(&repo.join(dir), &root.join(dir));
-    }
-    copy_tree(
-        &repo.join("examples/platformer/src"),
-        &root.join("examples/platformer/src"),
-    );
+    copy_engine_content(&repo, root);
     std::env::set_current_dir(root).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", "scenes/showcase.scene.ron") };
@@ -498,13 +530,7 @@ pub(crate) fn temp_project_app_timed(
     let base = repo.join("target/test-projects");
     std::fs::create_dir_all(&base).unwrap();
     let tmp = tempfile::tempdir_in(&base).unwrap();
-    for dir in ["assets", "scenes", "prefabs", "ui"] {
-        copy_tree(&repo.join(dir), &tmp.path().join(dir));
-    }
-    copy_tree(
-        &repo.join("examples/platformer/src"),
-        &tmp.path().join("examples/platformer/src"),
-    );
+    copy_engine_content(&repo, tmp.path());
     setup(&repo, tmp.path());
     std::env::set_current_dir(tmp.path()).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
@@ -2433,6 +2459,62 @@ fn particle_effects_preview_caps_and_files() {
     leave_temp_project(&repo);
 }
 
+/// A console's own master saved alone (nothing of the PC's bake changes):
+/// the levels' starts, the budgets and the library follow it (issue #376).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_consoles_master_saved_alone_moves_its_levels() {
+    use trino_scene::Target;
+    let ball = |segments: u32| format!("(shape: Sphere(radius: 1.0), segments: {segments})");
+    let own = "assets/n64/models/lod-ball.prim.ron";
+    let setup = |_: &std::path::Path, dir: &std::path::Path| {
+        let write = |file: &str, text: &str| {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        };
+        write("assets/shared/models/lod-ball.prim.ron", &ball(32));
+        write(own, &ball(12));
+        let manifest = dir.join("assets/manifest.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let more = "\n[models.lod-ball]\nfile = \"models/lod-ball.prim.ron\"\n\
+                    lods = { error = [0.2] }\n";
+        std::fs::write(&manifest, text + more).unwrap();
+    };
+    let size = egui::vec2(1280.0, 800.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let model = "models/lod-ball";
+    let made = |h: &Harness<'static, App>| {
+        let app = h.state();
+        let levels = crate::panels::levels::made(&app.project, &app.console_models.1, model);
+        (levels[0].errors[0], levels[0].errors[3])
+    };
+    let of_lib = |h: &Harness<'static, App>, t: Target| {
+        let levels = h.state().lib.own_lods[t.index()].get(model);
+        levels.and_then(|l| l.first()).map(|l| l.error)
+    };
+    let (pc, n64) = made(&h);
+    assert_ne!(pc, n64, "two masters");
+    assert_eq!(of_lib(&h, Target::N64), Some(n64));
+    assert_eq!(of_lib(&h, Target::N3ds), None, "the PC's");
+
+    std::fs::write(own, ball(20)).unwrap();
+    let start = std::time::Instant::now();
+    while made(&h).1 == n64 && start.elapsed().as_secs() < 30 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let after = made(&h);
+    assert_eq!(after.0, pc, "the PC's master is as it was");
+    assert_ne!(after.1, n64, "the N64's level is another one");
+    assert_eq!(of_lib(&h, Target::N64), Some(after.1));
+    let app = h.state();
+    let budgets = app.budgets.as_ref().expect("budgets");
+    assert_eq!(budgets.0, app.content());
+    leave_temp_project(&repo);
+}
+
 /// The scene's frame per console in the Inspector (scene settings): the N64
 /// time with its RSP/CPU split and the reasons, the 3DS triangles, the PC
 /// GPU T&L split with its reasons, and a mesh placed behind the camera
@@ -3473,7 +3555,8 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
         app.project.models.contains_key("models/robot.lod3")
     });
     let project = &h.state().project;
-    let levels = crate::panels::levels::made(project, model);
+    let consoles = &h.state().console_models.1;
+    let levels = crate::panels::levels::made(project, consoles, model);
     assert_eq!(levels.len(), 3);
     assert!(levels[2].tris < project.models[model].tris, "{levels:?}");
     assert!(
@@ -3496,7 +3579,8 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
     wait(&mut h, "the levels go", &|app| {
         !app.project.models.contains_key("models/robot.lod1")
     });
-    assert!(crate::panels::levels::made(&h.state().project, model).is_empty());
+    let app = h.state();
+    assert!(crate::panels::levels::made(&app.project, &app.console_models.1, model).is_empty());
     leave_temp_project(&repo);
 }
 
@@ -6866,6 +6950,7 @@ fn animation_helpers_and_springs_controls_and_layout() {
             ao: None,
             lods: None,
             grading: None,
+            slot_textures: Vec::new(),
             graded: None,
             root_motion: Vec::new(),
             events: Default::default(),

@@ -548,8 +548,9 @@ const engines = { chromium, firefox, webkit };
 // The most video memory castle64 may ask for at 1280x720 on High (issue #287):
 // it asks for 24.3 MB, and asked for 26.8 when every mesh went up with the load
 // and every target was made at once.
-// WebGPU's has 4x MSAA.
-const GPU_CEILING = { webgl2: 24_600_000, webgpu: 27_600_000 };
+// WebGPU's has 4x MSAA, and with it the occlusion's copy of the depth: 0.9 MB
+// at 640x360 (issue #310, ADR 0137), which raised its ceiling from 27.6 MB.
+const GPU_CEILING = { webgl2: 24_600_000, webgpu: 28_500_000 };
 
 fs.mkdirSync(out, { recursive: true });
 const results = { url: base, runs: [] };

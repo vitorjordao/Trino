@@ -809,6 +809,8 @@ impl<'a> Checker<'a> {
                 found.error(Some(&at), w);
             }
         }
+        floating(lib, &r, &mut found);
+        cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
         self.written(&mut found, &drawn);
@@ -989,6 +991,102 @@ fn unread_maps(
                     ),
                 );
             }
+        }
+    }
+}
+
+/// `loosen` limits past what the kit's parts hide: applied cut, and said
+/// (issue #370).
+fn cut_limits(scene: &Scene, lib: &Library, found: &mut FileProblems) {
+    let mut cuts: Vec<(Vec<usize>, String)> = Vec::new();
+    each(
+        &scene.entities,
+        &mut Vec::new(),
+        "",
+        &mut |path, name, e| {
+            if let Some(l) = trino_scene::kit::scene::loosen_cut(lib, e) {
+                let message = format!(
+                    "{name}: `loosen` cut to turn {}, offset {}, scale {}: more would part it \
+                     from its neighbors",
+                    l.turn, l.offset, l.scale
+                );
+                cuts.push((path.to_vec(), message));
+            }
+        },
+    );
+    for (path, message) in cuts {
+        found.say(Level::Warning, Some(path), message);
+    }
+}
+
+/// The foundations of placed kit parts that stand above the ground (issue
+/// #370): the four corners of the footprint at the model's lowest point,
+/// against the entities that are the ground. A scene with none has nothing to
+/// stand on and nothing is said.
+fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    use trino_scene::kit::ground::{FLOAT, corners};
+    use trino_scene::kit::scene::{ground_solids, height, lowest_drawn};
+    let mut ground = None;
+    // (A part inside a prefab too: a house is a prefab of kit parts.)
+    for (at, item) in r.items.iter().enumerate() {
+        let Some(of) = item.art.as_ref().and_then(|a| a.kit.as_ref()) else {
+            continue;
+        };
+        let Some(kit) = lib.kits.get(&of.kit) else {
+            found.error(
+                Some(&item.owner),
+                format!("{}: unknown kit `{}`", item.name, of.kit),
+            );
+            continue;
+        };
+        let Some(part) = kit.part(&of.part) else {
+            let message = format!("{}: kit `{}` has no part `{}`", item.name, of.kit, of.part);
+            found.error(Some(&item.owner), message);
+            continue;
+        };
+        if part.kind != "foundation" {
+            continue;
+        }
+        let ground = ground.get_or_insert_with(|| ground_solids(lib, &r.items));
+        // (Nothing to float over; the other kit parts are still looked at.)
+        if ground.is_empty() {
+            continue;
+        }
+        let Some(low) = lowest_drawn(lib, &r.items, at) else {
+            continue;
+        };
+        let half = [
+            kit.footprint[0] * part.cells[0] as f32 * 0.5,
+            kit.footprint[2] * part.cells[2] as f32 * 0.5,
+        ];
+        // The corner farthest above what is under it; one over nothing
+        // floats by all there is.
+        let mut worst: Option<(Option<f32>, [f32; 2])> = None;
+        for mut c in corners(&item.matrix, half, 0.0) {
+            c.y = low;
+            let by = height(ground, c).map(|y| c.y - y);
+            if by.is_some_and(|by| by <= FLOAT) {
+                continue;
+            }
+            let worse = worst.is_none_or(|(w, _)| match (w, by) {
+                (Some(w), Some(by)) => by > w,
+                (Some(_), None) => true,
+                (None, _) => false,
+            });
+            if worse {
+                worst = Some((by, [c.x, c.z]));
+            }
+        }
+        if let Some((by, [x, z])) = worst {
+            let how = match by {
+                Some(by) => format!("{by:.2} m above the ground"),
+                None => "over no ground".to_string(),
+            };
+            let message = format!(
+                "{}: the foundation floats, its corner at ({x:.1}, {z:.1}) is {how}",
+                item.name
+            );
+            found.error(Some(&item.owner), message);
         }
     }
 }

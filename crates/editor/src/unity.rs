@@ -98,6 +98,14 @@ pub const SECTIONS: &[Section] = &[
                 "assets/materials/<name>.material.ron; fixed shading models, no shader code",
             ),
             (
+                "Scene view draw modes",
+                "View › Surface view: base color, normals, depth, LOD, overdraw, wireframe",
+            ),
+            (
+                "Material preview",
+                "The material's page: four shapes at real size, in each console's look",
+            ),
+            (
                 "Animator Controller",
                 "Animation graph: assets/anim/<name>.anim.ron",
             ),

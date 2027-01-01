@@ -1,0 +1,22 @@
+// The doorway kit's trim layout (issue #369, ADR 0125): two metres of sheet at
+// 256 px/m, each strip half the height of the ones above, and a last row for
+// odd parts. The sheets are painted by tools/blender/trim_doorway.py; both
+// carve the same reliefs strip by strip, so one swaps for the other, and one
+// normal map (`kind = "normal"`, PC and Web only) serves both.
+(
+    size: (512, 512),
+    density: 256,
+    maps: [normal],
+    strips: [
+        (name: "cornice", y: 0, h: 128, pad: 8),
+        (name: "beam", y: 128, h: 128, pad: 8),
+        (name: "plank", y: 256, h: 128, pad: 8),
+        (name: "molding", y: 384, h: 64, pad: 8),
+        (name: "bevel", y: 448, h: 32, pad: 4, use: Bevel),
+        (name: "studs", y: 480, h: 32, pad: 4),
+    ],
+    sheets: [
+        (color: "sprites/trim_stone", normal: "sprites/trim_doorway_n"),
+        (color: "sprites/trim_wood", normal: "sprites/trim_doorway_n"),
+    ],
+)

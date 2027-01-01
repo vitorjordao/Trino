@@ -14,6 +14,10 @@ use std::path::PathBuf;
 use trino_core::{Game, Vec2};
 use trino_platform_pc::{PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct NullAudio;
 impl trino_core::Audio for NullAudio {
     fn play_sound(&mut self, _: trino_core::SoundId) {}
@@ -36,14 +40,8 @@ fn read_png(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
 /// sprite as its 3DS format samples it (`preview_3ds`). `None` (skip)
 /// without a GPU.
 fn n3ds_renderer(root: &std::path::Path) -> Option<PcRenderer> {
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::N3ds)) {
         Ok(r) => r,
         Err(e) => {

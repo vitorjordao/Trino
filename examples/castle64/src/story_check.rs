@@ -14,12 +14,12 @@ use trino_core::{
 use crate::selftest::GroupHost;
 
 /// The timeline's hash on every target: one entry per frame of panel time.
-pub const STORY_HASH: u64 = 0;
+pub const STORY_HASH: u64 = 0x5b1e_0765_0455_d493;
 
 const DT: f32 = 1.0 / 60.0;
-/// The group the story plays over: the demo's own character and faces, big
+/// The group the story plays over, standing in for the level it covers: big
 /// enough to take several frames on a console.
-const BEHIND: GroupId = GroupId::from_name("lamplighter");
+const BEHIND: GroupId = GroupId::from_name("story_behind");
 /// Frames the whole story may take, loads included.
 const FRAMES: u32 = 60 * 60;
 
@@ -54,6 +54,8 @@ pub struct StoryReport {
     /// Whether the group behind was still loading when the first panel
     /// showed.
     pub behind_after: bool,
+    /// The frame the group behind was ready in.
+    pub behind_frame: u32,
 }
 
 /// The story, its player and what it is shown with.
@@ -136,6 +138,7 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
     let mut hash = StateHasher::new();
     let (mut frames, mut max_us, mut load_frames, mut panels) = (0, 0, 0, 0);
     let mut behind_after = None;
+    let mut behind_frame = 0;
     while !show.player.is_done() {
         let (event, us) = show.frame(host, StoryButtons::default())?;
         frames += 1;
@@ -143,6 +146,9 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
         // The panels' groups go ahead of the one behind: it is never ready
         // while the first panel still waits.
         let ready = host.parts().1.group_state(BEHIND) == trino_core::LoadState::Ready;
+        if ready && behind_frame == 0 {
+            behind_frame = frames;
+        }
         if show.player.state() == StoryState::Playing {
             behind_after.get_or_insert(!ready);
         } else if ready && behind_after.is_none() {
@@ -245,6 +251,7 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
         max_us,
         load_frames,
         behind_after,
+        behind_frame,
     };
     log(host.parts().1, &report);
     if hash != STORY_HASH {
@@ -283,12 +290,12 @@ pub fn release(platform: &mut dyn Platform) {
 }
 
 fn log(platform: &mut dyn Platform, r: &StoryReport) {
-    let mut line = TextBuf::<160>::new();
+    let mut line = TextBuf::<192>::new();
     let _ = core::fmt::Write::write_fmt(
         &mut line,
         format_args!(
-            "TRINO_STORY: frames={} load_frames={} behind_after={} max_us={} hash={:016x}\n",
-            r.frames, r.load_frames, r.behind_after, r.max_us, r.hash
+            "TRINO_STORY: frames={} load_frames={} behind_after={} behind_frame={} max_us={} hash={:016x}\n",
+            r.frames, r.load_frames, r.behind_after, r.behind_frame, r.max_us, r.hash
         ),
     );
     platform.log(line.as_str());

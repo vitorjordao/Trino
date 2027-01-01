@@ -108,9 +108,8 @@ fn story_check_fails_a_caption_that_overflows_at_200_percent() {
         dir.join("stories/long.story.ron"),
     )
     .unwrap();
-    for f in ["manifest.toml"] {
-        std::fs::copy(root().join("assets").join(f), dir.join("assets").join(f)).unwrap();
-    }
+    let manifest = dir.join("assets/manifest.toml");
+    std::fs::copy(root().join("assets/manifest.toml"), manifest).unwrap();
     for sub in ["shared", "n64", "3ds"] {
         #[cfg(unix)]
         std::os::unix::fs::symlink(

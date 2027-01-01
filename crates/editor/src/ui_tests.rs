@@ -6884,14 +6884,14 @@ fn story_tab_previews_panels_and_reloads() {
     evidence(&mut h, "story-tab-pc.png");
     crate::layout_audit::assert_clean(&mut h, size, true, "Story tab");
     for (label, name) in [("N64", "story-tab-n64.png"), ("3DS", "story-tab-3ds.png")] {
-        click(&mut h, label);
+        click_platform(&mut h, label);
         wait(&mut h, label, |a| a.story.story().is_some());
         h.run_steps(4);
         assert_eq!(h.state().story.error, None, "{label}");
         evidence(&mut h, name);
     }
     assert!(h.state().story.preview.as_ref().unwrap().bottom.is_some());
-    click(&mut h, "PC");
+    click_platform(&mut h, "PC");
     // The second panel, from its row.
     wait(&mut h, "PC", |a| a.story.story().is_some());
     h.run_steps(4);
@@ -6932,6 +6932,20 @@ fn story_tab_previews_panels_and_reloads() {
     leave_temp_project(&repo);
 }
 
+/// Click the Story tab's platform button: the Game view has buttons of the
+/// same names, so the one on the row of the Captions check.
+fn click_platform(h: &mut Harness<'static, App>, label: &str) {
+    let row = h.get_by_label("Captions").rect().center().y;
+    h.get_all_by_label(label)
+        .min_by(|a, b| {
+            let d = |r: egui::Rect| (r.center().y - row).abs();
+            d(a.rect()).total_cmp(&d(b.rect()))
+        })
+        .expect("the platform button")
+        .click();
+    h.run_steps(2);
+}
+
 /// Step the editor until `done`: for what a thread of its own makes.
 fn wait(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
     let start = std::time::Instant::now();
@@ -6940,7 +6954,8 @@ fn wait(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) 
         let story = &h.state().story;
         assert!(
             start.elapsed().as_secs() < 900,
-            "story {what} never came: loaded {}, checked {}, error {:?}, generation {}",
+            "story {what} never came (files {}): loaded {}, checked {}, error {:?}, generation {}",
+            story.files.len(),
             story.loaded.is_some(),
             story.checked.is_some(),
             story.error,

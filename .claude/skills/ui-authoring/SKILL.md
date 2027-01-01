@@ -163,13 +163,22 @@ time bar and the picture per platform. The demo is `stories/lamplighter.story.ro
 - `depth` 1.0 is far, 0.0 near. The first layer must cover the screen at every camera key
   (`check` warns).
 - `hold`: `Voice` (default with a voice), `Time(s)` (default 5 s without), `Input`.
+- `voice_language: "en-US"` says what the default `voice`s speak (left out: the project's
+  default language). A player whose language has no recording hears the default one and
+  reads the caption, whatever the caption setting says.
 - One asset group per panel, holding its images and voices.
 - The N64 draws two layers (its bake and `check` refuse more): give it a merged one with
   `visible_on: [N64]` and keep the others off it. Layers are `CI8` there, about 160×120.
 - Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
   load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
   draw of that frame.
+- The panels' groups are asked with `Platform::load_group_first`: the loader sets a level
+  aside, keeps what it read and takes it up after. Ask your own level with `load_group`.
 - The timeline is `dt` only. Don't read the audio clock; replacing a voice means a rebake.
+- A recording is exact only over the same loads. How many frames a panel or the level
+  takes differs by machine, and A or skip pressed during a load is part of the replay, so
+  a replay on a slower disk can end at another step. Record a story from `start(None)`
+  with its groups already loaded when that matters.
 
 ## Verifying engine-side UI changes
 

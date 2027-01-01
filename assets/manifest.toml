@@ -1303,3 +1303,38 @@ author = "Trino contributors"
 source = "tools/story/lamplighter_story.py"
 license = "CC0-1.0"
 tool = "espeak-ng (pt-br)"
+
+# The load the story's self-test plays over: a stand-in for the level a story
+# covers, never drawn. Six copies of a picture, so it takes several frames.
+[groups.story_behind]
+compression = { n64 = 2 }
+
+[sprites.story_behind_0]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_1]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_2]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_3]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_4]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]
+
+[sprites.story_behind_5]
+file = "sprites/selftest_photo.png"
+formats = { n64 = "CI8" }
+groups = ["story_behind"]

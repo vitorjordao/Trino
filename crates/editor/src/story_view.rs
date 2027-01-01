@@ -240,6 +240,13 @@ impl StoryView {
     /// threads must not depend on the working directory.
     fn paths(&self, root: &Path) -> Option<(PathBuf, PathBuf)> {
         let file = std::path::absolute(self.files.get(self.file)?).ok()?;
+        // A project opened from its own folder has an empty root, which
+        // `absolute` refuses.
+        let root = if root.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            root
+        };
         Some((std::path::absolute(root).ok()?, file))
     }
 

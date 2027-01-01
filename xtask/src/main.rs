@@ -53,6 +53,7 @@ mod rsp_count;
 mod save_cmd;
 mod save_soak;
 mod scene;
+mod scene_path;
 mod services;
 mod showcase_assets;
 mod standalone;

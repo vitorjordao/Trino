@@ -4311,8 +4311,8 @@ impl PcRenderer {
     /// What was asked before the first one (a host that warms up and then
     /// loads, a group loaded later) gets them too.
     pub fn note_data_map(&mut self) {
-        if !std::mem::replace(&mut self.data_maps, true) {
-            self.ask_again_with_surfaces();
+        if std::mem::replace(&mut self.data_maps, true) {
+            return;
         }
         self.ask_surfaces();
         let blocking = trino_core::PrecompileMode::Blocking;
@@ -12508,7 +12508,13 @@ impl Renderer for PcRenderer {
         };
         let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, matrix));
         // (Into `own`: what follows changes it again and reads it whole.)
-        if let Some(p) = self.faded(texture, &mesh, params) {
+        // (A palette's surfaces stand for the texture: its draw dissolves
+        // whatever that one's alpha says.)
+        let skin = match palette_of(&self.caps, &self.palettes, &mesh, params) {
+            Some(_) if liquid.is_none() && !ramp => None,
+            _ => texture,
+        };
+        if let Some(p) = self.faded(skin, &mesh, params) {
             own = p;
         }
         let params = &own;
@@ -12906,6 +12912,8 @@ impl Renderer for PcRenderer {
         // A palette that can't shade the draw (no set left, a toon ramp or
         // a liquid over it) leaves it its surfaces' mean color.
         let refused_palette = palette_id.filter(|_| palette.is_none());
+        // It draws its own texture again, and is cut by it.
+        let texture = refused_palette.map_or(texture, |_| own_texture);
         let texkey = if refused_palette.is_some() && !toon {
             own_texture.map(|t| TexKey::model(t.0, params, self.tex_filter).scrolled(phase))
         } else {
@@ -12930,8 +12938,9 @@ impl Renderer for PcRenderer {
         if let Some(id) = refused_palette {
             let named = surface_of(&self.surfaces, material_layers.0).and_then(|s| s.set.palette);
             let colors = palette_colors(named, id, own.palette);
-            let (of, walked) = ((model.0, id), &mut self.times.palette_means);
-            own.tint = (self.palettes).mean_tint(of, &mesh, colors, own.tint, walked);
+            let of = (model.0, u32::from(own.submesh), id);
+            let (kept, walked) = (&self.memory.kept, &mut self.times.palette_means);
+            own.tint = (self.palettes).mean_tint(of, &mesh, kept, colors, own.tint, walked);
         }
         let params = &own;
         let receives = linear.is_some() && self.receives(pass, params);
@@ -13581,7 +13590,9 @@ impl Renderer for PcRenderer {
                 let march = march_of(&self.surfaces, surface.filter(|_| palette.is_some()));
                 let surface = surface.filter(|_| mesh.has_uvs() && palette.is_none());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
-                let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
+                // (As `draw_model_matrix` has it.)
+                let skin = palette.map_or(texture, |_| None);
+                let mut p = self.faded(skin, &mesh, &p).unwrap_or(p);
                 let own_texture = texture;
                 let texture = palette.map_or(texture, |_| Some(FILL_SPRITE));
                 let layers = layer_set(&self.layer_sets, p.layers.0)
@@ -13658,8 +13669,9 @@ impl Renderer for PcRenderer {
                         let named = surface_of(&self.surfaces, material_layers.0)
                             .and_then(|s| s.set.palette);
                         let colors = palette_colors(named, id, p.palette);
-                        let (of, walked) = ((model.0, id), &mut self.times.palette_means);
-                        p.tint = (self.palettes).mean_tint(of, &mesh, colors, p.tint, walked);
+                        let of = (model.0, u32::from(p.submesh), id);
+                        let (kept, walked) = (&self.memory.kept, &mut self.times.palette_means);
+                        p.tint = (self.palettes).mean_tint(of, &mesh, kept, colors, p.tint, walked);
                         texture = own_texture;
                     }
                     let receives = linear.is_some() && self.receives(pass, &p);

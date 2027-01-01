@@ -463,6 +463,7 @@ pub(crate) fn uses_override(o: &Override) -> bool {
         || o.paint.is_some()
         || matches!(&o.model, Some(Swap::Replace(m))
             if matches!(m.lod, LodChain::Auto(_)) || !m.palette_tint.is_empty())
+        || !o.palette_tint.is_empty()
         || o.added.iter().any(uses)
 }
 

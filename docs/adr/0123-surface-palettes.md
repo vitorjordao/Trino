@@ -114,6 +114,25 @@ A palette file edited outside reaches the open editor and the scene player: the 
 hands the draw the file's tints, so a library that kept the old ones would draw them over the
 new bake.
 
+A palette material with `parallax` (ADR 0122) marches the palette's own heights, the two
+heaviest of a triangle's three, once; every surface is then read at the shifted point. The
+march's numbers are a uniform where a surface's fourth slot would be, and the draw's texture
+key keeps the material's surface id for it, so its pipelines, `write_depth` and the views are
+those of any marched surface. The depth views read the shown point; `density` reads the array
+layer that counts most at the pixel, at that surface's tiling (the draw's own texture is the
+white texel).
+
+Parallax over a fourth or a projected layer slot is not marched: the march reads three slots
+by the mesh's UVs. `scene check` refuses the material, and the renderer draws it without the
+parallax.
+
+A warm-up asked before the first palette was loaded does not promise its pipelines. When one
+comes, those requests build the palette's pipelines for what frames draw with then (samples,
+scene format, linear light or not, blend format), not for every setting they name; another
+builds at its first use. A warm-up asked with a palette loaded builds all it names. In a
+browser on software WebGPU the whole set cost the frames after a level's first palette
+upload about 100 s.
+
 ## Ground layers (#188)
 
 - A fourth slot, weighed by the control's alpha (1 where `untile` takes it, or without a
@@ -175,6 +194,7 @@ for the cut; in the linear tier the share rides over the triangle's flat number 
 
 - The consoles and the PC's console profiles draw the mean colors: no blend between
   surfaces beyond the vertex colors', no dirt pattern, no maps.
+- Depth pipelines of a palette are built only for a palette surface with `write_depth`.
 - A palette draw is not wet below a waterline (`Renderer::set_waterline`), which ground
   layers and surfaces with maps are.
 - A game's `surface` setting at `Off` turns a material's maps and layers off; it does not

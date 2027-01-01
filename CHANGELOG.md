@@ -332,7 +332,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   #367). `assets/surfaces/<name>.palette.ron` names up to 16 surfaces; each vertex picks one (`_ENTRY`, `_SURF`
   or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
-  `cargo xtask palette list|inspect|check`. A model without a palette bakes byte for byte as before.
+  A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
+  list|inspect|check`. A model without a palette bakes byte for byte as before.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`.
 - **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),

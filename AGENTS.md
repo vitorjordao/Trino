@@ -2477,8 +2477,7 @@ since #122.
   <name>.palette.ron` (`[palettes.<name>]`) bakes a `TPAL` table and two arrays of layers on
   the PC and the Web; `[models.x] palette` bakes TMDL `SURF` (entry, dirt, occlusion) there
   and, on the consoles and the PC's console profiles, mean vertex colors with the entry's
-  tint group as the color slot. The PC and Web shading is not written yet: a palette model
-  draws its vertex colors and base texture there.
+  tint group as the color slot. The PC and Web shade the surfaces per pixel (ADR 0123).
 - **Foliage, first part (issue #374, ADR 0130):** plants placed by rules, and wind.
   - **Rules and scatter (`trino_scene::foliage`):** `assets/foliage/<name>.foliage.ron`
     (species, `keep_off`, margin, seed); `cargo xtask foliage check [--json]`. `scatter`

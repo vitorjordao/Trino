@@ -73,3 +73,21 @@ fn an_instance_takes_its_own_palette_tint() {
     assert!(text.contains("palette_tint"), "{text}");
     assert_eq!(Scene::from_ron(&text).unwrap(), scene);
 }
+
+/// An engine from before palettes reads neither the field nor its absence:
+/// the file says the version that has it.
+#[test]
+fn a_palette_tint_in_an_override_raises_the_files_version() {
+    let tinted = || Override {
+        palette_tint: tint(BLUE),
+        ..Override::default()
+    };
+    let mut scene = Scene::new("s");
+    scene.entities.push(instance(vec![Override::default()]));
+    assert_eq!(scene.file_version(), SCENE_BASE_VERSION);
+    scene.entities[0] = instance(vec![tinted()]);
+    assert_eq!(scene.file_version(), 18);
+    let mut base = PrefabInstance::new("prefabs/house");
+    base.overrides = vec![tinted()];
+    assert_eq!(Prefab::variant(base).file_version(), 15);
+}

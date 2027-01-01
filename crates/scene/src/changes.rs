@@ -56,8 +56,9 @@ pub enum Changed {
         nth: usize,
         key: String,
     },
-    /// The part is not in the instance.
+    /// Its `palette_tint`.
     PaletteTint,
+    /// The part is not in the instance.
     Removed,
     /// An entity the instance has under the part: which of them, and its name.
     Added {

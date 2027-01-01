@@ -3,6 +3,7 @@
 //! uniform, and the frame's tint sets.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use trino_core::Color;
 use trino_core::dynamic_mesh::{DynVertex, DynamicMesh};
@@ -130,7 +131,7 @@ pub(super) struct Palettes {
     /// plus one (`TexKey::palette`).
     ids: Vec<PaletteId>,
     /// [`Sums`] by model and palette, until either is uploaded again.
-    sums: HashMap<(u32, PaletteId), Sums>,
+    sums: HashMap<(u32, u32, PaletteId), Sums>,
 }
 
 impl Palettes {
@@ -151,12 +152,15 @@ impl Palettes {
 
     /// `tint` times the mean, over the corners of `mesh` (model `model`), of
     /// each one's surface color in `colors` (`None`: the file's), darkened by
-    /// its occlusion: what a draw takes that the palette can't shade. The
-    /// mesh is walked once, counted in `walked`.
+    /// its occlusion: what a draw takes that the palette can't shade. Each
+    /// submesh is walked once, counted in `walked`. A mesh whose vertices
+    /// were let go (`kept`) asks for them and keeps `tint` until they are
+    /// back.
     pub(super) fn mean_tint(
         &mut self,
-        (model, id): (u32, PaletteId),
+        (model, submesh, id): (u32, u32, PaletteId),
         mesh: &Mesh,
+        kept: &super::memory::KeptMeshes,
         colors: Option<[Color; MAX_TINTS]>,
         tint: Color,
         walked: &mut u32,
@@ -165,10 +169,16 @@ impl Palettes {
             return tint;
         };
         let colors = colors.unwrap_or_else(|| palette.tints());
-        let sums = self.sums.entry((model, id)).or_insert_with(|| {
-            *walked += 1;
-            sums_of(&palette, mesh)
-        });
+        let sums = match self.sums.entry((model, submesh, id)) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                if !kept.read(model) {
+                    return tint;
+                }
+                *walked += 1;
+                e.insert(sums_of(&palette, mesh))
+            }
+        };
         let mut sum = [0.0f32; 3];
         for (t, group) in sums.iter().enumerate() {
             let by = match t {
@@ -198,7 +208,7 @@ impl Palettes {
         blob: &[u8],
     ) -> Result<(), trino_core::palette::PaletteError> {
         let parsed = SurfacePalette::parse(blob)?;
-        self.sums.retain(|k, _| k.1 != id);
+        self.sums.retain(|k, _| k.2 != id);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trino-palette-params"),
             size: UNIFORM_BYTES,

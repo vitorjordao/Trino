@@ -2542,6 +2542,21 @@ impl App {
         );
     }
 
+    /// A content folder made after the watches were set up (`assets/trims`,
+    /// `assets/surfaces`): watch it while it is there.
+    fn follow_late_folder(&mut self, p: &Path) {
+        let p = p.to_path_buf();
+        if !p.is_dir() {
+            self.watched.folders.retain(|f| f != &p);
+            self.watched.trees.retain(|f| f != &p);
+        } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p) {
+            if !(self.watch_folder)(&p, false) {
+                self.log.warn(format!("cannot watch {}", p.display()));
+            }
+            self.watched.folders.push(p);
+        }
+    }
+
     fn sync_files(&mut self) {
         // A scene opened from outside `scenes/` (found by Open Scene in
         // `docs/`, say) follows its file like any other.
@@ -2703,16 +2718,7 @@ impl App {
                 // A project's first layout brings the folder with it, after
                 // the watches were set up.
                 if s == "assets/trims" {
-                    if !p.is_dir() {
-                        self.watched.folders.retain(|f| f != &p);
-                        self.watched.trees.retain(|f| f != &p);
-                    } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
-                    {
-                        if !(self.watch_folder)(&p, false) {
-                            self.log.warn(format!("cannot watch {}", p.display()));
-                        }
-                        self.watched.folders.push(p.clone());
-                    }
+                    self.follow_late_folder(&p);
                 }
                 self.project.reload_trims();
                 match self.project.trim_errors.first() {
@@ -2936,6 +2942,22 @@ impl App {
                     // (A prefab open here is not what its file has now.)
                     Err(_) if self.doc.holds(&p) => self.external_doc_change(&p),
                     Err(e) => self.log.toast(Level::Error, e),
+                }
+            } else if s == "assets/surfaces" {
+                // A project's first palette brings the folder with it: watch
+                // it, and take the files already there (their own events came
+                // before the watch).
+                self.follow_late_folder(&p);
+                for file in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                    let file = file.path();
+                    if !file.to_string_lossy().ends_with(".palette.ron") {
+                        continue;
+                    }
+                    match self.lib.reload_file(Path::new(""), &file) {
+                        Ok(Some(_)) => self.project.generation += 1,
+                        Ok(None) => {}
+                        Err(e) => self.log.toast(Level::Error, e),
+                    }
                 }
             } else if s.ends_with(".palette.ron") {
                 // A palette's entries and tints (issue #367): what is drawn

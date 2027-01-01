@@ -14,10 +14,11 @@ use trino_core::palette::{
 };
 use trino_core::render3d::Camera3;
 use trino_core::{
-    BillboardParams, Color, DebugView, Instance, Light, LodFade, Mat34, Material, ModelId,
-    ModelParams, PrecompileRequest, Renderer, Shading, Vec2, Vec3,
+    BillboardParams, Color, DebugView, Instance, LayersId, Light, LodFade, Mat34, Material,
+    ModelId, ModelParams, PaletteRef, Parallax, PrecompileRequest, QualitySettings, Renderer,
+    Shading, Surface, SurfaceSetting, Vec2, Vec3,
 };
-use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
+use trino_platform_pc::{MemoryPolicy, PaletteArray, PcRenderer, SimProfile};
 
 const SIZE: (u32, u32) = (240, 160);
 const SIDE: u32 = 4;
@@ -168,10 +169,15 @@ fn frame(r: &mut PcRenderer, draw: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
 
 /// The pixels well inside the triangle, each with its weights.
 fn inside() -> Vec<(u32, u32, [f32; 3])> {
+    inside_of(&camera())
+}
+
+/// [`inside`], seen by `camera`.
+fn inside_of(camera: &Camera3) -> Vec<(u32, u32, [f32; 3])> {
     let screen = Vec2::new(SIZE.0 as f32, SIZE.1 as f32);
     let [a, b, c] = CORNERS.map(|p| {
         let p = Vec3::new(p[0], p[1], p[2]);
-        camera().world_to_screen(p, screen).expect("in front")
+        camera.world_to_screen(p, screen).expect("in front")
     });
     let area = |a: Vec2, b: Vec2, p: Vec2| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
     let whole = area(a, b, c);
@@ -798,4 +804,423 @@ fn entries_0_and_3_meet_with_no_trace_of_1_and_2() {
             assert!(red > 500 && blue > 500, "{red} red, {blue} blue");
         }
     }
+}
+
+/// Two parts of one model keep their own mean colors: the second is not read
+/// out of the first's.
+#[test]
+fn a_refused_draw_of_each_part_takes_its_own_color() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let two = model("models/two");
+    r.upload_mesh(two, two_parts([1, 0]));
+    for (part, entry) in [(0, 1), (1, 0)] {
+        let f = frame(&mut r, |r| {
+            run_out_of_light_sets(r, two);
+            let p = params().only_submesh(part);
+            r.draw_model_matrix(two, &Mat34::IDENTITY, Material::VertexLit, &p);
+        });
+        assert!(r.frame_times().light_refused > 0, "no set ran out");
+        assert_eq!(r.frame_times().palette_means, 1, "part {part}");
+        for (x, y, _) in inside() {
+            let got = px(&f, SIZE.0, x, y);
+            let want = COLORS[entry];
+            assert!(near(&got[..3], &want), "part {part}: {got:?} for {want:?}");
+        }
+    }
+}
+
+/// Each light its own set, until none is left: `model` behind the draw that
+/// comes after.
+fn run_out_of_light_sets(r: &mut PcRenderer, model: ModelId) {
+    for i in 0..600 {
+        r.set_light(&Light {
+            ambient: i as f32 / 600.0,
+            ..Light::DEFAULT
+        });
+        let mut behind = Mat34::IDENTITY;
+        behind.m[2][3] = 0.2;
+        r.draw_model_matrix(
+            model,
+            &behind,
+            Material::VertexLit,
+            &params().only_submesh(0),
+        );
+    }
+}
+
+/// [`mesh`] twice over, a part each: `entries[i]` is the whole of part `i`.
+fn two_parts(entries: [u8; 2]) -> Vec<u8> {
+    let mut out = b"TMDL".to_vec();
+    out.extend_from_slice(&6u32.to_le_bytes());
+    out.extend_from_slice(&6u32.to_le_bytes());
+    for v in CORNERS.as_flattened().repeat(2) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [0.0f32, 0.0, -1.0].repeat(6) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&[255; 24]);
+    for i in 0..6u16 {
+        out.extend_from_slice(&i.to_le_bytes());
+    }
+    out.extend_from_slice(b"TXUV");
+    out.extend_from_slice(&48u32.to_le_bytes());
+    for v in [0.0f32, 1.0, 0.5, 0.0, 1.0, 1.0].repeat(2) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(b"SURF");
+    out.extend_from_slice(&32u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&id().0.to_le_bytes());
+    for e in entries.into_iter().flat_map(|e| [e; 3]) {
+        out.extend_from_slice(&[e, 0, 255, 0]);
+    }
+    out.extend_from_slice(b"SUBM");
+    out.extend_from_slice(&76u32.to_le_bytes());
+    out.extend_from_slice(&2u32.to_le_bytes());
+    for first in [0u32, 3] {
+        for v in [first, 3, 0, u32::MAX, 1] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [0.0f32, 0.0, 0.0, 2.0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// A mesh whose vertices were let go of can't be walked for its mean: the
+/// draw keeps its own tint and asks for them back.
+#[test]
+fn a_refused_draw_of_a_released_mesh_asks_for_it() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_memory_policy(MemoryPolicy {
+        release_meshes: Some(1),
+        ..MemoryPolicy::SAVE
+    });
+    let tri = model("models/released");
+    let cover = model("models/cover");
+    r.upload_mesh(tri, mesh([1, 1, 1]));
+    r.upload_mesh(cover, mesh([0, 0, 0]));
+    let draw = |r: &mut PcRenderer| {
+        frame(r, |r| {
+            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params());
+        })
+    };
+    let whole = r.mesh_bytes(tri);
+    for _ in 0..5 {
+        draw(&mut r);
+    }
+    r.memory_asked();
+    r.memory_is_fine();
+    draw(&mut r);
+    assert!(r.mesh_bytes(tri) < whole, "the mesh was not released");
+    assert!(r.take_wanted_meshes().is_empty());
+    frame(&mut r, |r| {
+        run_out_of_light_sets(r, cover);
+        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params());
+    });
+    assert!(r.frame_times().light_refused > 0, "no set ran out");
+    assert_eq!(r.frame_times().palette_means, 1, "the cover's alone");
+    assert!(r.take_wanted_meshes().contains(&tri));
+}
+
+/// Entry 0 as bricks: high faces of its color and low, dark mortar.
+fn upload_bricks(r: &mut PcRenderer) {
+    r.upload_palette(id(), &table(BRICKS))
+        .expect("a whole table");
+    let layers = array_layers(COLORS.len());
+    let texels = |f: &dyn Fn(bool) -> [u8; 4]| -> Vec<u8> {
+        (0..BRICKS * BRICKS)
+            .flat_map(|i| f(brick(i % BRICKS, i / BRICKS)))
+            .collect()
+    };
+    let [red, green, blue] = COLORS[0];
+    let colors = texels(&|face| match face {
+        true => [red, green, blue, 255],
+        false => [40, 40, 40, 255],
+    });
+    let maps = texels(&|face| [128, 128, 255, if face { 255 } else { 0 }]);
+    for (which, data) in [(PaletteArray::Color, colors), (PaletteArray::Maps, maps)] {
+        let levels: Vec<[&[u8]; 1]> = (0..layers).map(|_| [data.as_slice()]).collect();
+        let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+        assert!(r.upload_palette_layers(id(), which, None, &refs));
+    }
+}
+
+/// The surface of a palette material with `parallax`.
+fn marching(r: &mut PcRenderer, depth_mm: u16, flags: u8) -> LayersId {
+    r.surface(&Surface {
+        palette: Some(PaletteRef {
+            id: id(),
+            tints: [Color::WHITE; 4],
+        }),
+        parallax: Some(Parallax {
+            depth_mm,
+            steps: 48,
+            fade_dm: [120, 180],
+            flags,
+        }),
+        ..Surface::NONE
+    })
+}
+
+fn at_a_slant() -> Camera3 {
+    Camera3 {
+        eye: Vec3::new(1.6, 0.3, -1.7),
+        ..camera()
+    }
+}
+
+/// A palette material's `parallax` marches the palette's own heights: the
+/// bricks are read past the mortar's depth, on both T&L paths, the views say
+/// what the march did, and the level `Off` draws them flat.
+#[test]
+fn a_palette_marches_by_its_surfaces_parallax() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    upload_bricks(&mut r);
+    let tri = model("models/marched");
+    r.upload_mesh(tri, mesh([0, 0, 0]));
+    let flat = ModelParams {
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    let deep = ModelParams {
+        layers: marching(&mut r, 200, 0),
+        ..flat
+    };
+    let camera = at_a_slant();
+    let inside = inside_of(&camera);
+    let view = |r: &mut PcRenderer, view: DebugView, p: &ModelParams| {
+        assert!(r.set_debug_view(view));
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera);
+        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, p);
+        r.end_frame();
+        let values = r.read_view_values().expect("a view's values");
+        let of = |&(x, y, _): &(u32, u32, [f32; 3])| values[(y * SIZE.0 + x) as usize];
+        inside.iter().map(of).collect::<Vec<[f32; 4]>>()
+    };
+    let moved = |a: &[[f32; 4]], b: &[[f32; 4]]| {
+        let far = |(a, b): &(&[f32; 4], &[f32; 4])| (a[0] - b[0]).abs() > 0.1;
+        a.iter().zip(b).filter(far).count()
+    };
+    let mean = |v: &[[f32; 4]], k: usize| v.iter().map(|v| v[k]).sum::<f32>() / v.len() as f32;
+    let depth = |v: &[[f32; 4]]| {
+        let meters = |v: &[f32; 4]| v[0] + v[1] + v[2] / 1024.0;
+        v.iter().map(meters).sum::<f32>() / v.len() as f32
+    };
+    let mut paths = Vec::new();
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let straight = view(&mut r, DebugView::Base, &flat);
+        let marched = view(&mut r, DebugView::Base, &deep);
+        let shifted = moved(&straight, &marched);
+        assert!(
+            shifted > inside.len() / 20,
+            "hardware {hw}: {shifted} of {} moved",
+            inside.len()
+        );
+        paths.push(marched);
+        assert_eq!(mean(&view(&mut r, DebugView::Steps, &flat), 0), 0.0);
+        let steps = mean(&view(&mut r, DebugView::Steps, &deep), 0);
+        assert!(steps > 2.0, "hardware {hw}: {steps} steps");
+        let near_face = depth(&view(&mut r, DebugView::Depth, &flat));
+        let behind = depth(&view(&mut r, DebugView::Depth, &deep));
+        assert!(
+            near_face > 1.0,
+            "hardware {hw}: the view's depth {near_face}"
+        );
+        assert!(behind > near_face + 0.005, "{behind} past {near_face}");
+        // The density is the heaviest layer's: its texels over the meters.
+        let density = view(&mut r, DebugView::Density, &deep);
+        assert!(density.iter().all(|v| v[1] == 1.0), "textured");
+        let texels = mean(&density, 0);
+        assert!(texels > 5.0 && texels < 50.0, "{texels} texels a meter");
+    }
+    let apart = moved(&paths[0], &paths[1]);
+    assert!(apart < inside.len() / 100, "the paths differ in {apart}");
+    assert!(r.set_debug_view(DebugView::Off));
+    r.apply_quality(&QualitySettings {
+        surface: SurfaceSetting::Off,
+        msaa: 1,
+        ..QualitySettings::HIGH
+    });
+    let off = view(&mut r, DebugView::Base, &deep);
+    let straight = view(&mut r, DebugView::Base, &flat);
+    assert_eq!(moved(&off, &straight), 0, "no march at the level Off");
+}
+
+/// `write_depth` on a palette material: a plane behind the face, nearer than
+/// the mortar, shows in the joints.
+#[test]
+fn a_marched_palette_writes_the_depth_it_shows() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    upload_bricks(&mut r);
+    let tri = model("models/written");
+    r.upload_mesh(tri, mesh([0, 0, 0]));
+    let plane = model("models/behind");
+    let mut bare = mesh([0, 0, 0]);
+    bare.truncate(bare.len() - 28);
+    r.upload_mesh(plane, bare);
+    let mut back = Mat34::IDENTITY;
+    back.m[2][3] = 0.06;
+    let green = ModelParams {
+        tint: Color::rgb(0, 255, 0),
+        ..params()
+    };
+    let camera = at_a_slant();
+    for (flags, hw) in [
+        (0, true),
+        (0, false),
+        (Parallax::WRITE_DEPTH, true),
+        (Parallax::WRITE_DEPTH, false),
+    ] {
+        r.set_hw_tnl(hw);
+        let p = ModelParams {
+            layers: marching(&mut r, 200, flags),
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera);
+        r.draw_model_matrix(plane, &back, Material::VertexLit, &green);
+        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+        r.end_frame();
+        let f = r.read_offscreen();
+        let through = inside_of(&camera)
+            .iter()
+            .filter(|&&(x, y, _)| {
+                let got = px(&f, SIZE.0, x, y);
+                got[1] > 200 && got[0] < 40
+            })
+            .count();
+        match flags {
+            0 => assert_eq!(through, 0, "hardware {hw}: the face covers it"),
+            _ => assert!(through > 200, "hardware {hw}: {through} pixels through"),
+        }
+    }
+}
+
+/// A warm-up asked before the first palette builds its pipelines for what
+/// frames draw with; asked with one loaded, for all it names.
+#[test]
+fn a_warm_up_from_before_the_palette_builds_what_frames_draw() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let total = |r: &PcRenderer| {
+        let c = r.pipeline_counts();
+        c.render_thread + c.precompiled
+    };
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    r.note_data_map();
+    frame(&mut r, |_| {});
+    let before = total(&r);
+    upload(&mut r);
+    let late = total(&r) - before;
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    let all = total(&r) - before;
+    eprintln!("a palette after its warm-up: {late} pipelines of {all}");
+    assert!(late > 0 && late < all, "{late} of {all}");
+}
+
+/// Every pipeline of the surface family a warm-up can name, for maps and
+/// palettes, with and without written depth: each builds (a shader that does
+/// not compile, or a layout that does not match it, panics), and a frame of
+/// each kind under a linear light draws. The counts are the report's.
+#[test]
+fn every_surface_and_palette_variant_builds() {
+    let _gpu = gpu();
+    let request = || {
+        let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
+        request.linear = Some(trino_core::LinearPasses {
+            reflection: true,
+            measured: true,
+            sky_table: true,
+            lamp_shadows: true,
+        });
+        request.linear_blend = Some(trino_core::lit::LinearBlend::ALL);
+        request.blocking()
+    };
+    let mut counts = Vec::new();
+    for (kind, palette, depth) in [
+        ("maps", false, false),
+        ("maps and parallax", false, true),
+        ("palette", true, false),
+        ("palette and parallax", true, true),
+    ] {
+        let Some(mut r) = headless(SimProfile::Native) else {
+            return;
+        };
+        r.set_internal_size(SIZE.0, SIZE.1);
+        r.note_data_map();
+        if palette {
+            upload(&mut r);
+        }
+        let p = Parallax {
+            depth_mm: 100,
+            steps: 32,
+            fade_dm: [120, 180],
+            flags: Parallax::WRITE_DEPTH,
+        };
+        let layers = match (palette, depth) {
+            (false, false) => LayersId::NONE,
+            (true, false) => LayersId::NONE,
+            (true, true) => marching(&mut r, 100, Parallax::WRITE_DEPTH),
+            (false, true) => {
+                let height = trino_core::SpriteId(8000);
+                r.upload_sprite(height, SIDE, SIDE, &[128; (SIDE * SIDE * 4) as usize]);
+                let maps = trino_core::SurfaceMaps::NONE.with_height(height, 0);
+                r.surface(&Surface {
+                    parallax: Some(p),
+                    ..Surface::of(maps)
+                })
+            }
+        };
+        r.precompile(&request());
+        let c = r.pipeline_counts();
+        counts.push((kind, c.render_thread + c.precompiled));
+        let tri = model("models/every");
+        r.upload_mesh(tri, mesh([0, 1, 2]));
+        let p = ModelParams {
+            layers,
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for light in [None, Some(LinearLight::DEFAULT)] {
+                frame(&mut r, |r| {
+                    r.set_linear_light(light.as_ref());
+                    r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+                });
+            }
+            for view in [DebugView::Depth, DebugView::Density] {
+                assert!(r.set_debug_view(view));
+                frame(&mut r, |r| {
+                    r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+                });
+            }
+            assert!(r.set_debug_view(DebugView::Off));
+        }
+    }
+    eprintln!("pipelines after a whole warm-up: {counts:?}");
+    assert!(counts[1].1 > counts[0].1, "depth adds: {counts:?}");
+    assert!(counts[2].1 > counts[0].1, "a palette adds: {counts:?}");
+    assert!(counts[3].1 > counts[2].1, "its depth adds: {counts:?}");
 }

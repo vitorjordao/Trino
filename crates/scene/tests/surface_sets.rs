@@ -8,7 +8,8 @@ use trino_core::surface_set::SURFACE_SET_BYTES;
 use trino_core::{LayerBlend, SpriteId, Surface, SurfaceMaps};
 use trino_scene::{
     DetailDef, Entity, LayerBlendDef, LayerDef, LayersDef, Library, LodDef, MapsDef, MaterialDef,
-    ModelComponent, ParallaxDef, Scene, ShadingDef, Target, bake, codegen, resolve_for,
+    ModelComponent, PaletteUse, ParallaxDef, ProjectionDef, Scene, ShadingDef, Target, bake,
+    codegen, resolve_for,
 };
 
 const WALL: &str = r#"(
@@ -376,6 +377,35 @@ fn a_parallax_reads_writes_bakes_and_says_what_is_wrong() {
         ..m.clone()
     };
     says(&unlit, "parallax does nothing under shading Unlit");
+    // The march reads three slots by the mesh's UVs (issue #367).
+    let layered = |slots: Vec<LayerDef>| MaterialDef {
+        layers: Some(LayersDef {
+            slots,
+            ..LayersDef::default()
+        }),
+        ..with(d)
+    };
+    let slot = || LayerDef {
+        texture: "sprites/moss".into(),
+        ..LayerDef::default()
+    };
+    let flat = LayerDef {
+        projection: ProjectionDef::World { tile_m: 2.0 },
+        ..slot()
+    };
+    let refused = "parallax with a fourth or a projected layer slot";
+    says(&layered(vec![slot(), slot(), slot(), slot()]), refused);
+    says(&layered(vec![flat]), refused);
+    assert_eq!(layered(vec![slot(); 3]).problems(), Vec::<String>::new());
+    // A palette marches its own heights.
+    let palette = MaterialDef {
+        maps: None,
+        palette: Some(PaletteUse {
+            set: "surfaces/town".into(),
+        }),
+        ..with(d)
+    };
+    assert_eq!(palette.problems(), Vec::<String>::new());
 }
 
 #[test]

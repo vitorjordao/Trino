@@ -417,6 +417,9 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         key: key(resolved, req),
         ..Products::default()
     };
+    if stopped() {
+        return None;
+    }
     let world = World::new(resolved, req.meshes);
     let input = Input {
         resolved,

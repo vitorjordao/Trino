@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
 
 use trino_core::props::NO_NODE;
 use trino_scene::art::{FoliageArea, ProxyDef};
@@ -76,6 +77,11 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     // The other models an item's fields name.
     let mut others: BTreeMap<String, Option<u64>> = BTreeMap::new();
     for (i, item) in resolved.items.iter().enumerate() {
+        // (A source may bake each model as it is asked. A key cut short is
+        // never used: `generate_or_stop` looks again.)
+        if req.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let model = item.model.as_ref().and_then(|(_, name)| {
             *models.entry(name.as_str()).or_insert_with(|| {
                 // (The hash counts even for bytes that hold no mesh.)

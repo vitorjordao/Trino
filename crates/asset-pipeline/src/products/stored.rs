@@ -249,6 +249,10 @@ struct Saved {
 
 /// The side file's text. The models' and blobs' bytes are their own files.
 pub fn save(p: &Products) -> Result<String, String> {
+    // (Refused on the first bake: a reused unit would fail on it forever.)
+    if let Some(b) = p.blobs.iter().find(|b| !BLOB_FORMATS.contains(&b.format)) {
+        return Err(format!("products: no format `{}`", b.format));
+    }
     let saved = Saved {
         key: p.key,
         models: p

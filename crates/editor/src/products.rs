@@ -11,7 +11,7 @@ use eframe::egui;
 use trino_asset_pipeline::products::{
     self, Edit, GenModel, MapMeshes, MeshSource, Products, Request, SourceMeshes, Stages,
 };
-use trino_asset_pipeline::{Manifest, Platform};
+use trino_asset_pipeline::Manifest;
 use trino_scene::{DrawItem, Library, Resolved, Target};
 
 use crate::kept::Content;
@@ -114,7 +114,7 @@ impl Work {
         let meshes: &dyn MeshSource = match self.target {
             Target::Pc => &baked,
             target => {
-                own = SourceMeshes::new(&assets, Platform::of(target), &manifest);
+                own = SourceMeshes::new(&assets, target, Arc::new(manifest.clone()));
                 &own
             }
         };

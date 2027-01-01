@@ -896,16 +896,16 @@ fn the_problems_of_a_file_put_away_stay() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_problem_of_another_level_is_said_in_this_one() {
-    const DOOR: &str = "scenes/door.scene.ron";
+    const HATCH: &str = "scenes/hatch.scene.ron";
     let Some((mut h, _tmp, repo)) = isle_with(WIDE, |project| {
-        let door = r#"(version: 11, name: "door", entities: [(name: "door",
+        let hatch = r#"(version: 11, name: "hatch", entities: [(name: "hatch",
             model: Some((path: "models/crate")),
             props: Some((kind: "door", fields: [(key: "opens", value: Entity("yard/lever"))])))])"#;
-        let bay = r#"(version: 17, name: "bay", parts: ["door"], entities: [
+        let bay = r#"(version: 17, name: "bay", parts: ["hatch"], entities: [
             (name: "yard", children: [(name: "lever", model: Some((path: "models/crate")))])])"#;
-        let lake = r#"(version: 17, name: "lake", parts: ["door"], entities: [
+        let lake = r#"(version: 17, name: "lake", parts: ["hatch"], entities: [
             (name: "yard", model: Some((path: "models/crate")))])"#;
-        for (name, text) in [("door", door), ("bay", bay), ("lake", lake)] {
+        for (name, text) in [("hatch", hatch), ("bay", bay), ("lake", lake)] {
             std::fs::write(project.join(format!("scenes/{name}.scene.ron")), text).unwrap();
         }
     }) else {
@@ -928,7 +928,7 @@ fn a_problem_of_another_level_is_said_in_this_one() {
     run(&mut h, Cmd::OpenScene("scenes/bay.scene.ron".into()));
     run(&mut h, Cmd::FocusTab(Tab::Problems));
     assert_eq!(rows(&h).len(), 1, "it is not said by the open level");
-    assert_eq!(rows(&h)[0].file.as_deref(), Some(Path::new(DOOR)));
+    assert_eq!(rows(&h)[0].file.as_deref(), Some(Path::new(HATCH)));
     // The row has the level's name, and not the file's, which is open here.
     let line = painted(&h);
     let line = line.iter().find(|t| t.contains("refers to `yard/lever`"));
@@ -937,7 +937,7 @@ fn a_problem_of_another_level_is_said_in_this_one() {
         line.contains("(in the level scenes/lake.scene.ron)"),
         "{line}"
     );
-    assert!(!line.contains(DOOR), "{line}");
+    assert!(!line.contains(HATCH), "{line}");
     // In the other, the level says it itself: one row.
     run(&mut h, Cmd::OpenScene(lake.into()));
     assert_eq!(rows(&h).len(), 1);

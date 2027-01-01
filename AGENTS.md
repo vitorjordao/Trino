@@ -3157,6 +3157,14 @@ cargo test --workspace
   clicks, and the dialogs' Name field took the keyboard back from every other field
   (2026-12-14, found with a real keyboard; no test had typed a rename). Ask for the
   focus once, and check `lost_focus()` before asking.
+- **What a program starts for a project ends with the project.** The asset watcher's rebake
+  went on after the editor closed the project, and when the folder was removed under it (a
+  test whose last step saves an asset) it found the baked files gone and baked every one of
+  them again, on every core, beside the next tests: the editor's UI suite took 92 minutes on
+  CI and waits of 30 s ran out (#381). Dropping `watch::Watch` stops the rebake at the next
+  asset. What a view measures again after every edit is remembered by content
+  (`texture::auto::measured`, the editor's `audio::sizes`), or each opened project pays
+  for every texture and sound of every platform.
 - **A bake measures every texture format, so it is slow, and it ran on every start.**
   A project with 263 assets (29 sizes of one font) opened in 77 s each time, most of
   it font atlases measured one by one. Fonts bake on the workers now, and the editor

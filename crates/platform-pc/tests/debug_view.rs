@@ -453,12 +453,17 @@ fn probes(items: &[Item]) -> Vec<(u32, u32, Option<Hit>)> {
     out
 }
 
-/// How far a value may be from the reference, of one whose first number is
-/// `first`.
-fn tolerance(view: DebugView, z: f32, first: f32) -> f32 {
+/// The texels per meter of a pixel's value.
+fn density(v: [f32; 4]) -> Option<f32> {
+    reference::density_of([v[0], v[1], v[2]])
+}
+
+/// How far a value may be from the reference, of a surface of `texels` per
+/// meter.
+fn tolerance(view: DebugView, z: f32, texels: f32) -> f32 {
     match view {
         // Half floats, and the derivatives of two by two pixels.
-        DebugView::Density => 0.004 * first.max(1.0),
+        DebugView::Density => 0.004 * texels.max(1.0),
         // Half floats, and the rasterizer's sub-pixel grid on a floor seen
         // at a low angle.
         DebugView::Depth => 0.004 * z.max(1.0),
@@ -527,9 +532,15 @@ fn every_view_writes_what_the_core_says_on_both_paths_and_tiers() {
                             let meters = |v: [f32; 4]| reference::depth_of([v[0], v[1], v[2]]);
                             (meters(got) - meters(want)).abs()
                         }
+                        // So are a density's.
+                        DebugView::Density => {
+                            let (got, want) = (density(got), density(want));
+                            assert_eq!(got.is_some(), want.is_some(), "a texture or none");
+                            (got.unwrap_or(0.0) - want.unwrap_or(0.0)).abs()
+                        }
                         _ => (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f)),
                     };
-                    let most = tolerance(view, z, want[0]);
+                    let most = tolerance(view, z, density(want).unwrap_or(0.0));
                     worst = worst.max(far / most);
                     assert!(
                         far <= most && got[3] == want[3],
@@ -704,12 +715,11 @@ fn exact(r: &PcRenderer, view: DebugView, what: &str) {
         // (The pool and the card lie over some of the floor.)
         let water = reference::sample_value(view, &water);
         // (A density is a number of texels, not a share of one.)
-        let near = |want: [f32; 4]| {
-            let most = match view {
-                DebugView::Density => 0.004 * want[0].max(1.0),
-                _ => 2.0 / 255.0,
-            };
-            (0..4).all(|i| (got[i] - want[i]).abs() <= most)
+        let near = |want: [f32; 4]| match (view, density(got), density(want)) {
+            (DebugView::Density, Some(g), Some(w)) => {
+                (g - w).abs() <= 0.004 * w.max(1.0) && got[3] == want[3]
+            }
+            _ => (0..4).all(|i| (got[i] - want[i]).abs() <= 2.0 / 255.0),
         };
         if hit.place.0 == 0 {
             floor += near(value) as usize;
@@ -770,6 +780,81 @@ fn every_view_has_its_golden() {
         // The HUD stays on top.
         let hud = ((8 * W + 10) * 4) as usize;
         assert_eq!(picture[hud..hud + 3], [250, 220, 40], "{}", view.key());
+    }
+}
+
+/// The editor's near-orthographic Scene view draws the world at a scale of one
+/// over its far eye's distance, 1/2000 and less, and a texel density there is
+/// that many times the world's: more than a half float holds.
+#[test]
+fn a_density_reads_in_a_world_drawn_small() {
+    const FINE: SpriteId = SpriteId(0x3633);
+    const SIZE: u32 = 256;
+    const SCALE: f32 = 1.0 / 2000.0;
+    const TARGET: f32 = 512.0;
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.upload_sprite(FINE, SIZE, SIZE, &vec![200; (SIZE * SIZE * 4) as usize]);
+    // A card half a meter wide with 256 texels across: 512 a meter.
+    let at = Vec3::new(0.0, 0.5, 0.0);
+    let params = ModelParams {
+        texture: Some(FINE),
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    let middle = at + Vec3::new(0.0, 0.25, 0.0);
+    // `RenderCam`'s: the eye one unit off the target with the field of view
+    // that keeps the target's size, and the world shrunk around it.
+    let eye = CAMERA.eye - CAMERA.target;
+    let far = eye.dot(eye).sqrt();
+    let narrow = 2.0 * ((CAMERA.fov_y * 0.5).tan() * far * SCALE).atan();
+    let small = Camera3 {
+        eye: eye * (1.0 / far),
+        target: Vec3::ZERO,
+        fov_y: narrow,
+        ..CAMERA
+    };
+    let spaces = [
+        (1.0, CAMERA, at, middle),
+        (
+            SCALE,
+            small,
+            (at - CAMERA.target) * SCALE,
+            (middle - CAMERA.target) * SCALE,
+        ),
+    ];
+    assert!(r.set_debug_view(DebugView::Density));
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shown = Vec::new();
+        for (scale, camera, at, middle) in spaces {
+            r.set_debug_view_density(TARGET / scale, 0.25);
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&camera);
+            let size = Vec3::new(0.25, 0.25, 0.25) * scale;
+            let matrix = Mat34::from_rotation_scale_translation(Vec3::ZERO, size, at);
+            r.draw_model_matrix(LEAF, &matrix, Material::VertexLit, &params);
+            r.end_frame();
+            let picture = r.read_offscreen();
+            let p = camera.world_to_screen(middle, Vec2::new(W as f32, H as f32));
+            let p = p.expect("in sight");
+            let (x, y) = (p.x as u32, p.y as u32);
+            let read = r.read_view(x, y).unwrap();
+            let DebugProbe::Density(Some(px)) = read else {
+                panic!("{read:?} at a scale of {scale}, gpu path {hw}");
+            };
+            let world = px * scale;
+            assert!(
+                (world / TARGET - 1.0).abs() < 0.01,
+                "{px} at a scale of {scale}, gpu path {hw}"
+            );
+            let i = ((y * W + x) * 4) as usize;
+            shown.push([picture[i], picture[i + 1], picture[i + 2]]);
+        }
+        let grey = texel_density::VIEW_ON_TARGET;
+        assert_eq!(shown, [[grey.r, grey.g, grey.b]; 2], "gpu path {hw}");
     }
 }
 

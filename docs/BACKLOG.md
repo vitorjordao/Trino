@@ -307,6 +307,9 @@ shipping a 3D game first**, then by cost:
     - ~~The PC's SSAO over the multisampled depth costs 4.5 ms against 2.7 single-sampled~~:
       **done** (#310, ADR 0137: one copy of the depth for the occlusion's passes). The
       match's frame was not measured again.
+    - Engine: under MSAA the atmosphere and the sun shafts still read the multisampled depth.
+      Reading the occlusion's copy saved 0.3 to 0.6 ms at a middle GPU clock (ADR 0137 §6); it
+      needs a third variant of the atmosphere's pass.
     - The console heads show the hair on the top and the back only (one 14-triangle
       wedge); the PC's styles have no console counterpart beyond dark, light and shaved.
     - A check that no pitch line runs through a player's screen box in the menus' 3D

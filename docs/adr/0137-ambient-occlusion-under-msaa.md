@@ -18,11 +18,11 @@ With MSAA a pass (`fs_depth`, GPU zone `ao depth`) writes an `R32Float` of the
 picture's size: every pixel's first sample. The gather, the blur and the composite
 read it as the depth. Only that pass reads the multisampled target.
 
-Without MSAA nothing changes: no new pipeline, no new target. WebGL2 has no MSAA,
-so its shaders are the ones they were.
+Without MSAA there is no copy: no new pipeline, no new target (decision 5 is the
+one change there). WebGL2 has no MSAA.
 
-The copy is 4 bytes a pixel (7.9 MB at 1920×1080, beside 63 MB of multisampled
-color and depth in 64 bits). `SceneMemory::ao_depth` counts it. It is made with the
+The copy is 4 bytes a pixel: 8.3 MB at 1920×1080, beside the 99 MB of multisampled
+color and depth of a 64-bit scene (66 MB of a 32-bit one). `SceneMemory::ao_depth` counts it. It is made with the
 occlusion's targets, and goes with them when MSAA is switched or the passes are
 released. castle64 on WebGPU draws 4x at 640×360, so its peak video memory grows
 by 0.9 MB: the web test's ceiling went from 27.6 to 28.5 MB.
@@ -43,32 +43,56 @@ On the street at 1080p 4x (the street before its 32-bit color), pixels more than
 | full size | 0 / 0 | 0 / 0 | 0 / 0 |
 
 The half copy mottled the gable beam and the roofs, and darkened the far sky dome
-from 206 to 201 in the mask. MEASURE-HALF-COST
+from 206 to 201 in the mask. It saved little: its copy pass cost 1.13 to 1.40 ms and
+the full one 1.15 to 1.51 ms (both at a 400 MHz clock), so most of the copy is the
+multisampled target's read, not the size written.
 
 ### 3. The first sample, not the nearest
 
 The copy takes sample 0, which the occlusion read before, so the picture stays.
 The nearest of the four was looked at on both copies. At half size it drew dashed
-lines along thin geometry and washed the occlusion off the beam (69 999 pixels of
-the street camera over 8/255). At full size: MEASURE-NEAREST
+lines along thin geometry and washed the occlusion off a beam (69 999 pixels of the
+street camera over 8/255). At full size it differs from sample 0 mostly on roof
+edges and grazing roof tiles (32 276, 5 652 and 2 922 pixels of the three cameras
+over 8/255), with neither looking better. The mask of sample 0 is nearer the
+single-sampled one (30 514, 6 123 and 1 215 pixels over 8/255 against 37 110, 9 145
+and 1 836), and the nearest of four makes the copy 0.4 to 0.6 ms dearer.
 
 ### 4. The composite reads the copy too
 
 Above 540 lines the composite weighs four occlusion texels by how near their depth
 is to the pixel's. That edge test needs the pixel's own depth, which the full copy
-has. Measured both ways: MEASURE-APPLY
+has. Measured both ways at 400 MHz: with the pixel's depth read from the
+multisampled target (the half-size build) the composite cost 1.5 to 1.8 ms, from the
+copy 0.9 to 1.0 ms.
 
 ### 5. Open pixels are left alone
 
 The composite and the blur first read the occlusion: where all of it is open (1),
-the composite discards and the blur writes 1, without a depth read. The pictures
-differ from before by at most 1/255, on edge pixels (where four ones weighted and
-summed gave a hair under 1). The mask view has its own entry point and writes every
-pixel.
+the composite discards and the blur writes 1, without a depth read. The mask view
+has its own entry point and writes every pixel.
+
+Up to 540 lines the pictures are the same bytes. Above, about 5 % of a street
+frame's pixels differ, by at most 3/255 (the 32-bit scene color), with MSAA and
+without: 94 to 99 % of them are now exactly the frame without occlusion. The old
+upsample weighted four ones into a hair under 1, and the blend rounded open pixels
+down by one step of the float color.
 
 ### 6. The atmosphere and the shafts keep their own reads
 
-MEASURE-ATMOS
+The atmosphere reads the multisampled depth too, but once or twice a pixel, not
+once a sample of a kernel. Its pass costs 1.55 ms at 4x against 0.96 at 1x (the
+linear-light bench, 64-bit color, full clock).
+
+Sharing the copy was tried as a throwaway build: the atmosphere and the shafts read
+the `R32Float` through their float-depth shader. Runs alternated, at the same middle
+clock (the gather took 2.8 ms in both): the atmosphere's pass went from 2.2 to
+1.65 ms with 64-bit color and from 1.96 to 1.64 ms with 32-bit color.
+
+Not done. It would take a third variant of the atmosphere's pass (its pipelines,
+their precompile jobs, and the multisampled path kept for a frame without
+occlusion) to save 0.3 to 0.6 ms at a middle clock, only in a scene that has both
+effects under MSAA. It is in `docs/BACKLOG.md`.
 
 ### 7. A switch of MSAA forgets the old depth
 
@@ -82,8 +106,53 @@ that holds the depth, wherever the targets are made again
 
 ## Measured
 
-MEASURE-TABLE
+The old street (#361, its scene and assets of `env/street` at 4a17b0f5: 32-bit
+scene color, grain) at 1920×1080 on High, on a Radeon Vega (RADV Renoir, an
+integrated GPU). GPU zone medians, the three occlusion passes together with the
+copy. The runs alternated before and after. The clock sat either at 1.6 to 1.9 GHz
+or at 200 to 600 MHz (other builds shared the APU's power budget), so the rows are
+split by it. A discrete GPU was not available.
+
+At 1.6 to 1.9 GHz (1 to 3 runs each):
+
+| Camera | 4x before | 4x after | 1x before | 1x after |
+|---|---|---|---|---|
+| `street` | 8.78 ms | 3.71 ms | 3.06 ms | 2.71 ms |
+| `inside` | 7.14 ms | 3.50 ms | not measured at this clock | 2.75 ms |
+| `birdseye` | 8.11 ms | 3.47 ms | 3.01 ms | 2.41 ms |
+
+At 400 MHz (the median clock; 7 to 10 runs each):
+
+| Camera | 4x before | 4x after | 1x before | 1x after |
+|---|---|---|---|---|
+| `street` | 13.78 ms | 5.82 ms | 7.20 ms | 5.36 ms |
+| `inside` | 13.38 ms | 5.90 ms | 6.72 ms | 7.74 ms |
+| `birdseye` | 12.60 ms | 5.21 ms | 5.59 ms | 4.99 ms |
+
+The 1x runs at 400 MHz spread by 2 ms and more; `inside` came out higher after.
+
+By zone, `street` at 4x and 1.7 to 1.8 GHz: gather 3.45 → 0.96, blur 3.26 → 0.49,
+composite 2.06 → 0.81, and the copy 1.44 ms. The whole GPU frame at 4x went 26.0 →
+20.6 (`street`), 19.4 → 15.7 (`inside`) and 25.9 → 21.7 ms (`birdseye`).
+
+The linear-light bench (`linear_frame.rs`, one cloth and open sky, 1080p, one run
+each) at 4x: 7.59 → 2.48 ms; at 1x: 2.53 → 1.49 ms, the blur and the composite
+skipping its open pixels.
+
+A 1x frame builds the same pipelines as before (`pipes=` 26 on the street, before
+and after); an MSAA frame one more, the copy's (43 → 44).
 
 ## What is left of the three passes at 1x
 
-MEASURE-1X
+At 1.6 to 1.9 GHz, the `street` / `inside` / `birdseye` cameras, and the pixels more
+than 8/255 from the same frame without the change (game view, the street before its
+32-bit color):
+
+| Change at 1x | Saves | Pixels moved |
+|---|---|---|
+| a 3-tap blur (now 5) | 0.19 / 0.20 / 0.10 ms | 9 402 / 1 520 / 4 650 |
+| the composite takes the nearest texel, no depth test | 0.39 / 0.36 / not measured ms | 6 076 / 5 721 / 3 875 |
+| 8 samples a pixel (`AoQuality::Low`, already a setting) | 0.25 / 0.77 / 0.40 ms | 2 651 / 3 629 / 274 |
+
+None gives more than 1 ms, so none is done. A composite at half size can't exist: it
+multiplies the frame, so only its upsample can be cheaper (the second row).

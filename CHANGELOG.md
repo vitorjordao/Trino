@@ -84,10 +84,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
-- **Ambient occlusion under MSAA costs about what it does without** (PC,
+- **Ambient occlusion under MSAA costs about 1 ms more than without, not about 5** (PC,
   [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
-  one single-sampled copy of the depth instead of the multisampled one; the picture is the same
-  within 1/255. `SceneMemory` has a new field,
+  one single-sampled copy of the depth instead of the multisampled one. Above 540 lines some open
+  pixels are up to 3/255 brighter (the old upsample rounded them down); below, the picture is the
+  same. `SceneMemory` has a new field,
   `ao_depth`. Switching MSAA off and on no longer leaves the post stack's occlusion and shadow
   composite on the old depth.
 

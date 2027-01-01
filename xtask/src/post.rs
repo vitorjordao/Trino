@@ -26,7 +26,7 @@ use std::process::ExitCode;
 use serde_json::json;
 use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::{
-    Color, DebugProbe, DebugView, Family, LodPick, LodTag, Lut, LutId, Material, ModelId, Renderer,
+    Color, DebugProbe, DebugView, Family, LodPick, LodTag, Lut, LutId, ModelId, Renderer,
 };
 use trino_render_wgpu::{PcRenderer, PostView};
 use trino_scene::level::{real_files, without_parts};
@@ -815,26 +815,25 @@ pub fn shot_scenes(
             r.set_shadow_receivers(&resolved.receivers());
             r.set_post(resolved.post.as_ref());
             lamps.apply(&mut r);
+            if resolved.items.iter().any(|i| i.liquid.is_some()) {
+                r.set_water(time, &[]);
+            }
             stats.glows = 0;
             for item in &resolved.items {
                 if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
                     continue;
                 }
                 let pick = item.lod_from(cam.eye);
-                r.set_draw_lod(item.lod_tag(pick));
                 if let LodPick::Impostor(card) = pick {
+                    r.set_draw_lod(item.lod_tag(pick));
                     card.draw(&mut r, &item.matrix, cam.eye, item.params.tint);
+                    r.set_draw_lod(LodTag::BASE);
                 }
                 if let Some(id) = pick.model() {
-                    if let Some(c) = item.alpha_cutoff {
-                        r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
-                    }
-                    r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
-                    if item.alpha_cutoff.is_some() {
-                        r.set_alpha_cutoff(None);
-                    }
+                    // As a scene draws it: a material per part, its liquid.
+                    let access = trino_core::NodeAccess::NONE;
+                    item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
                 }
-                r.set_draw_lod(LodTag::BASE);
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
                     stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;

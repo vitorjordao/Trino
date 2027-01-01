@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 use trino_core::ui::UiAccess;
-use trino_core::{Color, CvdMode, Family, Material, ModelId, Renderer};
+use trino_core::{Color, CvdMode, Family, ModelId, Renderer};
 use trino_render_wgpu::PcRenderer;
 
 use crate::project::Project;
@@ -312,6 +312,16 @@ fn scene_shot(
     };
     let resolved = trino_scene::resolve_for(&scene, &lib, 0.0, target);
     let camera = env.core_camera();
+    // The player's settings, as the scene player hands them over.
+    let blob = trino_core::asset_id(trino_core::access::data::LOGICAL);
+    let blob = assets.blobs.iter().find(|b| b.id == blob);
+    let colors = blob.and_then(|b| trino_core::access::AccessData::parse(&b.bytes).ok());
+    let access = trino_core::NodeAccess {
+        data: colors.as_ref(),
+        cvd: opts.cvd.unwrap_or(CvdMode::Off),
+        high_contrast: opts.contrast,
+        camera: Some(&camera),
+    };
     for _ in 0..3 {
         let c = env.clear;
         r.begin_frame(Color::rgb(c[0], c[1], c[2]));
@@ -319,7 +329,8 @@ fn scene_shot(
         r.set_light(&env.core_light());
         for item in &resolved.items {
             if let Some(id) = item.model_from(camera.eye) {
-                r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
+                let params = item.params_for(&access);
+                item.draw_with(&mut r, id, &item.matrix, &params, &access);
             }
         }
         r.end_frame();

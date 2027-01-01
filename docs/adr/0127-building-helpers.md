@@ -104,7 +104,8 @@ shared between objects is copied before it is written.
 
 - `model inspect` does not list the masks until #367 adds the `SURF` section. Until then the
   smoke test reads the exported `.glb`.
-- `kit check` (#370) does not exist yet. The smoke test holds `age` to the same rule: the
-  open edges of two joining parts keep the same profile.
+- `kit check` (#370, ADR 0126) joins two pieces `age` bent with their borders locked and
+  refuses them aged with nothing locked (`xtask/tests/kit.rs`, and the smoke test on its own
+  exports).
 - Vertex masks need vertices: `loops` first, or the dirt at the foot of a tall wall is a
   straight gradient.

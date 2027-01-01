@@ -159,10 +159,10 @@ pub fn bake(root: &Path, lib: &Library, kit: &Kit, targets: &[Target]) -> Result
     Ok(Baked(out))
 }
 
-fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
-    let (name, kit) = a.kit(root)?;
+/// `kit` of the project at `root` held to what `kit check` asks, on `targets`.
+fn checked(root: &Path, kit: &Kit, targets: &[Target]) -> Result<Report, String> {
     let lib = crate::scene::load_library(root);
-    let baked = bake(root, &lib, &kit, &a.targets)?;
+    let baked = bake(root, &lib, kit, targets)?;
     // What `texel_density` and `trims` are held by: the PC's pictures.
     let path = root.join("assets/manifest.toml");
     let manifest = Manifest::load(&path)?;
@@ -181,7 +181,20 @@ fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
             .as_ref()
             .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance),
     };
-    let report = check(&kit, &lib, &a.targets, &|t, id| baked.get(t, id), &art);
+    Ok(check(kit, &lib, targets, &|t, id| baked.get(t, id), &art))
+}
+
+/// The errors `kit check` finds in the kit `name` of the project at `root`,
+/// on every target (the arch smoke's aged pieces).
+pub fn errors_of(root: &Path, name: &str) -> Result<Vec<String>, String> {
+    let (_, kit) = find(root, name)?;
+    let report = checked(root, &kit, &Target::ALL)?;
+    Ok(report.errors().map(|p| p.message.clone()).collect())
+}
+
+fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
+    let (name, kit) = a.kit(root)?;
+    let report = checked(root, &kit, &a.targets)?;
     let errors = report.errors().count();
     let warnings = report.problems.len() - errors;
     if a.json {

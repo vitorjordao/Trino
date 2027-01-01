@@ -419,3 +419,44 @@ fn a_kits_texel_density_and_trims_are_checked() {
         "{problems:?}"
     );
 }
+
+/// Walls the Blender `age` helper bent (`cargo xtask blender arch-smoke`
+/// exports them and runs this same check on its own): aged with their borders
+/// locked they join, with nothing locked `kit check` refuses the join (the
+/// bent ends reach into each other and z-fight).
+#[test]
+fn aged_pieces_join_only_with_their_borders_locked() {
+    let from = root().join("xtask/tests/data/kit_aged");
+    let base = root().join("target/test-projects");
+    std::fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::tempdir_in(&base).unwrap();
+    let mut open = vec![PathBuf::new()];
+    while let Some(rel) = open.pop() {
+        for entry in std::fs::read_dir(from.join(&rel)).unwrap() {
+            let entry = entry.unwrap();
+            let file = rel.join(entry.file_name());
+            if entry.path().is_dir() {
+                std::fs::create_dir_all(dir.path().join(&file)).unwrap();
+                open.push(file);
+            } else {
+                std::fs::copy(entry.path(), dir.path().join(&file)).unwrap();
+            }
+        }
+    }
+    let of = |kit: &str| {
+        let o = xtask(dir.path(), &["kit", "check", kit, "--json"]);
+        let report: Value = serde_json::from_slice(&o.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {}{}", text(&o.stdout), text(&o.stderr)));
+        (o.status.success(), errors(&report))
+    };
+    let (ok, errors_) = of("aged");
+    assert!(ok, "{errors_:#?}");
+    let (ok, errors_) = of("open");
+    assert!(!ok, "nothing locked passed");
+    assert!(
+        errors_
+            .iter()
+            .any(|(part, m)| part == "wall" && m.contains("where `wall.side` meets `wall.side`")),
+        "{errors_:#?}"
+    );
+}

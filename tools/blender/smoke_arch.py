@@ -849,6 +849,30 @@ def main(out_dir, render, report):
     report.gate("age_moves", ra["max_move_m"] > 0.03 and ra["mean_move_low_m"] > ra["mean_move_high_m"] * 1.3,
                 {k: ra[k] for k in ("max_move_m", "mean_move_low_m", "mean_move_high_m", "locked")})
     report.gate("age_joins", seam_matches(a, b), "open borders unmoved: the profiles still match")
+
+    def kit_part(o, file):
+        """A copy of a front wall as a part of a kit: its origin in the middle of its foot, a
+        `snap.side` at each end facing out (an empty faces its -Y). `arch_smoke.rs` runs
+        `kit check` over these."""
+        part_ = o.copy()
+        part_.data = o.data.copy()
+        bpy.context.scene.collection.objects.link(part_)
+        part_.data.transform(Matrix.Translation((0.0, W / 2, 0.0)))
+        part_.location = (0.0, 0.0, 0.0)
+        made = [part_]
+        for x, degrees in ((W / 2, 90.0), (-W / 2, -90.0)):
+            e = bpy.data.objects.new("snap.side", None)
+            bpy.context.scene.collection.objects.link(e)
+            e.parent = part_
+            e.matrix_basis = Matrix.Translation((x, 0.0, 0.0)) @ Matrix.Rotation(math.radians(degrees), 4, 'Z')
+            made.append(e)
+        bpy.context.view_layer.update()
+        export([part_.name], os.path.join(out_dir, file), animations=False)
+        for m in made:
+            bpy.data.objects.remove(m, do_unlink=True)
+
+    kit_part(a, "kit_aged_a.glb")
+    kit_part(b, "kit_aged_b.glb")
     c, d = part("PartC", -W / 2), part("PartD", -W / 2)
     age(c, amount=0.1, seed=1, lock=("borders",))
     age(d, amount=0.1, seed=3, lock=("borders",))
@@ -875,6 +899,8 @@ def main(out_dir, render, report):
     age(e, amount=0.1, seed=1, lock=())
     age(f, amount=0.1, seed=2, lock=())
     report.gate("age_defect", not seam_matches(e, f), "planted: with nothing locked the seam opens")
+    kit_part(e, "kit_open_a.glb")
+    kit_part(f, "kit_open_b.glb")
     for o in (a, b, c, d, e, f):
         bpy.data.objects.remove(o, do_unlink=True)
 
@@ -1085,6 +1111,15 @@ def main(out_dir, render, report):
                 {"missed": r["missed"], "planted_short_cage": planted["missed"]})
     images = {k: load_png(f"{maps}_{k}.png") for k in ("n", "orm", "h")}
     n_map, orm, height = images["n"], images["orm"], images["h"]
+    # The pair at the origin, for the engine's own proof (`crates/platform-pc/tests`), the
+    # relief at half the squares: a file small enough to keep.
+    coarse_low, coarse_high = ornament(48)
+    coarse_high.data.materials.clear()  # its base color would tint it apart from the square
+    for o, file in ((coarse_low, "ornament_low.glb"), (coarse_high, "ornament_high.glb")):
+        o.location = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        export([o.name], os.path.join(out_dir, file), animations=False)
+        bpy.data.objects.remove(o, do_unlink=True)
     # Flat corner of the plate; green up on the dome's upper half (higher v = top of the image).
     flat_px = n_map[6, 6]
     dome_top = n_map[int(128 * 0.28), 64]
@@ -1189,10 +1224,10 @@ def main(out_dir, render, report):
 DOME = 0.28  # radius on a 1 x 1 plate
 
 
-def ornament():
+def ornament(n=96):
+    """A raised dome on a plate (`n` squares a side) and the flat square it is baked on."""
     bm = bmesh.new()
     uv = bm.loops.layers.uv.new("UVMap")
-    n = 96
     vs = []
     for j in range(n + 1):
         row = []

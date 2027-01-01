@@ -349,7 +349,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
   [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
   and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`
-  lays one on a scene's path, which `cargo xtask scene path` prints).
+  lays one on a scene's path, which `cargo xtask scene path` prints). `blender arch-smoke` holds two
+  aged pieces to `kit check`, and the engine's tests read its exports (own normals, baked normal maps).
 - **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
   `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
   with no display, and View › Surface view in the editor with the value under the pointer. A game that

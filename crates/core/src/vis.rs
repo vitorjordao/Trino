@@ -408,7 +408,9 @@ impl<const P: usize> Cells<P> {
     /// Where the eye is on its way through an open doorway, for what is
     /// blended there ([`blend_env`]): `(a, b, t)`, the portal's cells and how
     /// far from `a` to `b` the eye is, when it is within `blend` metres of
-    /// the portal's plane (its thinnest side) and inside its opening.
+    /// the portal's plane (its thinnest side) and within `blend` of its
+    /// opening. Beside the opening `t` goes to the side's own end (0 or 1),
+    /// so nothing jumps as the eye steps past the jamb.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn crossing(&self, eye: Vec3, blend: f32) -> Option<(u8, u8, f32)> {
         self.level().crossing(eye, blend)
@@ -548,7 +550,8 @@ impl<'a> Level<'a> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub(crate) fn crossing(&self, eye: Vec3, blend: f32) -> Option<(u8, u8, f32)> {
         let mut best: Option<(u8, u8)> = None;
-        let (mut near, mut at) = (f32::MAX, 0.0);
+        // Of the doorway taken: how far from it, and beside it, the eye is.
+        let (mut near, mut at, mut beside) = (f32::MAX, 0.0, 0.0);
         for (i, p) in self.portals.iter().enumerate() {
             let (a, b) = (p.a as usize, p.b as usize);
             if self.open[i] == 0 || a >= self.cells.len() || b >= self.cells.len() {
@@ -563,21 +566,31 @@ impl<'a> Level<'a> {
                 (b, 1.0)
             };
             let r = local(center_half(&self.cells[room]).0, c, self.portal_turn[i]);
-            let (d, inside, toward) = if h.x <= h.y && h.x <= h.z {
-                (l.x, l.y.max(-l.y) <= h.y && l.z.max(-l.z) <= h.z, r.x)
+            let past = [
+                l.x.max(-l.x) - h.x,
+                l.y.max(-l.y) - h.y,
+                l.z.max(-l.z) - h.z,
+            ];
+            let (d, over, toward) = if h.x <= h.y && h.x <= h.z {
+                (l.x, past[1].max(past[2]), r.x)
             } else if h.z <= h.y {
-                (l.z, l.x.max(-l.x) <= h.x && l.y.max(-l.y) <= h.y, r.z)
+                (l.z, past[0].max(past[1]), r.z)
             } else {
-                (l.y, l.x.max(-l.x) <= h.x && l.z.max(-l.z) <= h.z, r.y)
+                (l.y, past[0].max(past[2]), r.y)
             };
-            let far = d.max(-d);
-            if inside && far < blend && far < near {
-                near = far;
+            let (far, over) = (d.max(-d), over.max(0.0));
+            if far < blend && over < blend && far + over < near {
+                near = far + over;
+                beside = over;
                 at = if toward * sign < 0.0 { -d } else { d };
                 best = Some((p.a, p.b));
             }
         }
-        best.map(|(a, b)| (a, b, clamp_or(0.5 + at / (2.0 * blend), 0.0, 1.0)))
+        best.map(|(a, b)| {
+            let t = clamp_or(0.5 + at / (2.0 * blend), 0.0, 1.0);
+            let end = if at < 0.0 { 0.0 } else { 1.0 };
+            (a, b, t + (end - t) * (beside / blend))
+        })
     }
 
     #[inline(never)]

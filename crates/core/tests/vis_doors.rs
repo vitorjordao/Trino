@@ -166,7 +166,30 @@ fn the_crossing_of_a_doorway_goes_from_one_cell_to_the_other() {
         assert_eq!((a, b), (HALL, ROOM));
         assert!((t - 0.625).abs() < 1e-4, "{t}");
         assert_eq!(c.crossing(at(-1.5, 0.0), 1.0), None, "too far");
-        assert_eq!(c.crossing(at(0.0, 0.75), 1.0), None, "beside the doorway");
+        assert_eq!(c.crossing(at(0.0, 2.0), 1.0), None, "far beside it");
+    }
+}
+
+/// 0.3 m from the wall, a walk from in front of the doorway to well beside it
+/// passes from the blend to the hall's own without a jump.
+#[test]
+fn the_crossing_fades_beside_the_doorway() {
+    for turn in [NO_TURN, TURN_30] {
+        let mut c = house(turn, closed());
+        c.set_open(0, 1.0);
+        let t = |z: f32| {
+            let eye = turned(turn, 0.3, 1.0, z);
+            c.crossing(eye, 1.0).map_or(0.0, |(_, _, t)| t)
+        };
+        assert!((t(0.0) - 0.35).abs() < 1e-4, "{}", t(0.0));
+        assert_eq!(t(2.0), 0.0);
+        let mut last = t(0.0);
+        for i in 1..=200 {
+            let now = t(i as f32 * 0.01);
+            assert!(now <= last + 1e-5, "{i}: {last} then {now}");
+            assert!(last - now < 0.005, "{i}: {last} then {now}");
+            last = now;
+        }
     }
 }
 
@@ -725,4 +748,30 @@ fn a_stand_in_is_not_drawn_until_the_game_shows_it() {
     world.get_mut(id).unwrap().visible = true;
     world.draw(&mut r, &Mat34::IDENTITY, 0.0, Vec3::ZERO);
     assert_eq!(r.0, 1);
+}
+
+/// A door saved in mid-swing and restored goes on as it would have: all of it
+/// is in the `Door`, and one step sets the cells again.
+#[test]
+fn a_door_restored_in_mid_swing_goes_on_the_same() {
+    let mut cells = house(NO_TURN, closed());
+    let mut door = Door::new(0, false, 2.0);
+    door.ask(true);
+    for _ in 0..7 {
+        door.step(1.0 / 30.0, 0.1, &mut cells);
+    }
+    assert!(
+        door.amount() > 0.0 && door.amount() < 1.0,
+        "{}",
+        door.amount()
+    );
+    let (mut saved, mut loaded) = (door, house(NO_TURN, closed()));
+    for _ in 0..40 {
+        let a = door.step(1.0 / 30.0, 0.1, &mut cells);
+        let b = saved.step(1.0 / 30.0, 0.1, &mut loaded);
+        assert_eq!((a, door.state()), (b, saved.state()));
+        assert_eq!(door.amount().to_bits(), saved.amount().to_bits());
+        assert_eq!(cells.open(0), loaded.open(0));
+    }
+    assert_eq!(door.state(), DoorState::Open);
 }

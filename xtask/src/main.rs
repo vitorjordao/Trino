@@ -214,7 +214,7 @@ commands:
                        the game starts blank or as a copy of a demo
   new                  the same, asking for name, folder and template
   gen-assets           regenerate the sample master assets (dev utility)
-  scene check [file..] validate scenes/prefabs/materials (text-first loop)
+  scene check [file..] [--json] validate scenes/prefabs/materials (text-first loop)
   scene export [--platform pc|n64|3ds] [--bake-grading] <scene.ron> <out.rs>
                        bake a scene into no_std Rust data for games
                        (--bake-grading: its colors through post.grading)

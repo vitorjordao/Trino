@@ -13,6 +13,7 @@ use trino_scene::{
     Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
+use crate::products::{MeshSource, SourceMeshes};
 use crate::{Manifest, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -735,6 +736,20 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// A camera inside a solid or under a surface it then does not see.
+    fn cameras(&self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
+        let assets = self.root.join("assets");
+        let meshes = self
+            .manifest
+            .as_ref()
+            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m));
+        let meshes = meshes.as_ref().map(|m| m as &dyn MeshSource);
+        let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, meshes);
+        for (at, w) in wrong {
+            found.say(Level::Warning, Some(at), w);
+        }
+    }
+
     /// `scene`, which `file` has or will have.
     pub fn scene(&mut self, file: &Path, scene: &Scene) {
         self.look(file);
@@ -796,6 +811,7 @@ impl<'a> Checker<'a> {
             platform_problems(scene, lib, manifest, &self.targets, &mut found);
             product_problems(self.root, lib, manifest, &self.targets, &mut found);
         }
+        self.cameras(scene, &r, &mut found);
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -885,7 +901,7 @@ fn product_problems(
     targets: &[Target],
     found: &mut FileProblems,
 ) {
-    use crate::products::{self, Request, SourceMeshes, Stages};
+    use crate::products::{self, Request, Stages};
     let path = found.places.file;
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();

@@ -136,6 +136,9 @@ digit).
   platform draws a model the manifest doesn't bake for it (`platforms = ["pc"]`): give the
   entity a variant for that console. Only the platforms of `trino.toml [project]
   platforms` are checked (all of them in a folder without a `trino.toml`).
+- It also warns when the scene's camera, or a camera entity, is inside a solid collider or
+  under a surface it then does not see (a terrain from below). `--json` prints the scenes,
+  errors and warnings.
 - In the editor: Inspector › **Platforms** (PC / N64 / 3DS columns; "= PC" is "same as
   PC"; the N64 column shows the variant's estimated N64 time per draw).
 

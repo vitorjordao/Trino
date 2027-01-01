@@ -28,6 +28,7 @@ pub mod art;
 pub mod audio;
 pub mod bake;
 pub mod bend;
+mod camera_check;
 pub mod collision;
 pub mod editor_config;
 pub mod face;

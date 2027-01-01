@@ -293,6 +293,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`cargo xtask scene check` says when a camera sees nothing of what it is under or in**
+  (GitHub #381): a warning names the entity whose surface the camera is below (a terrain from
+  underneath, the inside of a model) or whose solid collider it is inside. A camera over a
+  floor is taken to be in a room. `scene check --json` prints the scenes, errors and warnings
+  as JSON; the editor's Problems tab lists the warnings too.
 - **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
   #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
   collider is on the PC and not on a console the project builds.

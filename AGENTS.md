@@ -2667,9 +2667,10 @@ cargo test --workspace
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge
   per-part materials there.
-- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
-  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
-  --drop x,y,z`.
+- **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
+  below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
+  models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
+  x,y,z`. A camera with a floor under it counts as in a room, whatever is over it.
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
   with what Trino does today and the issue of each gap, a review list, and a runnable house on a

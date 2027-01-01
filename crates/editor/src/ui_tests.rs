@@ -6895,7 +6895,8 @@ fn story_tab_previews_panels_and_reloads() {
     // The second panel, from its row.
     wait(&mut h, "PC", |a| a.story.story().is_some());
     h.run_steps(4);
-    h.get_by_label_contains("2  story.lamp.p2").click();
+    // The row is under the picture: scroll to it.
+    click(&mut h, "2  story.lamp.p2");
     h.run_steps(4);
     assert_eq!(h.state().story.panel, 1);
     // An edit outside: the third panel goes.

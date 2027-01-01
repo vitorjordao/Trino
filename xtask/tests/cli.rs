@@ -482,6 +482,8 @@ fn assets_pc_bakes_the_repo_manifest() {
     assert!(graphs >= 2, "the strider's and the robots' graphs");
     // Faces (`assets/art/*.face.ron`, issue #397): `face/<name>`.
     let faces = files("assets/art", ".face.ron");
+    // Story scenes (issue #380): `stories/<name>`.
+    let stories = files("stories", ".story.ron");
     // Collision (issue #66): `collision/<name>` per model with a
     // `collision` key, and `physics/layers` from `assets/physics.ron`.
     let manifest = std::fs::read_to_string(root().join("assets/manifest.toml")).unwrap();
@@ -492,7 +494,7 @@ fn assets_pc_bakes_the_repo_manifest() {
         + root().join("assets/physics.ron").exists() as usize;
     assert_eq!(
         count,
-        all + fonts + mix + ui + access + services + graphs + faces + collision,
+        all + fonts + mix + ui + access + services + graphs + faces + collision + stories,
         "every manifest entry is baked"
     );
     let index = std::fs::read_to_string(root().join("target/assets/pc/index.toml")).unwrap();
@@ -515,6 +517,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + graphs
             + faces
             + collision
+            + stories
     );
     assert_eq!(
         index.matches("format = \"TLUT\"").count(),

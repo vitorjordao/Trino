@@ -648,7 +648,20 @@ tool = "Meshy"
 #[test]
 fn repository_outside_assets_have_origins_and_credits() {
     for (dir, expected) in [
-        ("", &["fonts/i18n", "models/c64_door"][..]),
+        (
+            "",
+            // The story's narration is synthesized speech (issue #380).
+            &[
+                "fonts/i18n",
+                "models/c64_door",
+                "sounds/story_p1",
+                "sounds/story_p1_pt",
+                "sounds/story_p2",
+                "sounds/story_p2_pt",
+                "sounds/story_p3",
+                "sounds/story_p3_pt",
+            ][..],
+        ),
         (
             "examples/solid-eleven",
             &["fonts/se_big", "fonts/se_huge", "fonts/se_ui"][..],

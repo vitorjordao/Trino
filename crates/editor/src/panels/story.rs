@@ -113,9 +113,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 let end = view.panel_seconds();
                 ui.spacing_mut().slider_width = (ui.available_width() - 90.0).max(40.0);
                 ui.add(
-                    egui::Slider::new(&mut view.t, 0.0..=end)
+                    theme::view_slider(&mut view.t, 0.0..=end)
                         .suffix(" s")
-                        .fixed_decimals(2),
+                        .custom_formatter(|v, _| format!("{v:.2}")),
                 );
             });
             ui.add_space(4.0);

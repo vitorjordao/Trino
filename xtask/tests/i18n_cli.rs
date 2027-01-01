@@ -307,9 +307,10 @@ fn stats_and_fonts_report_per_language() {
         .iter()
         .find(|s| s["lang"] == "en-US")
         .unwrap();
-    // The self-test's four, castle64's three captions (#60) and its
-    // achievements' and presence's sixteen (#61).
-    assert_eq!(en["keys"], 23);
+    // The self-test's four, castle64's three captions (#60), its
+    // achievements' and presence's sixteen (#61) and the demo story's three
+    // captions (#380).
+    assert_eq!(en["keys"], 26);
     let r = json(&xtask(&["i18n", "fonts", "--platform", "n64", "--json"]));
     let atlases: Vec<(&str, &str)> = r
         .as_array()

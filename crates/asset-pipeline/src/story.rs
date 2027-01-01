@@ -40,6 +40,21 @@ pub fn sound_seconds(root: &Path, manifest: &Manifest, logical: &str) -> Option<
     (rate > 0).then(|| reader.duration() as f32 / rate as f32)
 }
 
+/// Whether `def` shows or plays one of `assets` (logical paths): a story
+/// goes with what a package leaves out, as a model's faces do.
+pub(crate) fn names_any(def: &StoryDef, assets: &[String]) -> bool {
+    let panels = def.panels.iter().flat_map(|p| {
+        let layers = p.layers.iter().map(|l| l.image.as_str());
+        layers.chain(p.sounds())
+    });
+    def.music
+        .iter()
+        .map(String::as_str)
+        .chain([def.font.as_str()])
+        .chain(panels)
+        .any(|a| assets.iter().any(|x| x == a))
+}
+
 /// Every story baked for `platform`, as `(logical path, bytes)`.
 pub fn bake(
     root: &Path,
@@ -49,6 +64,14 @@ pub fn bake(
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let mut errors = Vec::new();
     for path in story_files(root) {
+        // A story a content profile left out ([`crate::profile`]).
+        let left_out = &manifest.left_out.derived;
+        if !left_out.is_empty()
+            && StoryDef::load(&path)
+                .is_ok_and(|d| left_out.contains(&trino_scene::story::blob_path(&d.name)))
+        {
+            continue;
+        }
         match bake_one(root, manifest, platform, &path) {
             Ok(story) if out.iter().any(|(blob, _)| *blob == story.0) => errors.push(format!(
                 "{}: another story is already named {}",

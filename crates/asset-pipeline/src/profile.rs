@@ -38,8 +38,9 @@ pub struct LeftOut {
     /// Logical paths (`models/x`), in bake order.
     pub assets: Vec<String>,
     /// What the bake makes from those and the manifest doesn't list: a
-    /// model's collision mesh (`collision/x`), its graphs (`anim/x`) and its
-    /// faces (`face/x`).
+    /// model's collision mesh (`collision/x`), its graphs (`anim/x`), its
+    /// faces (`face/x`) and the stories that show or play one of them
+    /// (`stories/x`).
     pub derived: Vec<String>,
 }
 
@@ -111,6 +112,13 @@ impl Profile {
                 && assets.contains(&def.model_path())
             {
                 derived.push(trino_scene::face::blob_path(&name));
+            }
+        }
+        for path in trino_scene::story::story_files(project) {
+            if let Ok(def) = trino_scene::story::StoryDef::load(&path)
+                && crate::story::names_any(&def, &assets)
+            {
+                derived.push(trino_scene::story::blob_path(&def.name));
             }
         }
         LeftOut {

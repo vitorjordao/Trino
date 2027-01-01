@@ -323,6 +323,11 @@ impl App {
                 session.start(&game);
             }
         }
+        // A replay or a smoke run draws the same frames on any machine: its
+        // loads wait for their threads, as a headless run's do.
+        if session.is_replay() || self.smoke_frames.is_some() {
+            groups.set_budget(std::time::Duration::MAX);
+        }
         let bot = match std::env::var("TRINO_BOT").as_deref() {
             Ok("green") => Some(castle64::bot::Bot::new(castle64::bot::GREEN_RUN)),
             Ok("full") => Some(castle64::bot::Bot::new(castle64::bot::FULL_RUN)),

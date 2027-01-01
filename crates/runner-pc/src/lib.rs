@@ -1312,6 +1312,11 @@ impl Host {
         // A mid-game recording (a crash tail) starts from its snapshot.
         session.restore(game.as_mut());
         session.start(game.as_ref());
+        // A replay or a smoke run draws the same frames on any machine: its
+        // loads wait for their threads, as a headless run's do.
+        if session.is_replay() || self.smoke_frames.is_some() {
+            groups.set_budget(std::time::Duration::MAX);
+        }
         if let Some(p) = &play {
             p.offer(&mut platform);
         }

@@ -1361,6 +1361,8 @@ mod tests {
         let mut platform = PcPlatform::new(&Caps::PC);
         trino_runner_pc::upload_assets(&baked, &mut r, &mut audio, &mut platform, None).unwrap();
         let mut groups = trino_runner_pc::GroupLoader::new(&baked, &r, &mut platform);
+        // Frames are counted here: a load waits for its thread.
+        groups.set_budget(std::time::Duration::MAX);
         let mut p = ScenePlayer::load_in(&root, root.join("scenes/rooms.scene.ron")).unwrap();
 
         let (level, room) = (GroupId::from_name("level"), GroupId::from_name("room"));
@@ -1385,5 +1387,133 @@ mod tests {
         assert_eq!(platform.group_state(level), LoadState::Unloaded);
         assert_eq!(platform.group_state(room), LoadState::Ready);
         assert_eq!(r.stats().not_loaded, 1, "the crate's group is gone");
+    }
+
+    /// A level's load, frame by frame, as the host's loop runs it: the street
+    /// of issue #361 at the PC's 8 ms of loading a frame, alone or under a
+    /// recap (issue #380). Each frame waits for the GPU, so uploads count.
+    struct Street {
+        /// Every frame's time from the one the street is asked in.
+        frames: Vec<std::time::Duration>,
+        /// Frames until the street's group was ready, and until the story
+        /// (or nothing) let the scene show.
+        ready: usize,
+        drawn: usize,
+    }
+
+    fn old_street(recap: bool, baked: &Path) -> Option<Street> {
+        use trino_core::Platform as _;
+        use trino_core::story::{StoryBlob, StoryButtons, StoryEnv, StoryPlayer};
+        use trino_core::{
+            AccessSettings, GroupId, LangId, LoadState, precompile::PrecompileRequest,
+        };
+        use trino_platform_pc::{PcAudio, PcPlatform};
+
+        struct NoText;
+        impl trino_core::ui::UiStrings for NoText {
+            fn get(&self, _: &str) -> Option<&str> {
+                None
+            }
+        }
+
+        let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).ok()?;
+        let mut audio = PcAudio::new_offline(48_000);
+        let mut platform = PcPlatform::new(&Caps::PC);
+        trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
+        // No pipeline is built in a measured frame.
+        r.precompile(&PrecompileRequest::EVERYTHING);
+        while !r.precompile_status().is_done() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
+        let mut p =
+            ScenePlayer::load_in(&repo(), repo().join("scenes/old-street.scene.ron")).unwrap();
+        let mut blob = StoryBlob::new("lamplighter");
+        let mut player = StoryPlayer::new();
+        let street = GroupId::from_name("old_street");
+        let idle = |r: &mut PcRenderer| {
+            r.begin_frame(Color::BLACK);
+            r.end_frame();
+            r.wait_gpu();
+        };
+        for _ in 0..30 {
+            idle(&mut r);
+        }
+        if recap {
+            player.start(Some(street));
+        }
+        let mut out = Street {
+            frames: Vec::new(),
+            ready: 0,
+            drawn: 0,
+        };
+        let mut after = 0;
+        while after < 60 {
+            let from = std::time::Instant::now();
+            p.stream_groups(&mut platform);
+            groups.pump(&mut r, &mut audio, &mut platform);
+            if recap && !player.is_done() {
+                let story = blob.get(&mut platform).expect("the demo story");
+                let env = StoryEnv::new(&NoText, LangId::new("en-US"), AccessSettings::default());
+                let buttons = StoryButtons::default();
+                player.update(story, &mut platform, &mut audio, buttons, &env, DT);
+                r.begin_frame(Color::BLACK);
+                player.draw(&mut r, story, &env);
+                r.end_frame();
+            } else {
+                p.update(&InputState::default(), DT);
+                for (id, tmdl) in p.take_uploads() {
+                    r.upload_mesh(id, tmdl);
+                }
+                p.render(&mut r);
+                if platform.group_state(street) == LoadState::Ready {
+                    if after == 0 {
+                        out.drawn = out.frames.len();
+                        assert_eq!(r.stats().not_loaded, 0);
+                    }
+                    after += 1;
+                }
+            }
+            r.wait_gpu();
+            out.frames.push(from.elapsed());
+            if out.ready == 0 && platform.group_state(street) == LoadState::Ready {
+                out.ready = out.frames.len();
+            }
+            assert!(out.frames.len() < 3600, "the street never showed");
+        }
+        Some(out)
+    }
+
+    /// A measurement, so not run with the others, and it holds no frame to a
+    /// time: `cargo test --release -p trino-app-pc recap -- --ignored
+    /// --nocapture` (`TRINO_RECAP_BAKED=1` times over the last run's bake).
+    #[test]
+    #[ignore = "bakes the engine's whole asset set, and times frames"]
+    fn the_recap_covers_the_old_street_load() {
+        let baked = repo().join("target/test-projects/recap-old-street");
+        if std::env::var_os("TRINO_RECAP_BAKED").is_none() {
+            trino_asset_pipeline::bake_all(
+                &repo().join("assets"),
+                trino_asset_pipeline::Platform::Pc,
+                &baked,
+            )
+            .unwrap();
+        }
+        let ms = |t: &[std::time::Duration]| t.iter().max().map_or(0.0, |d| d.as_secs_f64() * 1e3);
+        for recap in [false, true, false, true] {
+            let s = old_street(recap, &baked).expect("a GPU");
+            println!(
+                "old_street {}: ready after {} frames, longest of them {:.1} ms; longest \
+                 from there to the scene {:.1} ms; first frame drawing it {:.1} ms (frame {}), \
+                 longest of the 59 after {:.1} ms",
+                if recap { "under the recap" } else { "alone" },
+                s.ready,
+                ms(&s.frames[..s.ready.min(s.drawn)]),
+                ms(&s.frames[s.ready.min(s.drawn)..s.drawn]),
+                ms(&s.frames[s.drawn..=s.drawn]),
+                s.drawn,
+                ms(&s.frames[s.drawn + 1..]),
+            );
+        }
     }
 }

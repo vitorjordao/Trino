@@ -4460,7 +4460,6 @@ dependencies = [
  "trino-install",
  "trino-net",
  "trino-platform-pc",
- "trino-runner-pc",
  "trino-scaffold",
  "trino-scene",
  "trino-trace",

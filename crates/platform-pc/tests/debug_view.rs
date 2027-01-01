@@ -1437,8 +1437,9 @@ fn a_view_has_one_eye() {
 /// What a view adds to the lit frame, which is drawn with one too: the scene
 /// above with 2,000 boxes more, at 1080p with 4x MSAA. Blocks of frames with
 /// and without the view in turn, in both orders, the median of the pairs. A
-/// graphics card slows its clock when it has little to do, so it is drawn warm
-/// first and the clock is said beside the times. Run it alone:
+/// graphics card slows its clock when it has little to do: before each pair it
+/// draws without a pause until the clock is up, and each row says its clock.
+/// Run it alone:
 ///
 /// ```sh
 /// cargo test -p trino-platform-pc --test debug_view -- --ignored --nocapture what_a_view_costs
@@ -1448,15 +1449,19 @@ fn a_view_has_one_eye() {
 #[test]
 #[ignore = "a measurement: run alone with --ignored --nocapture"]
 fn what_a_view_costs_at_1080p() {
-    /// The clock an AMD card runs at now, in MHz (`None`: another system).
-    fn clock() -> Option<u32> {
+    /// The clock an AMD card runs at now and its highest, in MHz (`None`:
+    /// another system).
+    fn clock() -> Option<(u32, u32)> {
         let cards = std::fs::read_dir("/sys/class/drm").ok()?;
         let table = cards
             .flatten()
             .find_map(|c| std::fs::read_to_string(c.path().join("device/pp_dpm_sclk")).ok())?;
+        let mhz = |line: &str| {
+            let word = line.split_whitespace().nth(1)?.to_lowercase();
+            word.trim_end_matches("mhz").parse().ok()
+        };
         let now = table.lines().find(|l| l.trim_end().ends_with('*'))?;
-        let mhz = now.split_whitespace().nth(1)?;
-        mhz.to_lowercase().trim_end_matches("mhz").parse().ok()
+        Some((mhz(now)?, table.lines().filter_map(mhz).max()?))
     }
     const BLOCK: usize = 6;
     const PAIRS: usize = 8;
@@ -1492,24 +1497,40 @@ fn what_a_view_costs_at_1080p() {
         v[v.len() / 2]
     };
     println!("{}", r.adapter_info());
-    let started = std::time::Instant::now();
-    while started.elapsed().as_secs_f32() < 5.0 {
-        run(&mut r, DebugView::Normals, BLOCK);
-    }
-    println!("warm: {:?} MHz", clock());
-    let mut clocks = Vec::new();
-    println!("| T&L | view | lit frame ms | with the view ms | added ms |\n|---|---|---|---|---|");
+    // Frames on top of one another, until the clock is up (3 s at most).
+    let warm = |r: &mut PcRenderer| {
+        let started = std::time::Instant::now();
+        r.set_hw_tnl(true);
+        r.set_debug_view(DebugView::Normals);
+        let up = || clock().is_none_or(|(now, top)| now * 10 >= top * 9);
+        while started.elapsed().as_secs_f32() < 0.1
+            || started.elapsed().as_secs_f32() < 3.0 && !up()
+        {
+            for _ in 0..4 {
+                begin(r, Tier::Base);
+                draw(r, &scene);
+                r.end_frame();
+            }
+        }
+        r.wait_gpu();
+    };
+    println!(
+        "| T&L | view | lit frame ms | with the view ms | added ms | MHz, lowest and median |\n|---|---|---|---|---|---|"
+    );
     for gpu_path in [true, false] {
         r.set_hw_tnl(gpu_path);
         for view in DebugView::active() {
             let (mut off, mut on, mut added) = (Vec::new(), Vec::new(), Vec::new());
             // (A view's first frame builds its pipelines.)
             run(&mut r, view, 2);
+            let mut clocks = Vec::new();
             for pair in 0..PAIRS {
                 let mut of = |view| {
+                    warm(&mut r);
+                    r.set_hw_tnl(gpu_path);
                     run(&mut r, view, 2);
                     let ms = run(&mut r, view, BLOCK);
-                    clocks.extend(clock());
+                    clocks.extend(clock().map(|c| c.0));
                     ms
                 };
                 let (a, b) = if pair % 2 == 0 {
@@ -1523,21 +1544,17 @@ fn what_a_view_costs_at_1080p() {
                 on.push(b);
                 added.push(b - a);
             }
+            clocks.sort_unstable();
             println!(
-                "| {} | {} | {:.2} | {:.2} | {:+.2} |",
+                "| {} | {} | {:.2} | {:.2} | {:+.2} | {:?}, {:?} |",
                 if gpu_path { "GPU" } else { "CPU" },
                 view.key(),
                 median(off),
                 median(on),
-                median(added)
+                median(added),
+                clocks.first(),
+                clocks.get(clocks.len() / 2)
             );
         }
     }
-    clocks.sort_unstable();
-    println!(
-        "clock while measuring: {:?} to {:?} MHz, median {:?}",
-        clocks.first(),
-        clocks.last(),
-        clocks.get(clocks.len() / 2)
-    );
 }

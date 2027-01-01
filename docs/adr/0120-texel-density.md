@@ -66,9 +66,17 @@ A model with a reason to differ has `texel_density` in its `[models.*]` entry
   yet, so a scene file has none; the function takes them, and the test builds
   them in code;
 - the instance's matrix, so a scale of 2 halves the density;
-- each platform's own bake, variants and texture overrides;
+- each platform's own bake, variants and texture overrides (`scene budget
+  --platform n64_expanded|n3ds_new` takes that tier's variants);
 - the bind pose, the full mesh (no LOD level); impostors and 2D sprites are not
   surfaces.
+
+The editor reads the selected entity by its path in the scene, so a prefab
+instance reads all its parts and two entities of one name stay apart. A scene of
+up to 200 draws is read in the frame; a larger one on a thread once it stops
+changing (`later::Later`, as the budgets are), with the reading before it staying
+meanwhile. A picture is decoded once per state of the assets, and only for a
+surface above its target.
 
 ### 4. Worst first by area on screen
 
@@ -76,22 +84,37 @@ For each surface the pixels it covers are computed from the scene's cameras
 (the environment's and each camera entity), on the reference screen of the
 platform (320×240, 400×240, 1920×1080), clipped to the near plane and the
 picture, back faces left out, and the largest over the cameras is kept. Hidden
-surfaces are not removed: a wall behind a wall counts. The order is what to fix
-first, not a pixel count to gate on.
+surfaces are not removed: a wall behind a wall counts, and so does every layer
+of a pile, so the figure can be larger than the screen (the lines say "overdraw
+included"). The order is what to fix first, not a pixel count to gate on.
 
 "Larger than any view can use" means: at its nearest visible point over every
-scene camera, a texel covers at most half a pixel, so the top mip level is never
-sampled. Detail textures are left out: they are dense on purpose. It knows only the cameras in scene files: a game whose camera walks up
+scene camera, a texel covers at most half a pixel along the axis where it covers
+most (U or V, whichever has fewer texels per metre), so the top mip level is
+never sampled. A mean of the two axes would ask to halve a stretched texture
+whose sparse axis is already seen.
+
+**Cost.** A surface's spread is worked out once per mesh, surface and linear
+matrix, whatever the number of entities that draw it, and a camera whose frustum
+misses the draw's bounding sphere is not asked about its triangles.
+Measured (2027-01-01, release, Ryzen laptop shared with other builds) on a
+scene of 10,000 boxes on the PC, 2,190 of them outside the camera: 105 to 155 ms
+for a whole reading, of which 26 to 74 ms is resolving the scene, and one spread
+(`cargo test --release -p trino-asset-pipeline --test texel -- --ignored
+--nocapture`). It was not measured without the reuse and the culling. This is
+why the editor reads a scene that size on a thread. Detail textures are left out: they are dense on purpose. It knows only the cameras in scene files: a game whose camera walks up
 to a thing needs that camera in a scene, or to ignore the line.
 
 ### 5. The memory report and budget
 
 `TextureReport::memory_bytes` counts the mip chain of a `mipmaps = true` sprite
 on the PC and the Web (`trino_core::mip`'s levels, per format), which is what
-the renderer uploads: `crates/runner-pc/tests/texture_report.rs` holds the sum
-equal to `TRINO_TEXTURES`. `assets report` and the editor's texture panel read
+the renderer uploads. `texture report` totals it per platform (`memory_bytes`,
+"in memory with mips") and lists the biggest in memory first;
+`crates/runner-pc/tests/texture_report.rs` holds that total
+(`texture::memory_total`) equal to what `TRINO_TEXTURES` counts. `assets report` and the editor's texture panel read
 the same number. On a GPU without BC the runner uploads decoded pixels and holds
-more; the report states the compressed bytes. Render targets, runtime textures
+more; the report states the compressed bytes and says so. Render targets, runtime textures
 and the renderer's own 1×1 sprites are not assets and are not counted.
 
 With `texture_budget_mb`, `texture report` totals `boot`, `boot + <group>` for
@@ -103,10 +126,12 @@ hold, so the data maps of #365 need nothing more.
 
 A surface over its target is told the power-of-two size that lands closest at
 the same tiling, and, when it tiles, how many times less often to repeat it
-instead. A picture that repeats within itself exactly (its left half is its
+instead. Tiling is advised only where the UVs already repeat (past 1.05): an
+unwrap or an atlas can't. No advised size passes `max_texture`; a surface that
+would need more is told so. A picture that repeats within itself exactly (its left half is its
 right one) is told the one period that, tiled that much more often, is the same
-picture. A surface under its target is told to tile more often, or the smallest power
-of two that lands within the tolerance.
+picture. A surface under its target is told the smallest power of two that lands within
+the tolerance, and, when it tiles, to tile more often instead.
 
 ### 7. Defaults: a proposal, and what was measured
 

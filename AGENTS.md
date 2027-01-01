@@ -1775,6 +1775,8 @@ since #122.
     scene scale, screen area from the scene's cameras, resizing help).
   - **Read:** `model inspect`, `scene check` (warnings), `scene budget`, `texture report`
     (mip chains, totals per scene and group; fails over budget), Inspector on a selection.
+  - **Cost:** spreads once per mesh, surface and linear matrix, cameras culled by bounding
+    sphere; the editor reads a scene of more than 200 draws on a thread.
 - **Animation 2.0 (2026-10-24, ADR 0034, GitHub #65, the `animation` skill):** character
   logic as data, every target, no backend code (a graph's pose is an `AnimRef`).
   - **Clip metadata (manifest):** `events.<clip>` (TMDL `AEVT`; `sfx:x` carries

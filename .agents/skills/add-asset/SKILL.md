@@ -252,9 +252,11 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   would fix it), `texture report` (mip chains, `max_texture`, textures no scene camera
   can use, and boot, each group and each scene against the budget; it fails over
   budget), and the editor's Inspector on a selected model.
-- **Tile instead of enlarging.** A surface under its target is usually a tileable
-  that repeats too little: raise its UVs' repeats before painting a bigger image. A
-  texture over its target at the same tiling can halve until it lands.
+- **Tile instead of enlarging.** A tileable surface under its target usually repeats
+  too little: raise its UVs' repeats before painting a bigger image. A texture over its
+  target at the same tiling can halve until it lands. The help only offers tiling where
+  the UVs already repeat (an unwrap or an atlas can't) and never a size past
+  `max_texture`.
 - **What a texture costs, with its mip chain** (MiB):
 
   | Size | BC1 | BC7 / BC3 | RGBA8 |

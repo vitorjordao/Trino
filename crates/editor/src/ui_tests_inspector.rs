@@ -651,7 +651,9 @@ fn the_inspector_reads_the_selections_texel_density() {
             if declared { 3 } else { 0 }
         );
         if declared {
-            assert_eq!(h.query_all_by_label_contains("(+1 more)").count(), 3);
+            // Both crates are off on the PC and the Web; on the N64 they are
+            // on target, so nothing more is counted there.
+            assert_eq!(h.query_all_by_label_contains("(+1 more)").count(), 2);
         }
         leave_temp_project(&repo);
     }

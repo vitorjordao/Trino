@@ -173,7 +173,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
     // The levels the bake made of its model, and how large it is there.
     let base = app.doc.scene.get(path).and_then(|e| e.model.as_ref());
-    let made = base.map(|m| crate::panels::levels::made(&app.project, &m.path));
+    let made =
+        base.map(|m| crate::panels::levels::made(&app.project, &app.console_models.1, &m.path));
     let made = made.unwrap_or_default();
     let scale = place.map_or(1.0, |m| m.max_scale());
     let prop_choices = props::Choices {

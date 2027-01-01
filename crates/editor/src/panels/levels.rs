@@ -10,12 +10,14 @@ use trino_asset_pipeline::lods::{LevelReport, starts};
 use trino_asset_pipeline::simplify::{LockMode, LodGenDecl, MAX_GENERATED_LODS};
 use trino_scene::{LodAt, LodDef, Target};
 
-use crate::app::{App, Cmd};
+use crate::app::{App, Cmd, ConsoleModels};
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 
-/// The levels the bake made of `model` (`models/x`), the nearest first.
-pub fn made(project: &Project, model: &str) -> Vec<LevelReport> {
+/// The levels the bake made of `model` (`models/x`), the nearest first. A
+/// platform with a master of its own starts them by how far they are from
+/// that one, as `model inspect` says and its scenes do.
+pub fn made(project: &Project, consoles: &ConsoleModels, model: &str) -> Vec<LevelReport> {
     let Some(full) = project.models.get(model) else {
         return Vec::new();
     };
@@ -27,15 +29,23 @@ pub fn made(project: &Project, model: &str) -> Vec<LevelReport> {
     let errors = full.lods.as_ref().and_then(|l| l.errors().ok());
     let bounds = (full.min, full.max);
     let mut out: Vec<LevelReport> = of_it
-        .map(|(m, error)| LevelReport {
-            path: m.logical.clone(),
-            allowed: 0.0,
-            error,
-            tris: m.tris,
-            verts: m.verts,
-            bytes: m.tmdl.len(),
-            drawn: drawn.iter().any(|l| l.path == m.logical),
-            starts: starts(error, &bounds),
+        .map(|(m, error)| {
+            let mut from = starts(error, &bounds);
+            for (i, start) in from.iter_mut().enumerate() {
+                if let Some(own) = consoles.level_errors.get(&(start.0, m.id)) {
+                    *start = starts(*own, &bounds)[i];
+                }
+            }
+            LevelReport {
+                path: m.logical.clone(),
+                allowed: 0.0,
+                error,
+                tris: m.tris,
+                verts: m.verts,
+                bytes: m.tmdl.len(),
+                drawn: drawn.iter().any(|l| l.path == m.logical),
+                starts: from,
+            }
         })
         .collect();
     // (`x.lod1` to `x.lod6`: one digit, so their names are in order.)
@@ -87,7 +97,7 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, name: &str) {
         return;
     };
     let (full, baked) = (model.tris, model.lods.clone());
-    let levels = made(&app.project, &logical);
+    let levels = made(&app.project, &app.console_models.1, &logical);
     let top = ui.cursor().min;
     if app.inspect_focus.as_deref() == Some("lods") {
         let at = egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0));

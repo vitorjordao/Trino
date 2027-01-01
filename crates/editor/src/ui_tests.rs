@@ -3469,7 +3469,8 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
         app.project.models.contains_key("models/robot.lod3")
     });
     let project = &h.state().project;
-    let levels = crate::panels::levels::made(project, model);
+    let consoles = &h.state().console_models.1;
+    let levels = crate::panels::levels::made(project, consoles, model);
     assert_eq!(levels.len(), 3);
     assert!(levels[2].tris < project.models[model].tris, "{levels:?}");
     assert!(
@@ -3492,7 +3493,8 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
     wait(&mut h, "the levels go", &|app| {
         !app.project.models.contains_key("models/robot.lod1")
     });
-    assert!(crate::panels::levels::made(&h.state().project, model).is_empty());
+    let app = h.state();
+    assert!(crate::panels::levels::made(&app.project, &app.console_models.1, model).is_empty());
     leave_temp_project(&repo);
 }
 

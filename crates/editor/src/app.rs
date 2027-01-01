@@ -6921,18 +6921,34 @@ pub fn screenshot_from_env() -> Option<(u64, PathBuf)> {
 /// Console model bakes keyed by (target, model id): `Some` for a model
 /// with its own source on that console, `None` for one it does not bake
 /// (the tiers too: a model can be on the New 3DS only).
-pub type ConsoleModels = HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>;
+#[derive(Default)]
+pub struct ConsoleModels {
+    bakes: HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>,
+    /// How far a generated level of detail is from the mesh of that
+    /// platform's own master, metres (issue #376).
+    pub level_errors: HashMap<(trino_scene::Target, u32), f32>,
+}
+
+impl std::ops::Deref for ConsoleModels {
+    type Target = HashMap<(trino_scene::Target, u32), Option<Vec<u8>>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.bakes
+    }
+}
 
 /// The models whose console build differs from the PC's (see
 /// `App::console_models`); `cargo xtask scene budget` bakes each platform
 /// the same way.
 pub fn console_models(assets: &Path) -> ConsoleModels {
     use trino_scene::Target;
-    let mut out = ConsoleModels::new();
+    let mut all = ConsoleModels::default();
     let Ok(manifest) = pipeline::Manifest::load(&assets.join("manifest.toml")) else {
-        return out;
+        return all;
     };
+    let out = &mut all.bakes;
     for t in [
+        Target::Web,
         Target::N64,
         Target::N3ds,
         Target::N64Expanded,
@@ -6956,12 +6972,18 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             // Its own source there, or a model the PC doesn't bake at all
             // (a console's or a tier's only: the editor has no bake of it).
             if own.is_some() && (own != pc || !d.bakes_for(Target::Pc)) {
-                let blob = own.and_then(|src| pipeline::bake_model(&src, &d.options()).ok());
+                let made = own.and_then(|src| {
+                    pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
+                });
+                let (blob, error) = made.unzip();
+                if let Some(error) = error.flatten() {
+                    all.level_errors.insert((t, id), error);
+                }
                 out.insert((t, id), blob);
             }
         }
     }
-    out
+    all
 }
 
 /// Every impostor settings file under `assets/impostors/`, by name.
@@ -8012,7 +8034,46 @@ mod tests {
             .as_deref()
             .expect("on the New 3DS only: no PC bake to fall back on");
         assert_eq!(tris(new), tris(&coin_bake));
-        assert_eq!(m.len(), 10);
+        // The Web follows the PC where no list names it, and has no source
+        // of its own here.
+        assert!(!m.contains_key(&(Target::Web, pc_only)));
+        assert_eq!(m[&(Target::Web, new_only)], None);
+        assert_eq!(m.len(), 11);
+    }
+
+    /// A level starts on a platform with a master of its own by how far it is
+    /// from that one (#376): what `model inspect` says there.
+    #[test]
+    fn a_levels_start_follows_each_platforms_master() {
+        use trino_scene::Target;
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        for (sub, radius) in [("shared", 0.5), ("n64", 1.5)] {
+            let to = assets.join(sub).join("models");
+            std::fs::create_dir_all(&to).unwrap();
+            let ball = format!(
+                "(shape: Sphere(radius: {radius:?}), segments: 16, color: (90, 180, 160, 255))"
+            );
+            std::fs::write(to.join("ball.prim.ron"), ball).unwrap();
+        }
+        std::fs::write(
+            assets.join("manifest.toml"),
+            "version = 1\n\n[models.ball]\nfile = \"models/ball.prim.ron\"\n\
+             lods = { levels = 1, error = [0.05] }\n",
+        )
+        .unwrap();
+        let m = console_models(&assets);
+        let id = trino_core::asset_id("models/ball.lod1");
+        let own = m.level_errors[&(Target::N64, id)];
+        assert!(!m.level_errors.contains_key(&(Target::N3ds, id)));
+        let said = &pipeline::lods::report(&assets, "ball").unwrap()[0];
+        let start = |t| said.starts.iter().find(|s| s.0 == t).unwrap().1;
+        assert_ne!(own, said.error, "the two masters' levels are as far off");
+        // (Both consoles have 240 lines: the starts differ by the error alone.)
+        let pixels = 240.0 / (2.0 * 30f32.to_radians().tan());
+        let apart = (own - said.error) * pixels;
+        let got = start(Target::N64) - start(Target::N3ds);
+        assert!((got - apart).abs() < 0.02, "{got} {apart}");
     }
 
     #[test]

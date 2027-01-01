@@ -636,14 +636,26 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             continue;
         }
         let cut = cut(input.world, &item.matrix, decal, layers);
-        if let Some(&loose) = cut.loose.first() {
-            let other = &input.resolved.items[loose as usize].name;
-            say(format!(
+        // (What is not static is skipped. With nothing else under it the
+        // decal shows nothing, and that is refused.)
+        let loose = cut
+            .loose
+            .first()
+            .map(|&i| input.resolved.items[i as usize].name.as_str());
+        match (cut.tris(), loose) {
+            (0, Some(other)) => say(format!(
                 "the decal would lie on `{other}`, which is not `static` (make it static, or \
                  narrow the decal with `on`)"
-            ));
-        } else if cut.tris() == 0 {
-            say("the decal touches nothing".into());
+            )),
+            (0, None) => say("the decal touches nothing".into()),
+            (_, Some(other)) => out.warnings.push(Problem {
+                owner: item.owner.clone(),
+                message: format!(
+                    "{}: `{other}` is not `static`: the decal skips it",
+                    item.name
+                ),
+            }),
+            (_, None) => {}
         }
         if cut.tris() > most {
             say(format!(

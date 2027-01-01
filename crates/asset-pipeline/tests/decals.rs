@@ -508,6 +508,20 @@ fn what_a_decal_cannot_do_is_said() {
         ]
     );
 
+    // A loose thing beside a static wall is skipped: said, never refused.
+    let crate_ = "(name: \"crate\", transform: (pos: (2.0, 2.0, 0.1), rot: (0.0, 0.0, 0.0), \
+                  scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/post\"))),";
+    let m = made(dir.path(), &format!("{ROOM}{crate_}{mark}"));
+    assert_eq!(said(&m), [""; 0]);
+    assert_eq!(decals(&m.out).len(), 1);
+    let [warning] = &m.out.warnings[..] else {
+        panic!("{:?}", m.out.warnings);
+    };
+    assert_eq!(
+        warning.message,
+        "mark: `crate` is not `static`: the decal skips it"
+    );
+
     // 48 posts: 96 triangles, past the N64's 64 and within the PC's 256.
     let mut posts = String::new();
     for k in 0..48 {

@@ -23,7 +23,7 @@ pub fn made(project: &Project, model: &str) -> Vec<LevelReport> {
         let (of, error) = m.lod.as_ref()?;
         (of == model).then_some((m, *error))
     });
-    let drawn = project.model_lods().remove(model).unwrap_or_default();
+    let drawn = project.model_lods_of(model);
     let errors = full.lods.as_ref().and_then(|l| l.errors().ok());
     let bounds = (full.min, full.max);
     let mut out: Vec<LevelReport> = of_it

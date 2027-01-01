@@ -208,21 +208,38 @@ impl Project {
     pub fn model_lods(&self) -> BTreeMap<String, Vec<trino_scene::ModelLod>> {
         let mut out = BTreeMap::<String, Vec<_>>::new();
         for m in self.models.values() {
-            if let Some((of, error)) = &m.lod {
-                out.entry(of.clone())
-                    .or_default()
-                    .push(trino_scene::ModelLod {
-                        path: m.logical.clone(),
-                        error: *error,
-                        tris: m.tris,
-                    });
+            if let Some((of, _)) = &m.lod {
+                out.entry(of.clone()).or_default().push(m);
             }
         }
-        for (of, levels) in &mut out {
-            let full = self.models.get(of).map_or(usize::MAX, |m| m.tris);
-            *levels = pipeline::model::useful_levels(full, std::mem::take(levels));
-        }
-        out
+        let levels = |(of, levels): (String, Vec<&ModelAsset>)| {
+            let drawn = self.drawn_levels(&of, levels.into_iter());
+            (of, drawn)
+        };
+        out.into_iter().map(levels).collect()
+    }
+
+    /// [`model_lods`](Self::model_lods) of the model `of` alone: what a panel
+    /// asks on every frame.
+    pub fn model_lods_of(&self, of: &str) -> Vec<trino_scene::ModelLod> {
+        let its = |m: &&ModelAsset| m.lod.as_ref().is_some_and(|(o, _)| o == of);
+        self.drawn_levels(of, self.models.values().filter(its))
+    }
+
+    fn drawn_levels<'a>(
+        &self,
+        of: &str,
+        levels: impl Iterator<Item = &'a ModelAsset>,
+    ) -> Vec<trino_scene::ModelLod> {
+        let level = |m: &ModelAsset| {
+            Some(trino_scene::ModelLod {
+                path: m.logical.clone(),
+                error: m.lod.as_ref()?.1,
+                tris: m.tris,
+            })
+        };
+        let full = self.models.get(of).map_or(usize::MAX, |m| m.tris);
+        pipeline::model::useful_levels(full, levels.filter_map(level).collect())
     }
 
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).

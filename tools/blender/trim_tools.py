@@ -1,0 +1,433 @@
+# Trim sheets in Blender (issue #369, ADR 0125): map faces onto a strip by its
+# name, and see which strip each face is on. The layout is read from
+# `assets/trims/<layout>.trim.ron`, the file the engine checks against.
+#
+# Load:
+#   exec(open(r"<repo>/tools/blender/trim_tools.py", encoding="utf-8").read(), ns)
+#   layout = ns["load_layout"]("street")                  # a name (needs ns["REPO"]) or a path
+#   ns["map_faces"](obj, [0, 1, 2], "cornice", along="x", layout=layout)
+#   ns["report"](obj, layout)
+#
+# The gate stays `cargo xtask model inspect models/<name>`.
+import math
+import os
+
+import bpy
+from mathutils import Vector
+
+REPO = globals().get("REPO")
+
+
+# ---- the layout file ----
+
+class _Ron:
+    """The part of RON a layout is written in: structs and tuples in (), lists,
+    strings, numbers, bare words and comments."""
+
+    def __init__(self, text):
+        self.t, self.i = text, 0
+
+    def fail(self, why):
+        line = self.t.count("\n", 0, self.i) + 1
+        raise ValueError(f"line {line}: {why}")
+
+    def skip(self):
+        while self.i < len(self.t):
+            if self.t[self.i] in " \t\r\n":
+                self.i += 1
+            elif self.t.startswith("//", self.i):
+                end = self.t.find("\n", self.i)
+                self.i = len(self.t) if end < 0 else end
+            elif self.t.startswith("/*", self.i):
+                end = self.t.find("*/", self.i)
+                self.i = len(self.t) if end < 0 else end + 2
+            else:
+                return
+
+    def peek(self):
+        self.skip()
+        return self.t[self.i] if self.i < len(self.t) else ""
+
+    def eat(self, c):
+        if self.peek() != c:
+            self.fail(f"expected `{c}`")
+        self.i += 1
+
+    def word(self):
+        self.skip()
+        start = self.i
+        while self.i < len(self.t) and (self.t[self.i].isalnum() or self.t[self.i] == "_"):
+            self.i += 1
+        return self.t[start:self.i]
+
+    def value(self):
+        c = self.peek()
+        if c == '"':
+            return self.string()
+        if c == "[":
+            self.i += 1
+            out = []
+            while self.peek() != "]":
+                out.append(self.value())
+                if self.peek() == ",":
+                    self.i += 1
+                elif self.peek() != "]":
+                    self.fail("expected `,` or `]`")
+            self.i += 1
+            return out
+        if c == "(":
+            return self.group()
+        if c and (c.isdigit() or c in "+-."):
+            start = self.i
+            self.i += 1
+            while self.i < len(self.t) and (self.t[self.i].isalnum() or self.t[self.i] in "._+-"):
+                self.i += 1
+            text = self.t[start:self.i].replace("_", "")
+            return float(text) if any(k in text for k in ".eE") else int(text)
+        w = self.word()
+        if not w:
+            self.fail("expected a value")
+        if w in ("true", "false"):
+            return w == "true"
+        if self.peek() == "(":
+            return self.group()
+        return w
+
+    def string(self):
+        self.i += 1
+        out = []
+        while self.i < len(self.t) and self.t[self.i] != '"':
+            if self.t[self.i] == "\\" and self.i + 1 < len(self.t):
+                self.i += 1
+                out.append({"n": "\n", "t": "\t"}.get(self.t[self.i], self.t[self.i]))
+            else:
+                out.append(self.t[self.i])
+            self.i += 1
+        self.eat('"')
+        return "".join(out)
+
+    def group(self):
+        self.eat("(")
+        fields, items = {}, []
+        while self.peek() != ")":
+            start = self.i
+            name = self.word()
+            if name and self.peek() == ":":
+                self.i += 1
+                fields[name] = self.value()
+            else:
+                self.i = start
+                items.append(self.value())
+            if self.peek() == ",":
+                self.i += 1
+            elif self.peek() != ")":
+                self.fail("expected `,` or `)`")
+        self.i += 1
+        return fields if fields else tuple(items)
+
+
+def load_layout(name_or_path, repo=None):
+    """A layout as a dict: size, density, maps, strips (by name too), sheets."""
+    path = name_or_path
+    if not path.endswith(".trim.ron"):
+        root = repo or REPO or "."
+        path = os.path.join(root, "assets", "trims", f"{name_or_path}.trim.ron")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    try:
+        parser = _Ron(text)
+        if parser.peek() != "(":
+            parser.word()  # a struct name, which RON allows
+        data = parser.group()
+        strips = {}
+        for s in data["strips"]:
+            strips[s["name"]] = {
+                "name": s["name"], "y": int(s["y"]), "h": int(s["h"]),
+                "pad": int(s.get("pad", 0)), "use": s.get("use", "Flat"),
+            }
+        sheets = [{"color": s} if isinstance(s, str) else dict(s) for s in data["sheets"]]
+        return {
+            "name": os.path.basename(path)[: -len(".trim.ron")], "path": path,
+            "size": (int(data["size"][0]), int(data["size"][1])),
+            "density": float(data["density"]), "maps": list(data.get("maps", [])),
+            "strips": strips, "sheets": sheets,
+        }
+    except (KeyError, ValueError, IndexError, TypeError) as e:
+        raise ValueError(f"{path}: {e}") from e
+
+
+def _layout_of(layout):
+    if isinstance(layout, dict):
+        return layout
+    if layout:
+        return load_layout(layout)
+    folder = os.path.join(REPO or ".", "assets", "trims")
+    found = sorted(f for f in os.listdir(folder) if f.endswith(".trim.ron")) if os.path.isdir(folder) else []
+    if len(found) != 1:
+        raise ValueError(f"name the layout: {folder} has {len(found)}")
+    return load_layout(os.path.join(folder, found[0]))
+
+
+# ---- unfolding an island of faces into a strip ----
+
+def _islands(mesh, faces):
+    by_edge = {}
+    for f in faces:
+        for key in mesh.polygons[f].edge_keys:
+            by_edge.setdefault(key, []).append(f)
+    near = {f: [] for f in faces}
+    for key, fs in by_edge.items():
+        if len(fs) == 2:
+            a, b = fs
+            near[a].append((b, key))
+            near[b].append((a, key))
+    seen, out = set(), []
+    for f in faces:
+        if f in seen:
+            continue
+        stack, island = [f], []
+        seen.add(f)
+        while stack:
+            cur = stack.pop()
+            island.append(cur)
+            for nxt, _ in near[cur]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        out.append(sorted(island))
+    return out, near
+
+
+def _chain(mesh, island, near):
+    """The island as a row of quads, each joined to the next across opposite
+    edges: `(faces, rungs)` with one rung (two vertex indices) more than faces.
+    `None` when it is not one (a closed ring is cut at its first face)."""
+    if len(island) < 2 or any(len(mesh.polygons[f].vertices) != 4 for f in island):
+        return None
+    inside = set(island)
+    degree = {f: sum(1 for n, _ in near[f] if n in inside) for f in island}
+    if any(d > 2 for d in degree.values()):
+        return None
+    ends = [f for f in island if degree[f] == 1]
+    start = ends[0] if ends else island[0]
+    order, edges, prev, cur = [start], [], None, start
+    while True:
+        step = [(n, k) for n, k in near[cur] if n in inside and n != prev and n not in order]
+        if not step:
+            break
+        nxt, key = step[0]
+        edges.append(key)
+        order.append(nxt)
+        prev, cur = cur, nxt
+    if len(order) != len(island):
+        return None
+
+    def opposite(face, key):
+        rest = [v for v in mesh.polygons[face].vertices if v not in key]
+        return tuple(rest) if len(rest) == 2 else None
+
+    first = opposite(order[0], edges[0])
+    last = opposite(order[-1], edges[-1])
+    if first is None or last is None:
+        return None
+    rungs = [first, *edges, last]
+    # Consecutive rungs of a quad share no vertex.
+    if any(set(a) & set(b) for a, b in zip(rungs, rungs[1:])):
+        return None
+    return order, rungs
+
+
+def _axis(along):
+    return {"x": Vector((1, 0, 0)), "y": Vector((0, 1, 0)), "z": Vector((0, 0, 1))}[along.lstrip("-")] * (
+        -1.0 if along.startswith("-") else 1.0)
+
+
+def _straighten(mesh, world, normals, chain, direction):
+    """A row of quads as a straight band: u the length along its middle line,
+    v each rung's own half length either side. Curves and arches come out
+    straight."""
+    faces, rungs = chain
+    mids = [(world[a] + world[b]) * 0.5 for a, b in rungs]
+    if (mids[-1] - mids[0]).dot(direction) < 0:
+        faces, rungs, mids = faces[::-1], rungs[::-1], mids[::-1]
+    at = [0.0]
+    for a, b in zip(mids, mids[1:]):
+        at.append(at[-1] + (b - a).length)
+    uv = {}
+    for k, face in enumerate(faces):
+        normal = normals[face]
+        tangent = (mids[k + 1] - mids[k]).normalized()
+        up = normal.cross(tangent).normalized()
+        for end in (k, k + 1):
+            a, b = rungs[end]
+            half = (world[a] - world[b]).length * 0.5
+            top = a if (world[a] - mids[end]).dot(up) >= 0 else b
+            for v in (a, b):
+                uv[(face, v)] = Vector((at[end], half if v == top else -half))
+    return uv
+
+
+def _unfold(mesh, world, normals, island, near, direction):
+    """Every face flat in one plane, lengths kept, joined along the edges it
+    was walked through: u along `direction` on the first face, v up from it."""
+    first = island[0]
+    # The face the direction lies in best starts.
+    first = max(island, key=lambda f: 1.0 - abs(normals[f].dot(direction)))
+    normal = normals[first]
+    u = direction - normal * direction.dot(normal)
+    if u.length < 1e-6:
+        raise ValueError(f"face {first} is square to the direction: pick another `along`")
+    u.normalize()
+    v = normal.cross(u).normalized()
+    uv = {}
+    for i in mesh.polygons[first].vertices:
+        uv[(first, i)] = Vector((world[i].dot(u), world[i].dot(v)))
+    done, queue = {first}, [first]
+    inside = set(island)
+    while queue:
+        cur = queue.pop(0)
+        for nxt, key in near[cur]:
+            if nxt not in inside or nxt in done:
+                continue
+            a, b = key
+            ua, ub = uv[(cur, a)], uv[(cur, b)]
+            n = normals[nxt]
+            ex = (world[b] - world[a]).normalized()
+            ey = n.cross(ex)
+            gx = (ub - ua).normalized()
+            # Counter-clockwise from the face's outside stays so on the plane.
+            gy = Vector((-gx.y, gx.x))
+            for i in mesh.polygons[nxt].vertices:
+                d = world[i] - world[a]
+                uv[(nxt, i)] = ua + gx * d.dot(ex) + gy * d.dot(ey)
+            done.add(nxt)
+            queue.append(nxt)
+    return uv
+
+
+def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="center",
+              offset=0.0, straighten=True):
+    """Put `faces` (polygon indices) of `obj` on the strip `strip`.
+
+    Each connected island is flattened, its length running along `along`
+    ("x", "y", "z", "-x"...; world axes) and laid along the sheet. `fit`:
+    "auto" maps at the layout's density, shrinking a face too tall for the
+    strip without stretching it, and fills a `Bevel` strip whatever the face's
+    width; "fill" takes the strip's whole height; "density" keeps the density
+    and fails when it does not fit. `align` ("center", "top", "bottom") places
+    a face shorter than the strip. `offset` is metres along the sheet.
+
+    Returns what it did: pixels per metre along and across, per island."""
+    layout = _layout_of(layout)
+    if strip not in layout["strips"]:
+        raise ValueError(f"no strip `{strip}` in `{layout['name']}` (there are: {', '.join(layout['strips'])})")
+    s = layout["strips"][strip]
+    width, height = layout["size"]
+    density = layout["density"]
+    top, bottom = s["y"] + s["pad"], s["y"] + s["h"] - s["pad"]
+    if obj.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    mesh = obj.data
+    faces = [f if isinstance(f, int) else f.index for f in faces]
+    if not faces:
+        return []
+    layer = mesh.uv_layers.active or mesh.uv_layers.new(name="UVMap")
+    matrix = obj.matrix_world
+    world = [matrix @ v.co for v in mesh.vertices]
+    turn = matrix.to_3x3().inverted_safe().transposed()
+    flip = -1.0 if matrix.to_3x3().determinant() < 0 else 1.0
+    normals = {f: (turn @ mesh.polygons[f].normal).normalized() * flip for f in faces}
+    direction = _axis(along)
+    islands, near = _islands(mesh, faces)
+    done = []
+    for island in islands:
+        chain = _chain(mesh, island, near) if straighten else None
+        if chain:
+            uv = _straighten(mesh, world, normals, chain, direction)
+        else:
+            uv = _unfold(mesh, world, normals, island, near, direction)
+        lo_u = min(p.x for p in uv.values())
+        lo_v = min(p.y for p in uv.values())
+        hi_v = max(p.y for p in uv.values())
+        tall = hi_v - lo_v
+        room = (bottom - top) / density
+        if tall <= 0:
+            raise ValueError(f"faces {island[:4]} have no height across `{along}`")
+        fill = fit == "fill" or (fit == "auto" and s["use"] == "Bevel") or abs(tall - room) <= 0.02 * room
+        if fill:
+            du, dv = density, (bottom - top) / tall
+        elif tall <= room:
+            du = dv = density
+        elif fit == "density":
+            raise ValueError(f"faces {island[:4]} are {tall:.3f} m tall, strip `{strip}` holds {room:.3f} m")
+        else:
+            du = dv = density * room / tall
+        rows = tall * dv
+        spare = (bottom - top) - rows
+        start = top + {"top": 0.0, "center": spare * 0.5, "bottom": spare}[align]
+        for f in island:
+            poly = mesh.polygons[f]
+            for loop in poly.loop_indices:
+                p = uv[(f, mesh.loops[loop].vertex_index)]
+                px = (p.x - lo_u + offset) * du
+                row = min(max(start + (hi_v - p.y) * dv, top), bottom)
+                layer.data[loop].uv = (px / width, 1.0 - row / height)
+        done.append({"faces": island, "along_px_m": du, "across_px_m": dv, "straightened": bool(chain)})
+    mesh.update()
+    return done
+
+
+def report(obj, layout=None):
+    """The faces of `obj` by the strip their UVs are on, and those across two,
+    in padding or on none. The same rules as `model inspect`."""
+    layout = _layout_of(layout)
+    height = layout["size"][1]
+    mesh = obj.data
+    layer = mesh.uv_layers.active
+    if layer is None:
+        raise ValueError(f"{obj.name} has no UVs")
+    out = {"strips": {n: [] for n in layout["strips"]}, "across": [], "padding": [], "outside": []}
+    for poly in mesh.polygons:
+        rows = [(1.0 - layer.data[i].uv[1]) * height for i in poly.loop_indices]
+        turns = math.floor(sum(rows) / len(rows) / height)
+        rows = [r - turns * height for r in rows]
+        lo, hi = min(rows), max(rows)
+        touched = []
+        for turn in (-height, 0, height):
+            for s in layout["strips"].values():
+                a, b = s["y"] + turn, s["y"] + s["h"] + turn
+                if min(hi, b) - max(lo, a) > 0.5 and (s["name"], turn) not in touched:
+                    touched.append((s["name"], turn))
+        if not touched:
+            out["outside"].append(poly.index)
+            continue
+        if len(touched) > 1:
+            out["across"].append((poly.index, [t[0] for t in touched]))
+            continue
+        name, turn = touched[0]
+        s = layout["strips"][name]
+        if lo < s["y"] + s["pad"] + turn - 0.5 or hi > s["y"] + s["h"] - s["pad"] + turn + 0.5:
+            out["padding"].append((poly.index, name))
+            continue
+        out["strips"][name].append(poly.index)
+    lines = [f"{obj.name} on `{layout['name']}`"]
+    lines += [f"  {n}: {len(f)} faces" for n, f in out["strips"].items() if f]
+    lines += [f"  face {f} lies across {' and '.join(n)}" for f, n in out["across"]]
+    lines += [f"  face {f} uses the padding of {n}" for f, n in out["padding"]]
+    lines += [f"  face {f} is on no strip" for f in out["outside"]]
+    print("\n".join(lines))
+    return out
+
+
+def sheet_material(sheet_png, name):
+    """A material that shows a sheet in Blender and exports under `name`, which
+    the manifest's `textures = { <name> = "sprites/x" }` maps to the sheet."""
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    m.use_nodes = True
+    nodes = m.node_tree.nodes
+    bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+    tex = next((n for n in nodes if n.type == "TEX_IMAGE"), None) or nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(os.path.abspath(sheet_png), check_existing=True)
+    bsdf.inputs["Roughness"].default_value = 1.0
+    m.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    return m

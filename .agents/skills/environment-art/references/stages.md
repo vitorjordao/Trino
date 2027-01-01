@@ -265,7 +265,9 @@ cargo xtask physics query scenes/hill.scene.ron --drop -2.7,20,-2.1
 ```
 
   The floor must be over the highest answer (or the ground comes in), and floor − foundation
-  under the lowest, with 1 m to spare. Nothing checks this for you yet.
+  under the lowest, with 1 m to spare. Nothing checks this for you yet. The
+  editor's Drop to surface and its surface snap are for small things: they stand the lowest
+  point on the ground, and a house's lowest point is its foundation.
 - **Break the copies:** turn a house 3 to 10°, move it off the line, change one thing of each
   neighbour: height (a longer foundation shows), roof color, which side the door is. No two
   equal houses side by side, and no same stain twice in a picture.

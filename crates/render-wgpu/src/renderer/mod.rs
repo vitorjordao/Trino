@@ -43,6 +43,7 @@ mod shadow_map;
 mod sky;
 mod stereo;
 mod sun_casters;
+mod sway;
 mod take_over;
 mod toon;
 mod tri2d;
@@ -900,6 +901,10 @@ pub struct PcRenderer {
     water_state: WaterState,
     water_sets: water::WaterSets,
     water: WaterGpu,
+    /// This frame's wind (`set_wind`) and how much the next draws move with
+    /// it (`set_sway`, in steps); both cleared at `begin_frame`.
+    wind: Option<trino_core::wind::WindFrame>,
+    sway: u8,
     /// The T&L's working memory for per-pixel lit draws.
     surf_scratch: Box<SurfaceScratch>,
     camera: Camera3,
@@ -3425,6 +3430,8 @@ impl PcRenderer {
             blend_copies: false,
             msaa_sampled: false,
             water_state: WaterState::NONE,
+            wind: None,
+            sway: 0,
             water_sets: water::WaterSets::default(),
             water,
             shadows: ShadowFrame::OFF,
@@ -3874,11 +3881,17 @@ impl PcRenderer {
         if self.map_casters.len() == sun && self.lamp_casters.len() == lamp {
             return;
         }
+        let sway = self.map_casters[sun..]
+            .iter()
+            .chain(&self.lamp_casters[lamp..])
+            .find_map(|c| c.sway);
+        let root = sway::root_of(matrix);
         let own = &mut self.map_own;
         let (point, first) = (own.points.len(), own.indices.len());
         own.points.extend(mesh.vertices.iter().map(|v| {
             let w = matrix.transform_point(v.position);
-            [w.x, w.y, w.z]
+            let w = [w.x, w.y, w.z];
+            sway.map_or(w, |s| s.moved(root, w))
         }));
         if self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
             let to_world = matrix.normal_map();
@@ -7127,7 +7140,8 @@ impl PcRenderer {
                         && (job.cutoff.is_some() || !job.texture.is_some_and(clear));
                     if !whole {
                         // (A pose, or a swell, takes it out of its sphere.)
-                        let still = mesh.joint_count() == 0 && job.swell.is_none();
+                        let still =
+                            mesh.joint_count() == 0 && job.swell.is_none() && job.sway.is_none();
                         let (c, r) = gpu_tnl::placed_sphere(&mesh, &job.matrix);
                         let c = ctx.view_point(c);
                         let r = if still { r } else { f32::INFINITY };
@@ -7546,6 +7560,30 @@ impl PcRenderer {
         self.pending_shadow = shadow;
     }
 
+    /// The sway of a draw (`set_wind`, `set_sway`) where it may move: a mesh
+    /// without a skeleton, not a water or a liquid, not flat-shaded (its face
+    /// normals are the rest pose's) and without a toon outline (the hull
+    /// stands).
+    fn sway_of(&self, mesh: &Mesh, params: &ModelParams) -> Option<sway::Sway> {
+        let frame = self.wind?;
+        let still = self.sway == 0
+            || mesh.joint_count() != 0
+            || params.water.is_some()
+            || params.layers.liquid().is_some()
+            || params.shading == trino_core::Shading::Flat
+            || toon_of(&self.toons, params.layers.0).is_some_and(|t| t.outline.is_some());
+        (!still).then_some(sway::Sway {
+            frame,
+            steps: self.sway,
+        })
+    }
+
+    /// The wind the GPU T&L's next draws read (zero without one: no draw
+    /// names a sway then).
+    fn wind_rows(&self) -> [[f32; 4]; 3] {
+        self.wind.map_or([[0.0; 4]; 3], |f| f.rows())
+    }
+
     /// The shadow `params.shadow` casts for a draw of `model` at `matrix`
     /// (ADR 0025): a blob or a planar shadow into the batch's shadow
     /// bucket. Every profile draws them like its console.
@@ -7563,10 +7601,13 @@ impl PcRenderer {
         {
             let mesh = Mesh::from_layout(tmdl, layout);
             let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+            let sway = self.sway_of(&mesh, params);
+            let mesh = sway.map_or(mesh, |s| s.bounds(mesh, matrix));
             let sphere = caster_sphere(&mesh, matrix, self.caps.any_scale);
             let cuts = self.caster_cuts(model, params);
             lamp_cuts = Some(cuts.clone());
             self.lamp_casters.push(MapCaster {
+                sway,
                 model: model.0,
                 matrix: *matrix,
                 anim: params.anim,
@@ -7605,6 +7646,8 @@ impl PcRenderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+        let sway = self.sway_of(&mesh, params);
+        let mesh = sway.map_or(mesh, |s| s.bounds(mesh, matrix));
         let sphere = caster_sphere(&mesh, matrix, self.caps.any_scale);
         // A mirrored caster flattens from the faces it shows (the console
         // profiles draw it as their console does).
@@ -7674,6 +7717,7 @@ impl PcRenderer {
                 // (A model of several surfaces has one double-sided or not.)
                 let both = params.double_sided || self.cast_surfaces.iter().any(|p| p.double_sided);
                 self.map_casters.push(MapCaster {
+                    sway,
                     model: model.0,
                     matrix: *matrix,
                     anim: params.anim,
@@ -7836,13 +7880,18 @@ impl PcRenderer {
             geometry_state(&mut state, c.model, rev, &c.matrix, joints);
             state.push(cuts.len() as u32);
             state.extend(cuts.iter().flat_map(shadow_map::CasterCut::state));
+            if let Some(s) = c.sway {
+                s.state(&mut state);
+            }
             if let Some((p, both)) = pull {
                 let l = p.to_light;
                 state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
                 state.push(both as u32);
             }
             sun.add(&state, limit, |out| {
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
+                world_triangles(
+                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, pull,
+                )
             });
         }
         self.map_world = world;
@@ -7925,6 +7974,9 @@ impl PcRenderer {
                 geometry_state(&mut s, c.model, rev, &c.matrix, &joints[..n]);
                 s
             };
+            if let Some(s) = c.sway.filter(|_| c.own.is_none()) {
+                s.state(&mut state);
+            }
             // Its holes: another picture in the texture is another caster.
             state.push(c.cuts.len() as u32);
             for cut in &self.map_cuts[c.cuts.clone()] {
@@ -8671,7 +8723,9 @@ impl PcRenderer {
                     return;
                 };
                 let mesh = Mesh::from_layout(tmdl, layout);
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, None);
+                world_triangles(
+                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, None,
+                );
             };
             let lamps = (!lamp_marks.is_empty()).then_some(linear::LampFrame {
                 marks: &lamp_marks,
@@ -10184,6 +10238,7 @@ impl PcRenderer {
             eye,
         );
         let _pipes = pipes::scope(&self.pipe_entry);
+        let wind = self.wind_rows();
         let gpu = self.gpu.get_or_insert_with(|| {
             new_gpu_tnl(
                 &self.device,
@@ -10191,6 +10246,7 @@ impl PcRenderer {
                 self.webgl2,
             )
         });
+        gpu.set_wind(wind);
         if !resident {
             let t0 = Instant::now();
             gpu.upload_mesh(&self.device, &self.queue, key, &mesh);
@@ -10662,6 +10718,8 @@ impl Renderer for PcRenderer {
         self.linear_sets.clear();
         self.base_lit = 0;
         self.water_state = WaterState::NONE;
+        self.wind = None;
+        self.sway = 0;
         self.layer_phases.begin_frame();
         self.water_sets.clear();
         self.shadows.clear();
@@ -11299,6 +11357,18 @@ impl Renderer for PcRenderer {
         self.water_state = WaterState::new(time, ripples, cap);
     }
 
+    fn set_wind(&mut self, time: f32, wind: Option<&trino_core::wind::Wind>) {
+        // (A console's profile has no sway, as its console: nothing to record
+        // for a stereo replay either.)
+        self.wind = wind
+            .filter(|w| self.caps.wind_sway && (w.strength > 0.0 || w.flutter > 0.0))
+            .map(|w| w.at_time(time));
+    }
+
+    fn set_sway(&mut self, response: f32) {
+        self.sway = trino_core::wind::sway_steps(response);
+    }
+
     fn draw_model(
         &mut self,
         model: ModelId,
@@ -11508,6 +11578,7 @@ impl Renderer for PcRenderer {
                     set,
                 );
                 let _pipes = pipes::scope(&self.pipe_entry);
+                let wind = self.wind_rows();
                 let gpu = self.gpu.get_or_insert_with(|| {
                     new_gpu_tnl(
                         &self.device,
@@ -11515,6 +11586,7 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
+                gpu.set_wind(wind);
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
                     if !self
@@ -11579,6 +11651,7 @@ impl Renderer for PcRenderer {
                     painted: false,
                     whole: false,
                     swell: None,
+                    sway: None,
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
@@ -11637,6 +11710,9 @@ impl Renderer for PcRenderer {
             self.tag_pending(before, added, texkey);
             return;
         }
+        // The wind (issue #374): the sphere takes every place it goes to.
+        let sway = self.sway_of(&mesh, params);
+        let mesh = sway.map_or(mesh, |s| s.bounds(mesh, matrix));
         let before = self.pending_tris.len();
         let per_pixel = self.caps.light_tier == LightTier::PerPixel;
         let offset = params.uv_scroll.offset(self.water_state.time);
@@ -11750,6 +11826,7 @@ impl Renderer for PcRenderer {
                 && decided == Err(PcGpuReject::TextureAlpha)
                 && mesh.joint_count() == 0
                 && liquid.is_none()
+                && sway.is_none()
             {
                 let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
                 let shape = match &self.dyn_shape {
@@ -11814,9 +11891,11 @@ impl Renderer for PcRenderer {
                 let inst = gpu_tnl::painted_instance(inst, painted);
                 let inst = gpu_tnl::whole_instance(inst, whole);
                 let inst = gpu_tnl::swelling_instance(inst, swell.is_some());
+                let inst = gpu_tnl::swaying_instance(inst, sway.map_or(0, |s| s.steps));
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let inst = moded_instance(inst, drawn, linear.is_some(), cutout, cutoff);
                 let _pipes = pipes::scope(&self.pipe_entry);
+                let wind = self.wind_rows();
                 let gpu = self.gpu.get_or_insert_with(|| {
                     new_gpu_tnl(
                         &self.device,
@@ -11824,6 +11903,7 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
+                gpu.set_wind(wind);
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
                     if !self
@@ -11946,6 +12026,7 @@ impl Renderer for PcRenderer {
                 painted: false,
                 whole: false,
                 swell: None,
+                sway: None,
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
@@ -11977,6 +12058,7 @@ impl Renderer for PcRenderer {
                 painted,
                 whole,
                 swell,
+                sway,
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
@@ -12315,6 +12397,8 @@ impl Renderer for PcRenderer {
                 let whole = liquid.is_some_and(|l| l.painted);
                 let own_colors = mesh;
                 let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
+                let sway = self.sway_of(&mesh, &p);
+                let mesh = sway.map_or(mesh, |s| s.bounds(mesh, &i.matrix));
                 let unlit = p.shading == trino_core::Shading::Unlit;
                 let reach = if per_pixel && !unlit && !self.locals.is_empty() {
                     lights::reach_mask(&mesh, &i.matrix, self.locals.as_slice())
@@ -12402,6 +12486,7 @@ impl Renderer for PcRenderer {
                     let swells =
                         mesh.joint_count() == 0 && liquid.is_some_and(|l| l.swell.is_some());
                     let inst = gpu_tnl::swelling_instance(inst, swells);
+                    let inst = gpu_tnl::swaying_instance(inst, sway.map_or(0, |s| s.steps));
                     let time = self.water_state.time;
                     let toon = ramp && lit;
                     let phase = match liquid {
@@ -12534,6 +12619,7 @@ impl Renderer for PcRenderer {
                 painted: false,
                 whole: false,
                 swell: None,
+                sway: None,
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
@@ -12917,6 +13003,8 @@ fn clip_at(scissor: Option<trino_core::Rect>, shift: f32) -> Option<batch::Clip>
 
 /// A caster of the Map tier: what the light pass draws of it.
 struct MapCaster {
+    /// The wind that moves it.
+    sway: Option<sway::Sway>,
     model: u32,
     matrix: Mat34,
     anim: Option<trino_core::AnimRef>,
@@ -13004,10 +13092,12 @@ fn own_triangles(
 /// the parts in `cuts` with their holes. Each vertex is placed once, in
 /// `world` (scratch): a triangle list names one about six times. `pull`: as
 /// [`own_triangles`]'.
+#[allow(clippy::too_many_arguments)]
 fn world_triangles(
     mesh: &Mesh,
     joints: &[Mat34],
     matrix: &Mat34,
+    sway: Option<sway::Sway>,
     cuts: &[shadow_map::CasterCut],
     world: &mut Vec<[f32; 3]>,
     out: &mut shadow_map::CasterTris,
@@ -13024,6 +13114,12 @@ fn world_triangles(
         let w = matrix.transform_point(p);
         [w.x, w.y, w.z]
     }));
+    if let Some(s) = sway {
+        let root = sway::root_of(matrix);
+        for p in world.iter_mut() {
+            *p = s.moved(root, *p);
+        }
+    }
     if let Some((pull, both)) = pull {
         let to_world = matrix.normal_map();
         let normals: Vec<_> = (0..mesh.vertex_count)

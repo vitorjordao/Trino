@@ -106,6 +106,7 @@ pub mod vis;
 pub mod voices;
 pub mod vorbis;
 pub mod water;
+pub mod wind;
 
 pub use access::{
     AccessBlob, AccessData, AccessSettings, CameraFx, CaptionMode, CaptionPlace, CaptionStyle,

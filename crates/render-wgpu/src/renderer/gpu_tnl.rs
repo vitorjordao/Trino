@@ -122,6 +122,12 @@ struct MeshCtx {
     rim: [f32; 4],
     /// The camera's world position (the rim's view direction).
     eye: [f32; 4],
+    /// The world's x and z axes in view space, beside `view_up`: what a
+    /// swayed vertex moves along.
+    view_x: [f32; 4],
+    view_z: [f32; 4],
+    /// The wind ([`trino_core::wind::WindFrame::rows`]), zero without one.
+    wind: [[f32; 4]; 3],
 }
 
 /// Joint matrices of one draw: up to 128 joints × 3 rows (`Joints`, issue
@@ -161,6 +167,10 @@ const FLAG_SWELL: u32 = 1 << 31;
 const FLAG_SKEWED: u32 = 1 << 16;
 const FLAG_REWOUND: u32 = 1 << 17;
 const FLAG_MULTIPLY: u32 = 1 << 18;
+/// Beside them, in 4 bits: how much the copy moves with the wind
+/// ([`swaying_instance`]), 0 not at all.
+const SWAY_SHIFT: u32 = 19;
+const SWAY_MASK: u32 = 15 << SWAY_SHIFT;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
@@ -383,6 +393,13 @@ pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance
     inst
 }
 
+/// The copy of a draw that moves with the wind, `steps` of 15
+/// (`trino_core::wind::sway_steps`); 0 leaves it still.
+pub fn swaying_instance(mut inst: GpuInstance, steps: u8) -> GpuInstance {
+    inst.misc[3] |= (steps as u32) << SWAY_SHIFT & SWAY_MASK;
+    inst
+}
+
 /// The copy of a multiply draw (`Blend::Multiply`, ADR 0085): the fog fades
 /// its alpha instead of tinting it. (The linear tier fogs per pixel.)
 pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
@@ -483,6 +500,10 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
             let e = ctx.camera().eye;
             [e.x, e.y, e.z, 0.0]
         },
+        view_x: [view.m[0][0], view.m[1][0], view.m[2][0], 0.0],
+        view_z: [view.m[0][2], view.m[1][2], view.m[2][2], 0.0],
+        // (The frame's, set by `draw`.)
+        wind: [[0.0; 4]; 3],
     }
 }
 
@@ -769,6 +790,8 @@ pub struct GpuTnl {
     /// order and draw calls.
     ctxs: Vec<MeshCtx>,
     last_ctx: Option<MeshCtx>,
+    /// The wind the next draws read.
+    wind: [[f32; 4]; 3],
     /// The frame's joint blocks, one after another: each starts at the
     /// device's offset alignment and holds its draw's joints' rows (block 0,
     /// at 0, is the identity). [`GpuDraw::joints`] is a block's byte offset.
@@ -997,6 +1020,7 @@ impl GpuTnl {
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
+            wind: [[0.0; 4]; 3],
             joint_rows: identity_rows(),
             joint_last: 0,
             instances: Vec::new(),
@@ -1438,6 +1462,11 @@ impl GpuTnl {
         self.opaque_done = false;
     }
 
+    /// The wind of the draws that follow.
+    pub fn set_wind(&mut self, rows: [[f32; 4]; 3]) {
+        self.wind = rows;
+    }
+
     /// Record a draw of `instances` copies of `key.mesh` with `ctx`. A
     /// translucent, additive or water draw becomes one item per copy, each with the
     /// view depth it sorts by.
@@ -1445,7 +1474,10 @@ impl GpuTnl {
         if instances.is_empty() {
             return;
         }
-        let c = mesh_ctx(ctx);
+        let c = MeshCtx {
+            wind: self.wind,
+            ..mesh_ctx(ctx)
+        };
         if self.last_ctx != Some(c) {
             self.ctxs.push(c);
             self.last_ctx = Some(c);
@@ -1558,7 +1590,8 @@ impl GpuTnl {
                 // (A copy has one place in the order, whatever its size.)
                 // A pose, or a swell, takes a copy out of its sphere: it is
                 // anywhere on the picture, at its own place in the order.
-                let swells = self.pending_inst[d.first as usize].misc[2] & FLAG_SWELL != 0;
+                let copy = &self.pending_inst[d.first as usize];
+                let swells = copy.misc[2] & FLAG_SWELL != 0 || copy.misc[3] & SWAY_MASK != 0;
                 let still = d.joints == 0 && !swells;
                 let radius = if still { d.radius } else { f32::INFINITY };
                 let mut reach = Reach::of_sphere(ctx, d.order, d.center, radius);
@@ -2705,7 +2738,7 @@ mod tests {
         // InstIn: two 3x4 matrices and two uvec4.
         assert_eq!(INSTANCE_STRIDE, 128);
         // Ten vec4f: #181 added the ground, the rim and the eye.
-        assert_eq!(core::mem::size_of::<MeshCtx>(), 160);
+        assert_eq!(core::mem::size_of::<MeshCtx>(), 240);
         assert_eq!(core::mem::size_of::<JointBlock>(), 6144);
         assert_eq!(identity_rows()[..], Mat34::IDENTITY.m[..]);
     }

@@ -1473,6 +1473,21 @@ pub trait Renderer {
     /// lights: set it every frame, before the water draws.
     fn set_water(&mut self, _time: f32, _ripples: &[crate::water::Ripple]) {}
 
+    /// The wind of this frame ([`crate::wind`], issue #374): `time` in
+    /// seconds moves its gusts. Draws move only by what
+    /// [`set_sway`](Self::set_sway) gives them. **Cleared at `begin_frame`**
+    /// (`None`: no wind), like the water. Where [`Caps::wind_sway`] is true
+    /// (PC native and the Web); elsewhere plants stand still.
+    fn set_wind(&mut self, _time: f32, _wind: Option<&crate::wind::Wind>) {}
+
+    /// How much the following 3D draws move with the wind of
+    /// [`set_wind`](Self::set_wind): 0 (the default) not at all, 1 fully, in
+    /// steps of 1/15 ([`crate::wind::sway_steps`]). The draw's root is its
+    /// matrix's translation, and shadows move with it. Skinned meshes and
+    /// water stand. **Cleared at `begin_frame`** (0). Does not end the 3D
+    /// batch.
+    fn set_sway(&mut self, _response: f32) {}
+
     /// Draw a 3D model (vertex-lit, engine-side T&L — see `render3d`).
     ///
     /// Models drawn back-to-back form a batch: the backend depth-sorts all

@@ -317,6 +317,10 @@ pub struct Caps {
     /// consoles (and the PC's console profiles), which keep the fixed 0.5
     /// cutout, front/both culling and alpha/additive blending.
     pub draw_modes: bool,
+    /// Draws given a sway move with the frame's wind (issue #374,
+    /// [`crate::wind`], [`crate::Renderer::set_sway`]): PC native and the
+    /// Web. Elsewhere plants stand still.
+    pub wind_sway: bool,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -489,6 +493,7 @@ impl Caps {
         any_scale: false,
         draw_order: false,
         draw_modes: false,
+        wind_sway: false,
         sprite_filter: false,
         cursor_control: false,
         toon: false,
@@ -571,6 +576,7 @@ impl Caps {
         any_scale: false,
         draw_order: false,
         draw_modes: false,
+        wind_sway: false,
         sprite_filter: false,
         cursor_control: false,
         toon: false,
@@ -653,6 +659,7 @@ impl Caps {
         any_scale: true,
         draw_order: true,
         draw_modes: true,
+        wind_sway: true,
         sprite_filter: true,
         cursor_control: true,
         toon: true,
@@ -724,6 +731,7 @@ impl Caps {
         any_scale: true,
         draw_order: true,
         draw_modes: true,
+        wind_sway: true,
         sprite_filter: true,
         cursor_control: true,
         toon: true,

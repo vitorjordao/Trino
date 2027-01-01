@@ -54,6 +54,17 @@ struct MeshCtx {
     rim: vec4<f32>,
     // xyz: the camera in world space.
     eye: vec4<f32>,
+    // xyz: the world's x and z axes in view space, beside `view_up`.
+    view_x: vec4<f32>,
+    view_z: vec4<f32>,
+    // The wind (`trino_core::wind::WindFrame::rows`): xy direction, z
+    // strength, w gust.
+    wind: vec4<f32>,
+    // xy: how far the gusts have travelled, in cells; z: cells per metre; w:
+    // flutter.
+    gusts: vec4<f32>,
+    // x: the flutter's clock, turns.
+    wind_clock: vec4<f32>,
 };
 
 @group(2) @binding(0) var<uniform> ctx: MeshCtx;
@@ -125,6 +136,9 @@ const FLAG_DECAL: u32 = 128u;
 const FLAG_SKEWED: u32 = 65536u;
 const FLAG_REWOUND: u32 = 131072u;
 const FLAG_MULTIPLY: u32 = 262144u;
+// Also of `misc.w`: how much the copy moves with the wind, 0..15.
+const SWAY_SHIFT: u32 = 19u;
+const SWAY_MASK: u32 = 15u;
 // `Caps::depth_step` of the PC and the Web.
 const DEPTH_STEP: f32 = 1.0 / 4194304.0;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
@@ -211,6 +225,56 @@ fn posed(j: u32, inst: InstIn, pos: vec3<f32>, n: vec3<f32>) -> Posed {
     return out;
 }
 
+// The wind's sway (issue #374): `trino_core::wind::WindFrame`, the CPU
+// reference, names each of these.
+
+// `lattice`: a value 0..1 per point of the gust field.
+fn sway_lattice(i: vec2<i32>) -> f32 {
+    var h = (bitcast<u32>(i.x) * 0x8DA6B343u) ^ (bitcast<u32>(i.y) * 0xD8163841u);
+    h = (h ^ (h >> 13u)) * 0x5BD1E995u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0xFFFFu) / 65535.0;
+}
+
+// `WindFrame::gust_at`.
+fn sway_gust(at: vec2<f32>) -> f32 {
+    let q = at * ctx.gusts.z - ctx.gusts.xy;
+    let cell = floor(q);
+    let i = vec2<i32>(cell);
+    let t = q - cell;
+    let s = t * t * (3.0 - 2.0 * t);
+    let a = sway_lattice(i);
+    let b = sway_lattice(i + vec2<i32>(1, 0));
+    let c = sway_lattice(i + vec2<i32>(0, 1));
+    let d = sway_lattice(i + vec2<i32>(1, 1));
+    let near = a + (b - a) * s.x;
+    let far = c + (d - c) * s.x;
+    return 1.0 + ctx.wind.w * (2.0 * (near + (far - near) * s.y) - 1.0);
+}
+
+// `water::sin_turns`.
+fn sway_sin(t: f32) -> f32 {
+    let u = 2.0 * fract(t + 0.5) - 1.0;
+    let y = 4.0 * u * (1.0 - abs(u));
+    return 0.225 * (y * abs(y) - y) + y;
+}
+
+// `WindFrame::sway`: how far the world point `p` of a plant rooted at `root`
+// moves, by a response of 0..1.
+fn sway_offset(root: vec3<f32>, p: vec3<f32>, r: f32) -> vec3<f32> {
+    let h = max(p.y - root.y, 0.0);
+    let lean = ctx.wind.z * sway_gust(root.xz) * r * (h * h / (h + 0.5));
+    let mask = min(h / 0.25, 1.0);
+    let shake = ctx.gusts.w * mask * r
+        * sway_sin(ctx.wind_clock.x + p.x * 1.7 + p.y * 0.9 + p.z * 1.3);
+    let d = ctx.wind.xy * lean;
+    var drop = 0.0;
+    if h > 0.0 {
+        drop = min(dot(d, d) / (2.0 * h), h * 0.5);
+    }
+    return vec3<f32>(d.x - ctx.wind.y * shake, shake * 0.5 - drop, d.y + ctx.wind.x * shake);
+}
+
 // What both vertex stages compute: the plain stage's output and, for the
 // per-pixel lit stage, the vertex's surface (`SurfaceVert`: world
 // position, world normal, the color lighting multiplies).
@@ -280,6 +344,13 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
             let h = liquid_lift(world, normalize(n), foam);
             world.y += h;
             p += h * ctx.view_up.xyz;
+        }
+        let sway = (inst.misc.w >> SWAY_SHIFT) & SWAY_MASK;
+        if sway != 0u {
+            let root = vec3<f32>(inst.m0.w, inst.m1.w, inst.m2.w);
+            let d = sway_offset(root, world, f32(sway) / f32(SWAY_MASK));
+            world += d;
+            p += d.x * ctx.view_x.xyz + d.y * ctx.view_up.xyz + d.z * ctx.view_z.xyz;
         }
     }
     if shading == SHADING_FLAT {

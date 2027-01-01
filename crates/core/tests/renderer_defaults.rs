@@ -115,6 +115,9 @@ fn provided_renderer_methods_are_harmless_defaults() {
             strength: 0.1,
         }],
     );
+    dyn_r.set_wind(1.5, Some(&trino_core::wind::Wind::BREEZE));
+    dyn_r.set_sway(1.0);
+    dyn_r.set_wind(0.0, None);
     dyn_r.draw_billboard(SpriteId(1), Vec3::ZERO, &BillboardParams::DEFAULT);
     // Dynamic meshes: the consoles' tier (none drawn) is the default.
     let quad = [trino_core::DynVertex::new(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Color::WHITE); 3];

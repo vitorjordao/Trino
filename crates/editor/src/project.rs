@@ -30,6 +30,8 @@ pub struct SpriteAsset {
     /// What the 3DS samples from the sprite's 3DS format (the bake's
     /// `preview_3ds`), drawn by the Game view's 3DS profile.
     pub preview_3ds: Option<Vec<u8>>,
+    /// What the N64 draws of a sprite with `bake_light`, for its look.
+    pub graded: Option<Vec<u8>>,
     /// The PC's BCn blocks (the bake's `compressed`): the Game view's PC
     /// profile draws them decoded, what any BC GPU samples.
     pub compressed: Option<pipeline::CompressedSprite>,
@@ -304,6 +306,7 @@ impl Project {
                     height: s.height,
                     rgba: s.rgba,
                     preview_3ds: s.preview_3ds,
+                    graded: s.graded,
                     compressed: s.compressed,
                     mipmaps: s.mipmaps,
                     mip_alpha: s.mip_alpha,

@@ -1332,8 +1332,9 @@ fn surface_maps_cost_at_1080p() {
                 let session = t.session(&name).unwrap();
                 let zones = session.zones.iter();
                 let zones = zones
+                    // (In microseconds.)
                     .filter(|z| z.track == track::GPU && session.name_of(z.name) == "scene")
-                    .map(|z| z.dur as f64 / 1e6);
+                    .map(|z| z.dur as f64 / 1e3);
                 ms.extend(zones);
             }
         }

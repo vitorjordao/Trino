@@ -867,12 +867,16 @@ fn the_maps_of_a_material_become_its_surface() {
         let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(px(x, y)));
         img.save(path).unwrap();
     };
-    let import_of = |name: &str, normal_type: &str| {
+    let import_of = |name: &str, normal_type: &str, side: u32| {
         let e = export_copy(name);
         let textures = e.join("textures");
         save(&file(&textures, NORMAL, "png"), &|x, _| {
             [if x < 4 { 90 } else { 166 }, 128, 250, 255]
         });
+        if side != 8 {
+            let small = image::RgbaImage::from_pixel(side, side, image::Rgba([128, 128, 255, 255]));
+            small.save(file(&textures, NORMAL, "png")).unwrap();
+        }
         // Metal in the left half, smooth in the upper one; open at half size.
         save(&file(&textures, METAL, "png"), &|x, y| {
             let (m, s) = (if x < 32 { 255 } else { 0 }, if y < 16 { 204 } else { 51 });
@@ -888,6 +892,9 @@ fn the_maps_of_a_material_become_its_surface() {
             &format!("\"type\": \"{normal_type}\",\n    \"wrap_u\""),
         );
         assert!(was != now || normal_type == "default");
+        let now = now
+            .replace("height\": 8", &format!("height\": {side}"))
+            .replace("width\": 8", &format!("width\": {side}"));
         std::fs::write(&json, now).unwrap();
         let to = |guid: &str| {
             format!(
@@ -921,7 +928,7 @@ fn the_maps_of_a_material_become_its_surface() {
         p
     };
 
-    let p = import_of("maps", "normal_map");
+    let p = import_of("maps", "normal_map", 8);
     let t = text(&p, "assets/materials/casetextured.material.ron");
     let def = trino_scene::MaterialDef::from_ron(&t).unwrap();
     let maps = def.maps.clone().unwrap();
@@ -956,7 +963,7 @@ fn the_maps_of_a_material_become_its_surface() {
     assert!(!report.contains("normal_map"), "{report}");
 
     // A texture Unity itself would not read as directions.
-    let p = import_of("maps-plain", "default");
+    let p = import_of("maps-plain", "default", 8);
     let t = text(&p, "assets/materials/casetextured.material.ron");
     let maps = trino_scene::MaterialDef::from_ron(&t)
         .unwrap()
@@ -966,6 +973,20 @@ fn the_maps_of_a_material_become_its_surface() {
     let report = text(&p, "assets/unity-import/report.txt");
     assert!(
         report.contains("`packagepixel` is no normal map"),
+        "{report}"
+    );
+
+    // Two texels a side hold no levels: written, the project would not bake.
+    let p = import_of("maps-small", "normal_map", 2);
+    let t = text(&p, "assets/materials/casetextured.material.ron");
+    let maps = trino_scene::MaterialDef::from_ron(&t)
+        .unwrap()
+        .maps
+        .unwrap();
+    assert!(maps.normal.is_empty() && !maps.orm.is_empty(), "{t}");
+    let report = text(&p, "assets/unity-import/report.txt");
+    assert!(
+        report.contains("`packagepixel` is 2x2") && report.contains("4 at least"),
         "{report}"
     );
 }

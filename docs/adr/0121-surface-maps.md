@@ -182,6 +182,9 @@ The N64's image, linked from the Rust alone (`AGENTS.md`'s host proxy, the CI's 
 1 487 616 → 1 488 072 bytes, `.rodata` 138 074 → 138 158. The one new symbol is the trait's default of
 `Renderer::surface`, 8 bytes; the rest is the linker's inlining falling another way.
 
+Of the 88 frames `surface_maps.rs` compares with the reference (sets, lights, tiers, ways to draw, both
+T&L paths, 40 106 pixels or more each), 82 have no pixel past 2 of 255 and the worst (a height alone, in linear light) has four, at 3.
+
 Against the relief of the height it was made from, a normal map's wall differs by 0.148 of 255 on average
 and 3 at most, where that relief moves the picture by 1.691 (base tier).
 

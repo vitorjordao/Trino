@@ -98,7 +98,8 @@ fn linear_patched(source: &str) -> String {
         source,
         "linear_color",
         &[
-            // Before the lamps: their maps are asked about the point shown.
+            // Before the lamps: their maps are asked about the point shown
+            // ([`surf_lit_at`] takes it to the face the light crosses).
             (
                 "var lamps_seen = 0xffffffffu;",
                 "let lit_by = lin_bits(in.glow.w) & 31u;
@@ -107,11 +108,11 @@ fn linear_patched(source: &str) -> String {
             ),
             (
                 "lamp_visible(0u, in.world, g)",
-                "lamp_visible(0u, sp.world, g)",
+                "lamp_visible(0u, surf_lit_at(sp.world, lamp_maps.lamps[0].pos.xyz - sp.world), g)",
             ),
             (
                 "lamp_visible(1u, in.world, g)",
-                "lamp_visible(1u, sp.world, g)",
+                "lamp_visible(1u, surf_lit_at(sp.world, lamp_maps.lamps[1].pos.xyz - sp.world), g)",
             ),
             (BASE, "let base = sp.base;"),
             (
@@ -131,7 +132,7 @@ fn linear_patched(source: &str) -> String {
             ("var visible = 1.0;", "var visible = sp.self_shadow;"),
             (
                 "visible = sun_visible(in.world, g,",
-                "visible *= sun_visible(sp.world, g,",
+                "visible *= sun_visible(surf_lit_at(sp.world, (*l).to_sun.xyz), g,",
             ),
             (
                 "var rgb = emissive + albedo * lin_ambient(s, n) * given;",

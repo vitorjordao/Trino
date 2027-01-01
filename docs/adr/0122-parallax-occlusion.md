@@ -54,13 +54,27 @@ Eight samples from the hit toward the sun, only where the face looks at the sun,
 level with `shadow: true`: `1 − clamp(max(h_i − ray_i) · 6, 0, 1) · (1 − t)`. It multiplies the
 sun's light and highlight, beside the sun's shadow map.
 
-### 6. Depth and the sun map
+### 6. Depth, and what the maps are asked
 
-The sun's and the lamps' maps are read at the displaced point in the linear tier. The base tier's
-sun map is composited from the depth buffer after the scene, so it follows the flat face unless
-`write_depth`. `write_depth: true` writes `1 − (1 − d) / (1 + lift / dist)`: what stands on the
-ground then sits in its hollows. It turns off the early depth test for those draws, so it is
-opt-in, and it builds pipelines of its own only for surfaces that ask (none otherwise).
+A shadow map holds a caster's flat faces, and the point a parallax shows lies behind them: asked
+about where it is, a caster would shadow itself (measured by review: a casting wall went from 150
+to 53 of 255). So a frame lit in linear light asks each map, the sun's and the lamps', about the
+point where that light's ray through the shown point crosses the face:
+`world + to_light * deep / max(dot(face, to_light), 0.1)`. It is a function of the world point and
+the light, whatever the number of maps. Another object's shadow is still read along the ray
+through the shown point, so it lands on the relief.
+
+The base tier composites the sun's shadow from the depth buffer, where nothing says which face a
+pixel came from. Without `write_depth` the depth is the face's, and the shadow stays flat on it.
+With `write_depth` the casters whose surface writes depth are cast from the bottom of their relief
+instead: each vertex facing the sun moves along its light by `depth / max(dot(n, l), 0.25)`, which
+leaves the outline the sun sees unchanged. The cost of that: a receiver closer behind such a face
+than its relief is deep (the foot of a thin wall) is not shadowed by it. Lit below a dot of 0.25,
+the deepest joints can stay in the face's own shadow.
+
+`write_depth: true` writes `1 - (1 - d) / (1 + lift / dist)`: what stands on the ground then sits
+in its hollows. It turns off the early depth test for those draws, so it is opt-in, and it builds
+pipelines of its own only for surfaces that ask (none otherwise).
 
 ### 7. Layers: the two heaviest
 

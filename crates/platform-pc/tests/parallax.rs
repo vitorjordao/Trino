@@ -21,9 +21,9 @@ use trino_core::lit::{Ambient, LinearLight};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
-    Color, DEFAULT_LIGHT, LayerBlend, ModelParams, Parallax, PrecompileRequest, QualitySettings,
-    SpriteId, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2,
-    Vec3,
+    Color, DEFAULT_LIGHT, LayerBlend, Mat34, Material, ModelParams, Parallax, PrecompileRequest,
+    QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId, Surface, SurfaceLayer,
+    SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::SurfaceView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -299,6 +299,51 @@ fn grazing(surface: Surface) -> RefScene {
         Vec3::new(away * angle.sin(), 1.0, -away * angle.cos()),
         Vec3::new(0.0, 1.0, 0.0),
     )
+}
+
+/// A frame of `s` under shadow maps, its panels casting where `casts` says.
+fn shadowed(r: &mut PcRenderer, s: &RefScene, casts: &[bool]) -> Vec<u8> {
+    s.upload(r);
+    s.draw_by(r, |r| {
+        r.set_shadows(Some(&ShadowSettings::DEFAULT));
+        for (p, &casts) in s.panels.iter().zip(casts) {
+            let mut params = p.params_in(r);
+            params.shadow = if casts {
+                ShadowCast::Mesh
+            } else {
+                ShadowCast::None
+            };
+            r.draw_model_matrix(p.model, &Mat34::IDENTITY, Material::VertexLit, &params);
+        }
+    })
+}
+
+/// A small panel between the sun and the wall.
+fn occluder() -> Panel {
+    let mut p = panel(
+        "models/occluder",
+        Vec3::ZERO,
+        0.0,
+        0.0,
+        UPRIGHT,
+        Surface::NONE,
+    );
+    let at = Vec3::new(-0.5, 1.3, -0.4);
+    p.p =
+        p.p.map(|c| (c - Vec3::new(0.0, WIDE * 0.5, 0.0)) * 0.2 + at);
+    p
+}
+
+/// The pixels whose channels differ by more than `by`.
+fn apart(a: &[u8], b: &[u8], by: u8) -> Vec<bool> {
+    let pixels = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+    pixels
+        .map(|(a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > by))
+        .collect()
+}
+
+fn count(mask: &[bool]) -> usize {
+    mask.iter().filter(|&&m| m).count()
 }
 
 // --- the tests ---------------------------------------------------------------
@@ -921,4 +966,97 @@ fn cost_of_parallax_at_1080p() {
 fn median(v: &mut [f64]) -> f64 {
     v.sort_by(|a, b| a.total_cmp(b));
     v[v.len() / 2]
+}
+
+/// A caster is asked about where the sun's ray through the point shown
+/// crosses its face (in a composited frame it is cast from the bottom of its
+/// relief): its relief is not in its own shadow.
+#[test]
+fn a_casting_parallax_wall_does_not_shadow_itself() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let surface = with(Surface::of(height_only(STEPPED)), parallax(100, 24));
+    for (lit, write_depth) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut surface = surface;
+        if write_depth {
+            surface.parallax.as_mut().unwrap().flags |= Parallax::WRITE_DEPTH;
+        }
+        for (name, mut s) in [("wall", wall(surface)), ("grazing", grazing(surface))] {
+            s.linear = lit.then(linear);
+            for at in [SurfaceSetting::Low, SurfaceSetting::High] {
+                level(&mut r, at);
+                let plain = shadowed(&mut r, &s, &[false]);
+                let cast = shadowed(&mut r, &s, &[true]);
+                let off = apart(&plain, &cast, 2);
+                let name = format!("self-{name}-{lit}-{write_depth}-{at:?}");
+                save(&name, &cast);
+                assert!(count(&off) <= 40, "{name}: {} pixels shadowed", count(&off));
+            }
+        }
+    }
+}
+
+/// Another object's shadow lands on the surface shown, not on its face: over a
+/// relief of one depth, where it lands on a wall that far back. Composited
+/// without `write_depth` it stays on the face, as the depth there says.
+#[test]
+fn a_shadow_lands_on_the_surface_the_parallax_shows() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    const FLOOR: &str = "sprites/flat_h";
+    let depth = 200;
+    for (lit, write_depth) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut p = parallax(depth, 24);
+        if write_depth {
+            p.flags |= Parallax::WRITE_DEPTH;
+        }
+        let shown = with(Surface::of(height_only(FLOOR)), p);
+        let scene_of = |surface: Surface, back: f32| {
+            let mut s = wall(surface);
+            s.panels[0].p = s.panels[0].p.map(|c| c + Vec3::new(0.0, 0.0, back));
+            s.panels.push(occluder());
+            s.pictures
+                .insert(sprite(FLOOR), Picture::of(SIDE, |_, _| [0.0; 4]));
+            s.linear = lit.then(linear);
+            s
+        };
+        level(&mut r, SurfaceSetting::High);
+        // The shadow's pixels, and the pixels the wall is lit on.
+        let shadow = |r: &mut PcRenderer, s: &RefScene| {
+            let without = shadowed(r, s, &[false, false]);
+            let with = shadowed(r, s, &[false, true]);
+            (apart(&without, &with, 8), without, with)
+        };
+        let far = depth as f32 * 1e-3;
+        let (on_face, ..) = shadow(&mut r, &scene_of(Surface::NONE, 0.0));
+        let (behind, behind_lit, _) = shadow(&mut r, &scene_of(Surface::NONE, far));
+        let (got, got_lit, got_frame) = shadow(&mut r, &scene_of(shown, 0.0));
+        let name = format!("shadow-on-{lit}-{write_depth}");
+        save(&name, &got_frame);
+        // (Only where both walls show the same: the outlines differ.)
+        let same = apart(&got_lit, &behind_lit, 2);
+        let differ = |want: &[bool]| {
+            let all = got.iter().zip(want).zip(&same);
+            all.filter(|((g, w), s)| !**s && g != w).count()
+        };
+        let size = count(&got);
+        eprintln!(
+            "{name}: {size} shadowed pixels, {} off the back wall's, {} off the face's",
+            differ(&behind),
+            differ(&on_face)
+        );
+        assert!(size > 500, "{name}: no shadow");
+        let (home, away) = if lit || write_depth {
+            (differ(&behind), differ(&on_face))
+        } else {
+            let all = got.iter().zip(&on_face);
+            (all.filter(|(g, w)| g != w).count(), differ(&behind))
+        };
+        assert!(home * 8 < size, "{name}: {home} of {size} off");
+        assert!(away > home * 3, "{name}: {away} against {home}");
+    }
 }

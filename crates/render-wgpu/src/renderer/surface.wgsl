@@ -91,6 +91,19 @@ var<private> surf_lift: vec2<f32> = vec2<f32>(0.0, 1.0);
 var<private> surf_sun: f32 = 1.0;
 // The samples the march took (the steps view).
 var<private> surf_steps: u32 = 0u;
+// The face the point shown lies under: its normal, and how far below it.
+var<private> surf_under: vec4<f32>;
+
+// Where the light's ray through the point shown crosses the face: what a
+// shadow map is asked about. The face itself is in the map and the point shown
+// lies behind it, so asked about where it is, a caster would shadow itself.
+fn surf_lit_at(world: vec3<f32>, to_light: vec3<f32>) -> vec3<f32> {
+    if !(surf_under.w > 0.0) {
+        return world;
+    }
+    let l = normalize(to_light);
+    return world + l * (surf_under.w / max(dot(surf_under.xyz, l), 0.1));
+}
 
 fn surf_or(map: f32, draw: f32) -> f32 {
     return select(draw, map, map >= 0.0);
@@ -446,6 +459,7 @@ fn surf_parallax(p: ptr<function, SurfPixel>, h: SurfHeights, dx: vec2<f32>, dy:
     (*p).uv = hit.uv;
     (*p).world = world - v * hit.lift;
     surf_lift = vec2<f32>(hit.lift, dist);
+    surf_under = vec4<f32>(f.n, hit.lift * dot(v, f.n));
     surf_steps = hit.steps;
     let sun_long = dot(to_sun, to_sun);
     if (maps & SURF_SHADOW) != 0u && sun_long > 1e-8 {

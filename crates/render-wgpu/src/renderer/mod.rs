@@ -635,6 +635,29 @@ impl Pull {
     }
 }
 
+/// Where a caster whose surface writes depth casts from under the composite,
+/// which works from the depth it wrote: the bottom of its relief, its faces
+/// moved along the light and so drawing the same outline from it. Cast from
+/// the faces, it would shadow the points it shows behind them. (A frame lit in
+/// linear light asks its maps about the face instead: `surf_lit_at`.)
+#[derive(Clone, Copy)]
+struct Sink {
+    to_light: trino_core::Vec3,
+    /// The relief's depth, world units.
+    depth: f32,
+}
+
+impl Sink {
+    fn moved(&self, [x, y, z]: [f32; 3], n: trino_core::Vec3) -> [f32; 3] {
+        let facing = n.dot(self.to_light);
+        if facing <= 0.0 {
+            return [x, y, z];
+        }
+        let d = self.to_light * (self.depth / facing.max(0.25));
+        [x - d.x, y - d.y, z - d.z]
+    }
+}
+
 impl OwnMeshes {
     fn clear(&mut self) {
         self.normals.clear();
@@ -4013,7 +4036,8 @@ impl PcRenderer {
             let w = matrix.transform_point(v.position);
             [w.x, w.y, w.z]
         }));
-        if self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
+        let sunk = self.map_casters[sun..].iter().any(|c| c.sink > 0.0);
+        if sunk || self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
             let to_world = matrix.normal_map();
             own.normals.resize(point, trino_core::Vec3::ZERO);
             let normals = mesh.vertices.iter();
@@ -7891,6 +7915,7 @@ impl PcRenderer {
                 own: None,
                 cuts,
                 both: params.double_sided,
+                sink: 0.0,
             });
         }
         // A target draws no shadows: its casters would join the screen's.
@@ -7991,6 +8016,7 @@ impl PcRenderer {
             ShadowPlan::Map => {
                 self.shadows.stats.mapped += 1;
                 let cuts = lamp_cuts.unwrap_or_else(|| self.caster_cuts(model, params));
+                let sink = self.sink_of(params);
                 // (A model of several surfaces has one double-sided or not.)
                 let both = params.double_sided || self.cast_surfaces.iter().any(|p| p.double_sided);
                 self.map_casters.push(MapCaster {
@@ -8001,9 +8027,26 @@ impl PcRenderer {
                     own: None,
                     cuts,
                     both,
+                    sink,
                 });
             }
         }
+    }
+
+    /// How far below its faces a draw with `params` writes depth, world
+    /// units: its surface's parallax, or the deepest of its parts'.
+    fn sink_of(&self, params: &ModelParams) -> f32 {
+        if self.surface_level() == trino_core::SurfaceSetting::Off
+            || self.caps.light_tier != LightTier::PerPixel
+        {
+            return 0.0;
+        }
+        let parts = self.cast_surfaces.iter().chain(core::iter::once(params));
+        parts
+            .filter(|p| p.water.is_none() && p.shading != trino_core::Shading::Unlit)
+            .filter_map(|p| surface_of(&self.surfaces, p.layers.0)?.set.parallax)
+            .filter(|p| p.writes_depth())
+            .fold(0.0, |deep, p| deep.max(p.depth()))
     }
 
     /// Note the parts of a caster of `model` drawn with `params` that their
@@ -8176,7 +8219,10 @@ impl PcRenderer {
             to_light: (self.light.dir * -1.0).normalized(),
             reach: s.normal_bias * fit.texel,
         });
-        if pull.is_some() {
+        // Lit in linear light, the scene reads the map itself: nothing sinks.
+        let composited = self.linear.is_none() && self.linear_sets.is_empty();
+        let to_light = (self.light.dir * -1.0).normalized();
+        if pull.is_some() || (composited && self.map_casters.iter().any(|c| c.sink > 0.0)) {
             // (Meshes drawn before the frame asked for a bias kept none:
             // they cast whole.)
             let own = &mut self.map_own;
@@ -8184,6 +8230,10 @@ impl PcRenderer {
         }
         for c in &self.map_casters {
             let pull = pull.map(|p| (p, c.both));
+            let sink = (composited && c.sink > 0.0).then_some(Sink {
+                to_light,
+                depth: c.sink,
+            });
             // Its shadow lands where it is across the box: none outside.
             let p = fit.matrix.transform_point(c.sphere.0);
             let k = c.sphere.1 / fit.radius;
@@ -8193,7 +8243,7 @@ impl PcRenderer {
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
                 // (Written by the game each frame: nothing says it is the same.)
-                own_triangles(&self.map_own, own, cuts, sun.loose(), pull);
+                own_triangles(&self.map_own, own, cuts, sun.loose(), pull, sink);
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -8217,8 +8267,13 @@ impl PcRenderer {
                 state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
                 state.push(both as u32);
             }
+            if let Some(s) = sink {
+                let l = s.to_light;
+                state.extend([u32::MAX, l.x.to_bits(), l.y.to_bits(), l.z.to_bits()]);
+                state.push(s.depth.to_bits());
+            }
             sun.add(&state, limit, |out| {
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
+                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull, sink)
             });
         }
         self.map_world = world;
@@ -9076,13 +9131,13 @@ impl PcRenderer {
                 let c = &all[*at];
                 let cuts = &map_cuts[c.cuts.clone()];
                 if let Some(own) = &c.own {
-                    return own_triangles(owned, own, cuts, out, None);
+                    return own_triangles(owned, own, cuts, out, None, None);
                 }
                 let Some((tmdl, layout)) = meshes.get(&c.model) else {
                     return;
                 };
                 let mesh = Mesh::from_layout(tmdl, layout);
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, None);
+                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, None, None);
             };
             let lamps = (!lamp_marks.is_empty()).then_some(linear::LampFrame {
                 marks: &lamp_marks,
@@ -12779,7 +12834,10 @@ impl Renderer for PcRenderer {
         // The trait's loop, the shadow the first draw casts for all of them
         // knowing each one's surface: its texture may cut it.
         let draws = (surfaces.iter().enumerate()).map(|(i, s)| s.over(params).only_submesh(i));
-        if self.alpha_cutoff.is_some() && params.shadow.casts() {
+        // (And each one's depth: a caster is cast from the deepest.)
+        if params.shadow.casts()
+            && (self.alpha_cutoff.is_some() || draws.clone().any(|p| self.sink_of(&p) > 0.0))
+        {
             self.cast_surfaces.extend(draws.clone());
         }
         for (i, mut p) in draws.enumerate() {
@@ -13545,6 +13603,9 @@ struct MapCaster {
     cuts: std::ops::Range<usize>,
     /// Drawn double-sided: the light sees the faces that turn away from it.
     both: bool,
+    /// How far below its faces its surface writes depth, world units (0:
+    /// it doesn't): where a composited frame casts it from ([`Sink`]).
+    sink: f32,
 }
 
 /// What the world triangles of a caster of `model` come from, but for its
@@ -13591,8 +13652,16 @@ fn own_triangles(
     cuts: &[shadow_map::CasterCut],
     out: &mut shadow_map::CasterTris,
     pull: Option<(Pull, bool)>,
+    sink: Option<Sink>,
 ) {
-    let world = &own.points[*point..];
+    let points = &own.points[*point..];
+    let world: std::borrow::Cow<'_, [[f32; 3]]> = match sink {
+        Some(s) => {
+            let normals = &own.normals[*point..];
+            (points.iter().zip(normals).map(|(p, n)| s.moved(*p, *n))).collect()
+        }
+        None => points.into(),
+    };
     let corners = own.indices[run.clone()].iter().map(|&i| i as usize);
     if let Some((pull, both)) = pull {
         let normals = &own.normals[*point..];
@@ -13629,6 +13698,7 @@ fn world_triangles(
     world: &mut Vec<[f32; 3]>,
     out: &mut shadow_map::CasterTris,
     pull: Option<(Pull, bool)>,
+    sink: Option<Sink>,
 ) {
     let n = joints.len();
     world.clear();
@@ -13641,11 +13711,20 @@ fn world_triangles(
         let w = matrix.transform_point(p);
         [w.x, w.y, w.z]
     }));
-    if let Some((pull, both)) = pull {
+    let normals: Vec<_> = if pull.is_some() || sink.is_some() {
         let to_world = matrix.normal_map();
-        let normals: Vec<_> = (0..mesh.vertex_count)
+        (0..mesh.vertex_count)
             .map(|i| to_world.apply(mesh.posed_normal(i, joints, n)).normalized())
-            .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(sink) = sink {
+        for (p, n) in world.iter_mut().zip(&normals) {
+            *p = sink.moved(*p, *n);
+        }
+    }
+    if let Some((pull, both)) = pull {
         for (p, n) in world.iter_mut().zip(&normals) {
             *p = pull.moved(*p, *n);
         }

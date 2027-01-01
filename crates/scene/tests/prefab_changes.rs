@@ -149,7 +149,7 @@ fn kinds() -> Vec<(Changed, Override, Edit)> {
         &mut root.children[0]
     }
     let model = ModelComponent {
-        lod: vec![],
+        lod: Default::default(),
         ..ModelComponent::new("models/other")
     };
     let mut spot = LightComponent::spot();

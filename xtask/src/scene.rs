@@ -25,11 +25,13 @@
 //!   message `scene check` prints, as the bake does, and so does a prefab, a
 //!   material or a props schema that doesn't load.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
 use trino_asset_pipeline::scene_check::{self, Checker};
-use trino_scene::{Library, Scene, Target, codegen, resolve_for};
+use trino_scene::{Library, Resolved, Scene, Target, codegen, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
                      cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] \
@@ -38,7 +40,8 @@ const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n 
                      [--post game|on|off|bloom] [--view <view> [--range <near,far>] \
                      [--probe <x,y>]..] [--size WxH] [--out <file.png>] [--json]\n  \
                      cargo xtask scene budget <scene.ron> \
-                     [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]";
+                     [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json] \
+                     [--no-products]";
 
 /// `--platform`'s values, for its error.
 const PLATFORMS: &str = "pc, n64, 3ds, web, n64_expanded or n3ds_new";
@@ -186,7 +189,13 @@ fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool)
         );
         return ExitCode::FAILURE;
     }
-    let (code, warnings) = codegen::to_rust_graded(&scene, &lib, target, parsed.as_ref());
+    let (code, warnings) = match export_code(root, input, &scene, &lib, target, parsed.as_ref()) {
+        Ok(made) => made,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     for w in &warnings {
         eprintln!("warning: {w}");
     }
@@ -200,6 +209,94 @@ fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool)
             ExitCode::FAILURE
         }
     }
+}
+
+/// The module of `scene`, with its products (issue #381) in it.
+fn export_code(
+    root: &Path,
+    input: &Path,
+    scene: &Scene,
+    lib: &Library,
+    target: Target,
+    lut: Option<&trino_core::Lut<'_>>,
+) -> Result<(String, Vec<String>), String> {
+    if !products::wanted(&resolve_for(scene, lib, 0.0, target)) {
+        return Ok(codegen::to_rust_graded(scene, lib, target, lut));
+    }
+    let mut scene = scene.clone();
+    if let Some(lut) = lut {
+        scene.environment = scene.environment.graded(lut);
+    }
+    let assets = root.join("assets");
+    let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml"))?;
+    let input = input.strip_prefix("./").unwrap_or(input);
+    let declared = manifest
+        .scenes
+        .values()
+        .any(|d| Path::new(&d.file) == input);
+    if !declared {
+        return Err(format!(
+            "{}: it generates meshes, which only the bake of a [scenes.*] entry writes: declare it in \
+             assets/manifest.toml (`blob = false` for a game that ships the exported code)",
+            input.display()
+        ));
+    }
+    let mut resolved = resolve_for(&scene, lib, 0.0, target);
+    let models = platform_models(&assets, &manifest, target);
+    let file = input.to_string_lossy();
+    let made = scene_products(root, &manifest, &file, lib, &resolved, target, &models);
+    if let Some(p) = made.problems.first() {
+        return Err(format!("{}: {}", input.display(), p.message));
+    }
+    products::apply(&mut resolved, &made);
+    Ok(codegen::to_rust_of(&scene, lib, &resolved, target))
+}
+
+/// `target`'s own models (console overrides included; a tier has its
+/// console's and its own), by logical path.
+fn platform_models(
+    assets: &Path,
+    manifest: &trino_asset_pipeline::Manifest,
+    target: Target,
+) -> BTreeMap<String, Vec<u8>> {
+    let platform = trino_asset_pipeline::Platform::of(target);
+    manifest
+        .models
+        .iter()
+        .filter(|(_, d)| d.bakes_for(target))
+        .filter_map(|(name, d)| {
+            let src = trino_asset_pipeline::resolve_source(assets, platform, &d.file).ok()?;
+            let blob =
+                trino_asset_pipeline::bake_model(&src, &d.options_for(platform, name)).ok()?;
+            Some((format!("models/{name}"), blob))
+        })
+        .collect()
+}
+
+/// The products of the resolved scene `file` for `target`, from `models`.
+fn scene_products(
+    root: &Path,
+    manifest: &trino_asset_pipeline::Manifest,
+    file: &str,
+    lib: &Library,
+    resolved: &Resolved,
+    target: Target,
+    models: &BTreeMap<String, Vec<u8>>,
+) -> Products {
+    let meshes = MapMeshes {
+        models,
+        project: root,
+    };
+    let req = Request {
+        scene: products::scene_name(manifest, file),
+        target,
+        lib,
+        manifest,
+        meshes: &meshes,
+        stages: Stages::ALL,
+        cancel: None,
+    };
+    products::generate(resolved, &req)
 }
 
 /// The LUT a console export grades `scene` through (`None` on the PC and
@@ -232,12 +329,14 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     let mut targets = Target::ALL.to_vec();
     let mut json = false;
     let mut stereo = false;
+    let mut no_products = false;
     let mut file = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match *a {
             "--json" => json = true,
             "--stereo" => stereo = true,
+            "--no-products" => no_products = true,
             "--platform" => match it.next().and_then(|v| Target::parse(v)) {
                 Some(t) => targets = vec![t],
                 None => {
@@ -277,42 +376,53 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     let tmem = n64_tmem(&assets, &manifest);
     let tmem = |id: trino_core::SpriteId| tmem.get(&id.0).copied().flatten();
     let mut rows = Vec::new();
+    // The same with the scene's products (issue #381), and what made them.
+    let mut after = Vec::new();
+    let mut reports = Vec::new();
     for target in targets {
-        let platform = trino_asset_pipeline::Platform::of(target);
-        // Each platform's own models (console overrides included; a tier
-        // has its console's and its own).
-        let meshes: std::collections::HashMap<u32, Vec<u8>> = manifest
-            .models
+        // Each platform's own models.
+        let models = platform_models(&assets, &manifest, target);
+        let mut meshes: std::collections::HashMap<u32, Vec<u8>> = models
             .iter()
-            .filter(|(_, d)| d.bakes_for(target))
-            .filter_map(|(name, d)| {
-                let src = trino_asset_pipeline::resolve_source(&assets, platform, &d.file).ok()?;
-                let blob =
-                    trino_asset_pipeline::bake_model(&src, &d.options_for(platform, name)).ok()?;
-                Some((trino_core::asset_id(&format!("models/{name}")), blob))
-            })
+            .map(|(name, blob)| (trino_core::asset_id(name), blob.clone()))
             .collect();
-        let resolved = resolve_for(&scene, &lib, 0.0, target);
+        let mut resolved = resolve_for(&scene, &lib, 0.0, target);
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
-        let mut b = trino_scene::budget::estimate(
-            &resolved,
-            &|id| meshes.get(&id.0).map(Vec::as_slice),
-            &camera,
-            &light,
-            screen,
-            target,
-        );
-        // `--stereo` asks for the stereo frame even where the scene sets
-        // none (the default separation and convergence).
-        if stereo && b.stereo.is_none() {
-            let def = trino_scene::StereoDef::default().core();
-            b.stereo = trino_scene::budget::stereo_of(&b, Some(&def));
+        let row = |resolved: &Resolved, meshes: &std::collections::HashMap<u32, Vec<u8>>| {
+            let mut b = trino_scene::budget::estimate(
+                resolved,
+                &|id| meshes.get(&id.0).map(Vec::as_slice),
+                &camera,
+                &light,
+                screen,
+                target,
+            );
+            // `--stereo` asks for the stereo frame even where the scene sets
+            // none (the default separation and convergence).
+            if stereo && b.stereo.is_none() {
+                let def = trino_scene::StereoDef::default().core();
+                b.stereo = trino_scene::budget::stereo_of(&b, Some(&def));
+            }
+            b
+        };
+        rows.push(row(&resolved, &meshes));
+        if !no_products && products::wanted(&resolved) {
+            let made = scene_products(root, &manifest, file, &lib, &resolved, target, &models);
+            if let Some(p) = made.problems.first() {
+                eprintln!("error: {}", p.message);
+                return ExitCode::FAILURE;
+            }
+            products::apply(&mut resolved, &made);
+            let generated = made.models.into_iter().map(|m| (m.id.0, m.tmdl));
+            meshes.extend(generated);
+            after.push(row(&resolved, &meshes));
+            reports.push((target, made.report));
         }
-        rows.push(b);
     }
     if json {
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
-        let items: Vec<String> = rows
+        let json_of = |rows: &[trino_scene::budget::FrameBudget]| -> String {
+            let items: Vec<String> = rows
             .iter()
             .map(|b| {
                 let reasons: Vec<String> = b
@@ -456,7 +566,25 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 )
             })
             .collect();
-        println!("[{}]", items.join(","));
+            format!("[{}]", items.join(","))
+        };
+        if after.is_empty() {
+            println!("{}", json_of(&rows));
+        } else {
+            let report: Vec<String> = reports
+                .iter()
+                .map(|(t, r)| {
+                    let r = serde_json::to_string(r).unwrap_or_else(|_| "null".into());
+                    format!("\"{}\":{r}", t.key())
+                })
+                .collect();
+            println!(
+                "{{\"before\":{},\"after\":{},\"report\":{{{}}}}}",
+                json_of(&rows),
+                json_of(&after),
+                report.join(",")
+            );
+        }
         return ExitCode::SUCCESS;
     }
     println!("{file}: from the scene camera");
@@ -467,7 +595,28 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         let more = if names.len() > 4 { ", ..." } else { "" };
         format!("{n} {label} ({}{more})", shown.join(", "))
     };
-    for b in &rows {
+    for (n, b) in rows.iter().chain(&after).enumerate() {
+        if n == rows.len() {
+            println!("with the scene's products:");
+            for (target, report) in &reports {
+                for stage in &report.stages {
+                    println!(
+                        "  {:4} {}: {} inputs, {} -> {} tris, {} -> {} draws, {} bytes",
+                        target.key(),
+                        stage.stage,
+                        stage.inputs,
+                        stage.tris_in,
+                        stage.tris_out,
+                        stage.draws_before,
+                        stage.draws_after,
+                        stage.bytes
+                    );
+                    for decision in &stage.decisions {
+                        println!("       {decision}");
+                    }
+                }
+            }
+        }
         println!(
             "  {:4} {} draws, {} tris, {} billboards, LOD full/light/imp/cull {:?}",
             b.target.key(),

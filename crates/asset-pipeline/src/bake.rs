@@ -93,6 +93,11 @@ pub struct BakedEntry {
     pub changed: bool,
     /// The groups whose bundles hold it (issue #56); empty = `boot`.
     pub groups: Vec<String>,
+    /// A scene product (issue #381): its groups, which no manifest entry
+    /// says. `None`: the manifest's.
+    pub follows: Option<Vec<String>>,
+    /// The scene a product is of (`scenes/<name>`).
+    pub of: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -375,6 +380,8 @@ fn bake_in(
                 graded: None,
                 changed: changed || t.changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })
     });
@@ -456,6 +463,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })
     });
@@ -495,6 +504,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })();
         match result {
@@ -533,6 +544,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             }))
         });
         match result {
@@ -565,6 +578,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             }),
             Err(e) => errors.push(e),
         }
@@ -599,6 +614,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             }))
         });
         match result {
@@ -640,6 +657,8 @@ fn bake_in(
                             graded: None,
                             changed,
                             groups: Vec::new(),
+                            follows: None,
+                            of: None,
                         }),
                         Err(e) => errors.push(e),
                     }
@@ -716,11 +735,14 @@ fn bake_in(
                 graded,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             };
             Ok(UnitBake {
                 entries: vec![entry],
                 bounds,
                 submeshes,
+                extra: Vec::new(),
             })
         })
     });
@@ -795,6 +817,8 @@ fn bake_in(
                     graded: None,
                     changed: sprite_changed || t.changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 },
                 BakedEntry {
                     logical: logical.clone(),
@@ -809,6 +833,8 @@ fn bake_in(
                     graded: None,
                     changed: table_changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 },
             ];
             Ok(UnitBake {
@@ -850,6 +876,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         });
         match result {
@@ -886,6 +914,8 @@ fn bake_in(
                     graded: None,
                     changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 })
             });
             match result {
@@ -921,6 +951,8 @@ fn bake_in(
                 graded: None,
                 changed,
                 groups: Vec::new(),
+                follows: None,
+                of: None,
             })
         })();
         match result {
@@ -958,6 +990,8 @@ fn bake_in(
                     graded: None,
                     changed,
                     groups: Vec::new(),
+                    follows: None,
+                    of: None,
                 })
             })();
             match result {
@@ -978,38 +1012,40 @@ fn bake_in(
         }
         scenes.push((logical, id, decl));
     }
+    // The models above, which the scenes' products are made from (#381).
+    let model_files: Vec<(String, String)> = report
+        .entries
+        .iter()
+        .filter(|e| e.kind == "model")
+        .map(|e| (e.logical.clone(), e.file.clone()))
+        .collect();
+    let scene_bake = crate::products::bake::SceneBake {
+        assets_root,
+        out_dir,
+        manifest: &manifest,
+        platform,
+        session,
+        bounds: &model_bounds,
+        submeshes: &model_submeshes,
+        models: &model_files,
+    };
     let baked = crate::par::map_ordered(threads, &scenes, |(logical, id, decl)| {
-        let (logical, id) = (logical.clone(), *id);
-        (|| -> Result<BakedEntry, String> {
-            let blob = crate::model::bake_scene_with_bounds(
-                assets_root,
-                &decl.file,
-                model_bounds.clone(),
-                model_submeshes.clone(),
-                platform,
-            )?;
-            let file = format!("{id:08x}.blob");
-            let changed = session.write(&file, &blob)?;
-            // A baked scene is a blob to every loader (`Platform::blob`).
-            Ok(BakedEntry {
-                logical: logical.clone(),
-                id,
-                kind: "blob",
-                file,
-                format: "TSCN".into(),
-                preview_3ds: None,
-                n64_format: None,
-                compressed: None,
-                ktx2: None,
-                graded: None,
-                changed,
-                groups: Vec::new(),
-            })
-        })()
+        scene_bake.bake(logical, *id, decl)
     });
     for result in baked {
         match result {
-            Ok(entry) => report.entries.push(entry),
+            Ok(entries) => {
+                // (A product's id is its name's, which no asset asked for.)
+                for e in entries.iter().filter(|e| e.of.is_some()) {
+                    if let Some(other) = by_id.insert(e.id, e.logical.clone()) {
+                        errors.push(format!(
+                            "hash collision between `{other}` and `{}`",
+                            e.logical
+                        ));
+                    }
+                }
+                report.entries.extend(entries);
+            }
             Err(e) => errors.push(e),
         }
     }
@@ -1019,7 +1055,10 @@ fn bake_in(
     }
 
     for e in &mut report.entries {
-        e.groups = manifest.bundles_of(&e.logical);
+        e.groups = match &e.follows {
+            Some(groups) => groups.clone(),
+            None => manifest.bundles_of(&e.logical),
+        };
     }
     write_bundles(&manifest, platform, out_dir, &report, session)
         .map_err(|e| BakeError(vec![e]))?;
@@ -1069,6 +1108,9 @@ fn bake_in(
             "\n[[asset]]\nlogical = \"{}\"\nid = {}\nkind = \"{}\"\nfile = \"{}\"\nformat = \"{}\"\n",
             e.logical, e.id, e.kind, e.file, e.format
         ));
+        if let Some(of) = &e.of {
+            index.push_str(&format!("of = \"{of}\"\n"));
+        }
         if let Some(p) = &e.preview_3ds {
             index.push_str(&format!("preview_3ds = \"{p}\"\n"));
         }

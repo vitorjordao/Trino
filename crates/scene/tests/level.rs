@@ -197,7 +197,7 @@ fn a_scene_with_no_parts_is_written_as_it_was() {
     level.parts.push("north".into());
     assert_eq!(level.file_version(), 17);
     assert!(level.to_ron().starts_with("(\n    version: 17,"));
-    assert_eq!(SCENE_VERSION, 17);
+    assert_eq!(SCENE_VERSION, 18);
     assert_eq!(Scene::from_ron(&level.to_ron()).unwrap(), level);
     // Taken out again, it is the file an older engine reads.
     assert_eq!(scene.to_ron_over(&level.to_ron()), scene.to_ron());

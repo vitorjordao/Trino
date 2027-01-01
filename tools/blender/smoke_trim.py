@@ -7,7 +7,8 @@
 # layout, and the sides of a thick wall and of its mirrored twin (upright and
 # not mirrored): `model inspect --trim doorway` finds no strip problem. Then one
 # face is moved across two strips, and the gate fails naming the face and the
-# strip.
+# strip. Rows of quads that run across `along` (a wall of two courses, a
+# pillar's sides) keep `along`, and a coarse arch is warned about.
 #
 # Prints one JSON line `TRINO_BLENDER_SMOKE {...}` and exits non-zero on any failed gate.
 import bmesh, bpy, json, math, os, subprocess, sys, traceback
@@ -103,6 +104,58 @@ def main():
 
     wall("wall", 1.0)
     wall("wall_mirrored", -1.0)
+
+    def thrown(name, verts, quads):
+        me = bpy.data.meshes.new(name)
+        me.from_pydata(verts, [], quads)
+        me.update()
+        o = bpy.data.objects.new(name, me)
+        bpy.context.scene.collection.objects.link(o)
+        return o
+
+    def u_runs(o, axis):
+        """Per face: whether U runs along the world axis and V does not."""
+        uvs = o.data.uv_layers.active.data
+        out = []
+        for poly in o.data.polygons:
+            loops = list(poly.loop_indices)
+            at = [o.data.vertices[o.data.loops[i].vertex_index].co for i in loops]
+            # Two corners that differ along `axis` alone.
+            a, b = next((a, b) for a in range(4) for b in range(4)
+                        if at[b][axis] - at[a][axis] > 1e-6
+                        and all(abs(at[b][k] - at[a][k]) < 1e-6 for k in range(3) if k != axis))
+            d = uvs[loops[b]].uv - uvs[loops[a]].uv
+            out.append(abs(d.x) > 1e-4 and abs(d.y) < 1e-5)
+        return out
+
+    # Two courses of a wall, one on the other, along x.
+    half = (layout["strips"]["plank"]["h"] - 16) / layout["density"] / 2
+    o = thrown("courses", [(x, 0.0, k * half) for k in range(3) for x in (0.0, 2.0)],
+               [(0, 1, 3, 2), (2, 3, 5, 4)])
+    found = ns["map_faces"](o, [0, 1], "plank", along="x", layout=layout)
+    gate("trim_stacked", all(u_runs(o, 0)) and len(found) == 1 and not found[0]["warnings"], found)
+    bpy.data.objects.remove(o, do_unlink=True)
+
+    # The four sides of a pillar, U up it.
+    ring = [(0.0, 0.0), (0.4, 0.0), (0.4, 0.4), (0.0, 0.4)]
+    o = thrown("pillar", [(x, y, z) for z in (0.0, 1.5) for x, y in ring],
+               [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)])
+    found = ns["map_faces"](o, [0, 1, 2, 3], "plank", along="z", layout=layout)
+    gate("trim_pillar",
+         all(u_runs(o, 2)) and len(found) == 4 and not any(f["warnings"] for f in found), found)
+    bpy.data.objects.remove(o, do_unlink=True)
+
+    # A flat arch cut every 45 degrees, the band too wide for its radius: said.
+    verts = []
+    for i in range(5):
+        a = math.radians(180 - i * 45)
+        verts += [(r * math.cos(a), 0.0, r * math.sin(a)) for r in (0.4, 0.4 + 2 * half)]
+    o = thrown("arch", verts, [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(4)])
+    found = ns["map_faces"](o, [0, 1, 2, 3], "plank", along="x", layout=layout)
+    said = [w for f in found for w in f["warnings"]]
+    gate("trim_arch_warned",
+         len(found) == 1 and found[0]["straightened"] and any("stretched" in w for w in said), said)
+    bpy.data.objects.remove(o, do_unlink=True)
 
     def inspect(name):
         path = os.path.join(out_dir, name)

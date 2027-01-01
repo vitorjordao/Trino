@@ -75,7 +75,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         proxy: None,
         ao: None,
         grading: None,
-        texture: None,
+        slot_textures: Vec::new(),
         graded: None,
         root_motion: Vec::new(),
         events: Default::default(),
@@ -926,7 +926,7 @@ fn a_pane_of_a_model_hides_nothing() {
                 m.submeshes.push(SubmeshData {
                     first_index: first / 4 * 6,
                     index_count: 6,
-                    texture: None,
+                    slot_textures: Vec::new(),
                     material: k as u32,
                     name: None,
                 });

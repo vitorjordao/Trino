@@ -22,7 +22,8 @@ chain were found by looking at the picture.
 - `y`, `h` and the size are multiples of 4 (block compression).
 - `maps: [normal, orm, height]` names the maps beyond color. Each sheet provides exactly
   those, written `(color:, normal:, ..)`; a sheet with color alone is a bare string. The names
-  are the ones a material's maps use (ADR 0121), so no second mechanism appears.
+  are the ones a material's maps use (ADR 0121), so no second mechanism appears. Two sheets
+  with the same reliefs may name one map; a color sprite is one layout's, once.
 - `use: Bevel` marks a strip whose rounding is painted in its maps: a chamfer of two
   triangles fills it, whatever its width.
 
@@ -44,8 +45,10 @@ on the PC and the Web, 240 on the consoles). `xtask/tests/trim_bleed.rs` renders
 pixel inside the used rows the neighbour reads 0 of 255 at 7.3 m and 14.2 m (level 5 starts
 to be mixed in at 14.6 m), 31 at 20.7 m (half a level in) and 61 at 29.2 m (all of level 5; a
 quarter is 64).
-Oblique surfaces with anisotropic filtering sample finer levels, so the numbers are the
-head-on, worst case for a given distance.
+The numbers are for a surface seen head-on. One seen at an angle covers more texels per
+pixel along one axis: with anisotropy 1 it samples a coarser level and bleeds closer than
+printed, and anisotropic filtering is what brings it back towards the head-on distance.
+`trim check` says so above its numbers.
 
 ### 3. What is an error
 
@@ -54,21 +57,35 @@ a sheet or map whose size or set of maps differs from the layout (a console or W
 be a power-of-two fraction of it); a strip whose left and right edges differ by more than
 1.25 × the sharpest step between two neighbouring columns of it, plus 4 of 255 (a joint
 drawn on the edge is like one inside); on a console, a sheet its texture memory cannot hold.
-A strip left with under 4 texels, or bleeding at level 0, is a warning.
+A layout that cannot be read is an error, in `trim check` and `model inspect` both. A
+strip left with under 4 texels, or bleeding at level 0, is a warning, and so is one that
+shares a 4x4 block with its neighbour on a smaller console sheet in a block format. `trim
+check` then runs the face rules below over every manifest model on a sheet.
+
+The tiling rule finds a seam that stands out. One no sharper than the joints inside the
+strip, or under 4 of 255, passes, and a sheet under 8 pixels wide is not judged.
 
 `model inspect`, for a submesh whose texture is a color sheet of a layout (or with
 `--trim <layout>` for any file): a face across strips, in padding, leaving its strip or on
 none is an error naming the face and the strip; stretch over 1.25 and a density outside
-3/4 .. 4/3 of the layout's are warnings. Bevel strips are exempt from the last two. Faces are
-numbered in the glTF's triangle order, before the bake reorders them, with their centroid.
+3/4 .. 4/3 of the layout's are warnings. Bevel strips are exempt from the last two. A face
+is a triangle, numbered in the loaded mesh's order (the glTF's, grouped by material when the
+model has `submeshes`), with its centroid. Blender's `report` counts polygons.
 
 ### 4. A sheet swap is a material swap
 
 A sheet is a material's `texture`, so a prefab instance swaps it with the `material` override
 it already has: no new field, no scene version. The Inspector shows "Trim sheet" on a model
-that samples one, offers the layout's sheets and no other, and picks the project's material
-with that sheet (or writes one: the current surface with the other sheet). The material
-editor's Texture list does the same for a material that samples a sheet.
+that samples one and offers the layout's sheets and no other. A model with several submeshes
+has one picker per slot on a sheet, written to `materials`. The pick is the project's material
+equal to the current one with that sheet in everything, or a new file with that; another
+surface that happens to use the sheet is never taken, and a file on disk is never written
+over. The material editor's Texture list offers a material's layout too (Detail and liquid
+textures stay free).
+
+`map_faces` keeps a row of quads straight only when it runs along `along`; a row across it
+is unfolded, or mapped face by face when it bends and is too tall for the strip. It returns
+the stretch and density warnings `model inspect` will give.
 
 ### 5. Consoles
 
@@ -83,3 +100,5 @@ The model's UVs do not change. Each console takes its own smaller sheet from
   shipped sheets carry the relief baked softly into their color.
 - No visual layout editor: a layout is a few lines of text, and `trim template` draws it.
 - The sheet picker does not follow a prefab part whose whole model an instance replaced.
+- No sheet picker on a prefab part whose model has several submeshes: an override holds one
+  material, the whole model's. Swap on the entity, or in the prefab.

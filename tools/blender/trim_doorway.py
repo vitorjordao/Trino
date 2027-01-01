@@ -4,7 +4,8 @@
 #   blender --background --factory-startup --python tools/blender/trim_doorway.py
 #
 # It reads `assets/trims/doorway.trim.ron` (the strips are its, not this
-# file's), paints a dressed-stone and an oak sheet with their normal maps into
+# file's), paints a dressed-stone and an oak sheet and the one normal map of
+# their reliefs into
 # assets/{shared,n64,3ds}/trims/, builds the doorway, maps every face with
 # trim_tools.map_faces and writes assets/shared/models/trim_doorway.glb.
 #
@@ -320,15 +321,19 @@ def write_png(path, img):
 CONSOLES = {"n64": 8, "3ds": 2}
 
 
+def save(img, name, color):
+    for folder, k in [("shared", 1), *CONSOLES.items()]:
+        a = img if k == 1 else shrink(img, k, color)
+        write_png(os.path.join(REPO, "assets", folder, "trims", f"{name}.png"), a)
+    print(f"painted {name}")
+
+
 def sheets():
     for name, color_of in SHEETS.items():
         color, normal = paint(color_of)
-        for folder, k in [("shared", 1), *CONSOLES.items()]:
-            a = color if k == 1 else shrink(color, k, True)
-            b = normal if k == 1 else shrink(normal, k, False)
-            write_png(os.path.join(REPO, "assets", folder, "trims", f"{name}.png"), a)
-            write_png(os.path.join(REPO, "assets", folder, "trims", f"{name}_n.png"), b)
-        print(f"painted {name}")
+        save(color, name, True)
+    # The reliefs are the strips', the same on every sheet.
+    save(normal, "doorway_n", False)
 
 
 # ---- the doorway ----

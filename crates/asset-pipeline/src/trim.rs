@@ -8,7 +8,7 @@ use std::path::Path;
 
 use trino_core::mip;
 use trino_scene::trim::{
-    FaceIssue, FaceProblem, StripUse, TrimLayout, TrimMap, TrimTriangle, check_faces,
+    FaceIssue, FaceProblem, StripUse, TRIM_ALIGN, TrimLayout, TrimMap, TrimTriangle, check_faces,
     level_distance, load_layouts,
 };
 
@@ -90,6 +90,8 @@ pub struct LayoutReport {
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub layouts: Vec<LayoutReport>,
+    /// The manifest's models that draw a sheet, by name.
+    pub models: Vec<(String, ModelTrim)>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -111,6 +113,27 @@ pub fn check(root: &Path, platform: Platform, view: View) -> Report {
             return report;
         }
     };
+    // The models the manifest draws with a sheet, so a strip moved after
+    // they were mapped is seen here.
+    for (name, decl) in &manifest.models {
+        let found = crate::resolve_source(&assets, platform, &decl.file)
+            .and_then(|path| check_model(&path, &decl.options(), &layouts, None));
+        match found {
+            Ok(found) => {
+                for model in found {
+                    let (errors, warnings) = model.messages();
+                    let of = |m: String| format!("models/{name}: {m}");
+                    report.errors.extend(errors.into_iter().map(of));
+                    report.warnings.extend(warnings.into_iter().map(of));
+                    report.models.push((name.clone(), model));
+                }
+            }
+            // (The bake is the judge of a model that does not load.)
+            Err(e) => report
+                .warnings
+                .push(format!("models/{name}: strips not checked: {e}")),
+        }
+    }
     for (name, layout) in layouts {
         let mut sheets = Vec::new();
         for sheet in &layout.sheets {
@@ -295,6 +318,11 @@ fn check_sheet(
 
     let lines = view.lines_of(platform);
     let density = f64::from(layout.density) * scale;
+    // A block format keeps 4x4 texels together: a smaller sheet must start
+    // its strips on one too.
+    let blocks = format
+        .as_ref()
+        .is_some_and(|(f, _)| f.starts_with("ETC") || f.starts_with("BC"));
     let strips = layout
         .strips
         .iter()
@@ -314,6 +342,16 @@ fn check_sheet(
                 None
             };
             let bleed_level = layout.bleed_level(s, scale, levels);
+            let on_block = |v: u32| (f64::from(v) * scale) % f64::from(TRIM_ALIGN) == 0.0;
+            if lost.is_none() && blocks && scale < 1.0 && !(on_block(s.y) && on_block(s.h)) {
+                warnings.push(format!(
+                    "trim `{layout_name}`: strip `{}` shares a 4x4 block with its neighbour on \
+                     {} (`{}`): y and h are multiples of {TRIM_ALIGN} on the smaller sheet too",
+                    s.name,
+                    platform.key(),
+                    sheet.color
+                ));
+            }
             if let Some(why) = &lost {
                 warnings.push(format!(
                     "trim `{layout_name}`: strip `{}` does not survive on {} (`{}`): {why}",

@@ -11,8 +11,8 @@
 //!         (name: "bevel",   y: 448, h: 32,  pad: 4, use: Bevel),
 //!     ],
 //!     sheets: [
-//!         (color: "sprites/trim_stone", normal: "sprites/trim_stone_n"),
-//!         (color: "sprites/trim_wood",  normal: "sprites/trim_wood_n"),
+//!         (color: "sprites/trim_stone", normal: "sprites/trim_kit_n"),
+//!         (color: "sprites/trim_wood",  normal: "sprites/trim_kit_n"),
 //!     ],                                  // a bare "sprites/x" is a color-only sheet
 //! )
 //! ```
@@ -311,7 +311,8 @@ impl TrimLayout {
         if self.sheets.is_empty() {
             out.push("sheets: a layout has at least one sheet".into());
         }
-        let mut seen: Vec<&str> = Vec::new();
+        // Two sheets may share a map (the same reliefs), never a color.
+        let mut colors: Vec<&str> = Vec::new();
         for sheet in &self.sheets {
             let color = &sheet.color;
             for kind in TrimMap::ALL {
@@ -327,16 +328,31 @@ impl TrimLayout {
                     _ => {}
                 }
             }
+            let mut own: Vec<&str> = Vec::new();
             for sprite in sheet.sprites() {
                 if !sprite.starts_with("sprites/") || sprite.len() == "sprites/".len() {
                     out.push(format!(
                         "sheet `{color}`: `{sprite}` is not a sprite's logical path (sprites/<name>)"
                     ));
                 }
-                if seen.contains(&sprite) {
+                if own.contains(&sprite) {
                     out.push(format!("sheet `{color}`: `{sprite}` is used twice"));
                 }
-                seen.push(sprite);
+                own.push(sprite);
+            }
+            if colors.contains(&color.as_str()) {
+                out.push(format!("sheet `{color}`: `{color}` is used twice"));
+            }
+            colors.push(color);
+        }
+        for sheet in &self.sheets {
+            for map in TrimMap::ALL.into_iter().filter_map(|k| sheet.map(k)) {
+                if map != sheet.color && colors.contains(&map) {
+                    out.push(format!(
+                        "sheet `{}`: `{map}` is a color sheet, so no map",
+                        sheet.color
+                    ));
+                }
             }
         }
         out
@@ -432,7 +448,7 @@ pub fn load_layouts(root: &Path) -> (Vec<(String, TrimLayout)>, Vec<String>) {
     }
     let mut owners: Vec<(&str, &str)> = Vec::new();
     for (name, layout) in &layouts {
-        for sprite in layout.sheets.iter().flat_map(Sheet::sprites) {
+        for sprite in layout.sheets.iter().map(|s| s.color.as_str()) {
             match owners.iter().find(|(s, _)| *s == sprite) {
                 Some((_, first)) => errors.push(format!(
                     "{TRIM_DIR}/{name}{TRIM_SUFFIX}: `{sprite}` is already a sheet of `{first}`"
@@ -703,6 +719,20 @@ mod tests {
         assert!(err("\"sprites/trim_wood\"", "\"trim_wood\"").contains("logical path"));
         assert!(err("strips:", "maps: [normal], strips:").contains("has a `normal` map"),);
         assert!(err("pad: 8),", "pad: 8, paint: 1),").contains("paint"));
+    }
+
+    #[test]
+    fn two_sheets_may_share_a_map_never_a_color() {
+        let text = r#"(size: (64, 64), density: 64, maps: [normal],
+            strips: [(name: "a", y: 0, h: 32, pad: 4)],
+            sheets: [(color: "sprites/a", normal: "sprites/n"),
+                     (color: "sprites/b", normal: "sprites/n")])"#;
+        TrimLayout::parse(text).unwrap();
+        let err =
+            |from: &str, to: &str| TrimLayout::parse(&text.replacen(from, to, 1)).unwrap_err();
+        assert!(err("\"sprites/n\")", "\"sprites/b\")").contains("is a color sheet"));
+        assert!(err("\"sprites/n\")", "\"sprites/a\")").contains("used twice"));
+        assert!(err("\"sprites/b\"", "\"sprites/a\"").contains("used twice"));
     }
 
     #[test]

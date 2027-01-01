@@ -95,6 +95,10 @@ fn print_text(report: &Report, platform: Platform, view: View) {
         platform.key(),
         view.fov_y_deg
     );
+    println!(
+        "  bleed distances are for a surface seen head-on: at an angle, with little \
+         anisotropic filtering, it shows closer"
+    );
     if report.layouts.is_empty() && report.errors.is_empty() {
         println!("  no layouts under {TRIM_DIR}/");
     }
@@ -147,6 +151,15 @@ fn print_text(report: &Report, platform: Platform, view: View) {
             }
         }
     }
+    for (name, m) in &report.models {
+        println!(
+            "models/{name}: {} triangles on `{}` ({}), {} with a finding",
+            m.faces(),
+            m.layout,
+            m.sheet,
+            m.issues.len()
+        );
+    }
     for w in &report.warnings {
         println!("  warning: {w}");
     }
@@ -197,8 +210,20 @@ fn to_json(report: &Report, platform: Platform, view: View) -> serde_json::Value
             })
         })
         .collect();
+    let models: Vec<_> = report
+        .models
+        .iter()
+        .map(|(name, m)| {
+            serde_json::json!({
+                "model": format!("models/{name}"), "layout": m.layout, "sheet": m.sheet,
+                "triangles": m.faces(), "findings": m.issues.len(),
+            })
+        })
+        .collect();
     serde_json::json!({
         "ok": report.errors.is_empty(),
+        "bleed_view": "head-on",
+        "models": models,
         "platform": platform.key(),
         "lines": view.lines_of(platform),
         "fov_y_degrees": view.fov_y_deg,

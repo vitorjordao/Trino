@@ -341,3 +341,62 @@ fn a_sheet_whose_sides_do_not_meet_is_an_error() {
         "{all:?}"
     );
 }
+
+/// A strip moved after the models were made is seen by `trim check`, and a
+/// layout nothing can read stops `model inspect` too.
+#[test]
+fn trim_check_judges_the_manifests_models() {
+    let v = json(&xtask(&["trim", "check", "--json"]));
+    let models = v["models"].as_array().expect("models");
+    let door = models.iter().find(|m| m["model"] == "models/trim_doorway");
+    assert_eq!(door.map(|m| m["findings"].clone()), Some(0.into()), "{v}");
+    assert_eq!(v["bleed_view"], "head-on");
+
+    let dir = scratch("trim-models");
+    std::fs::create_dir_all(dir.join("assets/trims")).unwrap();
+    std::fs::create_dir_all(dir.join("assets/shared")).unwrap();
+    std::fs::write(
+        dir.join("assets/manifest.toml"),
+        "version = 1\n[sprites.sheet]\nfile = \"sheet.png\"\nmipmaps = true\n\
+         [models.wall]\nfile = \"wall.glb\"\ntexture = \"sprites/sheet\"\n",
+    )
+    .unwrap();
+    let flat = vec![128u8; 512 * 512 * 4];
+    trino_asset_pipeline::trim::write_png(&dir.join("assets/shared/sheet.png"), 512, 512, &flat)
+        .unwrap();
+    // A face on rows 8..120, where this layout's `top` strip no longer is.
+    write_quads(
+        &dir.join("assets/shared/wall.glb"),
+        &[face(0.0, 8.0, 120.0)],
+    );
+    let layout = dir.join("assets/trims/kit.trim.ron");
+    std::fs::write(
+        &layout,
+        r#"(size: (512, 512), density: 256,
+            strips: [(name: "top", y: 0, h: 64, pad: 8), (name: "low", y: 64, h: 128, pad: 8)],
+            sheets: ["sprites/sheet"])"#,
+    )
+    .unwrap();
+    let o = xtask(&["trim", "check", "--dir", dir.to_str().unwrap(), "--json"]);
+    assert!(!o.status.success());
+    let all = errors(&json(&o)).join("\n");
+    for want in ["models/wall", "`top`", "`low`", ": face 0 "] {
+        assert!(all.contains(want), "no {want}: {all}");
+    }
+
+    std::fs::write(&layout, "(size: (512, 512)").unwrap();
+    std::fs::write(dir.join("trino.toml"), "[project]\nname = \"kit\"\n").unwrap();
+    let path = dir.join("one.glb");
+    write_quads(&path, &[face(0.0, 8.0, 120.0)]);
+    let o = xtask(&[
+        "model",
+        "inspect",
+        path.to_str().unwrap(),
+        "--project",
+        dir.to_str().unwrap(),
+        "--json",
+    ]);
+    let v = json(&o);
+    assert!(!o.status.success(), "{v}");
+    assert!(errors(&v).join("\n").contains("kit.trim.ron"), "{v}");
+}

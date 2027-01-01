@@ -14,7 +14,7 @@ use trino_scene::{Entity, MaterialDef, ModelComponent, Prefab, PrefabInstance};
 use crate::app::{App, Cmd, Tab};
 use crate::panels::assets::AssetTab;
 use crate::ui_tests::{
-    assets_label, click, evidence, find, leave_temp_project, pick, temp_project_app_timed,
+    assets_label, click, evidence, find, leave_temp_project, pick, press, temp_project_app_timed,
     temp_project_app_with,
 };
 use crate::ui_tests_shell::scene_proj;
@@ -1236,7 +1236,7 @@ fn a_trim_sheet_is_swapped_for_another_of_its_layout() {
     };
     assert_eq!(material(&h).as_deref(), Some("materials/trim-wood"));
     // No other texture of the project is offered.
-    click(&mut h, "Trim sheet");
+    press(&mut h, egui::accesskit::Role::ComboBox, "Trim sheet");
     assert!(h.query_by_label("trim_stone").is_some());
     assert!(h.query_by_label("tex_planks").is_none());
     egui::Popup::close_all(&h.ctx);
@@ -1262,5 +1262,41 @@ fn a_trim_sheet_is_swapped_for_another_of_its_layout() {
     evidence(&mut h, "trim-sheet-swap.png");
     pick(&mut h, "Trim sheet", "trim_stone");
     assert!(overrides(&h).is_empty(), "{:?}", overrides(&h));
+    leave_temp_project(&repo);
+}
+
+/// A model with two submeshes has a sheet per slot, written to `materials`.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_trim_sheet_is_swapped_slot_by_slot() {
+    let setup = |repo: &std::path::Path, project: &std::path::Path| {
+        write_models(project);
+        let scene = std::fs::read_to_string(repo.join("scenes/trim-doorway.scene.ron")).unwrap();
+        let slab = "(name: \"slab\", model: Some((path: \"models/slab\", \
+                    materials: [\"materials/trim-stone\", \"materials/trim-wood\"]))),";
+        let scene = scene.replacen(
+            "    entities: [\n",
+            &format!("    entities: [\n        {slab}\n"),
+            1,
+        );
+        std::fs::write(project.join("scenes/showcase.scene.ron"), scene).unwrap();
+    };
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let path = find(&h.state().doc.scene, "slab");
+    h.state_mut().cmds.push(Cmd::Select(Some(path)));
+    h.run_steps(4);
+    let slots = |h: &Harness<'static, App>| {
+        let m = model(h, "slab");
+        assert_eq!(m.material, None);
+        m.materials
+    };
+    pick(&mut h, "Sheet 2", "trim_stone");
+    assert_eq!(slots(&h), ["materials/trim-stone", "materials/trim-stone"]);
+    pick(&mut h, "Sheet 1", "trim_wood");
+    assert_eq!(slots(&h), ["materials/trim-wood", "materials/trim-stone"]);
+    evidence(&mut h, "trim-sheet-slots.png");
     leave_temp_project(&repo);
 }

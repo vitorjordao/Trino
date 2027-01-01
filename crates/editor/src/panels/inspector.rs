@@ -461,18 +461,43 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             });
             let submeshes = asset.map_or(&[][..], |a| &a.submeshes);
             material_slots(ui, m, submeshes, &material_names, &thumb, &marks);
-            // A trim sheet: the layout's other sheets, and no other texture.
-            let own = asset.and_then(|a| a.texture.as_deref());
-            if let Some((layout, current, offered)) =
-                sheets.of(&lib.materials, own, m.material.as_deref())
-                && let Some(sheet) = trim_swap::row(ui, "entity", layout, current, &offered)
-            {
-                let material = m.material.as_deref();
-                match sheets.swap(&lib.materials, own, material, &sheet, true) {
-                    trim_swap::Pick::Material(name) => m.material = name,
-                    trim_swap::Pick::New(name, def) => {
+            // A trim sheet: the layout's other sheets, and no other texture. A
+            // model with several submeshes has one picker per slot on a sheet.
+            let slots = asset.map_or(&[][..], |a| &a.slot_textures);
+            let several = slots.len() > 1;
+            for (i, own) in slots.iter().enumerate() {
+                let drawn = m.materials.get(i).filter(|n| several && !n.is_empty());
+                let drawn = drawn.or(m.material.as_ref()).cloned();
+                let (own, drawn) = (own.as_deref(), drawn.as_deref());
+                let Some((layout, current, offered)) = sheets.of(&lib.materials, own, drawn) else {
+                    continue;
+                };
+                let slot = several.then(|| (i, submeshes.get(i).map_or("", String::as_str)));
+                let id = ("entity", i);
+                let Some(sheet) = trim_swap::row(ui, id, slot, layout, current, &offered) else {
+                    continue;
+                };
+                let none = m.material.is_none();
+                let taken = &trim_swap::on_disk;
+                let pick = sheets.swap(&lib.materials, own, drawn, &sheet, none, taken);
+                let name = match pick {
+                    trim_swap::Pick::Material(name) => name,
+                    trim_swap::Pick::New(name, def) if !several => {
                         cmds.push(Cmd::NewMaterial(name, def, Some(path.to_vec())));
+                        continue;
                     }
+                    trim_swap::Pick::New(name, def) => {
+                        let logical = format!("materials/{name}");
+                        lib.materials.insert(logical.clone(), def);
+                        cmds.push(Cmd::SaveMaterial(logical.clone()));
+                        Some(logical)
+                    }
+                };
+                if several {
+                    let name = name.unwrap_or_default();
+                    crate::dress::set_slot(&mut m.materials, i, slots.len(), &name);
+                } else {
+                    m.material = name;
                 }
             }
             // A name the library doesn't have (a typo in a hand-written file,
@@ -505,8 +530,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 .size(11.5)
                                 .color(c::TEXT_FAINT),
                         );
-                        let textures = sheets.offered(def.texture.as_deref(), &sprite_names);
-                        if material_editor(ui, &mut def, &textures) {
+                        let albedo = sheets.offered(def.texture.as_deref(), &sprite_names);
+                        if material_editor_on(ui, &mut def, &albedo, &sprite_names) {
                             lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
@@ -1708,13 +1733,20 @@ fn override_editor(
             let all = &parts.lib.materials;
             let material = o.material.as_deref().or(model.material.as_deref());
             let sheets = trim.sheets;
-            let asset = trim.models.get(&model.path);
-            let own = asset.and_then(|a| a.texture.as_deref());
-            if let Some((layout, current, offered)) = sheets.of(all, own, material)
-                && let Some(sheet) = trim_swap::row(ui, ("part", target), layout, current, &offered)
+            // An override holds one material, the whole model's: a model
+            // with several submeshes has no picker here.
+            let own = match trim.models.get(&model.path).map(|a| &a.slot_textures[..]) {
+                Some([own]) => Some(own.as_deref()),
+                _ => None,
+            };
+            if let Some(own) = own
+                && let Some((layout, current, offered)) = sheets.of(all, own, material)
+                && let id = ("part", target)
+                && let Some(sheet) = trim_swap::row(ui, id, None, layout, current, &offered)
             {
                 let none = model.material.is_none();
-                let name = match sheets.swap(all, own, material, &sheet, none) {
+                let taken = &trim_swap::on_disk;
+                let name = match sheets.swap(all, own, material, &sheet, none, taken) {
                     trim_swap::Pick::Material(name) => name,
                     trim_swap::Pick::New(name, def) => {
                         let logical = format!("materials/{name}");
@@ -1846,6 +1878,17 @@ fn material_slots(
 /// Material fields. Returns true on change.
 /// `textures`: sprite logical paths offered as material textures.
 pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[String]) -> bool {
+    material_editor_on(ui, def, textures, textures)
+}
+
+/// [`material_editor`] whose `Texture` is picked among `albedo` alone (a trim
+/// sheet changes only to its layout's sheets).
+fn material_editor_on(
+    ui: &mut egui::Ui,
+    def: &mut MaterialDef,
+    albedo: &[String],
+    textures: &[String],
+) -> bool {
     let mut changed = false;
     theme::prop(ui, "Tint", |ui| {
         changed |= theme::color_rgba(ui, &mut def.tint)
@@ -1999,7 +2042,7 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
                     def.texture = None;
                     changed = true;
                 }
-                for t in textures {
+                for t in albedo {
                     let sel = def.texture.as_deref() == Some(t.as_str());
                     if ui.selectable_label(sel, t).clicked() && !sel {
                         def.texture = Some(t.clone());
@@ -2835,8 +2878,8 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         let sheets = trim_swap::Sheets {
             layouts: &app.project.trims.clone(),
         };
-        let textures = sheets.offered(def.texture.as_deref(), &sprite_names);
-        changed = material_editor(ui, &mut def, &textures);
+        let albedo = sheets.offered(def.texture.as_deref(), &sprite_names);
+        changed = material_editor_on(ui, &mut def, &albedo, &sprite_names);
     });
     card().show(ui, |ui| {
         ui.label(RichText::new(format!("Used by {users} entit{} in this scene", if users == 1 { "y" } else { "ies" })).color(c::TEXT_WEAK));

@@ -242,6 +242,82 @@ def _axis(along):
         -1.0 if along.startswith("-") else 1.0)
 
 
+def _runs_along(world, chain, direction):
+    """Whether a row of quads runs the way `direction` points, rather than
+    across it (two quads stacked up a wall, the sides of a pillar). An arch and
+    a door surround run from one end towards the other; a ring has no ends and
+    is judged by its steps."""
+    mids = [(world[a] + world[b]) * 0.5 for a, b in chain[1]]
+    steps = [b - a for a, b in zip(mids, mids[1:])]
+    length = sum(s.length for s in steps)
+    if length <= 0:
+        return False
+    along = sum(abs(s.dot(direction)) for s in steps) / length
+    net = mids[-1] - mids[0]
+    if net.length <= 1e-4 * length:
+        return along >= 0.25
+    return along >= 0.5 or abs(net.normalized().dot(direction)) >= 0.7
+
+
+# The limits `model inspect` warns past (`trino_scene::trim`).
+STRETCH_LIMIT = 1.25
+DENSITY_LIMIT = 4.0 / 3.0
+
+
+def _texels_per_metre(p, uv):
+    """The two singular values, largest first, of the map from a triangle's
+    plane in metres to its texels; `None` for a triangle with no area."""
+    e1, e2 = p[1] - p[0], p[2] - p[0]
+    l1 = e1.length
+    if l1 < 1e-6:
+        return None
+    along = e2.dot(e1) / l1
+    across = math.sqrt(max(e2.length_squared - along * along, 0.0))
+    if across < 1e-6:
+        return None
+    t1, t2 = uv[1] - uv[0], uv[2] - uv[0]
+    a, c = t1.x / l1, t1.y / l1
+    b, d = (t2.x - a * along) / across, (t2.y - c * along) / across
+    q = a * a + b * b + c * c + d * d
+    det = a * d - b * c
+    root = math.sqrt(max(q * q - 4.0 * det * det, 0.0))
+    return math.sqrt((q + root) * 0.5), math.sqrt(max((q - root) * 0.5, 0.0))
+
+
+def _judge(mesh, world, layer, island, strip, layout):
+    """What `model inspect` will say of these faces' stretch and density."""
+    if strip["use"] == "Bevel":
+        return []
+    width, height = layout["size"]
+    stretched, off = [], []
+    for f in island:
+        loops = list(mesh.polygons[f].loop_indices)
+        p = [world[mesh.loops[i].vertex_index] for i in loops]
+        uv = [Vector((layer.data[i].uv.x * width, layer.data[i].uv.y * height)) for i in loops]
+        for k in range(1, len(loops) - 1):
+            found = _texels_per_metre((p[0], p[k], p[k + 1]), (uv[0], uv[k], uv[k + 1]))
+            if not found:
+                continue
+            long, short = found
+            if short <= 0 or long / short > STRETCH_LIMIT:
+                stretched.append((long / short if short > 0 else 999.0, f))
+            density = math.sqrt(long * short)
+            want = layout["density"]
+            if density > want * DENSITY_LIMIT or density * DENSITY_LIMIT < want:
+                off.append((density, f))
+    out = []
+    if stretched:
+        worst, f = max(stretched)
+        out.append(f"{len({f for _, f in stretched})} faces of `{strip['name']}` are stretched"
+                   f" (face {f} by {worst:.2f}, the limit is {STRETCH_LIMIT}): cut the curve finer")
+    if off:
+        worst, f = max(off, key=lambda d: abs(math.log(max(d[0], 1e-6) / layout['density'])))
+        out.append(f"{len({f for _, f in off})} faces of `{strip['name']}` are off the layout's"
+                   f" density (face {f} at {worst:.0f} px/m, the layout's is {layout['density']:.0f}):"
+                   " pick a strip near the face's height, or cut the face")
+    return out
+
+
 def _straighten(mesh, world, normals, chain, direction):
     """A row of quads as a straight band: u the length along its middle line,
     v each rung's own half length either side. Curves and arches come out
@@ -321,7 +397,10 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     """Put `faces` (polygon indices) of `obj` on the strip `strip`.
 
     Each connected island is flattened, its length running along `along`
-    ("x", "y", "z", "-x"...; world axes) and laid along the sheet. The picture
+    ("x", "y", "z", "-x"...; world axes) and laid along the sheet. A row of
+    quads that runs that way (a curve, an arch) comes out straight. One that
+    runs across it is unfolded flat, or, when it bends and is too tall for the
+    strip that way (the sides of a pillar with `along="z"`), face by face. The picture
     stays upright: on a face turned so that `along` would put the strip's top
     down (the back of a wall), it runs the other way. `fit`:
     "auto" maps at the layout's density, shrinking a face too tall for the
@@ -330,7 +409,8 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     and fails when it does not fit. `align` ("center", "top", "bottom") places
     a face shorter than the strip. `offset` is metres along the sheet.
 
-    Returns what it did: pixels per metre along and across, per island."""
+    Returns what it did: pixels per metre along and across, per island, and
+    under `warnings` what `model inspect` will warn about (also printed)."""
     layout = _layout_of(layout)
     if strip not in layout["strips"]:
         raise ValueError(f"no strip `{strip}` in `{layout['name']}` (there are: {', '.join(layout['strips'])})")
@@ -345,6 +425,8 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     if not faces:
         return []
     layer = mesh.uv_layers.active or mesh.uv_layers.new(name="UVMap")
+    # `matrix_world` of an object just moved or scaled is the old one until now.
+    bpy.context.view_layer.update()
     matrix = obj.matrix_world
     world = [matrix @ v.co for v in mesh.vertices]
     turn = matrix.to_3x3().inverted_safe().transposed()
@@ -352,18 +434,26 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     normals = {f: (turn @ mesh.polygons[f].normal).normalized() for f in faces}
     direction = _axis(along)
     islands, near = _islands(mesh, faces)
-    done = []
-    for island in islands:
+    room = (bottom - top) / density
+
+    def flatten(island):
         chain = _chain(mesh, island, near) if straighten else None
-        if chain:
-            uv = _straighten(mesh, world, normals, chain, direction)
-        else:
-            uv = _unfold(mesh, world, normals, island, near, direction)
+        if chain and _runs_along(world, chain, direction):
+            return [(island, _straighten(mesh, world, normals, chain, direction), True)]
+        uv = _unfold(mesh, world, normals, island, near, direction)
+        tall = max(p.y for p in uv.values()) - min(p.y for p in uv.values())
+        bent = any(normals[f].dot(normals[island[0]]) < 0.999 for f in island)
+        if chain and bent and tall > room * DENSITY_LIMIT:
+            return [([f], _unfold(mesh, world, normals, [f], near, direction), False)
+                    for f in island]
+        return [(island, uv, False)]
+
+    done = []
+    for island, uv, straightened in (part for i in islands for part in flatten(i)):
         lo_u = min(p.x for p in uv.values())
         lo_v = min(p.y for p in uv.values())
         hi_v = max(p.y for p in uv.values())
         tall = hi_v - lo_v
-        room = (bottom - top) / density
         if tall <= 0:
             raise ValueError(f"faces {island[:4]} have no height across `{along}`")
         fill = fit == "fill" or (fit == "auto" and s["use"] == "Bevel") or abs(tall - room) <= 0.02 * room
@@ -385,7 +475,11 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
                 px = (p.x - lo_u + offset) * du
                 row = min(max(start + (hi_v - p.y) * dv, top), bottom)
                 layer.data[loop].uv = (px / width, 1.0 - row / height)
-        done.append({"faces": island, "along_px_m": du, "across_px_m": dv, "straightened": bool(chain)})
+        warnings = _judge(mesh, world, layer, island, s, layout)
+        for w in warnings:
+            print(f"warning: {obj.name}: {w}")
+        done.append({"faces": island, "along_px_m": du, "across_px_m": dv,
+                     "straightened": straightened, "warnings": warnings})
     mesh.update()
     return done
 

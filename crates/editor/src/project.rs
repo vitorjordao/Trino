@@ -89,9 +89,9 @@ pub struct ModelAsset {
     /// console profiles draw.
     pub grading: Option<String>,
     pub graded: Option<Vec<u8>>,
-    /// The sprite its UVs sample unless a material says otherwise (the
-    /// manifest's `texture`).
-    pub texture: Option<String>,
+    /// The sprite each submesh samples unless a material says otherwise (one
+    /// entry for a model without submeshes): what the bake stored.
+    pub slot_textures: Vec<Option<String>>,
     /// Clips whose root motion the bake extracts and each clip's timeline
     /// events (the manifest's `root_motion` and `events.<clip>`, issue #65).
     pub root_motion: Vec<String>,
@@ -320,7 +320,6 @@ impl Project {
             let opts = decl.map(|d| d.options()).unwrap_or_default();
             let ao = opts.ao.clone();
             let grading = decl.and_then(|d| d.grading.clone());
-            let texture = decl.and_then(|d| d.texture.clone());
             let src_path = self.resolve_source(&source);
             let proxy = if source.ends_with(".prim.ron") {
                 src_path.as_ref().and_then(|p| Primitive::load(p).ok())
@@ -364,6 +363,23 @@ impl Project {
                         .collect()
                 }
             };
+            let sprite = |id: trino_core::SpriteId| {
+                let mut all = self.sprites.values();
+                all.find(|s| s.id == id.0).map(|s| s.logical.clone())
+            };
+            let default = mesh
+                .default_texture()
+                .and_then(sprite)
+                .or_else(|| decl.and_then(|d| d.texture.clone()));
+            let slot_textures = match mesh.submesh_count() {
+                0 => vec![default],
+                n => (0..n)
+                    .map(|i| {
+                        let own = mesh.submesh(i).and_then(|s| s.texture);
+                        own.and_then(sprite).or_else(|| default.clone())
+                    })
+                    .collect(),
+            };
             let asset = ModelAsset {
                 submeshes,
                 verts: mesh.vertex_count,
@@ -383,7 +399,7 @@ impl Project {
                 proxy,
                 ao,
                 grading,
-                texture,
+                slot_textures,
                 graded: m.graded,
                 root_motion: opts.root_motion,
                 events: opts.events,

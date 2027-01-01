@@ -363,14 +363,11 @@ impl Report {
         forced: Option<&str>,
     ) {
         let (layouts, errors) = trino_scene::trim::load_layouts(root);
-        if forced.is_some() {
-            self.errors.extend(errors);
-            if layouts.is_empty() {
-                self.errors
-                    .push("--trim: the project has no layout under assets/trims/".into());
-            }
-        } else {
-            self.warnings.extend(errors);
+        // A layout that cannot be read is an error: its strips go unchecked.
+        self.errors.extend(errors);
+        if forced.is_some() && layouts.is_empty() {
+            self.errors
+                .push("--trim: the project has no layout under assets/trims/".into());
         }
         match trino_asset_pipeline::trim::check_model(path, opts, &layouts, forced) {
             Ok(found) => {

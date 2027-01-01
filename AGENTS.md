@@ -2302,11 +2302,13 @@ since #122.
   `blender-asset`):** `assets/trims/<layout>.trim.ron` (`trino_scene::trim`: size,
   density, maps, strips with padding, sheets) is the one place strips are written.
   `cargo xtask trim check [--platform] [--json]` (sizes, maps, side tiling, the mip a
-  strip bleeds from and at what distance, console survival) and `trim template`;
+  strip bleeds from and at what distance seen head-on, console survival, and the
+  manifest's models on a sheet) and `trim template`;
   `model inspect` checks the UVs of every submesh on a sheet (face and strip named);
   `tools/blender/trim_tools.py` (`map_faces`, `report`, in `blender smoke`). A sheet
   swap is a material swap (the prefab `material` override); the Inspector's **Trim
-  sheet** offers the layout's sheets only. Content: `doorway.trim.ron`, stone and oak
+  sheet** offers the layout's sheets only, one picker per submesh slot (none on a prefab
+  part of such a model). Content: `doorway.trim.ron`, stone and oak
   sheets and a doorway (`tools/blender/trim_doorway.py`),
   `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. The normal
   maps are named by the layout and not sampled yet (#365).

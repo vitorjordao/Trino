@@ -551,7 +551,7 @@ A sheet of horizontal strips many models share. The strips are text, not pixels:
         (name: "cornice", y: 0, h: 128, pad: 8),
         (name: "bevel", y: 448, h: 32, pad: 4, use: Bevel),
     ],
-    sheets: [(color: "sprites/trim_stone", normal: "sprites/trim_stone_n")],
+    sheets: [(color: "sprites/trim_stone", normal: "sprites/trim_doorway_n")],
 )
 ```
 
@@ -561,13 +561,19 @@ A sheet of horizontal strips many models share. The strips are text, not pixels:
 - **Padding** is inside the strip: faces use `y + pad .. y + h - pad`, and the
   padding repeats the strip's own border. Pad 8 bleeds from mip 5, pad 4 from mip 4.
 - **Every sheet paints the same thing in the same strip**, or a swap looks wrong.
+  Sheets with the same reliefs may share a normal map, never a color.
 - **Sheets tile sideways**, each strip on its own.
 - Sprites: `mipmaps = true` for the PC and the Web; the consoles' smaller sheets
   in `assets/n64/` and `assets/3ds/` (same proportions; N64 64×64 `CI4`, which is
   three to six strips).
 - `cargo xtask trim template <layout> --out guide.png`, paint over it, then
   `cargo xtask trim check [--platform n64|3ds|web] [--json]`: strips, sizes, maps,
-  tiling, the distance each strip bleeds at, what survives on a console.
+  tiling, the distance each strip bleeds at (seen head-on: at a grazing angle
+  with little anisotropic filtering it shows closer), what survives on a
+  console, and the UVs of every manifest model on a sheet. A layout that cannot
+  be read is an error, here and in `model inspect`.
+- The N64's and 3DS's sheets keep each strip on 4x4 blocks too (a half-size
+  sheet needs `y` and `h` in multiples of 8); the check warns.
 - `cargo xtask model inspect models/<name>` checks the UVs of every submesh that
   samples a sheet: across strips, in padding, stretch, density.
 - A sheet swap is a material swap (a material per sheet; on a prefab, the

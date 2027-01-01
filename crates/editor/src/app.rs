@@ -2508,7 +2508,21 @@ impl App {
             {
                 self.end_typing();
             }
-            if s.starts_with("assets/trims/") && s.ends_with(".trim.ron") {
+            if s == "assets/trims" || s.starts_with("assets/trims/") && s.ends_with(".trim.ron") {
+                // A project's first layout brings the folder with it, after
+                // the watches were set up.
+                if s == "assets/trims" {
+                    if !p.is_dir() {
+                        self.watched.folders.retain(|f| f != &p);
+                        self.watched.trees.retain(|f| f != &p);
+                    } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
+                    {
+                        if !(self.watch_folder)(&p) {
+                            self.log.warn(format!("cannot watch {}", p.display()));
+                        }
+                        self.watched.folders.push(p.clone());
+                    }
+                }
                 self.project.reload_trims();
                 match self.project.trim_errors.first() {
                     Some(e) => self.log.toast(Level::Error, e.clone()),
@@ -7717,6 +7731,12 @@ pub fn ripple_point(
 /// a Re-bake button (issue #68). An asset already listed since the last
 /// reload is not listed again.
 pub(crate) fn log_load_errors(log: &mut Log, project: &Project) {
+    // A trim layout broken before the editor opened: no event will say so.
+    for e in &project.trim_errors {
+        if !log.entries.iter().rev().take(200).any(|x| &x.text == e) {
+            log.push_with(Level::Error, e.clone(), None);
+        }
+    }
     for e in &project.load_errors {
         let text = format!("asset {} did not load: {}", e.logical, e.message);
         if log.entries.iter().rev().take(200).any(|x| x.text == text) {

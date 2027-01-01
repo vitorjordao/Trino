@@ -1252,7 +1252,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.foliage = Some(trino_scene::art::FoliageDef {
                         rules: "foliage/lawn".into(),
-                        area: trino_scene::art::FoliageArea::Box([8.0, 2.0, 8.0]),
+                        area: trino_scene::art::FoliageArea::Box(crate::multi::FOLIAGE_BOX),
                         density: 1.0,
                         seed: None,
                     });
@@ -4808,7 +4808,7 @@ fn foliage_component(
             .selected_text(theme::several::shown(kind))
             .show_ui(ui, |ui| {
                 if theme::option(ui, kind == "Box", "Box") && kind != "Box" {
-                    f.area = FoliageArea::Box([8.0, 2.0, 8.0]);
+                    f.area = FoliageArea::Box(crate::multi::FOLIAGE_BOX);
                 }
                 if theme::option(ui, kind == "Mesh", "Mesh") && kind != "Mesh" {
                     let first = models.first().map(|(n, _)| n.clone());
@@ -4818,7 +4818,7 @@ fn foliage_component(
                 {
                     f.area = FoliageArea::Map {
                         file: "density.png".into(),
-                        size: [8.0, 8.0],
+                        size: crate::multi::FOLIAGE_MAP,
                     };
                 }
             });

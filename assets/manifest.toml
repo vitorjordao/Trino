@@ -651,7 +651,7 @@ groups = ["foliage"]
 topology = { allow = ["open-borders", "islands"], reason = "eight open blades" }
 
 [models.foliage_grass.origin]
-kind = "generated"
+kind = "original"
 tool = "tools/blender/foliage_models.py (Blender 5.2)"
 date = "2027-01-01"
 license = "CC0-1.0"
@@ -663,7 +663,7 @@ groups = ["foliage"]
 topology = { allow = ["open-borders"], reason = "open leaflets on arched fronds" }
 
 [models.foliage_fern.origin]
-kind = "generated"
+kind = "original"
 tool = "tools/blender/foliage_models.py (Blender 5.2)"
 date = "2027-01-01"
 license = "CC0-1.0"
@@ -675,7 +675,7 @@ groups = ["foliage"]
 topology = { allow = ["open-borders", "islands"], reason = "open leaves lying flat" }
 
 [models.foliage_ivy.origin]
-kind = "generated"
+kind = "original"
 tool = "tools/blender/foliage_models.py (Blender 5.2)"
 date = "2027-01-01"
 license = "CC0-1.0"
@@ -687,7 +687,7 @@ groups = ["foliage"]
 topology = { allow = ["open-borders", "islands"], reason = "open leaf cards over a closed core" }
 
 [models.foliage_bush.origin]
-kind = "generated"
+kind = "original"
 tool = "tools/blender/foliage_models.py (Blender 5.2)"
 date = "2027-01-01"
 license = "CC0-1.0"

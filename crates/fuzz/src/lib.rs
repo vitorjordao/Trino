@@ -66,7 +66,7 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "tscn",
-        formats: &["TSCN"],
+        formats: &["TSCN", "FOLI"],
         run: c::tscn,
         max_len: 1 << 18,
         seeds: Seeds::Magic(&[b"TSCN"]),

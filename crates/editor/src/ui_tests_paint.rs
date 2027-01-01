@@ -6,9 +6,11 @@
 use std::path::Path;
 
 use eframe::egui::Key;
+use egui_kittest::Harness;
 use trino_asset_pipeline::paint::{Channel, Paint};
 use trino_core::Vec3;
 
+use crate::app::App;
 use crate::ui_tests::{evidence, find, leave_temp_project, wait_for};
 use crate::ui_tests_tools::{WIDE, crate_at, drag, editor, proj, select};
 
@@ -128,5 +130,59 @@ fn the_view_draws_a_painted_instance_from_the_products() {
     wait_for(&mut h, "the bare crate again", |app| {
         app.scene_view.pixels() == bare
     });
+    leave_temp_project(&repo);
+}
+
+/// A duplicate carries its original's `paint:` line: painting it makes a file
+/// of its own, and the original's stays.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_duplicate_paints_a_file_of_its_own() {
+    let entities = vec![crate_at("Left", [-1.0, 0.0, 0.0])];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        // Over the corners: a crate has no vertex in the middle of its top.
+        (s.radius, s.falloff) = (1.0, 0.0);
+    }
+    let stroke = |h: &mut Harness<'static, App>, x: f32| {
+        let p = proj(h);
+        let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+        drag(h, &[top(x - 0.2), top(x + 0.2)]);
+    };
+    stroke(&mut h, -1.0);
+    wait_for(&mut h, "the file", |_| {
+        paint_of(tmp.path(), "Left").is_some()
+    });
+    let original = std::fs::read(tmp.path().join(format!("{DIR}/Left.tpnt"))).unwrap();
+
+    // The copy, beside it, with the same line.
+    let mut copy = {
+        let scene = &h.state().doc.scene;
+        scene.get(&find(scene, "Left")).unwrap().clone()
+    };
+    copy.name = "Right".into();
+    copy.transform.pos = [1.0, 0.0, 0.0];
+    h.state_mut().doc.scene.entities.push(copy);
+    h.state_mut().doc.commit(true);
+    select(&mut h, &["Right"]);
+    h.run_steps(5);
+    h.state_mut().scene_view.brush.settings.channel = Channel::Wet;
+    stroke(&mut h, 1.0);
+    wait_for(&mut h, "its own file", |_| {
+        paint_of(tmp.path(), "Right").is_some()
+    });
+    let now = std::fs::read(tmp.path().join(format!("{DIR}/Left.tpnt"))).unwrap();
+    assert_eq!(now, original, "the original's paint stays");
+    let scene = &h.state().doc.scene;
+    let line = |name: &str| scene.get(&find(scene, name)).unwrap().paint.clone();
+    assert_eq!(line("Left"), Some(format!("{DIR}/Left")));
+    assert_eq!(line("Right"), Some(format!("{DIR}/Right")));
+    assert!(dirt(&paint_of(tmp.path(), "Right").unwrap()) > 0, "a copy");
     leave_temp_project(&repo);
 }

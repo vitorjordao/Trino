@@ -149,3 +149,98 @@ fn fill_info_and_transfer_follow_a_changed_model() {
     let o = xtask(&dir, &["paint", "info", scene, "--json"]);
     assert_eq!(json(&o)["painted"][0]["matches_model"], true);
 }
+
+/// A duplicate copies its `paint:` line, a new entity takes the name a
+/// painted one had, another scene names the same file: nobody paints a file
+/// that is another instance's too.
+#[test]
+fn an_instance_never_paints_anothers_file() {
+    let dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/test-projects/paint-cli-shared");
+    let _ = std::fs::remove_dir_all(&dir);
+    for folder in ["assets/shared/models", "scenes"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    let read = |path: &str| std::fs::read(dir.join(path)).unwrap();
+    write(
+        "trino.toml",
+        "[project]\nname = \"paint-shared\"\ntitle = \"Paint\"\nplatforms = [\"pc\"]\n",
+    );
+    write(
+        "assets/manifest.toml",
+        "version = 1\n\n[models.box]\nfile = \"models/box.prim.ron\"\n",
+    );
+    write("assets/shared/models/box.prim.ron", &prim(1.0));
+    let scene = "scenes/yard.scene.ron";
+    write(scene, SCENE);
+    let fill = |entity: &str, channel: &str| {
+        let args = [
+            "paint",
+            "fill",
+            scene,
+            entity,
+            "--channel",
+            channel,
+            "--value",
+            "1",
+            "--json",
+        ];
+        let o = xtask(&dir, &args);
+        let made = json(&o);
+        assert!(o.status.success(), "{made}");
+        made
+    };
+    assert_eq!(fill("wall", "dirt")["file"], "paint/yard/wall.tpnt");
+
+    // The painted wall is renamed, a copy of it is made, and a new wall.
+    let entity = |name: &str, art: &str| {
+        format!(
+            "(name: \"{name}\", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+             scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/box\")), {art}), "
+        )
+    };
+    let line = "paint: Some(\"paint/yard/wall\")";
+    write(
+        scene,
+        &format!(
+            "(version: 18, name: \"yard\", entities: [{}{}{}])",
+            entity("old", line),
+            entity("copy", line),
+            entity("wall", ""),
+        ),
+    );
+    let first = read("paint/yard/wall.tpnt");
+
+    // The new wall's default path is the old one's file.
+    assert_eq!(fill("wall", "wet")["file"], "paint/yard/wall-2.tpnt");
+    assert_eq!(read("paint/yard/wall.tpnt"), first);
+
+    // The copy starts from what it showed, in a file of its own.
+    let made = fill("copy", "occlusion");
+    assert_eq!(made["file"], "paint/yard/copy.tpnt");
+    assert_eq!(made["copied_from"], "paint/yard/wall.tpnt");
+    assert_eq!(read("paint/yard/wall.tpnt"), first);
+    let o = xtask(&dir, &["paint", "info", scene, "copy", "--json"]);
+    let info = json(&o);
+    let channels = info["painted"][0]["channels"].as_array().unwrap();
+    let names: Vec<&str> = (channels.iter())
+        .map(|c| c["channel"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["dirt", "occlusion"], "{info}");
+
+    // Alone on its file now, the old wall paints it.
+    assert_eq!(fill("old", "wet")["file"], "paint/yard/wall.tpnt");
+
+    // Another scene names the same file: the next stroke takes a copy.
+    write(
+        "scenes/night.scene.ron",
+        &format!(
+            "(version: 18, name: \"night\", entities: [{}])",
+            entity("lamp", line)
+        ),
+    );
+    let second = read("paint/yard/wall.tpnt");
+    assert_eq!(fill("old", "occlusion")["file"], "paint/yard/old.tpnt");
+    assert_eq!(read("paint/yard/wall.tpnt"), second);
+}

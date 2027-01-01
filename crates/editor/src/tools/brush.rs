@@ -14,7 +14,8 @@ use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{
-    Channel, PLAIN, Paint, PaintMesh, Stroke, Texel, Tool, fill, mask_blob, paint_over, transfer,
+    Channel, PLAIN, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path,
+    mask_blob, named_in, paint_over, texts_without, transfer,
 };
 use trino_asset_pipeline::products::masks::auto_surfaces;
 use trino_asset_pipeline::products::{MapMeshes, World};
@@ -66,6 +67,25 @@ impl Settings {
     }
 }
 
+/// The other scenes and prefabs of the project, which may name a paint file.
+fn other_scenes(input: &ViewInput<'_>) -> Vec<String> {
+    let root = &input.project.root;
+    // The document's own files: the scene's, and its parts'.
+    let mut own = vec![input.scene_path.to_path_buf()];
+    if let Ok(text) = std::fs::read_to_string(input.scene_path)
+        && let Ok(written) = trino_scene::Scene::from_ron(&text)
+    {
+        let part = |p: &String| trino_scene::level::part_file(input.scene_path, p);
+        own.extend(written.parts.iter().map(part));
+    }
+    let mut files: Vec<PathBuf> = crate::scenes::list_cached(root)
+        .iter()
+        .map(|p| root.join(p))
+        .collect();
+    files.extend(files_ending(&root.join("prefabs"), ".prefab.ron"));
+    texts_without(&files, &own)
+}
+
 /// Each instance's automatic surface, as the thread hands them back.
 type Surfaces = Vec<(usize, Vec<[u8; 4]>)>;
 
@@ -79,6 +99,8 @@ struct Instance {
     /// The `paint:` path, and whether the scene names it already.
     path: String,
     named: bool,
+    /// The file it showed, another instance's too: its own starts as a copy.
+    shared: Option<String>,
     /// The file as it was, `None` when there was none.
     was: Option<Vec<u8>>,
     paint: Paint,
@@ -207,7 +229,10 @@ impl Brush {
             .file_name()
             .and_then(|n| n.to_str())
             .map_or("scene", |n| n.trim_end_matches(".scene.ron"));
-        let mut out = Vec::new();
+        let mut out: Vec<Instance> = Vec::new();
+        // Who names which file: an instance paints its own.
+        let lines = input.scene.paint_lines();
+        let others = other_scenes(input);
         for (index, item) in input.resolved.items.iter().enumerate() {
             let under = |sel: &&[usize]| item.owner.starts_with(sel);
             if !chosen.iter().any(under) {
@@ -226,13 +251,24 @@ impl Brush {
                     continue;
                 }
             };
-            let named = item.art.as_ref().and_then(|a| a.paint.clone());
-            let path = named
-                .clone()
-                .unwrap_or_else(|| format!("paint/{scene}/{}", item.name.replace('/', ".")));
-            let file = input.project.root.join(format!("{path}.tpnt"));
-            let was = std::fs::read(&file).ok();
-            let paint = match was.as_deref().map(Paint::parse) {
+            let named = item.art.as_ref().and_then(|a| a.paint.as_deref());
+            let wanted = format!("paint/{scene}/{}", item.name.replace('/', "."));
+            let taken = |p: &str| {
+                let items = input.resolved.items.iter().enumerate();
+                out.iter().any(|i| i.path == p)
+                    || items.filter(|(j, _)| *j != index).any(|(_, other)| {
+                        other.art.as_ref().and_then(|a| a.paint.as_deref()) == Some(p)
+                    })
+                    || (lines.iter()).any(|(owner, q)| *q == p && *owner != item.owner)
+                    || named_in(&others, p)
+            };
+            let file = |p: &str| input.project.root.join(format!("{p}.tpnt"));
+            let path = instance_path(named, &wanted, taken, |p| file(p).exists());
+            let kept = named == Some(path.as_str());
+            // What it shows now; its file, if that stays its file.
+            let shown = named.and_then(|p| std::fs::read(file(p)).ok());
+            let was = shown.clone().filter(|_| kept);
+            let paint = match shown.as_deref().map(Paint::parse) {
                 None => Paint::new(&own),
                 Some(Ok(paint)) if paint.matches(&own) => paint,
                 Some(Ok(paint)) => {
@@ -245,11 +281,13 @@ impl Brush {
                     carried
                 }
                 Some(Err(e)) => {
+                    let named = named.unwrap_or_default();
                     self.said
-                        .push(format!("{path}.tpnt: {e}: not painting over it"));
+                        .push(format!("{named}.tpnt: {e}: not painting over it"));
                     continue;
                 }
             };
+            let shared = named.filter(|_| !kept).map(str::to_string);
             let s = self.settings;
             out.push(Instance {
                 item: index,
@@ -261,7 +299,8 @@ impl Brush {
                 base: vec![PLAIN; own.positions.len()],
                 auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
                 path,
-                named: named.is_some(),
+                named: kept,
+                shared,
                 was,
                 paint,
                 changed: false,
@@ -397,14 +436,21 @@ impl Brush {
         self.last = None;
         self.coming = None;
         self.ended_over = input.products.map(|o| o.key);
+        let said = &mut self.said;
         let files: Vec<PaintedFile> = (std::mem::take(&mut self.stroke).into_iter())
             .filter(|i| i.changed)
             .filter_map(|i| {
                 let mut paint = i.paint;
                 paint.trim();
                 // Nothing painted on an instance that had no file.
-                if i.was.is_none() && paint.is_empty() {
+                if i.was.is_none() && i.shared.is_none() && paint.is_empty() {
                     return None;
+                }
+                if let Some(shared) = &i.shared {
+                    said.push(format!(
+                        "{}: {shared}.tpnt is another instance's too: it has its own now, {}.tpnt",
+                        i.name, i.path
+                    ));
                 }
                 let now = paint.write();
                 (i.was.as_deref() != Some(&now[..])).then_some(PaintedFile {

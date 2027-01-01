@@ -720,3 +720,32 @@ impl crate::Entity {
         Ok(())
     }
 }
+
+impl crate::Scene {
+    /// Every `paint:` line written in the scene, on entities and on their
+    /// prefab overrides, with the entity's index path.
+    pub fn paint_lines(&self) -> Vec<(Vec<usize>, &str)> {
+        fn walk<'a>(
+            entities: &'a [crate::Entity],
+            at: &mut Vec<usize>,
+            out: &mut Vec<(Vec<usize>, &'a str)>,
+        ) {
+            for (i, e) in entities.iter().enumerate() {
+                at.push(i);
+                let overrides = e.prefab.iter().flat_map(|p| &p.overrides);
+                for path in e
+                    .paint
+                    .iter()
+                    .chain(overrides.filter_map(|o| o.paint.as_ref()))
+                {
+                    out.push((at.clone(), path.as_str()));
+                }
+                walk(&e.children, at, out);
+                at.pop();
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.entities, &mut Vec::new(), &mut out);
+        out
+    }
+}

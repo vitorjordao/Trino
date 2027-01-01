@@ -24,6 +24,7 @@
 //! the same bytes on every machine.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use trino_core::paint::{TPNM_HEADER, TPNM_MAGIC, TPNM_VERSION};
 use trino_core::{Mat34, ModelId};
@@ -776,6 +777,85 @@ pub fn moss_amount(normal: [f32; 3], up: f32, north: f32, strength: f32) -> u8 {
     } else {
         0
     }
+}
+
+// ---------------------------------------------------------------------------
+// One file per instance
+
+/// Where an instance's paint goes. The file its `paint:` line names while
+/// nothing else names it (`taken`); else `wanted`, `wanted-2`, and so on, the
+/// first that nothing names and no file holds (`exists`): a duplicate, a
+/// renamed entity's successor and two entities whose names spell the same
+/// path never paint each other's file.
+pub fn instance_path(
+    named: Option<&str>,
+    wanted: &str,
+    taken: impl Fn(&str) -> bool,
+    exists: impl Fn(&str) -> bool,
+) -> String {
+    if let Some(path) = named
+        && !taken(path)
+    {
+        return path.to_string();
+    }
+    let mut path = wanted.to_string();
+    let mut n = 1;
+    while named == Some(path.as_str()) || taken(&path) || exists(&path) {
+        n += 1;
+        path = format!("{wanted}-{n}");
+    }
+    path
+}
+
+/// The texts of `files` (scenes and prefabs) that are none of `own`.
+pub fn texts_without(files: &[PathBuf], own: &[PathBuf]) -> Vec<String> {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let own: Vec<PathBuf> = own.iter().map(|p| real(p)).collect();
+    (files.iter())
+        .filter(|f| !own.contains(&real(f)))
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .collect()
+}
+
+/// Whether one of `texts` names the paint `path`.
+pub fn named_in(texts: &[String], path: &str) -> bool {
+    let quoted = format!("\"{path}\"");
+    texts.iter().any(|t| t.contains(&quoted))
+}
+
+/// Every file under `dir` whose name ends in `suffix`. Build trees, hidden
+/// folders, dependencies and an engine checked out in the project are left
+/// out.
+pub fn files_ending(dir: &Path, suffix: &str) -> Vec<PathBuf> {
+    fn walk(dir: &Path, suffix: &str, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let path = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                let skipped = name.starts_with('.')
+                    || matches!(&*name, "target" | "node_modules" | "dist")
+                    || (depth == 0 && name == "engine" && path.join("crates/core").is_dir());
+                if depth < 8 && !skipped {
+                    walk(&path, suffix, depth + 1, out);
+                }
+            } else if name.ends_with(suffix) {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    // (An empty path is the working directory.)
+    let start = match dir.as_os_str().is_empty() {
+        true => Path::new("."),
+        false => dir,
+    };
+    walk(start, suffix, 0, &mut out);
+    out.sort();
+    out
 }
 
 // ---------------------------------------------------------------------------

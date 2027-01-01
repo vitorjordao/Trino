@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
-use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill, transfer};
+use trino_asset_pipeline::paint::{
+    Channel, Paint, PaintMesh, Texel, Where, files_ending, fill, instance_path, named_in,
+    texts_without, transfer,
+};
 use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
 use trino_asset_pipeline::{Manifest, Platform};
 use trino_scene::level::Level;
@@ -105,6 +108,8 @@ struct Project {
     level: Level,
     scene: Scene,
     resolved: Resolved,
+    /// The project's other scenes and prefabs, which may name a paint file.
+    others: Vec<String>,
     manifest: Manifest,
 }
 
@@ -117,7 +122,10 @@ impl Project {
         let resolved = resolve_for(&flat, &lib, 0.0, Target::Pc);
         let stem = file.file_name().and_then(|n| n.to_str()).unwrap_or(scene);
         let name = stem.trim_end_matches(".scene.ron").to_string();
+        let mut files = files_ending(root, ".scene.ron");
+        files.extend(files_ending(&root.join("prefabs"), ".prefab.ron"));
         Ok(Project {
+            others: texts_without(&files, &level.files(&file)),
             manifest: Manifest::load(&root.join("assets/manifest.toml"))?,
             root: root.to_path_buf(),
             file,
@@ -174,11 +182,28 @@ impl Project {
     fn paint_path(&self, item: &DrawItem) -> (String, bool) {
         match item.art.as_ref().and_then(|a| a.paint.clone()) {
             Some(path) => (path, true),
-            None => {
-                let entity = item.name.replace('/', ".");
-                (format!("paint/{}/{entity}", self.name), false)
-            }
+            None => (self.default_path(item), false),
         }
+    }
+
+    fn default_path(&self, item: &DrawItem) -> String {
+        format!("paint/{}/{}", self.name, item.name.replace('/', "."))
+    }
+
+    /// The file `item` alone paints (`instance_path`), as the editor's brush
+    /// picks it.
+    fn own_path(&self, item: &DrawItem) -> String {
+        let named = item.art.as_ref().and_then(|a| a.paint.as_deref());
+        let lines = self.scene.paint_lines();
+        let taken = |p: &str| {
+            (self.resolved.items.iter()).any(|other| {
+                !std::ptr::eq(other, item)
+                    && other.art.as_ref().and_then(|a| a.paint.as_deref()) == Some(p)
+            }) || (lines.iter()).any(|(owner, q)| *q == p && *owner != item.owner)
+                || named_in(&self.others, p)
+        };
+        let exists = |p: &str| self.file_of(p).exists();
+        instance_path(named, &self.default_path(item), taken, exists)
     }
 
     fn file_of(&self, path: &str) -> PathBuf {
@@ -254,10 +279,15 @@ fn fill_one(
 ) -> Result<(String, Value), String> {
     let item = project.item(entity)?;
     let mesh = project.mesh(item)?;
-    let (path, named) = project.paint_path(item);
-    let mut paint = match project.load(&path)? {
+    let shows = item.art.as_ref().and_then(|a| a.paint.clone());
+    let path = project.own_path(item);
+    let named = shows.as_ref() == Some(&path);
+    // A file another instance names too stays as it is: this one starts from
+    // a copy.
+    let shared = shows.clone().filter(|_| !named);
+    let mut paint = match project.load(shows.as_deref().unwrap_or(&path))? {
         Some(paint) => {
-            changed(&path, &paint, &mesh)?;
+            changed(shows.as_deref().unwrap_or(&path), &paint, &mesh)?;
             paint
         }
         None => Paint::new(&mesh),
@@ -274,17 +304,23 @@ fn fill_one(
     if !named {
         project.name_paint(item, &path)?;
     }
-    let text = format!(
+    let mut text = format!(
         "{entity}: {} on {reached} of {} vertices, {path}.tpnt",
         channel.name(),
         mesh.positions.len()
     );
+    if let Some(shared) = &shared {
+        text.push_str(&format!(
+            " (a copy of {shared}.tpnt, which another instance names)"
+        ));
+    }
     let value = json!({
         "entity": entity,
         "channel": channel.name(),
         "vertices": reached,
         "of": mesh.positions.len(),
         "file": format!("{path}.tpnt"),
+        "copied_from": shared.map(|p| format!("{p}.tpnt")),
     });
     Ok((text, value))
 }

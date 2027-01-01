@@ -332,6 +332,13 @@ fn the_baked_light_is_the_maps_and_only_the_consoles_have_it() {
     let bytes = std::fs::read(&twin).unwrap();
     std::fs::write(&twin, &bytes[..bytes.len() - 4]).unwrap();
     assert!(load_dir(&out, None).is_err_and(|e| e.contains("N64 twin")));
+    // A console's own bake, which its shots draw, has the light too.
+    for platform in [Platform::N64, Platform::N3ds] {
+        let out = dir.path().join(platform.key());
+        bake_all(&root, platform, &out).unwrap();
+        let loaded = load_dir(&out, None).unwrap().sprites;
+        assert!(sprite(&loaded, "sprites/wall").rgba == n64, "{platform:?}");
+    }
 }
 
 /// A flat texel has no slope either way: 128 stays, and a flipped map flipped

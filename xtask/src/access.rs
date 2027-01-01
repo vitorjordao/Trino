@@ -292,7 +292,7 @@ fn scene_shot(
         r.set_internal_size(w, h);
     }
     for s in assets.sprites {
-        r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, &s.rgba);
+        crate::post::upload_sprite(&mut r, &s);
     }
     for m in assets.models {
         r.upload_mesh(ModelId(m.id), m.tmdl);
@@ -303,6 +303,7 @@ fn scene_shot(
     let scene = trino_scene::Scene::load(file)?;
     let mut lib = trino_scene::Library::load(root);
     lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+    lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
     let env = &scene.environment;
     let target = match family {
         Family::N64 => trino_scene::Target::N64,

@@ -661,6 +661,17 @@ fn shot_products(
     }
 }
 
+/// A baked sprite as a shot shows it: a color by its first level, as shots
+/// always did; a data map (issue #365) with its chain, which a far wall reads.
+pub fn upload_sprite(r: &mut PcRenderer, s: &trino_asset_pipeline::LoadedSprite) {
+    let (id, w, h) = (trino_core::SpriteId(s.id), s.width, s.height);
+    if s.mip_alpha.is_color() {
+        r.upload_sprite(id, w, h, &s.rgba);
+    } else {
+        r.upload_sprite_mipmapped_with(id, w, h, &s.rgba, s.mip_alpha);
+    }
+}
+
 /// Render one or more in-memory scenes through the exact `scene shot`
 /// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
 /// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
@@ -716,7 +727,7 @@ pub fn shot_scenes(
         let assets = trino_asset_pipeline::load_dir(&baked, None)?;
         let m = manifest(root)?;
         for s in assets.sprites {
-            r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, &s.rgba);
+            upload_sprite(&mut r, &s);
         }
         for model in assets.models {
             let graded = m
@@ -731,6 +742,7 @@ pub fn shot_scenes(
         }
         let mut lib = trino_scene::Library::load(root);
         lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+        lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
         let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
         (lib, defs)
     } else {
@@ -830,7 +842,7 @@ pub fn shot_scenes(
                     r.set_draw_lod(LodTag::BASE);
                 }
                 if let Some(id) = pick.model() {
-                    // As a scene draws it: a material per part, its liquid.
+                    // As a scene draws it: a material per part, maps, layers, its liquid.
                     let access = trino_core::NodeAccess::NONE;
                     item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
                 }

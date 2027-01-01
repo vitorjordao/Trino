@@ -1930,6 +1930,8 @@ fn collider_item(of: &DrawItem, matrix: Mat34, collider: Collider) -> DrawItem {
         surfaces: Vec::new(),
         liquid: None,
         toon: None,
+        surface: None,
+        sets: Vec::new(),
         alpha_cutoff: None,
         art: of.art.as_ref().map(|a| {
             Box::new(ArtItem {

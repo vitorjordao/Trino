@@ -2298,6 +2298,17 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
+  (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
+  `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
+  `blender-asset` skill, `references/buildings.md`. `masks` writes #367's `_ENTRY`, `_DIRT`,
+  `_OCCL`, `_WET`. `cargo xtask blender arch-smoke [--json]` runs them on a small house
+  twice (same bytes), gates it with `model inspect` and checks the bake keeps the chamfers'
+  custom normals. After the review of PR #441 it also runs the whole chain on a house with
+  thick walls and a door: `foundation` lays a sill in such a doorway, `stitch_corner` solves
+  U over the whole run (bent walls match; one reveal edge keeps a break it names), `age`
+  holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
+  keys are refused.
 
 - **Foliage, first part (issue #374, ADR 0130):** plants placed by rules, and wind.
   - **Rules and scatter (`trino_scene::foliage`):** `assets/foliage/<name>.foliage.ron`
@@ -2554,6 +2565,7 @@ cargo xtask test 3ds --bless                     # rewrite the Azahar golden fra
 TRINO_BLESS=1 cargo test -p xtask --test perf_budget   # rewrite the T&L work baseline (review the TOML!)
 cargo xtask build 3ds --selftest && cargo xtask test 3ds --no-build   # CI's build/boot split
 cargo xtask blender smoke                        # Blender toolkit end to end (needs Blender)
+cargo xtask blender arch-smoke [--no-render] [--json]  # the building helpers twice: same bytes (needs Blender)
 ```
 
 Run modes: `TRINO_SCENE=scenes/x.scene.ron cargo run -p trino-app-pc` plays a scene
@@ -2635,6 +2647,28 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
+  (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
+  per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone
+  (ADR 0127 §2).
+- **A chamfer strip must not weigh in its vertex normals** (ADR 0127 §4): area weights over
+  every face tilted a box's flat faces 5 degrees.
+- **`Mesh.from_pydata` makes every face flat** unless told `shade_flat=False` (Blender 5.2):
+  a tool that rebuilds a mesh must pass it, then restore `sharp_face`.
+- **A vertex group's names live on the mesh** (Blender 5.2): swap an object's mesh for a
+  rebuilt one and its groups are gone, so `if o.vertex_groups:` is false and nothing
+  fails. Save the names before; shape keys go the same way.
+- **`bmesh.ops.bevel` mixes the custom attributes of several vertices**: a source index
+  stored on each vertex names the wrong one once the mesh has loops. Take the source from
+  positions after the bevel.
+- **`bmesh.ops.bevel` is not bit-for-bit repeatable:** the UVs it interpolates differ in
+  their last bit between two Blender runs. A tool whose exports must repeat rounds them.
+- **numpy's dot products are not the same bytes twice** (BLAS picks its summation order by
+  where an array sits in memory): an iterative solver in a tool whose output must repeat
+  sums them with `math.fsum`.
+- **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
+  review found by running the helpers in the documented order on walls with a thickness,
+  aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
 - **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
   Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
   A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`

@@ -779,7 +779,9 @@ fn a_value_held_is_written_when_the_focus_goes() {
         return;
     };
     let photo = "sprites/selftest_photo_etc1";
-    let set = Cmd::SetTextureKey(photo.into(), "min_psnr", Some("20".into()));
+    // (Two pulls add 12 dB: from 10 the picture's ETC1, 28.8 dB, still passes,
+    // and no bake fails while the test runs.)
+    let set = Cmd::SetTextureKey(photo.into(), "min_psnr", Some("10".into()));
     h.state_mut().cmds.push(set);
     h.run_steps(3);
     // (`sounds/x` is the table `[sounds.x]`.)

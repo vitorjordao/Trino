@@ -26,10 +26,10 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
-    TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION,
+    TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -364,10 +364,10 @@ fn each_version_loads_and_the_next_is_refused() {
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_TOON_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_CHUNKS_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_TOON_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_CHUNKS_VERSION + 1)
         );
         // Every section of it is whole, the ones it has not got too.
         let view = TscnView::parse(&blob).unwrap();

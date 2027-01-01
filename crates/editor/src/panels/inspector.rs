@@ -3239,9 +3239,9 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     asset_groups(app, ui);
-    if !app.resolved.warnings.is_empty() {
+    if !app.resolved.warnings.is_empty() || !app.resolved.notes.is_empty() {
         theme::component(ui, "env-warn", icon::WARNING, c::WARN, "Issues", |ui| {
-            for w in &app.resolved.warnings {
+            for w in app.resolved.warnings.iter().chain(&app.resolved.notes) {
                 ui.label(RichText::new(w).color(c::WARN).size(12.0));
             }
         });

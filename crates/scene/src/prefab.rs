@@ -36,7 +36,7 @@ use crate::{
 /// per-platform variants (`platforms`, see [`crate::platform`]). Files of every
 /// version load unchanged, and are written with the lowest one that holds
 /// them, from [`PREFAB_BASE_VERSION`] up, as scenes are.
-pub const PREFAB_VERSION: u32 = 14;
+pub const PREFAB_VERSION: u32 = 15;
 
 /// The version of a prefab that uses nothing a later one added.
 pub const PREFAB_BASE_VERSION: u32 = 9;
@@ -220,7 +220,14 @@ impl Prefab {
 
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
-        if self.base.is_some() || crate::uses_parts(&self.root) {
+        // (Of a variant, what its own file writes: its tree is the base's.)
+        let art = match &self.base {
+            Some(base) => base.overrides.iter().any(crate::art::uses_override),
+            None => crate::art::uses(&self.root),
+        };
+        if art {
+            15
+        } else if self.base.is_some() || crate::uses_parts(&self.root) {
             14
         } else if crate::carried::uses(&self.root) {
             13
@@ -339,6 +346,29 @@ pub struct Override {
     /// Another light for the part, whole, or none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<Swap<LightComponent>>,
+    /// The part's `static` in this instance (issue #381).
+    #[serde(
+        rename = "static",
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fixed: Option<bool>,
+    /// The part's `merge` in this instance.
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub merge: Option<crate::art::MergeDef>,
+    /// Another decal for the part, whole, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal: Option<Swap<crate::art::DecalDef>>,
+    /// The part's paint in this instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<String>,
     /// The part, with everything under it, is not in this instance. (Not the
     /// root: that is an instance to delete or hide.)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -515,6 +545,12 @@ impl Override {
         }
         Swap::over(&self.collider, &mut entity.collider);
         Swap::over(&self.light, &mut entity.light);
+        Swap::over(&self.decal, &mut entity.decal);
+        entity.fixed = self.fixed.or(entity.fixed);
+        entity.merge = self.merge.or(entity.merge);
+        if let Some(paint) = &self.paint {
+            entity.paint = Some(paint.clone());
+        }
         if let Some(first) = entity.blocks_mut().next() {
             set_fields(first, &self.props);
         }
@@ -595,6 +631,10 @@ impl Override {
             (
                 "light",
                 self.light == Some(Swap::Remove) && part.light.is_none(),
+            ),
+            (
+                "decal",
+                self.decal == Some(Swap::Remove) && part.decal.is_none(),
             ),
         ];
         let gone = gone

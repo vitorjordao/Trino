@@ -130,7 +130,8 @@ fn a_still_view_shows_each_change_of_its_picture() {
     crated.model.as_mut().unwrap().lod = vec![LodDef {
         distance: 100.0,
         ..Default::default()
-    }];
+    }]
+    .into();
     let robot = model("robot", "models/robot").at([2.5, 0.0, 0.0]);
     let Some((mut h, _tmp, repo)) = editor(vec![crated, robot]) else {
         return;

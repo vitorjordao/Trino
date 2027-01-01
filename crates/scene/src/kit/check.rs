@@ -92,7 +92,7 @@ pub fn check<'m>(
     // twice.
     let mut seen: Vec<Vec<Option<PartGeom>>> = Vec::new();
     let mut rows: BTreeMap<(String, String), Vec<Cost>> = BTreeMap::new();
-    for (n, &target) in targets.iter().enumerate() {
+    for (n, &target) in kit.targets(targets).iter().enumerate() {
         let of = |id: ModelId| meshes(target, id);
         let tag = if n == 0 {
             String::new()

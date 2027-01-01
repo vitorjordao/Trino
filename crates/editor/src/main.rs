@@ -99,6 +99,7 @@ mod recent;
 mod scenes;
 mod selection;
 mod shipping;
+mod story_view;
 mod texel;
 mod textures;
 mod theme;

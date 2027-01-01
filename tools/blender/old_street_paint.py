@@ -185,7 +185,7 @@ def facades(textures, size=256):
             f.add(PARTS[name](), place)
         return f.done()
     here = lambda p: p
-    leaf = lambda p: (p[0] - 0.58, p[1] + 0.17, p[2] + 0.05)
+    leaf = lambda p: (p[0] - 0.605, p[1] + 0.17, p[2] + 0.05)
     quarters = {
         "low_upper": [look([("wall_a", here)]), look([("wall_window", here)]), look([("wall_b", here)]), look([("gable", here)], (0.0, 3.0, 0.0, 3.5))],
         "low_lower": [look([("wall_stone_a", here)]), look([("wall_stone_window", here)]), look([("wall_door", here), ("door_leaf", leaf)]),

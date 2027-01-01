@@ -1568,6 +1568,29 @@ fn boot_test(
         let msg =
             crate::fbgolden::check_close(root, "3ds", "texture_formats", img, bless, 3.0, 0.02)?;
         println!("[3ds] golden frame (texture formats): {msg}");
+        // The demo story (issue #380), top and touch screen. Its goldens
+        // are blessed on a machine with Azahar: without them the frames are
+        // only written to `target/3ds/`.
+        for (i, name) in [(5, "story"), (6, "story_bottom")] {
+            let img = frames
+                .get(i)
+                .ok_or_else(|| format!("{name} golden frame: not dumped"))?
+                .image()
+                .map_err(|e| format!("{name} golden frame: {e}"))?;
+            if bless || root.join(format!("tests/golden/3ds/{name}.png")).is_file() {
+                let msg = crate::fbgolden::check_close(root, "3ds", name, img, bless, 3.0, 0.02)?;
+                println!("[3ds] golden frame ({name}): {msg}");
+            } else {
+                let (w, h, rgba) = img;
+                let out = root.join(format!("target/3ds/{name}.png"));
+                crate::ui_render::write_png(&out, w, h, &rgba)?;
+                println!(
+                    "[3ds] golden frame ({name}): not committed yet (test 3ds --bless); \
+                     wrote {}",
+                    out.display()
+                );
+            }
+        }
         Ok(())
     });
 

@@ -18,8 +18,8 @@ TILE = {
     "iron": 1.0, "sky": 1.0, "low_flat": 1.0,
 }
 
-# Where the rubble's texture shows one big stone: u0, v0, u1, v1.
-ONE_STONE = [(0.70, 0.59, 0.87, 0.69), (0.155, 0.815, 0.34, 0.875), (0.515, 0.285, 0.605, 0.355), (0.47, 0.735, 0.605, 0.82)]
+# Where the rubble's texture shows one big stone: the middle of each, u, v.
+ONE_STONE = [(0.785, 0.64), (0.445, 0.383), (0.25, 0.845), (0.58, 0.67)]
 
 # The glTF materials, in the order a model lists them: a part's ranges are these, less what it
 # lacks. Iron, glass and everything flat share one, colored by its vertices.
@@ -122,8 +122,14 @@ class Mesh:
         self.lift = None     # fn(point) -> point, for a part placed inside another's mesh
 
     def socket(self, kind, p, deg=0.0):
-        n = sum(1 for s in self.sockets if s[0].split(".")[1] == kind)
+        """A `snap.<kind>` socket of the kit, facing `deg` degrees counter-clockwise from +x,
+        or "up" / "down"."""
+        n = sum(1 for s in self.sockets if s[0].split(".")[:2] == ["snap", kind])
         self.sockets.append((f"snap.{kind}" if n == 0 else f"snap.{kind}.{n + 1}", p, deg))
+
+    def mark(self, name, p, deg=0.0):
+        """A marker that is not a kit socket: a hinge, a doorway, a flame."""
+        self.sockets.append((name, p, deg))
 
     def face(self, pts, mat, uv=None, col=(1.0, 1.0, 1.0), smooth=True, out=None, at=(0.0, 0.0)):
         """A polygon. `out` flips it to face that way; `uv` is a list, or None for a
@@ -201,17 +207,23 @@ class Mesh:
         at = (rnd(seed, 93) * 3.0, rnd(seed, 94) * 3.0) if mat in ("dressed", "plaster") else (0.0, 0.0)
         sides = [skip[i:i + 2] for i in range(0, len(skip), 2)]
         one = None
-        if mat == "stone":   # a stone that stands out of the rubble wears one stone of its texture
-            u0, v0, u1, v1 = ONE_STONE[int(rnd(seed, 95) * len(ONE_STONE)) % len(ONE_STONE)]
-            fit = min((u1 - u0) / (size[0] + size[1]), (v1 - v0) / (size[2] + size[1] * 0.5))
+        if mat == "stone":   # a stone that stands out of the rubble wears one stone of its texture, as dense as the wall
+            middle = ONE_STONE[int(rnd(seed, 95) * len(ONE_STONE)) % len(ONE_STONE)]
 
-            def one(p):
-                x, y, z = p[0] - c[0], p[1] - c[1], p[2] - c[2]
-                return ((u0 + u1) / 2 + (x + y) * fit, (v0 + v1) / 2 + (z + y * 0.5) * fit)
+            def one(p, n):
+                u, v = project(p, n, mat)
+                uc, vc = project(c, n, mat)
+                return (middle[0] + u - uc, middle[1] + v - vc)
 
         def quad(pts):
-            mid = mul(tuple(sum(p[i] for p in pts) for i in range(3)), 1.0 / len(pts))
-            self.face(pts, mat, one and [one(p) for p in pts], col=col, out=sub(mid, c), smooth=smooth, at=at)
+            out = sub(mul(tuple(sum(p[i] for p in pts) for i in range(3)), 1.0 / len(pts)), c)
+            uv = None
+            if one:
+                n = newell(pts)
+                if dot(n, out) < 0:
+                    n = mul(n, -1)
+                uv = [one(p, n) for p in pts]
+            self.face(pts, mat, uv, col=col, out=out, smooth=smooth, at=at)
 
         for axis, name in enumerate("xyz"):
             for s, sign in ((-1, "-"), (1, "+")):
@@ -258,8 +270,10 @@ class Mesh:
             t = i / seg
             arch = 4.0 * t * (1.0 - t)
             m = add(lerp(a, b, t), add(mul(side, bend[0] * arch), mul(up, bend[1] * arch)))
-            g = (1.0 + (taper - 1.0) * t) * (1.0 + spread(-0.05, 0.05, seed, i, 1))
-            dx, dz = spread(-rough, rough, seed, i, 2), spread(-rough, rough, seed, i, 4)
+            # A beam with open ends meets the next part's: its two end rings have no bumps.
+            bumps = 0.0 if not ends and i in (0, seg) else 1.0
+            g = (1.0 + (taper - 1.0) * t) * (1.0 + bumps * spread(-0.05, 0.05, seed, i, 1))
+            dx, dz = bumps * spread(-rough, rough, seed, i, 2), bumps * spread(-rough, rough, seed, i, 4)
             rows.append([add(m, add(mul(side, p[0] * g + dx), mul(up, p[1] * g + dz))) for p in ring])
         T = TILE[mat]
         for i in range(seg):

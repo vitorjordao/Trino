@@ -58,6 +58,7 @@ pub mod tuil;
 pub mod values;
 
 pub use asset::{ScreenBlob, StringsBlob};
+pub(crate) use layout::wrap;
 pub use node::{
     Align, Anchor, AxisAnchor, CvdIcon, Dir, ImageFit, Justify, NONE, NodeKind, Nodes, Overflow,
     Scaling, Size, Targets, Theme, UiNode, UiScreen, VAlign,

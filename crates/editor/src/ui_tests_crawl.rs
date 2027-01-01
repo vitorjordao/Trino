@@ -167,6 +167,7 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
         Tab::Profiler,
         Tab::Net,
         Tab::Saves,
+        Tab::Story,
         Tab::Level,
         Tab::Assets,
         Tab::Mixer,

@@ -158,8 +158,15 @@ pub fn bake(root: &Path, lib: &Library, kit: &Kit, targets: &[Target]) -> Result
 fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
     let (name, kit) = a.kit(root)?;
     let lib = crate::scene::load_library(root);
-    let baked = bake(root, &lib, &kit, &a.targets)?;
-    let report = check(&kit, &lib, &a.targets, &|t, id| baked.get(t, id));
+    let targets = kit.targets(&a.targets);
+    if targets.is_empty() {
+        return Err(format!(
+            "kit `{name}` is for {}",
+            kit.platforms.join(" and ")
+        ));
+    }
+    let baked = bake(root, &lib, &kit, &targets)?;
+    let report = check(&kit, &lib, &targets, &|t, id| baked.get(t, id));
     let errors = report.errors().count();
     let warnings = report.problems.len() - errors;
     if a.json {

@@ -7,6 +7,8 @@
 //!   hot-lib-reloader swaps the functions under the running state.
 //!
 //! Env knobs:
+//! - `TRINO_STORY=<name>` — play `stories/<name>` on `trino-runner-pc`
+//!   (`cargo xtask story play <name>`; issue #380).
 //! - `TRINO_SMOKE_FRAMES=N` — exit cleanly after N frames (CI smoke tests),
 //!   printing a `TRINO_FRAME:` line (frame time, draws, the PC GPU T&L split)
 //!   and a `TRINO_TEXTURES:` line (sprite textures on the GPU, BC ones).
@@ -37,6 +39,7 @@
 //!   display settings, key and pad rebinding, MSAA on the native profile.
 
 mod scene_player;
+mod story_player;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -645,6 +648,14 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok());
     let profile = trino_runner_pc::profile_from_env();
+    // `TRINO_STORY=<name>` (issue #380): the project's story in a window.
+    if let Ok(name) = std::env::var("TRINO_STORY") {
+        let mut config = trino_runner_pc::RunConfig::new("Trino story", ".");
+        config.save_name = "story".into();
+        config.default_profile = Some(trino_platform_pc::SimProfile::Native);
+        trino_runner_pc::run(config, move |_| story_player::StoryGame::new(&name));
+        return;
+    }
     if solid_eleven() && std::env::var_os("TRINO_SCENE").is_none() {
         let mut config = trino_runner_pc::RunConfig::new("Solid Eleven", "examples/solid-eleven");
         config.target = PathBuf::from("target/solid-eleven");

@@ -42,6 +42,7 @@ pub mod perf;
 pub mod progress;
 pub mod selftest;
 pub mod soak;
+pub mod story_check;
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub mod surface_maps;
 

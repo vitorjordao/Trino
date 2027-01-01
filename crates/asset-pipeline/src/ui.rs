@@ -215,6 +215,15 @@ pub(crate) fn bake_through(
         })),
         Err(e) => errors.push(e),
     }
+    // Story scenes (issue #380): `stories/<name>`, resident like the screens.
+    match crate::story::bake(root, manifest, platform) {
+        Ok(stories) => out.extend(stories.into_iter().map(|(logical, bytes)| UiBlob {
+            logical,
+            bytes,
+            follows: None,
+        })),
+        Err(e) => errors.push(e),
+    }
     if errors.is_empty() {
         Ok(out)
     } else {

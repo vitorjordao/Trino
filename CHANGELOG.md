@@ -328,6 +328,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
+  `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
+  `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
+  check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
+- **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
+  was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
+
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

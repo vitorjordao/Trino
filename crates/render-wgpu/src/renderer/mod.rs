@@ -879,8 +879,9 @@ pub struct PcRenderer {
     /// The cascades' atlas (ADR 0135), made by the first frame that splits
     /// the sun's map.
     cascade_atlas: Option<cascades::Atlas>,
-    /// The maps the last frame drew in cascades read.
-    sun_cascades: Option<cascades::CascadeFrame>,
+    /// A frame's shadows asked for cascades, at this preset or another: a
+    /// warm-up takes their pipelines in.
+    cascades_asked: bool,
     /// The composites over cascades, by samples and color format.
     cascade_maps: Vec<shadow_map::CascadeMap>,
     /// The parts of the casters, the sun's and the lamps', that their textures
@@ -3460,7 +3461,7 @@ impl PcRenderer {
             map_own: Default::default(),
             sun_casters: Default::default(),
             cascade_atlas: None,
-            sun_cascades: None,
+            cascades_asked: false,
             cascade_maps: Vec::new(),
             map_cuts: Vec::new(),
             sprite_rev: 0,
@@ -4141,6 +4142,7 @@ impl PcRenderer {
         };
         for &(mut request) in &self.asked {
             request.linear_blend = request.linear_blend.or(self.blend_drawn);
+            request.cascades |= self.cascades_asked;
             all.all_settings |= request.all_settings;
             all.toon |= request.toon;
             all.cascades |= request.cascades;
@@ -11409,6 +11411,17 @@ impl Renderer for PcRenderer {
         }
         self.shadow_game = shadows.copied();
         self.apply_shadow_view();
+        // Cascades now, or the preset's (0), which another preset draws: the
+        // warm-up the game asked for takes them in (issue #101).
+        if !self.cascades_asked
+            && self.caps.shadow_tier == ShadowTier::Map
+            && shadows.is_some_and(|s| s.cascades != 1)
+        {
+            self.cascades_asked = true;
+            if !self.asked.is_empty() {
+                self.follow_ups = 2;
+            }
+        }
     }
 
     fn set_light_shadows(&mut self, shadows: &[trino_core::LightShadow]) {

@@ -33,6 +33,12 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn headless() -> Option<PcRenderer> {
+    // Lavapipe (CI's Linux GPU) filters in bytes by itself: held to the
+    // reference only with that off, set before the first device.
+    static EXACT: std::sync::Once = std::sync::Once::new();
+    // SAFETY: every test holds `gpu()` here, so nothing reads the
+    // environment beside it.
+    EXACT.call_once(|| unsafe { std::env::set_var("GALLIVM_PERF", "no_aos_sampling") });
     match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(r) => Some(r),
         Err(e) => {
@@ -606,16 +612,39 @@ fn a_thin_beam_and_a_far_tower_both_cast() {
 fn a_slow_pan_does_not_crawl() {
     let _gpu = gpu();
     let Some(mut r) = headless() else { return };
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let splits = Splits::new(CAMERA.near_plane(), s.distance, 3, s.split_factor());
+    let mid = |a: f32, b: f32| (a + b) * 0.5;
+    // A wall in each cascade and in each blend between two.
+    for depth in [
+        splits.end[0] * 0.75,
+        mid(splits.start[1], splits.end[0]),
+        mid(splits.end[0], splits.start[2]),
+        mid(splits.start[2], splits.end[1]),
+        mid(splits.end[1], s.distance * 0.6),
+    ] {
+        pan(&mut r, &s, depth);
+    }
+}
+
+/// A wall `depth` ahead under casters, the camera sliding along it a pixel a
+/// frame: the shadow slides with the wall and doesn't change.
+fn pan(r: &mut PcRenderer, s: &ShadowSettings, depth: f32) {
     let (w, h) = r.internal_size();
-    let depth = 24.0;
+    // The scene at 24 m, scaled to `depth`: the same picture at every depth.
+    let k = depth / 24.0;
+    let scaled = |v: [f32; 3]| v.map(|v| v * k);
     let camera = |x: f32| Camera3 {
-        eye: Vec3::new(x, 4.0, 0.0),
-        target: Vec3::new(x, 4.0, depth),
+        eye: Vec3::new(x, 4.0 * k, 0.0),
+        target: Vec3::new(x, 4.0 * k, depth),
         ..CAMERA
     };
     let mut blocks = vec![Block::new(
-        [0.0, 5.0, depth + 0.5],
-        [60.0, 12.0, 1.0],
+        scaled([0.0, 5.0, 24.5]),
+        scaled([60.0, 12.0, 1.0]),
         GROUND,
         false,
     )];
@@ -623,23 +652,19 @@ fn a_slow_pan_does_not_crawl() {
     for i in -8..=8 {
         let x = i as f32 * 2.3;
         blocks.push(Block::new(
-            [x, 9.5 + (i & 1) as f32, depth - 5.0],
-            [0.2, 0.2, 3.0],
+            scaled([x, 9.5 + (i & 1) as f32, 19.0]),
+            scaled([0.2, 0.2, 3.0]),
             STONE,
             true,
         ));
         blocks.push(Block::new(
-            [x + 1.0, 9.0, depth - 4.0],
-            [1.3, 0.07, 0.07],
+            scaled([x + 1.0, 9.0, 20.0]),
+            scaled([1.3, 0.07, 0.07]),
             STONE,
             true,
         ));
     }
-    upload(&mut r, &blocks);
-    let s = ShadowSettings {
-        distance: 60.0,
-        ..settings(3)
-    };
+    upload(r, &blocks);
     let light = [0.15, -0.8, 0.55];
     let step = depth / focal(&camera(0.0), h);
     let mut masks: Vec<Vec<u8>> = Vec::new();
@@ -653,10 +678,10 @@ fn a_slow_pan_does_not_crawl() {
             lamps: &[],
         };
         // (Lit first: the renderer keeps its far maps across it.)
-        let lit = frame(&mut r, &blocks, shot(None));
-        let img = frame(&mut r, &blocks, shot(Some(&s)));
+        let lit = frame(r, &blocks, shot(None));
+        let img = frame(r, &blocks, shot(Some(s)));
         if k == 0 {
-            shot_out(&r, &img, "cascades_pan");
+            shot_out(r, &img, &format!("cascades_pan_{depth:.0}m"));
         }
         masks.push(
             img.as_chunks::<4>()
@@ -675,7 +700,7 @@ fn a_slow_pan_does_not_crawl() {
         .count();
     assert!(shadowed > 200, "{shadowed} shadowed pixels on the wall");
     // Which way the wall slides on screen as the camera moves.
-    let on_wall = Vec3::new(0.0, 4.0, depth);
+    let on_wall = Vec3::new(0.0, 4.0 * k, depth);
     let first = project(&camera(0.0), (w, h), on_wall).0;
     let later = project(&camera(20.0 * step), (w, h), on_wall).0;
     let way: i32 = if later < first { 1 } else { -1 };
@@ -693,13 +718,64 @@ fn a_slow_pan_does_not_crawl() {
         }
         worst = worst.max((moved, k));
     }
-    eprintln!("{shadowed} shadowed, worst step {worst:?}");
+    eprintln!("{depth:.1} m: {shadowed} shadowed, worst step {worst:?}");
     assert!(
         worst.0 as usize * 100 <= shadowed,
         "step {}: {} pixels of the shadow's mask changed",
         worst.1,
         worst.0
     );
+}
+
+/// The camera turning on its heels, half a degree a frame, over kept maps:
+/// the picture is that of maps drawn anew.
+#[test]
+fn a_turning_camera_shows_what_fresh_maps_show() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let blocks = street();
+    for r in [&mut kept, &mut fresh] {
+        r.set_internal_size(960, 540);
+        upload(r, &blocks);
+    }
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    let reach = CAMERA.target - CAMERA.eye;
+    let mut worst = 0;
+    let mut drawn = 0;
+    for f in 0..120u32 {
+        let turn = (f as f32 * 0.5).to_radians();
+        let (sin, cos) = turn.sin_cos();
+        let shot = |shadows| Shot {
+            camera: Camera3 {
+                target: CAMERA.eye
+                    + Vec3::new(
+                        reach.x * cos + reach.z * sin,
+                        reach.y,
+                        reach.z * cos - reach.x * sin,
+                    ),
+                ..CAMERA
+            },
+            ..Shot::with(shadows)
+        };
+        draw(&mut kept, &blocks, shot(Some(&s)));
+        drawn += kept.frame_times().cascades_drawn;
+        if f % 8 != 7 {
+            continue;
+        }
+        let a = kept.read_offscreen();
+        frame(&mut fresh, &blocks, shot(Some(&one)));
+        let b = frame(&mut fresh, &blocks, shot(Some(&s)));
+        worst = worst.max(past_8(&a, &b));
+    }
+    eprintln!("turning: {drawn} maps in 120 frames, worst {worst} pixels past 8/255");
+    assert!(drawn < 120 * 3, "{drawn} maps");
+    assert!(worst * 500 <= 960 * 540, "{worst} pixels differ");
 }
 
 /// Under a low sun: open ground stays clean across the splits (no seam, no
@@ -1111,6 +1187,76 @@ fn a_render_scale_step_keeps_the_maps() {
         draw(&mut r, &blocks, Shot::with(Some(&s)));
         assert!(r.frame_times().cascades_drawn < 3, "scale {scale}");
     }
+}
+
+/// The linear tier against the core: its white sun of 1 and no ambient, so
+/// a shadowed pixel is the unshadowed one's light times the reference's
+/// visibility, in linear light.
+#[test]
+fn the_linear_tier_is_the_core_s_visibility() {
+    use trino_core::post::{decode, encode};
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    // (The tier's strength is `LinearLight::shadow_strength`, 1, whatever
+    // the color's alpha.)
+    let s = ShadowSettings {
+        color: Color::BLACK,
+        ..settings(3)
+    };
+    let shot = |shadows| Shot {
+        linear: true,
+        ..Shot::with(shadows)
+    };
+    let lit = frame(&mut r, &blocks, shot(None));
+    let img = frame(&mut r, &blocks, shot(Some(&s)));
+    let white = vec![255; lit.len()];
+    let (visible, left_out) = reference(&mut r, &blocks, &CAMERA, SUN, &s, &white);
+    let want: Vec<Option<[f32; 3]>> = visible
+        .iter()
+        .enumerate()
+        .map(|(at, v)| {
+            v.map(|v| {
+                [0, 1, 2].map(|c| {
+                    let light = decode(lit[at * 4 + c] as f32 / 255.0);
+                    encode(light * v[c] / 255.0) * 255.0
+                })
+            })
+        })
+        .collect();
+    let (far, compared, shadowed) = compare(&img, &want, &lit, 2.0);
+    eprintln!(
+        "linear: {compared} compared, {shadowed} shadowed, {left_out} left out, {far} past 2/255"
+    );
+    shot_out(&r, &img, "cascades_linear_ref");
+    assert!(shadowed > 500, "{shadowed} shadowed pixels");
+    assert!(far * 1000 <= compared, "{far} of {compared} past 2/255");
+}
+
+/// A game whose cascades are the preset's, on a preset of one map, then
+/// raised: the warm-up took their pipelines in, and no frame compiles.
+#[test]
+fn cascades_asked_of_a_frame_are_warmed() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    let preset = settings(0);
+    draw(&mut r, &blocks, Shot::with(Some(&preset)));
+    assert_eq!(r.frame_times().cascades_drawn, 0, "one map on this preset");
+    for _ in 0..2000 {
+        draw(&mut r, &blocks, Shot::with(Some(&preset)));
+        if r.precompile_status().is_done() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(r.precompile_status().is_done());
+    draw(&mut r, &blocks, Shot::with(Some(&settings(3))));
+    let t = r.frame_times();
+    assert_eq!((t.cascades_drawn, t.pipelines), (3, 0));
 }
 
 /// A sheet of holes in a far map, and a see-through pane that takes shadows

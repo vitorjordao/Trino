@@ -22,14 +22,18 @@ Consoles keep blobs and planar shadows: this is the PC and the Web only.
 - The default of 1 means no existing game changes. A game opts in with 2 to 4, or with 0
   to follow the player's preset.
 - Scenes: `environment.shadows.cascades` and `cascade_split` (scene v18). TSCN does not
-  carry them: a `BakedScene` on the PC draws one map. Prefabs have no shadow settings, so
+  carry them: a `BakedScene` on the PC draws one map, and the bake warns when the scene
+  asked for more. Prefabs have no shadow settings, so
   the prefab version does not change.
 
 ### 2. One cascade is the old path
 
 A frame of one cascade runs the code it ran before: the same pipelines, passes, zones,
-uniforms and goldens. Everything below is built by the first frame that splits the map
-(or by a warm-up that asks, `PrecompileRequest::with_cascades`).
+uniforms and goldens (`cascades_off.rs` holds the pipeline counts and the two frames the
+base engine drew). Everything below is built by the first frame that splits the map, or
+ahead by a warm-up: one that asks (`PrecompileRequest::with_cascades`, the runner's
+`RunConfig::warm_cascades`), or any warm-up once a frame's shadows asked for cascades, at
+this preset or another (`cascades: 0` on Low, raised to High by the player).
 
 ### 3. The splits and the fits (`trino_core::shadow_cascades`)
 
@@ -86,8 +90,8 @@ it).
 - A caster's state holds its geometry, pose, matrix,
   cutout settings, the revision of each cutout texture and how textures are sampled; a
   cutout read from a render target counts as changed every frame.
-- A caster no drawn map needs is still counted as still (`SunCasters::see`), so the kept
-  triangles survive.
+- A caster no drawn map needs is still counted as still (`SunCasters::see`, under each
+  map's pull with a normal bias), so the kept triangles survive.
 - Issue #370 will mark underground faces in the bake. `world_triangles` is where they are
   left out.
 

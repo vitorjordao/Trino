@@ -363,7 +363,6 @@ impl PcRenderer {
             return None;
         };
         frame.paint = self.shadow_view == super::ShadowView::Debug;
-        self.sun_cascades = Some(frame);
         let mut sun = std::mem::take(&mut self.sun_casters);
         let mut world = std::mem::take(&mut self.map_world);
         let limit = self.memory.shadow_casters();
@@ -382,10 +381,22 @@ impl PcRenderer {
                 .filter(|&i| frame.redraw & (1 << i) != 0)
                 .filter(|&i| casts_into(&frame.fits[i], seen.sphere))
                 .fold(0u8, |m, i| m | (1 << i));
-            if mask == 0 {
-                if c.own.is_none() {
+            if c.own.is_none() {
+                if s.normal_bias > 0.0 {
+                    // Its triangles are kept under each map's pull: seen
+                    // under it too.
+                    for (i, fit) in frame.fits.iter().enumerate().take(count) {
+                        if frame.redraw & (1 << i) == 0 && casts_into(fit, seen.sphere) {
+                            let reach = s.normal_bias * fit.texel;
+                            pulled(&mut state, &states[range.clone()], to_light, reach, c.both);
+                            sun.see(&state);
+                        }
+                    }
+                } else if mask == 0 {
                     sun.see(&states[range.clone()]);
                 }
+            }
+            if mask == 0 {
                 continue;
             }
             let cuts = &self.map_cuts[c.cuts.clone()];
@@ -419,12 +430,18 @@ impl PcRenderer {
                 let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
                 let n = mesh.pose(c.anim, &mut joints);
                 let joints = &joints[..n];
-                state.clear();
-                state.extend_from_slice(&states[range.clone()]);
-                if let Some((p, both)) = pull {
-                    let l = p.to_light;
-                    state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
-                    state.push(both as u32);
+                match pull {
+                    Some((p, both)) => pulled(
+                        &mut state,
+                        &states[range.clone()],
+                        p.to_light,
+                        p.reach,
+                        both,
+                    ),
+                    None => {
+                        state.clear();
+                        state.extend_from_slice(&states[range.clone()]);
+                    }
                 }
                 sun.add(&state, limit, group, |out| {
                     world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
@@ -497,6 +514,14 @@ impl PcRenderer {
         }
         true
     }
+}
+
+/// A caster's state under a normal bias: the pull is in its triangles.
+fn pulled(state: &mut Vec<u32>, base: &[u32], to_light: Vec3, reach: f32, both: bool) {
+    state.clear();
+    state.extend_from_slice(base);
+    state.extend([to_light.x, to_light.y, to_light.z, reach].map(f32::to_bits));
+    state.push(both as u32);
 }
 
 /// The depth atlas the cascades are drawn in, with their light passes.
@@ -811,9 +836,9 @@ mod tests {
                 .redraw
         };
         assert_eq!(plan(&a, 1), 0b111);
-        assert_eq!(plan(&a, 2), 0b001);
+        assert_eq!(plan(&a, 2), 0);
         assert_eq!(plan(&b, 3), 0b111, "most casters changed");
-        assert_eq!(plan(&b, 4), 0b001);
+        assert_eq!(plan(&b, 4), 0);
         assert_eq!(plan(&b, 6), 0b111, "a frame planned nothing");
     }
 

@@ -2314,11 +2314,14 @@ since #122.
   `ShadowSettings::{cascades, cascade_split}` (1 by default: the old path, byte for byte; 0
   the preset's), capped by `QualitySettings::shadow_cascades` (Low 1 to Ultra 4); scene v18
   `environment.shadows`. The core's `shadow_cascades` holds the splits and the CPU reference
-  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept far maps (at most one stale
-  map a frame) and the casters per map. Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
-  `cascades_kept`. A warm-up builds them only when asked (`PrecompileRequest::with_cascades`).
+  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (standing still none
+  is drawn; a changed caster near a map's slice draws it at once, at most one stale map a
+  frame) and the casters per map. Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
+  `cascades_kept`. A warm-up builds them when asked (`PrecompileRequest::with_cascades`, the runner's
+  `RunConfig::warm_cascades`) or once a frame asked for cascades. The `cascades` self-test
+  step runs on the PC and in the browsers (not in the consoles' images).
   Inspector › Shadows shows the texel size; the shadow debug view paints the cascades.
-  Tests: `crates/platform-pc/tests/cascades.rs` (golden `cascades_street`).
+  Tests: `crates/platform-pc/tests/cascades.rs` (golden `cascades_street`), `cascades_off.rs`.
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the

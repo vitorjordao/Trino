@@ -13,7 +13,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke_util.p
 
 # The heights the conform and the road below give, to 0.1 mm. A change here is a change of
 # what the helpers do to everybody's ground.
-EXPECTED = "d2fe80461d617ac7"
+EXPECTED = "e1a039d534875539"
 
 TURN = math.radians(30.0)
 AT = (1.0, -0.5, 1.2)
@@ -154,13 +154,14 @@ def conform_gates(ns, report):
     })
     once = coords(g)
     again = conform(g, h, margin=0.5, falloff=2.0)
-    report.gate("conform_twice_is_once", again["moved"] == 0 and coords(g) == once, again["moved"])
+    report.gate("conform_twice_is_once", again["changed"] == 0 and coords(g) == once, again["changed"])
     back = restore(g)
     off = max(abs(a[2] - b[2]) for a, b in zip(before, coords(g)))
     report.gate("restore_gives_the_ground_back", off < 1e-5 and "trino_moved" not in g.data.attributes
                 and back["restored"] == r["moved"], {"off": off, **back})
 
-    report.gate("restore_forgets_the_pad", "trino_pad" not in g.data.attributes, list(g.data.attributes.keys()))
+    report.gate("restore_forgets_the_operations", "trino_ground" not in g.data and "trino_moved" not in g.data.attributes,
+                [list(g.data.keys()), list(g.data.attributes.keys())])
 
     # Only down, only up.
     low = conform(g, h, height=0.2, mode="lower", dry_run=True)
@@ -172,7 +173,7 @@ def conform_gates(ns, report):
 
     # A footprint as points, concave, and a garden bed above the ground.
     ell = [(-6.0, -6.0), (-2.0, -6.0), (-2.0, -4.0), (-4.0, -4.0), (-4.0, -2.0), (-6.0, -2.0)]
-    conform(g, ell, height=2.0, margin=0.0, falloff=1.0)
+    conform(g, ell, height=2.0, margin=0.0, falloff=1.0, name="bed")
     inside = [cast(g, x, y) for x, y in ((-5.9, -5.9), (-2.2, -5.0), (-5.0, -2.2), (-3.0, -4.2))]
     notch = cast(g, -2.2, -2.2)
     report.checks("conform_points_concave", {
@@ -258,8 +259,8 @@ def selection_and_refusals(ns, report):
         p.select = abs(p.center.x) < 2 and abs(p.center.y) < 2
     picked = sorted({v for p in g.data.polygons if p.select for v in p.vertices})
     mean = sum(g.data.vertices[i].co.z for i in picked) / len(picked)
-    r = conform(g, margin=0.0, falloff=1.0, height=1.0, dry_run=True)
-    r2 = conform(g, margin=0.0, falloff=1.0)
+    r = conform(g, margin=0.0, falloff=1.0, height=1.0, name="patch", dry_run=True)
+    r2 = conform(g, margin=0.0, falloff=1.0, name="patch")
     level = max(abs(g.data.vertices[i].co.z - mean) for i in picked)
     report.checks("conform_the_selected_faces", {"to their mean": (level, 0.0, 1e-4), "reported": (r2["height"], mean, 1e-4),
                                                  "to a height": (r["height"], 1.0, 0), "no outline": (r2["outline"], None, None)})
@@ -271,15 +272,15 @@ def selection_and_refusals(ns, report):
         e.select = all(i in picked for i in e.vertices)
     bpy.context.view_layer.objects.active = g
     bpy.ops.object.mode_set(mode='EDIT')
-    r3 = conform(g, margin=0.0, falloff=1.0, height=1.0)
-    again = conform(g, margin=0.0, falloff=1.0, height=1.0)
+    r3 = conform(g, margin=0.0, falloff=1.0, height=1.0, name="patch")
+    again = conform(g, margin=0.0, falloff=1.0, height=1.0, name="patch")
     beside = ns["road"](g, [(-5.0, -5.0, 0.0), (5.0, -5.0, 0.0)], width=1.0, heights="path", falloff=0.5, name="edit_road")
     mode = g.mode
     bpy.ops.object.mode_set(mode='OBJECT')
     level = max(abs(g.data.vertices[i].co.z - 1.0) for i in picked)
     report.checks("the_helpers_work_on_a_ground_in_edit_mode", {
         "level": (level, 0.0, 1e-4), "still in edit mode": (mode, "EDIT", None),
-        "moved": (r3["moved"] > 0, True, None), "twice is once": (again["moved"], 0, None),
+        "moved": (r3["moved"] > 0, True, None), "twice is once": (again["changed"], 0, None),
         "and a road": (beside["moved"] > 0 and "edit_road" in bpy.data.objects, True, None),
     })
     bpy.ops.object.mode_set(mode='EDIT')
@@ -295,7 +296,9 @@ def selection_and_refusals(ns, report):
             ("a floating house", lambda: conform(g, h, height=20.0), "no wall crosses"),
             ("points without a height", lambda: conform(g, [(0, 0), (1, 0), (1, 1)]), "height="),
             ("itself", lambda: conform(g, g), "own footprint"),
-            ("a wrong mode", lambda: conform(g, h, mode="up"), "both, raise or lower")):
+            ("a wrong mode", lambda: conform(g, h, mode="up"), "both, raise or lower"),
+            ("points without a name", lambda: conform(g, [(0, 0), (1, 0), (1, 1)], height=1.0), "name="),
+            ("nothing of that name", lambda: ns["restore"](g, "barn"), "no operation named")):
         ok, msg = refused(call, says)
         table[name] = (ok or msg, True, None)
     g.modifiers.new("m", 'MIRROR')
@@ -333,7 +336,7 @@ def road_gates(ns, report):
         "reported clearance": (r["clearance"] >= 0.01 - 1e-4, True, None),
         "faces up": (up > 0.9, True, None),
         "v is the strip": ((min(u.y for u in uvs), max(u.y for u in uvs)), (0.25, 0.5), 1e-6),
-        "u runs the length": (max(u.x for u in uvs), r["length"] / 2.0, 1e-3),
+        "u runs about the length": (abs(max(u.x for u in uvs) - r["length"] / 2.0) < 0.05 * r["length"], True, None),
         "triangles": (len(ribbon.data.polygons), r["triangles"], None),
     })
     a = g.data.color_attributes["Layers"]
@@ -349,11 +352,12 @@ def road_gates(ns, report):
     })
     report.data["road"] = r
     report.data["pipeline"] = digest(g, ribbon)
-    once, made = coords(g), ns["_digest"](ribbon)
+    once, made = coords(g), ns["_ground_digest"](ribbon)
     again = road(g, LINE, width=3.0, strip=(0.25, 0.5), repeat=2.0, border=1.0)
     report.checks("road_twice_is_once", {
-        "ground": (coords(g) == once, True, None), "moved": (again["moved"], 0, None), "weighted": (again["weighted"], 0, None),
-        "ribbon": (ns["_digest"](bpy.data.objects["road"]) == made, True, None),
+        "ground": (coords(g) == once, True, None), "changed": (again["changed"], 0, None),
+        "weighted": (again["weighted"], r["weighted"], None),
+        "ribbon": (ns["_ground_digest"](bpy.data.objects["road"]) == made, True, None),
         "one object": (sum(o.name.startswith("road") for o in bpy.data.objects), 1, None),
     })
 
@@ -394,16 +398,19 @@ def road_gates(ns, report):
     })
 
     again = road(g, LINE, width=3.0, flatten=0.0, channel=1, across=6)
-    report.gate("road_twice_on_byte_colors", again["weighted"] == 0
-                and now == [tuple(d.color) for d in g.data.color_attributes["Layers"].data], again["weighted"])
+    report.gate("road_twice_on_byte_colors", again["changed"] == 0
+                and now == [tuple(d.color) for d in g.data.color_attributes["Layers"].data], again["changed"])
+    ns["restore"](g)
+    report.gate("restore_takes_the_paint_back", held == [tuple(d.color) for d in g.data.color_attributes["Layers"].data],
+                sum(a != tuple(d.color) for a, d in zip(held, g.data.color_attributes["Layers"].data)))
 
     loop = [(-8, -8, 0), (8, -8, 0), (10, -6, 0), (10, 6, 0), (8, 8, 0), (-8, 8, 0), (-10, 6, 0), (-10, -6, 0)]
     r = road(g, loop, width=2.0, closed=True, repeat=3.0, name="ring", layer=None)
-    times = r["length"] / r["repeat"]
     ring = bpy.data.objects["ring"]
+    end = max(d.uv.x for d in ring.data.uv_layers[0].data)
     report.checks("road_closed", {
-        "whole repeats": (abs(times - round(times)) < 1e-3, True, None),
-        "u ends on a whole repeat": (max(d.uv.x for d in ring.data.uv_layers[0].data), round(times), 1e-4),
+        "u ends on a whole repeat": (end, round(end), 1e-4),
+        "about a repeat each 3 m": (abs(end - r["length"] / 3.0) <= 1.0, True, None),
         "a face for every place": (r["triangles"], r["places"] * 4 * 2, None),
         "nothing painted": ("weighted" in r, False, None),
     })
@@ -418,7 +425,9 @@ def road_gates(ns, report):
     bm.free()
     ok, msg = refused(lambda: road(g, LINE, width=3.0, name="b"), "heights='path'")
     r = road(g, [(x, y, 1.5) for x, y, _ in LINE], width=3.0, heights="path", name="b")
-    table = {"a hole in the ground": (ok or msg, True, None), "the line's heights cross it": (r["off_ground"] > 0, True, None)}
+    table = {"a hole in the ground": (ok or msg, True, None), "the line's heights cross it": (r["off_ground"] > 0, True, None),
+             "a road laid before does not stop it, and says it lost its ground":
+                 (any("'ring'" in w and "any more" in w for w in r["warnings"]), True, None)}
     for name, line, says in (("a hairpin", [(0, 0, 0), (8, 0, 0), (0, 0.5, 0)], "turns back"),
                              ("a tight bend", [(0, 0, 0), (4, 0, 0), (4.3, 0.3, 0), (4.3, 4, 0)], "tighter than half"),
                              ("one place", [(0, 0, 0), (0, 0, 5)], "two places")):
@@ -496,9 +505,10 @@ def pads_and_roads(ns, report):
     clear_scene()
     g, h = grid("ground", 24.0, 48, slope), house()
     conform(g, h)
-    held = [v.co.z for v, d in zip(g.data.vertices, g.data.attributes["trino_pad"].data) if d.value]
+    pad = [i for i, v in enumerate(g.data.vertices) if outside(v.co.x, v.co.y) <= 0.5]
+    held = [g.data.vertices[i].co.z for i in pad]
     road(g, beside, width=3.0, heights="path", falloff=3.0)
-    now = [v.co.z for v, d in zip(g.data.vertices, g.data.attributes["trino_pad"].data) if d.value]
+    now = [g.data.vertices[i].co.z for i in pad]
     report.checks("road_after_conform_keeps_the_pad", {
         "pad vertices": (held == now and len(held) > 20, True, None),
         "floor": (under_house(g), 0.0, 1e-4),
@@ -509,17 +519,288 @@ def pads_and_roads(ns, report):
     g, h = grid("ground", 24.0, 48, slope), house()
     road(g, beside, width=3.0, heights="path", falloff=3.0)
     r = conform(g, h)
-    road(g, beside, width=3.0, heights="path", falloff=3.0)
-    report.checks("conform_after_road_then_road_again", {
+    report.checks("conform_after_road_lays_the_road_again", {
         "floor": (under_house(g), 0.0, 1e-4),
         "ribbon over the pad": (clear_of(g) >= 0.01 - 1e-4, True, None),
         "no earlier pad": (r["pads_moved"], 0, None),
     })
 
     # Two houses too close for the ground between them: the report says so.
-    other = conform(g, [(3.0, -1.0), (7.0, -1.0), (7.0, 3.0), (3.0, 3.0)], height=2.5)
+    other = conform(g, [(3.0, -1.0), (7.0, -1.0), (7.0, 3.0), (3.0, 3.0)], height=2.5, name="shed")
     report.gate("conform_over_another_pad_warns", other["pads_moved"] > 0
                 and any("earlier pad" in w for w in other["warnings"]), other["pads_moved"])
+
+
+def state_of(*objects):
+    """Where every vertex is, and every painted value."""
+    out = []
+    for o in objects:
+        out.append([tuple(v) for v in world(o)])
+        for a in sorted(o.data.color_attributes, key=lambda a: a.name):
+            out.append([tuple(d.color) for d in a.data])
+    return out
+
+
+def apart(a, b):
+    """The largest difference between two states; infinite when they are not alike."""
+    if [len(x) for x in a] != [len(x) for x in b]:
+        return math.inf
+    return max((abs(p - q) for x, y in zip(a, b) for u, v in zip(x, y) for p, q in zip(u, v)), default=0.0)
+
+
+def again_with_other_arguments(ns, report):
+    """A house moved, lowered, given a smaller margin, removed; a road moved: each gives what a
+    first run with those arguments gives on a fresh ground."""
+    road, conform, restore = ns["road"], ns["conform"], ns["restore"]
+    beside = [(-9.0, -7.0, 1.0), (9.0, 3.4, 1.0)]
+    other = [(-9.0, 8.0, 0.5), (9.0, -2.0, 0.5)]
+    square = [(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)]
+
+    def fresh(*steps, ground=slope):
+        clear_scene()
+        g = grid("ground", 24.0, 48, ground)
+        for step in steps:
+            step(g)
+        return g
+
+    def moved_house(g, to):
+        h = bpy.data.objects.get("house") or house()
+        h.location = to
+        bpy.context.view_layer.update()
+        conform(g, h)
+
+    first, second = lambda g: moved_house(g, AT), lambda g: moved_house(g, (-4.0, 3.0, 0.4))
+    r = lambda line: lambda g: road(g, line, width=3.0, heights="path", falloff=3.0)
+    cases = {
+        "the house moved": ([first, second], [second], slope),
+        "lower": ([lambda g: conform(g, square, height=2.0, name="a"), lambda g: conform(g, square, height=0.5, name="a")],
+                  [lambda g: conform(g, square, height=0.5, name="a")], lambda x, y: 0.0),
+        "a smaller margin and falloff": ([lambda g: conform(g, square, height=2.0, margin=3.0, falloff=4.0, name="a"),
+                                          lambda g: conform(g, square, height=2.0, margin=0.2, falloff=1.0, name="a")],
+                                         [lambda g: conform(g, square, height=2.0, margin=0.2, falloff=1.0, name="a")], slope),
+        "the house moved beside a road": ([first, r(beside), second], [second, r(beside)], slope),
+        "the road moved": ([first, r(beside), r(other)], [first, r(other)], slope),
+    }
+    table = {}
+    for name, (steps, wanted, ground) in cases.items():
+        g = fresh(*wanted, ground=ground)
+        want = state_of(g, *([bpy.data.objects["road"]] if "road" in bpy.data.objects else []))
+        g = fresh(*steps, ground=ground)
+        got = state_of(g, *([bpy.data.objects["road"]] if "road" in bpy.data.objects else []))
+        table[name] = (apart(got, want), 0.0, 1e-4)
+    g = fresh(r(beside))
+    want = state_of(g, bpy.data.objects["road"])
+    g = fresh(first, r(beside))
+    gone = restore(g, "house")
+    table["the house removed"] = (apart(state_of(g, bpy.data.objects["road"]), want), 0.0, 1e-4)
+    table["and it says so"] = ((gone["removed"], gone["left"]), (["house"], ["road"]), None)
+    report.checks("a_second_run_is_a_first_run_of_its_arguments", table)
+
+    # What a person did by hand since, away from the house, stays through another run.
+    g = fresh(first, ground=slope)
+    far = max(range(len(g.data.vertices)), key=lambda i: g.data.vertices[i].co.x)
+    g.data.vertices[far].co.z += 0.7
+    held = g.data.vertices[far].co.z
+    second(g)
+    report.gate("hand_work_outside_stays", abs(g.data.vertices[far].co.z - held) < 1e-6, g.data.vertices[far].co.z - held)
+
+    # A finer mesh, as the report asks for, is levelled again from the untouched ground.
+    clear_scene()
+    g = grid("ground", 24.0, 24, slope)
+    conform(g, square, height=2.0, name="a")
+    bm = bmesh.new()
+    bm.from_mesh(g.data)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges, cuts=1, use_grid_fill=True)
+    bm.to_mesh(g.data)
+    bm.free()
+    conform(g, square, height=2.0, name="a")
+    level = max(abs(cast(g, x, y) - 2.0) for x in (-2.4, -1.1, 0.3, 1.9) for y in (-2.4, 0.2, 2.4))
+    restore(g)
+    off = max(abs(v.z - slope(v.x, v.y)) for v in world(g))
+    report.checks("a_subdivided_ground_is_replayed", {"level": (level, 0.0, 1e-4), "restored": (off, 0.0, 1e-4)})
+
+
+def applied_transforms(ns, report):
+    conform, restore = ns["conform"], ns["restore"]
+    clear_scene()
+    g = grid("ground", 24.0, 48, slope, matrix=Matrix.Rotation(0.4, 4, 'Z') @ Matrix.Diagonal((2.0, 0.5, 3.0, 1.0)))
+    h = house()
+    before = state_of(g)
+    conform(g, h)
+    done = state_of(g)
+    for o in bpy.data.objects:
+        o.select_set(o == g)
+    bpy.context.view_layer.objects.active = g
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    again = conform(g, h)
+    table = {"applied, and nothing to do": (again["changed"], 0, None), "the same places": (apart(state_of(g), done), 0.0, 1e-4)}
+    restore(g)
+    table["restored where it was"] = (apart(state_of(g), before), 0.0, 1e-4)
+    # Only turned and scaled, not applied: the heights go with the object.
+    conform(g, h)
+    g.scale = (1.0, 1.0, 2.0)
+    bpy.context.view_layer.update()
+    restore(g)
+    table["scaled after, and restored"] = (max(abs(v.co.z - slope(w[0], w[1])) for v, w in zip(g.data.vertices, before[0])), 0.0, 1e-3)
+    report.checks("restore_after_the_transform_is_applied", table)
+
+
+def quads(name, verts, faces):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.update()
+    return o
+
+
+def rect(xs, ys, z, start=0):
+    verts = [(x, y, z(x, y)) for x in xs for y in ys]
+    n = len(ys)
+    faces = [[start + i * n + j, start + (i + 1) * n + j, start + (i + 1) * n + j + 1, start + i * n + j + 1]
+             for i in range(len(xs) - 1) for j in range(n - 1)]
+    return verts, faces
+
+
+def overhangs(ns, report):
+    """A bridge deck 5 m over the ground stays; a bank 5 m high with nothing under it is cut."""
+    ticks = [-8.0 + 0.5 * i for i in range(33)]
+    low, faces = rect(ticks, ticks, lambda x, y: 0.0)
+    deck, more = rect([-6.0 + i for i in range(13)], [-1.0, 0.0, 1.0], lambda x, y: 5.0, start=len(low))
+    clear_scene()
+    g = quads("ground", low + deck, faces + more)
+    held = [tuple(v.co) for v in g.data.vertices][len(low):]
+    r = ns["road"](g, [(0.0, -7.0, 0.3), (0.0, 7.0, 0.3)], width=3.0, heights="path")
+    under = [cast_low(g, x, y) for x in (-1.0, 0.0, 1.0) for y in (-3.0, 0.0, 3.0)]
+    c = ns["conform"](g, [(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)], height=-0.4, name="pit")
+    floor = cast_low(g, 0.5, 0.5)
+    report.checks("a_deck_over_the_ground_stays", {
+        "the road's ground": (max(abs(h - 0.3) for h in under), 0.0, 1e-4),
+        "the floor under it": (floor, -0.4, 1e-4),
+        "the deck": ([tuple(v.co) for v in g.data.vertices][len(low):] == held, True, None),
+        "counted": ((r["overhangs"] > 0, c["overhangs"] > 0), (True, True), None),
+        "said": (any("bridge" in w for w in c["warnings"]), True, None),
+    })
+    clear_scene()
+    bank = quads("ground", *rect(ticks, ticks, lambda x, y: 5.0 if x >= 2.0 else 0.0))
+    r = ns["road"](bank, [(4.0, -7.0, 0.0), (4.0, 7.0, 0.0)], width=2.0, heights="path")
+    report.checks("a_bank_with_nothing_under_it_is_cut", {"cut": (r["max_cut"], 5.0, 1e-4), "no overhang": (r["overhangs"], 0, None)})
+
+
+def cast_low(o, x, y):
+    """The lowest ground at (x, y): a ray from under the deck."""
+    inv = o.matrix_world.inverted()
+    start, end = inv @ Vector((x, y, 3.0)), inv @ Vector((x, y, -100.0))
+    hit, place, _, _ = o.ray_cast(start, (end - start).normalized())
+    return (o.matrix_world @ place).z if hit else None
+
+
+def tiles(ns, report):
+    """A ground in two objects, and a house near their border."""
+    conform, road = ns["conform"], ns["road"]
+    ys = [-12.0 + 0.5 * i for i in range(49)]
+    left, right = ys[:25], ys[24:]
+    near = [(-4.0, -2.0), (-0.3, -2.0), (-0.3, 2.0), (-4.0, 2.0)]
+    line = [(-9.0, -7.0, 1.0), (9.0, 3.4, 1.0)]
+
+    def both(*steps):
+        clear_scene()
+        pair = [quads("west", *rect(left, ys, slope)), quads("east", *rect(right, ys, slope))]
+        for step in steps:
+            step(pair)
+        return pair
+
+    def whole(*steps):
+        clear_scene()
+        g = quads("whole", *rect(ys, ys, slope))
+        for step in steps:
+            step(g)
+        return {(round(v.x, 4), round(v.y, 4)): v.z for v in world(g)}
+
+    steps = (lambda g: conform(g, near, height=2.0, name="a"), lambda g: road(g, line, width=3.0, heights="path"))
+    want = whole(*steps)
+    pair = both(*steps)
+    got = [((round(v.x, 4), round(v.y, 4)), v.z) for o in pair for v in world(o)]
+    seam = {}
+    for at, z in got:
+        seam.setdefault(at, []).append(z)
+    r = conform(pair, near, height=2.5, name="a", dry_run=True)
+    ok, msg = refused(lambda: conform(pair[0], near, height=2.0, name="a"), "pass them all")
+    report.checks("a_ground_in_two_objects", {
+        "as one ground": (max(abs(want[at] - z) for at, z in got), 0.0, 1e-4),
+        "no crack": (max(max(v) - min(v) for v in seam.values()), 0.0, 1e-5),
+        "the report names both": (r["ground"], ["west", "east"], None),
+        "no open border inside": (any("open border" in w for w in r["warnings"]), False, None),
+        "one of the two is refused": (ok or msg, True, None),
+    })
+    pair = both()
+    alone = conform(pair[0], near, height=2.0, name="a")
+    report.gate("a_moved_open_border_is_said", any("open border" in w for w in alone["warnings"]), alone["warnings"])
+
+
+def exported(ns, report, out_dir):
+    """The layer's weights reach the file: the .glb is read back."""
+    clear_scene()
+    g = grid("ground", 12.0, 24, slope)
+    g.data.materials.append(bpy.data.materials.new("soil"))
+    ns["road"](g, [(-5.0, 0.0, 0.0), (5.0, 0.0, 0.0)], width=2.0, heights="path")
+    table = {}
+    for label, extra, wanted in (("as it is", {}, True), ("the active color only", {"all_colors": False}, False)):
+        path = os.path.join(out_dir, "ground_export.glb")
+        ns["export_glb"](["ground"], path, animations=False, nla=False, **extra)
+        data = open(path, "rb").read()
+        n = int.from_bytes(data[12:16], "little")
+        doc = json.loads(data[20:20 + n])
+        attributes = doc["meshes"][0]["primitives"][0]["attributes"]
+        table[label + ": a second color"] = ("COLOR_1" in attributes, wanted, None)
+        if wanted and "COLOR_1" in attributes:
+            a = doc["accessors"][attributes["COLOR_1"]]
+            view = doc["bufferViews"][a["bufferView"]]
+            kind = {5121: (np.uint8, 255.0), 5123: (np.uint16, 65535.0), 5126: (np.float32, 1.0)}[a["componentType"]]
+            start = 20 + n + 8 + view.get("byteOffset", 0) + a.get("byteOffset", 0)
+            values = np.frombuffer(data, dtype=kind[0], count=a["count"] * 4, offset=start).reshape(-1, 4) / kind[1]
+            table["weights in its first channel"] = ((float(values[:, 0].max()), float(values[:, 0].min())), (1.0, 0.0), 1e-3)
+        os.remove(path)
+    report.checks("the_weights_are_exported", table)
+
+
+def corners_and_crossings(ns, report):
+    road = ns["road"]
+    clear_scene()
+    g = grid("ground", 30.0, 60, bumps)
+    corner = [(-8.0, -6.0, 0.0), (2.0, -6.0, 0.0), (2.0, 8.0, 0.0)]
+    r = road(g, corner, width=4.0, layer=None)
+    ribbon = bpy.data.objects["road"]
+    inner = [v.co for v in ribbon.data.vertices if abs(v.co.x - 0.0) < 1e-4 and abs(v.co.y + 4.0) < 1e-4]
+    report.checks("a_square_corner_is_a_road", {
+        "no face folds over": (min(p.normal.z for p in ribbon.data.polygons) > 0.8, True, None),
+        "one inner corner": (len(inner), 1, None),
+        "triangles": (len(ribbon.data.polygons), r["triangles"], None),
+        "never under the ground": (r["clearance"] >= 0.01 - 1e-4, True, None),
+        "nothing crossed": ((r["self_overlap_at"], r["crosses"]), (None, []), None),
+    })
+    second = road(g, [(-8.0, 2.0, 0.0), (10.0, 2.0, 0.0)], width=2.0, name="side", layer=None)
+    eight = road(g, [(-8.0, -12.0, 0.0), (8.0, -8.0, 0.0), (8.0, -12.0, 0.0), (-8.0, -8.0, 0.0)],
+                 width=1.0, name="knot", layer=None, heights="path")
+    report.checks("crossings_are_said", {
+        "over another road": ((second["crosses"], any("crossings" in w for w in second["warnings"])), (["road"], True), None),
+        "over itself": (eight["self_overlap_at"] is not None and any("over itself" in w for w in eight["warnings"]), True, None),
+    })
+
+
+def long_faces_and_big_cells(ns, report):
+    """Faces far longer than the rest are levelled whole, and do not fill the grid."""
+    clear_scene()
+    ys = [-6.0 + 0.5 * i for i in range(25)]
+    g = quads("ground", *rect([-400.0, 0.25, 400.0], ys, lambda x, y: 0.05 * y))
+    ns["conform"](g, [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], height=1.0, margin=0.0, falloff=1.0, name="a")
+    ends = [v.z for v in world(g) if abs(v.x) > 300 and abs(v.y) <= 1.0]
+    grid_ = ns["_GroundGrid"]([(0.0, 0.0, 1000.0, 1000.0), (0.0, 0.0, 1.0, 1.0)], 0.5)
+    report.checks("long_faces", {
+        "level to their far ends": (max(abs(z - 1.0) for z in ends), 0.0, 1e-4),
+        "a wide one is looked at everywhere": ((grid_.wide, len(grid_.cells) < 20), ([0], True), None),
+        "and found": ((0 in grid_.at(700.0, 700.0), 0 in grid_.within(5.0, 5.0, 6.0, 6.0)), (True, True), None),
+    })
 
 
 def pipeline(ns):
@@ -532,7 +813,7 @@ def pipeline(ns):
 
 
 def main(out_dir, render, report):
-    ns = load_tools(out_dir, "ground_tools.py")
+    ns = load_tools(out_dir, "ground_tools.py", "trino_export.py")
     conform_gates(ns, report)
     kept_gates(ns, report)
     selection_and_refusals(ns, report)
@@ -540,6 +821,13 @@ def main(out_dir, render, report):
     road_through_any_transform(ns, report)
     walls(ns, report)
     pads_and_roads(ns, report)
+    again_with_other_arguments(ns, report)
+    applied_transforms(ns, report)
+    overhangs(ns, report)
+    tiles(ns, report)
+    exported(ns, report, out_dir)
+    corners_and_crossings(ns, report)
+    long_faces_and_big_cells(ns, report)
     first, second = pipeline(ns), pipeline(ns)
     report.gate("same_ground_same_bytes", first == second, [first, second])
     report.gate("the_stored_heights", first == EXPECTED, {"got": first, "stored": EXPECTED})

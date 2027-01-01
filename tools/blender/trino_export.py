@@ -97,9 +97,11 @@ def _select_tree(roots):
     return picked
 
 
-def export_glb(roots, out_path, animations=True, nla=True):
+def export_glb(roots, out_path, animations=True, nla=True, all_colors=True):
     """Export the given root objects (and their children) to a .glb.
-    out_path may be relative to REPO."""
+    out_path may be relative to REPO. `all_colors` writes every color attribute (COLOR_0 is
+    the active one, then the others: a ground's layer weights); False writes the active one
+    only. It is said here so that it does not hang on Blender's default."""
     if REPO and not os.path.isabs(out_path):
         out_path = os.path.join(REPO, out_path)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -123,6 +125,7 @@ def export_glb(roots, out_path, animations=True, nla=True):
         export_texcoords=True,
         export_materials='EXPORT',
         export_vertex_color='ACTIVE',    # Blender 4.2+
+        export_all_vertex_colors=all_colors,
         export_colors=True,              # older exporters
         export_animations=animations,
         export_animation_mode='NLA_TRACKS' if nla else 'ACTIONS',

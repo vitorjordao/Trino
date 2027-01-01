@@ -39,7 +39,7 @@ const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n 
                      cargo xtask scene budget <scene.ron> \
                      [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]\n  \
                      cargo xtask scene path <scene.ron> <entity> [--key k] [--step m] \
-                     [--within entity] [--smooth] [--closed] [--json]";
+                     [--within entity] [--platform pc|n64|3ds|web] [--smooth] [--closed] [--json]";
 
 /// `--platform`'s values, for its error.
 const PLATFORMS: &str = "pc, n64, 3ds, web, n64_expanded or n3ds_new";

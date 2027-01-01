@@ -111,7 +111,7 @@ def floor_gap(ns, g, outline, height):
     while x <= max(xs):
         y = min(ys)
         while y <= max(ys):
-            if ns["_inside"](x, y, [tuple(p) for p in outline]):
+            if ns["_ground_inside"](x, y, [tuple(p) for p in outline]):
                 start, end = inv @ Vector((x, y, height + 30.0)), inv @ Vector((x, y, height - 30.0))
                 hit, place, _, _ = g.ray_cast(start, (end - start).normalized())
                 if hit:
@@ -155,12 +155,12 @@ def main():
     after = state(g)
     out["conform_kept"] = {k: before[k] == after[k] for k in before}
     out["floor_gap_rays"] = floor_gap(ns, g, pad["outline"], pad["height"])
-    out["again"] = ns["conform"](g, root, offset=-0.05, dry_run=True)["moved"]
+    out["again"] = ns["conform"](g, root, offset=-0.05, dry_run=True)["changed"]
     target = (sum(p[0] for p in pad["outline"]) / len(pad["outline"]),
               sum(p[1] for p in pad["outline"]) / len(pad["outline"]), floor)
 
     t = time.perf_counter()
-    line = ns["scene_path"](lane(), "lane", smooth=True)
+    line = ns["scene_path"](lane(), "lane", True, smooth=True)   # the ground's mirror_x
     out["scene_path_s"] = round(time.perf_counter() - t, 3)
     out["path"] = {"length": line["length"], "places": len(line["line"])}
     # The weights the street's script wrote come back from the glTF as `Color.001`.
@@ -183,8 +183,8 @@ def main():
     out["layers"] = layers
     out["floor_gap_after_road"] = floor_gap(ns, g, pad["outline"], pad["height"])
     again = ns["road"](g, line["line"], dry_run=True, **street)
-    out["road_again"] = {"moved": again["moved"], "weighted": again["weighted"]}
-    out["digest"] = [ns["_digest"](g)[:16], ns["_digest"](bpy.data.objects["road"])[:16]]
+    out["road_again"] = {"changed": again["changed"], "weighted": again["weighted"]}
+    out["digest"] = [ns["_ground_digest"](g)[:16], ns["_ground_digest"](bpy.data.objects["road"])[:16]]
 
     if "--no-render" not in ARGS:
         qa = {"SCRATCH": OUT}

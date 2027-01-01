@@ -12,6 +12,11 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
         (key: "stops", default: Vec3s([]), gizmo: Path),
         (key: "curve", default: Vec3s([]), gizmo: Path(smooth: true)),
     ]),
+    (kind: "beat", fields: [
+        (key: "round", default: Vec3s([]), gizmo: Path(scaled: true, offset: "from", closed: "loop")),
+        (key: "from", default: Vec3((0.0, 0.0, 0.0))),
+        (key: "loop", default: Bool(false)),
+    ]),
 ])"#;
 
 /// `turned` is scaled and turned a quarter: its path keeps its metres. `bends` is smooth.
@@ -28,6 +33,12 @@ const SCENE: &str = r#"(version: 15, name: "p", entities: [
     (name: "both", props: Some((kind: "lane", fields: [
         (key: "stops", value: Vec3s([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)])),
         (key: "curve", value: Vec3s([(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)])),
+    ]))),
+    (name: "guard", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 2.0, 2.0)),
+     props: Some((kind: "beat", fields: [
+        (key: "round", value: Vec3s([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 1.0)])),
+        (key: "from", value: Vec3((0.0, 0.0, 1.0))),
+        (key: "loop", value: Bool(true)),
     ]))),
     (name: "ground", transform: (pos: (1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0))),
 ])"#;
@@ -62,7 +73,7 @@ fn asked(dir: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
-fn the_places_of_a_path_are_the_engines_and_the_editors() {
+fn the_places_of_a_path_are_the_stored_ones() {
     let tmp = tempfile::tempdir().unwrap();
     project(tmp.path());
 
@@ -123,6 +134,16 @@ fn the_places_of_a_path_are_the_engines_and_the_editors() {
     );
     assert_eq!(closed["closed"], true);
     assert_eq!(closed["samples"].as_array().unwrap().len(), 3);
+
+    // A gizmo in the entity's scale, from its offset, closed by a field of the block: two
+    // sides of 2 m and the way back, sqrt(8) m.
+    let beat = asked(tmp.path(), &["guard", "--step", "100", "--json"]);
+    assert_eq!(beat["closed"], true);
+    assert_eq!(beat["length"], json!(6.8284));
+    assert_eq!(
+        beat["samples"],
+        json!([[0.0, 0.0, 2.0], [2.0, 0.0, 2.0], [2.0, 0.0, 4.0]])
+    );
 
     // For a person.
     let o = path(tmp.path(), &["bends"]);

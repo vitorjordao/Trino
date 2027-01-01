@@ -60,7 +60,7 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 | `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
 | `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
 | `ground_tools.py` | The ground under buildings and roads (#375): `conform`, `road`, `scene_path`, `restore` (see "Ground under buildings and roads") |
-| `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
+| `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options; every color attribute unless `all_colors=False`), `inspect` (runs the engine's bake) |
 
 > **Status:** validated end to end on **Blender 4.5.14 LTS and 5.2.2 LTS** (headless) by
 > `cargo xtask blender smoke` (`tools/blender/smoke_test.py`): a static prop and a
@@ -344,37 +344,65 @@ exec(open(os.path.join(ns["REPO"], "tools", "blender", "ground_tools.py"), encod
 
 ns["conform"]("Ground", "House", offset=-0.05, dry_run=True)   # the report, nothing changed
 r = ns["conform"]("Ground", "House", offset=-0.05)             # level under the walls, eased around
-p = ns["scene_path"]("scenes/village.scene.ron", "lane", smooth=True)   # an engine path (#338)
+p = ns["scene_path"]("scenes/village.scene.ron", "lane", False, smooth=True)   # an engine path (#338)
 r = ns["road"]("Ground", p["line"], width=4.0, closed=p["closed"], repeat=2.0, material="cobbles")
-ns["restore"]("Ground")                     # the heights as they were (paint and ribbon stay)
+ns["restore"]("Ground", "House")            # that house gone; the road as it would be without it
+ns["restore"]("Ground")                     # the heights and weights as they were (ribbons stay)
 ```
 
+- **A call has a name, and the name is the building or the road.** The mesh keeps each call with
+  its arguments (`trino_ground`) and what it moved (`trino_moved`), and every call does them all
+  again from the untouched ground, in the order they were first given. So move a house and call
+  `conform` again, or change `height`, `margin` or `falloff`: the result is a first run with those
+  arguments. A copy of a building under another name is another building. Hand edits stay, outside
+  what is levelled. A `.glb` does not carry any of it: the calls live in the `.blend`, and a ground
+  a script builds runs them again.
 - **Footprint:** the building's objects (the convex hull of where their faces cross
-  `slice_at` above the lowest origin), a list of `(x, y)` points with `height=` (any simple
-  polygon), or nothing: the ground's selected faces.
+  `slice_at` above the lowest origin; `name` defaults to the first object's), a list of `(x, y)`
+  points with `height=` and `name=` (any simple polygon), or nothing: the ground's selected faces
+  with `name=`. `below_base` is how far the objects go under their base: a building whose origin
+  is its centre shows half its height there, and needs `height=`.
 - **Every face that touches the footprint and `margin` is made level**, so the level part is
-  as wide as the ground's edges are long: subdivide around a building first. The report's
-  `flat_past_margin` says how far it reached, `gap` what is left under the footprint.
-  `mode="raise"` for a garden bed (nothing goes down), `"lower"` for a cut.
+  as wide as the ground's edges are long: subdivide around a building first (and run again).
+  The report's `flat_past_margin` says how far it reached, `gap` what is left under the
+  footprint. `mode="raise"` for a garden bed (nothing goes down), `"lower"` for a cut.
 - **Read the dry run:** `max_cut`, `max_raise` and `walls_changed`. A retaining wall or a step
   of the ground mesh within `margin` plus `falloff` is eased like any slope. On the old street
   the road's defaults cut 2.57 m and changed 115 wall faces; `margin=0, falloff=0.5` cut 0.59 m.
+- **Bridges and ledges stay:** a face more than 2 m over where it would go, with other ground
+  under it, is left alone and counted (`overhangs`). A deck with nothing under it in this mesh
+  reads as a hill and is cut: make such a bridge an object of its own.
+- **A ground in several objects is passed as a list** (`conform(["G_0", "G_1"], "House")`), and
+  the same list every time: the level part and its ease are one, so the borders stay together.
+  The report warns when a moved vertex is on an open border, which is how a forgotten tile
+  shows (at the edge of the world it means nothing).
 - **Custom normals stay** (they are the artist's), and then do not fit the moved surface: a ground
   imported from a `.glb` has them. Clear the custom split normals and shade it again if the light
   shows it.
-- **A ground imported from a `.glb`** names its second color set `Color.001`: pass that as `layer=`.
-- **Road:** `heights="ground"` follows the ground (averaged over the width); `"path"` takes the
-  line's heights, for a ground with no faces under the road. `strip=(v0, v1)` is the band of a
-  trim sheet; `layer`/`channel` is a color attribute weighed to 1 at the borders (`None`: none).
-  The ribbon is an object of its own, replaced by the next run and refused when edited by hand.
-- **Order:** houses and road in either order. A conform leaves a pad (`trino_pad`) that a road
-  never moves; after a `conform` beside a road, **run the road again** so the ribbon rides over it.
+- **Applying the ground's transform** (Ctrl+A) between calls is handled; moving, turning or scaling
+  the object keeps the heights with it.
+- **Road:** `heights="ground"` follows the untouched ground (averaged over the width); `"path"`
+  takes the line's heights, for a ground with no faces under the road. `strip=(v0, v1)` is the
+  band of a trim sheet; U follows the slope. `layer`/`channel` is a color attribute weighed to 1
+  at the borders (`None`: none). The ribbon is an object of its own, replaced by the next run and
+  refused when edited by hand. A ground imported from a `.glb` names its second color set
+  `Color.001`: pass that as `layer=`.
+- **The ribbon's report:** `clearance` is how far it is over the ground at the closest, `float`
+  at the farthest (a road with no skirt shows that gap at its edges: lower `lift`, subdivide, or
+  level more with `margin`). A corner's inner edge becomes one point; a bend tighter than half
+  the width is refused. **Crossings and junctions are not supported:** `self_overlap_at` and
+  `crosses` say where (the ribbons flicker, and each road levels the other's ground).
+- **Order:** houses and road in either order. A `conform`'s level ground is a pad that a road
+  never moves, and the ribbons are laid again by every call.
 - **Weights beside tint:** where the mesh had no color attribute, a white `Color` is made the
   active one first, or the glTF export would write the weights as `COLOR_0` and paint the
-  ground black. Export with `export_all_vertex_colors` to keep the weights.
+  ground black. `export_glb` writes every color attribute (`all_colors=True`, the default), so
+  the weights are `COLOR_1`.
 - **The engine's path:** `scene_path` runs `cargo xtask scene path <scene> <entity> --json`,
-  which places and samples the points as the editor and a game do. `mirror_x` as the ground's
-  manifest entry says; `within=` names the ground's entity when it is not at the origin.
+  which places and samples the points as the editor and a game do. Its third argument is the
+  ground model's `mirror_x` from the manifest (False unless the entry says so); `within=` names
+  the ground's entity when it is not at the origin; `project=` a game's folder outside the engine.
+- **Big grounds:** it is Python over every face the calls can reach. ADR 0131 has the times.
 - **Collision follows the mesh**, so nothing else is needed (`collision = "visual"`). Bake
   again and look: `scene shot`, or the scene's own harness.
 

@@ -10,9 +10,17 @@
 //! triangle budget, QA renders in `target/blender_solid_eleven/`, and
 //! regenerate the game's pose tables from `solid_eleven_anim.py`.
 //!
+//! `cargo xtask blender old-town [--only a,b] [--no-render]` — build the parts
+//! of `kits/old_town.kit.ron` (`tools/blender/old_town_kit.py`, issue #370)
+//! into `assets/shared/models/old_town/`.
+//!
 //! `cargo xtask blender lamplighter [pc] [3ds] [n64] [--sheet | --shots]` — the
 //! reference character (issue #387): its models, its sheet or every picture of
 //! its page (`lamplighter.rs`).
+//!
+//! `cargo xtask blender old-street [--only a,b] [--layout] [--paint]` — the reference
+//! street (issue #361): its kit, its ground and, when asked, its prefabs and
+//! scene (`old_street.rs`).
 //!
 //! `cargo xtask blender arch-smoke [--no-render] [--json]` — the building
 //! helpers (issue #371) on a small house, twice (`arch_smoke.rs`).
@@ -26,8 +34,9 @@
 //! `smoke_body.py` every build of the base body to that check, `smoke_ref.py`
 //! the model sheet tools to a sheet with known answers, `smoke_bend.py` holds
 //! `bend_quads` to known angles, `smoke_mesh.py` repairs a damaged file
-//! until `model intake` calls it ready, and `smoke_arch.py` holds the building
-//! helpers to planted defects. Skips cleanly (exit 0) when Blender is
+//! until `model intake` calls it ready, `smoke_trim.py` maps faces onto a trim
+//! layout and holds `model inspect` to them, and `smoke_arch.py` holds the
+//! building helpers to planted defects. Skips cleanly (exit 0) when Blender is
 //! absent, so it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -83,10 +92,18 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["arch-smoke", rest @ ..] => crate::arch_smoke::run(root, find_blender(), rest),
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
+        ["old-town", rest @ ..] => models_script(
+            root,
+            rest,
+            "old-town",
+            "old_town_kit.py",
+            "blender_old_town",
+        ),
         ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
+        ["old-street", rest @ ..] => crate::old_street::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven|old-town [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots] | old-street [--only a,b] [--layout] [--paint]"
             );
             ExitCode::FAILURE
         }
@@ -102,7 +119,9 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_ref.py",
     "smoke_bend.py",
     "smoke_mesh.py",
+    "smoke_trim.py",
     "smoke_arch.py",
+    "smoke_ground.py",
 ];
 
 const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];

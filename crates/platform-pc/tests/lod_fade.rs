@@ -447,9 +447,9 @@ fn what_blends_fades_by_its_opacity() {
         r.set_hw_tnl(hw);
         for ((what, p, look), copy) in cases.iter().flat_map(|c| [(*c, false), (*c, true)]) {
             let what = format!("{what}, copy {copy}");
-            let mut shot = |fade| {
+            let mut shot_with = |fade, maps: bool| {
                 frame(&mut r, Lit::Sun, |r| {
-                    let p = match look {
+                    let mut p = match look {
                         Look::Maps => ModelParams {
                             tint: p.tint,
                             shadow: ShadowCast::None,
@@ -457,6 +457,9 @@ fn what_blends_fades_by_its_opacity() {
                         },
                         _ => p,
                     };
+                    if !maps {
+                        p.layers = ModelParams::DEFAULT.layers;
+                    }
                     let m = at(0.0, 1.3, 0.0);
                     r.set_lod_fade(fade);
                     if copy {
@@ -466,7 +469,13 @@ fn what_blends_fades_by_its_opacity() {
                     }
                 })
             };
-            let whole = shot(None);
+            let whole = shot_with(None, true);
+            if look == Look::Maps {
+                // (The same glass with its texture alone.)
+                let bare = shot_with(None, false);
+                assert!(differ(&whole, &bare).0 > 1000, "{what}: its maps show");
+            }
+            let mut shot = |fade| shot_with(fade, true);
             let back = [BACK.r, BACK.g, BACK.b, 255];
             let empty: Vec<u8> = (0..W * H).flat_map(|_| back).collect();
             assert!(differ(&whole, &empty).0 > 5000, "{what}: it is there");

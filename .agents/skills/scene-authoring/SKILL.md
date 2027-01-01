@@ -81,7 +81,8 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
   (`Resolved::cell_streamer`) keep the cells in view, and a doorway further, loaded.
   `cargo xtask assets check` fails when a scene draws an asset none of its groups load
   (`cargo xtask assets group <asset> <group>` moves it), and checks each tier's RAM.
-  Versions 1–5 migrate to 6 on save.
+  Versions 1–5 migrate to 6 on save. The `TRINO_SCENE` player loads them too, and its
+  cells' as its camera sees them.
 
 ### A level in several files: `parts` (scene v17, issue #337, ADR 0105)
 
@@ -102,6 +103,55 @@ A console that cannot hold the level in RAM loads it in pieces: declare the part
 Declare every part then: one declared part is enough for the level to be in pieces, and the others are held to no
 budget. `assets check` names them in a `note:`.
 
+## Modular kits: `kits/<name>.kit.ron` (issue #370, ADR 0126)
+
+A kit names parts that snap into levels. A scene places them as ordinary prefab instances.
+
+```ron
+(
+    footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 4.0,   // meters; `hide: 0.05`, `socket_grid: snap / 2`
+    parts: [(name: "wall", kind: "wall", prefabs: ["prefabs/kit/wall_a"], cells: (1, 1, 1))],
+    joins: [("wall.side", "wall.side"), ("wall.side", "corner.side"), ("wall.top", "roof.eave")],
+    runs: [(name: "retaining_wall", segments: ["prefabs/kit/rw_a"], cap: "prefabs/kit/rw_cap",
+            ends: "prefabs/kit/rw_end", max_turn: 12)],
+)
+```
+
+Assembling as text:
+- A part whose ends differ names two socket types (`snap.left`, `snap.right`); the one that
+  closes a row (a verge) is declared `end_piece: true` and has one of the two only.
+- A run's cap is exactly as long as its segments; its end starts where the run stops.
+- A part's origin is the middle of its footprint's floor, so a level is built on the `snap` grid:
+  with a 3 m footprint, walls in a row are at x = 0, 3, 6 and their ends at ±1.5 of each.
+- `rot: (0, 90, 0)` turns a part; kits are built for quarter turns.
+- Two parts meet where their sockets sit on each other. `cargo xtask kit check <kit> [--json]`
+  says which borders do not match and which faces would z-fight.
+- `cargo xtask kit stress <kit> --out sheet.png [--scene x.scene.ron]` writes the assemblies that
+  break kits as a scene (open it in the editor) and its sheet.
+- `cargo xtask kit list [--json]` lists the project's kits.
+- Replacing a part: change its `prefab.path` to another part of the same kind; its overrides stay.
+- Say what an instance is with `kit: Some((kit: "kits/town", part: "footing"))` (scene 18). The
+  Kit tab writes it. `scene check` then names each `foundation` part that floats above the ground,
+  the ground being the entities tagged `ground` (or on the `ground` physics layer) with a box or
+  ramp collider.
+- A run: an entity with a `points` prop (`Vec3s`, drawn as a path gizmo) and
+  `run: Some((kit: "kits/town", name: "retaining_wall", seed: 3, ground: Slope))` becomes the
+  pieces on resolve. `ground` is `None` (follow the path's own heights), `Slope` or `Step`.
+  Its boxes are turned about Y, exact for casts and overlaps. The `CharacterController` meets
+  their world bounds, so a diagonal segment is cut into short boxes (up to 6 for 3 m at 45
+  degrees, 0.25 m of excess); each is a node and a solid, so a run along an axis costs least.
+- `loosen: Some((seed: 1, turn: 2.0, offset: 0.03, scale: 0.02))` crooks an instance (or a run's
+  pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
+  hides are cut with a warning. In the editor: Arrange > Loosen.
+
+The engine's own kit is `kits/old_town.kit.ron` (old houses and a garden wall run), and
+`scenes/old_town_kit.scene.ron` builds a house and two walls from it. Its models are in the
+asset group `old_town`: a scene that uses them says `requires: ["boot", "old_town"]`.
+
+Planning a kit (issue #364): pick the footprint from the smallest room the game needs, make
+`snap` half of it, and list walls, corners (in and out), openings, a foundation and a roof edge
+before any variant. Every variant of a part keeps the borders untouched.
+
 ## Per-platform variants (`platforms`)
 
 One scene, three looks — no `cfg` in game code. A platform without a variant draws the
@@ -114,7 +164,7 @@ digit).
     model: Some((path: "models/tree", material: Some("materials/leaf"))),
     platforms: (
         n64: Some((model: Some("models/tree-low"), material: Some("materials/leaf-flat"), scale: Some((0.9, 0.9, 0.9)))),
-        n3ds: Some((visible: Some(false))),     // hidden there (subtree too)
+        n3ds: Some((visible: Some(false))),     // not drawn there (subtree too), still solid
         // pc: Some((disabled: true)),          // not on PC at all: no draw, collider or node
     ),
 ),
@@ -122,6 +172,11 @@ digit).
 
 - `model` / `material` replace the `model` component's; `scale` replaces the scale of this
   entity's own model (or instanced prefab) — its children keep theirs.
+- **`visible: Some(false)` keeps the collision**: a collider, trigger or character stays, as a
+  node without a model; cells, portals, props, lights and sounds leave with the look.
+  `disabled` removes the entity. The entity's own
+  `visible: false` (the hierarchy's eye) leaves it out of every platform. Ask a platform's
+  collision with `cargo xtask physics check|query --platform n64`.
 - **Variants are a look.** The collider keeps the PC model's bounds and scale (gameplay is
   the same on every target); only `disabled` removes it.
 - Who resolves them: the editor's Game view (its N64/3DS/PC profile), Play here,
@@ -129,7 +184,11 @@ digit).
   the `[scenes.*]` bake of each platform (`bake_scene_for`).
 - `cargo xtask scene check` resolves every scene for each platform and fails when a
   platform draws a model the manifest doesn't bake for it (`platforms = ["pc"]`): give the
-  entity a variant for that console.
+  entity a variant for that console. Only the platforms of `trino.toml [project]
+  platforms` are checked (all of them in a folder without a `trino.toml`).
+- It also warns when the scene's camera, or a camera entity, is inside a solid collider or
+  under a surface it then does not see (a terrain from below). `--json` prints the scenes,
+  errors and warnings.
 - In the editor: Inspector › **Platforms** (PC / N64 / 3DS columns; "= PC" is "same as
   PC"; the N64 column shows the variant's estimated N64 time per draw).
 
@@ -255,7 +314,8 @@ rules in mind:
   its center draws nothing. A big receiver box above the floor (a bridge's collider)
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
-  planar, mapped, over budget, receivers).
+  planar, mapped, over budget, receivers; blobs and planar are the ones drawn from the
+  scene's camera, the rest are counted as drawing none).
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066), or project
   it (`decal:` below, ADR 0129). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
@@ -614,6 +674,16 @@ its own file, not in the scenes that use it.
   its flow in UVs per second. `scene check` reports out-of-range fields. Games call
   `Renderer::set_water(time, ripples)` every frame; a scene played by `apps/pc` or
   the editor gets the clock and the editor's ripples.
+
+- **A portal joins two cells, and what stands in no cell is always drawn.** A room with one door needs a
+  small cell outside the door too (`porch` in `prefabs/old-street/house-a.prefab.ron`), and the room's
+  camera still pays for the street outside: 330 draw calls, more than the street view's 270 (issue #377). Cells don't turn with a prefab.
+- **An instance override has no `materials`**: a prefab placed twice has the same material per submesh.
+- `light.ground_color` costs the N64 its RSP path; a scene with `linear_light` doesn't need it.
+- The consoles' copy of a place is the same scene: big light models under
+  `platforms: (pc: Some((disabled: true)), web: ..)` beside the parts under `n64` and `n3ds`
+  (`scenes/old-street.scene.ron`). Textured faces over 3 units deep are split on the N64's CPU
+  (`scene budget` says "texture needing splits").
 
 - Logical paths, not file paths: `models/crate`, `materials/wood`, `prefabs/tree`.
 - Rotations are degrees in files, radians in `trino_core`.

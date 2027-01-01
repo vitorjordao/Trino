@@ -333,6 +333,14 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   CPU reference over a whole frame (`speed_blur_streaks_toward_the_center_like_the_cpu_reference`,
   with a mirrored-center reference that must miss). Measure its cost with the post
   bench's paired blocks (`post_bench::speed_blur_cost_and_shots`).
+- **A pass that reads a multisampled depth many times per pixel** copies it once first (the
+  occlusion, ADR 0137: an `R32Float` of the depth's size; an integrated GPU pays for
+  every read of the multisampled target). One read per pixel needs no copy. Whatever holds
+  a bind group over that depth joins `PcRenderer::forget_msaa_depth`. A pipeline only one
+  setting draws with is not built in the pass's constructor (the post stack builds every
+  effect's pass with its set): build it at first use and have the effect's precompile job
+  warm it (`ao::DepthCopy`). Size such targets by the depth they read, not the frame, so
+  dynamic resolution's steps allocate nothing.
 - **A full-screen pass that reads the depth** (the atmosphere, ADR 0048) rides the AO's
   split (`keep_depth`, the multisampled depth's first sample, WebGL2's nearest sampler
   through `depth_as_float`) and is held to a no_std CPU reference per pixel on both T&L

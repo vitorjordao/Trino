@@ -149,7 +149,7 @@ impl Overlay {
 
 /// What the job reads besides the resolved scene, handed to its thread.
 pub struct Work {
-    pub lib: Library,
+    pub lib: Arc<Library>,
     /// The PC's baked models by logical path, shared with the project.
     pub models: Vec<(String, Arc<Vec<u8>>)>,
     /// A console's ([`Sources`]).
@@ -411,7 +411,7 @@ mod tests {
 
         fn frame_with(&mut self, rev: u64, files: u64, target: Target) {
             let work = || Work {
-                lib: Library::default(),
+                lib: Arc::new(Library::default()),
                 models: Vec::new(),
                 meshes: None,
                 root: self.dir.path().to_path_buf(),
@@ -489,9 +489,6 @@ mod tests {
         assert!(held == Some(if flip { moved } else { resolved.clone() }));
         time("copy of the resolved scene", &mut || {
             std::hint::black_box(resolved.clone());
-        });
-        time("copy of the library", &mut || {
-            std::hint::black_box(lib.clone());
         });
         // (The editor's own resolve of the dragged scene, for scale.)
         time("resolve", &mut || {

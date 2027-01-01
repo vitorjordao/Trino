@@ -14,15 +14,13 @@ use trino_core::scene::draw_nodes;
 use trino_core::{Mat34, Material, Renderer};
 use trino_platform_pc::{PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 fn renderer(root: &std::path::Path) -> Option<PcRenderer> {
-    let baked = root.join("target/assets/pc");
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        &baked,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(&baked, None).unwrap();
+    let baked = engine_assets(root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::N64)) {
         Ok(r) => r,
         Err(e) => {
@@ -134,8 +132,8 @@ fn showcase_gameplay_shots() {
     let Some(mut r) = renderer(&root) else {
         return;
     };
-    let baked = root.join("target/assets/pc");
-    let assets = trino_asset_pipeline::load_dir(&baked, None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     for f in assets.fonts {
         r.upload_font(trino_core::FontId(f.id), f.table);
     }

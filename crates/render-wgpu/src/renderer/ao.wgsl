@@ -1,15 +1,19 @@
 // Screen-space ambient occlusion (the PC native tier, ADR 0014).
 //
 // Four fullscreen passes over the frame's depth buffer, after the 3D and
-// before the 2D drawn on top of it:
+// before the 2D drawn on top of it (five with MSAA, ADR 0137):
+//   fs_depth    MSAA only (ao.rs has it): every pixel's first sample, copied
+//               once to a single-sampled R32Float, which the passes below
+//               read as the depth in place of the target;
 //   fs_ao       depth -> raw occlusion (R8): view-space position from the
 //               depth `1 - NEAR/z`, the normal rebuilt from the nearer
 //               neighbor on each axis, a hemisphere of samples around it;
 //   fs_blur_h,  a separable 5-tap depth-aware (bilateral) blur, whose
 //   fs_blur_v   [0.5, 1, 1, 1, 0.5] kernel spans exactly the 4x4 sample
 //               rotation pattern, so flat areas come out smooth;
-//   fs_apply    multiplies the frame by it (blend Dst * Src), or shows
-//               it alone (no blend: the mask debug view).
+//   fs_apply    multiplies the frame by it (blend Dst * Src), and leaves the
+//               pixels nothing occludes alone (`discard`);
+//   fs_mask     shows it alone instead (no blend: the mask debug view).
 // Tall pictures (`scale` 2) compute the occlusion and blur it at half
 // resolution, each texel at the top-left pixel of its 2x2 block, and
 // fs_apply upsamples it, weighting the four nearest texels by how close
@@ -63,8 +67,8 @@ fn ao_top() -> vec2<i32> {
     return (vec2<i32>(P.size) + vec2<i32>(k - 1, k - 1)) / k - vec2<i32>(1, 1);
 }
 
-// The depth at pixel `p` (the one read of it: WebGL2 reads it as a float
-// texture, `depth_as_float` in mod.rs).
+// The depth at pixel `p` (the one read of it: ao.rs and mod.rs replace this
+// line where it is a float texture, the MSAA copy and WebGL2's).
 fn load_depth(p: vec2<i32>) -> f32 {
     return textureLoad(t_depth, p, 0);
 }
@@ -194,8 +198,18 @@ fn texel_depth(q: vec2<i32>) -> f32 {
 
 fn blur(p: vec2<i32>, step: vec2<i32>) -> f32 {
     let top = ao_top();
-    let d = texel_depth(p);
     let center = textureLoad(t_ao, p, 0).r;
+    // Five open texels average to open whatever their depths: no depth read.
+    // (A tap outside the part in use reads as one of its end texels.)
+    var least = center;
+    for (var i = -2; i <= 2; i++) {
+        let q = clamp(p + step * i, vec2<i32>(0, 0), top);
+        least = min(least, textureLoad(t_ao, q, 0).r);
+    }
+    if least >= 1.0 {
+        return 1.0;
+    }
+    let d = texel_depth(p);
     if d >= 1.0 {
         return center;
     }
@@ -243,16 +257,27 @@ fn occlusion_at(p: vec2<i32>) -> f32 {
     if P.scale == 1u {
         return textureLoad(t_ao, p, 0).r;
     }
+    let top = ao_top();
+    let f = vec2<f32>(p) / f32(P.scale);
+    let base = vec2<i32>(floor(f));
+    let fr = f - floor(f);
+    // Four open texels: open, without the five depth reads.
+    var least = 1.0;
+    for (var dy = 0; dy <= 1; dy++) {
+        for (var dx = 0; dx <= 1; dx++) {
+            let q = clamp(base + vec2<i32>(dx, dy), vec2<i32>(0, 0), top);
+            least = min(least, textureLoad(t_ao, q, 0).r);
+        }
+    }
+    if least >= 1.0 {
+        return 1.0;
+    }
     let d = depth_at(p);
     if d >= 1.0 {
         return 1.0;
     }
     let zc = view_z(d);
     let tol = zc * 0.08 + 1e-4;
-    let top = ao_top();
-    let f = vec2<f32>(p) / f32(P.scale);
-    let base = vec2<i32>(floor(f));
-    let fr = f - floor(f);
     var sum = 0.0;
     var weight = 0.0;
     for (var dy = 0; dy <= 1; dy++) {
@@ -275,6 +300,16 @@ fn occlusion_at(p: vec2<i32>) -> f32 {
 
 @fragment
 fn fs_apply(in: FullOut) -> @location(0) vec4<f32> {
+    let ao = occlusion_at(vec2<i32>(in.clip.xy));
+    // Open: the frame as it is, without the blend's read and write.
+    if ao >= 1.0 {
+        discard;
+    }
+    return vec4<f32>(ao, ao, ao, 1.0);
+}
+
+@fragment
+fn fs_mask(in: FullOut) -> @location(0) vec4<f32> {
     let ao = occlusion_at(vec2<i32>(in.clip.xy));
     return vec4<f32>(ao, ao, ao, 1.0);
 }

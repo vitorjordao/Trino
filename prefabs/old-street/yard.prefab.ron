@@ -1,0 +1,16 @@
+// Barrels, planks and the cart.
+(
+    version: 2,
+    root: (name: "yard", children: [
+        (name: "barrel-1", transform: (pos: (2.62, 0.779, 4.55), rot: (0.0, -12.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_barrel")), shadow: Some((cast: Mesh))),
+        (name: "barrel-2", transform: (pos: (2.58, 0.636, 3.85), rot: (0.0, -77.0, 0.0), scale: (0.9, 0.9, 0.9)), model: Some((path: "models/street_barrel")), shadow: Some((cast: Mesh))),
+        (name: "barrel-3", transform: (pos: (1.083, 4.021, 17.709), rot: (0.0, -40.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_barrel")), shadow: Some((cast: Mesh))),
+        (name: "cart", transform: (pos: (1.05, 0.079, 0.2), rot: (-18.93, 73.136, -18.17), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_cart")), shadow: Some((cast: Mesh))),
+        (name: "plank-1", transform: (pos: (0.626, 5.389, 19.14), rot: (0.0, -205.064, 78.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_plank"))),
+        (name: "plank-2", transform: (pos: (0.487, 5.464, 19.433), rot: (0.0, -205.938, 81.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_plank"))),
+        (name: "plank-3", transform: (pos: (0.343, 5.54, 19.723), rot: (0.0, -206.811, 84.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_plank"))),
+        (name: "plank-4", transform: (pos: (0.195, 5.615, 20.01), rot: (0.0, -207.684, 87.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_plank"))),
+        (name: "barrel-4", transform: (pos: (-5.894, 5.277, 19.281), rot: (0.0, -10.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_barrel")), shadow: Some((cast: Mesh))),
+        (name: "barrel-5", transform: (pos: (3.9, -0.597, -11.0), rot: (0.0, -50.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_barrel")), shadow: Some((cast: Mesh))),
+    ]),
+)

@@ -11,6 +11,10 @@ use trino_core::{HwTier, Platform, Renderer};
 use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
 use trino_runner_pc::GroupLoader;
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct PcHost {
     renderer: PcRenderer,
     audio: PcAudio,
@@ -88,13 +92,7 @@ fn pc_host(profile: SimProfile, tier: HwTier, baked: &std::path::Path) -> Option
 #[test]
 fn asset_groups_load_draw_and_unload_on_pc() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
     let profiles = [
         (SimProfile::N64, HwTier::Base),
         (SimProfile::N64, HwTier::Expanded),
@@ -103,7 +101,7 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         (SimProfile::Native, HwTier::Base),
     ];
     for (profile, tier) in profiles {
-        let Some(mut host) = pc_host(profile, tier, baked.path()) else {
+        let Some(mut host) = pc_host(profile, tier, baked) else {
             return;
         };
         let names = host.loader.group_names();
@@ -135,7 +133,7 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         println!("{profile:?} {tier:?}: {r:?}");
     }
     // Phase 4's soak: 10 000 frames of load/unload cycles.
-    let Some(mut host) = pc_host(SimProfile::N64, HwTier::Base, baked.path()) else {
+    let Some(mut host) = pc_host(SimProfile::N64, HwTier::Base, baked) else {
         return;
     };
     let r = selftest::asset_groups(&mut host, 10_000).unwrap_or_else(|e| {

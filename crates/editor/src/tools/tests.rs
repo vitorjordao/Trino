@@ -77,6 +77,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         ao: None,
         lods: None,
         grading: None,
+        slot_textures: Vec::new(),
         graded: None,
         root_motion: Vec::new(),
         events: Default::default(),
@@ -158,6 +159,7 @@ impl World {
             quality: None,
             memory: None,
             stereo_preview: false,
+            kit: None,
             ships: crate::budget::Ships {
                 n64: false,
                 n3ds: false,

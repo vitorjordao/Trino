@@ -133,7 +133,7 @@ fn every_pass_has_its_zone(r: &mut PcRenderer) {
         AmbientOcclusion, Atmosphere, Bloom, LightShadow, LocalLight, PostSettings, ShadowCast,
         ShadowSettings, SpeedBlur,
     };
-    let rest = [
+    let after_the_depth = [
         "ao raw",
         "ao blur",
         "ao apply",
@@ -145,7 +145,12 @@ fn every_pass_has_its_zone(r: &mut PcRenderer) {
         "2d",
     ];
     let lamp = LocalLight::point(Vec3::new(1.0, 1.5, -1.0), Color::WHITE, 5.0);
-    for linear in [true, false] {
+    // With MSAA the occlusion starts with the depth's copy (ADR 0137).
+    for (linear, msaa) in [(true, false), (false, false), (false, true)] {
+        r.set_msaa(msaa);
+        let rest: Vec<&str> = (msaa.then_some("ao depth").into_iter())
+            .chain(after_the_depth)
+            .collect();
         let lines = Rc::new(RefCell::new(String::new()));
         let sink = lines.clone();
         let mut host = TraceHost::start(
@@ -217,15 +222,16 @@ fn every_pass_has_its_zone(r: &mut PcRenderer) {
             &["scene", "sun map", "shadow apply"]
         };
         let want: Vec<&str> = maps.iter().chain(&rest).copied().collect();
-        println!("linear {linear}: {gpu:?}");
+        println!("linear {linear}, msaa {msaa}: {gpu:?}");
         // The GPU answers frames later: the first zones are of the frames
         // before this session.
         let first = gpu.windows(want.len()).position(|w| w == want);
-        let first = first.unwrap_or_else(|| panic!("linear {linear}: {want:?} in {gpu:?}"));
+        let first =
+            first.unwrap_or_else(|| panic!("linear {linear}, msaa {msaa}: {want:?} in {gpu:?}"));
         assert!(first <= 3 * want.len(), "{gpu:?}");
         assert!(gpu.len() >= first + 3 * want.len(), "{gpu:?}");
         for frame in gpu[first..].chunks_exact(want.len()) {
-            assert_eq!(frame, want, "linear {linear}");
+            assert_eq!(frame, want, "linear {linear}, msaa {msaa}");
         }
     }
 }

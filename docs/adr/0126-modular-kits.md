@@ -43,7 +43,9 @@ as far out as the larger of their footprints and overhang reaches (a part of two
 past one cell), and (a) the
 border each leaves in the shared plane (open edges, and the edges where a face lying in the plane
 meets one that does not, so a closed end has its outline too) must have the same profile
-(Hausdorff distance, 1 cm; a part that stops short of the plane has none, and that is said),
+(Hausdorff distance, 1 cm). Where neither leaves a border, the two must still meet along the
+socket's facing: a mount on a face (a balcony on a wall, both sockets inside the wall) passes,
+and any room between them is said,
 (b) no two faces of the two may lie within 1 cm of one plane, face the same way and overlap.
 Mutation tests move a vertex, move an origin, shorten a foundation and add a coplanar face, and
 each must fail naming the part.
@@ -87,8 +89,9 @@ stand 1.5 m past its face. So a turned box is also cut along its length into equ
 its bounds stand at most 0.25 m out (`L / (2N) * sin 2a`, at most 8): six for a 3 m segment
 at 45 degrees, one (no cut) within about 4.8 degrees of an axis. Each carries its own share of
 the slope's rise. The boxes after the first are `<name>#collider-2` and so on; each is one more
-solid and one more collider-only node on every platform (a 40 m quarter circle of the old
-town's garden wall: 58 for its 14 segments). The 0.25 m that is left belongs to the
+solid and one more collider-only node on every platform (the test's 40 m quarter circle: 59
+boxes for its 14 segments, and as many again where the cap collides, as the test's does and the
+old town's does not). The 0.25 m that is left belongs to the
 controller, not to kits.
 
 The ground a run follows is the scene's own: the solids of the entities tagged `ground`, or on

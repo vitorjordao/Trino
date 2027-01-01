@@ -845,9 +845,13 @@ def ridge_end(name, flip):
         q.face([(-0.02, *a[j]), (0.30, *b[j]), (0.30, *b[j + 1]), (-0.02, *a[j + 1])], "tiles",
                [(0.0, j / 24 + 0.02), (0.11, j / 24 + 0.02), (0.11, j / 24 + 0.06), (0.0, j / 24 + 0.06)], c, out=(0, a[j][0] + a[j + 1][0], 1))
     q.face([(0.285, *p) for p in b], "dressed", col=mul(DRESSED, 0.7), out=(1, 0, 0))
+    for s in (-1, 1):   # the ridge's mortar bed runs on, edge to edge at the socket
+        q.face([(0.0, s * 0.150, RIDGE_Z + 0.01), (0.27, s * 0.150, RIDGE_Z + 0.01), (0.27, s * 0.172, RIDGE_Z - 0.12), (0.0, s * 0.172, RIDGE_Z - 0.12)],
+               "tiles", [(0.0, 0.02), (0.11, 0.02), (0.11, 0.05), (0.0, 0.05)], (0.62, 0.60, 0.56), out=(0, s, 0.2), smooth=False)
     q.beam((0.245, 0, -0.34), (0.245, 0, 0.10), 0.16, 0.05, up=(1, 0, 0), col=mul(OAK, 1.15), seg=1, seed=399)
     m = Mesh(name)
     m.join(q, Place(mirror=flip))
+    m.socket("right" if flip else "left", (0, 0, 0), 0 if flip else 180)
     return m
 
 

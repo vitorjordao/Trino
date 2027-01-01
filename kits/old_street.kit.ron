@@ -7,6 +7,11 @@
     socket_grid: 0.05,
     // The consoles draw a light copy of each house (ADR 0118).
     platforms: ["pc", "web"],
+    // `kit check` warns of four parts that no join reaches, and they stay so:
+    // - chimney: it stands anywhere along a ridge or beside it, at no socket;
+    // - stair: one flight a garden, standing on the slope; no flight joins another;
+    // - retaining_pier and garden_pier: a pier stands where a run ends, and a run's segments
+    //   are not parts, so no join can name them.
     parts: [
         (name: "wall", kind: "wall", prefabs: ["prefabs/old-street/parts/wall_a", "prefabs/old-street/parts/wall_b", "prefabs/old-street/parts/wall_c"]),
         (name: "wall_window", kind: "wall", prefabs: ["prefabs/old-street/parts/wall_window"]),
@@ -61,6 +66,8 @@
         ("eave.right", "eave.left"),
         ("roof.ridge", "ridge.bottom"),
         ("ridge.right", "ridge.left"),
+        ("ridge.right", "ridge_right.left"),
+        ("ridge_left.right", "ridge.left"),
         ("kerb.right", "kerb.left"),
     ],
     runs: [

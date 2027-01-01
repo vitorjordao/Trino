@@ -205,6 +205,75 @@ fn material_editor_sets_shading_sides_and_texture() {
     assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
 }
 
+/// The set of a texture by its siblings' names, each map on its own switch,
+/// and the layers (issue #365).
+#[test]
+fn the_material_editor_takes_a_set_and_switches_each_map() {
+    let textures: Vec<String> = ["sprites/brick", "sprites/brick_n", "sprites/brick_orm"]
+        .map(String::from)
+        .into();
+    // (Tall: nothing scrolls here, and a click below the window is lost.)
+    let size = eframe::egui::vec2(420.0, 2000.0);
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, s: &mut MatState| {
+            if material_editor(ui, &mut s.def, &textures) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: MaterialDef {
+                texture: Some("sprites/brick".into()),
+                ..MaterialDef::default()
+            },
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_by_label("Take the set").click();
+    h.run();
+    let maps = h.state().def.maps.clone().expect("the set");
+    assert_eq!(
+        (
+            maps.normal.as_str(),
+            maps.orm.as_str(),
+            maps.height.as_str()
+        ),
+        ("sprites/brick_n", "sprites/brick_orm", "")
+    );
+    assert_eq!(h.state().changes, 1);
+
+    // Each map goes off and comes back; the last one takes the block away.
+    h.get_by_label("Normal map").click();
+    h.run();
+    assert_eq!(h.state().def.maps.as_ref().unwrap().normal, "");
+    h.get_by_label("Occlusion, roughness, metal").click();
+    h.run();
+    assert_eq!(h.state().def.maps, None);
+    h.get_by_label("Normal map").click();
+    h.run();
+    h.get_by_label("Occlusion, roughness, metal").click();
+    h.run();
+    assert_eq!(h.state().def.maps, Some(maps));
+
+    h.get_by_label("Textures over the base").click();
+    h.run();
+    let layers = h.state().def.layers.clone().expect("layers");
+    assert_eq!(layers.slots.len(), 1, "one to fill in");
+    h.get_by_label("Layer 1 texture").click();
+    h.run();
+    h.get_all_by_label("sprites/brick").last().unwrap().click();
+    h.run();
+    h.get_by_label("Add a layer").click();
+    h.run();
+    h.get_by_label("Remove layer 2").click();
+    h.run();
+    let def = &h.state().def;
+    let slots = &def.layers.as_ref().unwrap().slots;
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].texture, "sprites/brick");
+    assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
+}
+
 struct PrimState {
     prim: Primitive,
     changes: usize,

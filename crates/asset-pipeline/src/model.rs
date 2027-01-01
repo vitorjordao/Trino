@@ -423,6 +423,8 @@ pub struct MeshData {
     /// The source's named empties -> `MRKR` (written only when there are
     /// any).
     pub markers: Vec<MarkerData>,
+    /// Write the UVs of a model without a texture: its maps are read by them.
+    pub keep_uvs: bool,
     /// Bake a box per joint (`JBND`, the manifest's `joint_bounds`): the
     /// vertices each joint owns, in its own space at the bind pose.
     pub joint_bounds: bool,
@@ -1127,7 +1129,7 @@ impl MeshData {
             self.check_submeshes()?;
         }
         let ranged_texture = split && self.submeshes.iter().any(|r| r.texture.is_some());
-        if self.texture.is_some() || ranged_texture {
+        if self.texture.is_some() || ranged_texture || self.keep_uvs {
             if self.uvs.len() != self.positions.len() {
                 return Err(format!(
                     "textured model has {} UVs for {} vertices (export TEXCOORD_0)",
@@ -1501,6 +1503,10 @@ pub struct ModelOptions {
     /// one gets), to a sprite logical path. A material left out takes the
     /// model's `texture`, if any, else its vertex colors.
     pub textures: std::collections::BTreeMap<String, String>,
+    /// Keep the UVs of a model without a texture of its own: its maps
+    /// (`[models.x] maps`, issue #365) are read by them. Not on the consoles,
+    /// which draw no maps (`ModelDecl::options_for`).
+    pub keep_uvs: bool,
     /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
     /// without it bakes byte for byte as before.
     pub joint_bounds: bool,
@@ -1549,6 +1555,7 @@ impl Default for ModelOptions {
             mirror_x: false,
             submeshes: false,
             textures: Default::default(),
+            keep_uvs: false,
             joint_bounds: false,
             write_toon: true,
             outline_normals: false,
@@ -1716,7 +1723,8 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         .or(gltf_texture);
     // UVs ride along when the model or one of its submeshes is textured.
     let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
-    if data.texture.is_none() && !ranged {
+    data.keep_uvs = opts.keep_uvs;
+    if data.texture.is_none() && !ranged && !opts.keep_uvs {
         data.uvs.clear();
     }
     data.anim_compression = opts.anim_compression;
@@ -2940,7 +2948,8 @@ pub fn bake_scene_for(
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
     let (bounds, submeshes) = manifest_model_facts(assets_root);
-    bake_scene_with_bounds(assets_root, file, bounds, submeshes, target)
+    let maps = manifest_model_maps(assets_root);
+    bake_scene_with_bounds(assets_root, file, bounds, submeshes, maps, target)
 }
 
 /// [`bake_scene`] with model bounds and submesh counts the caller already has
@@ -2950,11 +2959,12 @@ pub fn bake_scene_with_bounds(
     file: &str,
     bounds: ModelBoundsMap,
     submeshes: SubmeshCounts,
+    maps: ModelMapsMap,
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let scene = trino_scene::Scene::load(&project.join(file))?;
-    let lib = scene_library(assets_root, file, bounds, submeshes)?;
+    let lib = scene_library(assets_root, file, bounds, submeshes, maps)?;
     let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
     if let Some(w) = warnings.first() {
         return Err(format!("scene `{file}`: {w}"));
@@ -2969,6 +2979,7 @@ pub(crate) fn scene_library(
     file: &str,
     bounds: ModelBoundsMap,
     submeshes: SubmeshCounts,
+    maps: ModelMapsMap,
 ) -> Result<trino_scene::Library, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let mut lib = trino_scene::Library::load(project);
@@ -2977,6 +2988,7 @@ pub(crate) fn scene_library(
     }
     lib.model_bounds = bounds;
     lib.model_submeshes = submeshes;
+    lib.model_maps = maps;
     lib.impostors = crate::impostor::baked(assets_root);
     Ok(lib)
 }
@@ -3090,6 +3102,114 @@ pub fn manifest_model_facts(assets_root: &Path) -> (ModelBoundsMap, SubmeshCount
         }
     }
     (bounds, submeshes)
+}
+
+/// `models/<name>` to the surface of each of its submeshes (one entry for a
+/// model without them): what an entity draws it with when no material says
+/// otherwise (`Library::model_maps`).
+pub type ModelMapsMap = std::collections::BTreeMap<String, Vec<Option<trino_core::Surface>>>;
+
+/// The maps the manifest gives its models' glTF materials (`[models.x]
+/// maps`, issue #365, ADR 0121), by submesh. Only those models are baked.
+pub fn manifest_model_maps(assets_root: &Path) -> ModelMapsMap {
+    let Ok(manifest) = crate::Manifest::load(&assets_root.join("manifest.toml")) else {
+        return Default::default();
+    };
+    let platform = crate::Platform::Pc;
+    model_maps(assets_root, platform, &manifest, &|name, decl| {
+        let source = crate::resolve_source(assets_root, platform, &decl.file).ok()?;
+        bake_model(&source, &decl.options_for(platform, name)).ok()
+    })
+}
+
+/// [`manifest_model_maps`] by whoever has the models baked already: `tmdl`
+/// gives the one a manifest's entry makes.
+pub fn model_maps(
+    assets_root: &Path,
+    platform: crate::Platform,
+    manifest: &crate::Manifest,
+    tmdl: &dyn Fn(&str, &crate::manifest::ModelDecl) -> Option<Vec<u8>>,
+) -> ModelMapsMap {
+    let of = |name: &str, decl: &crate::manifest::ModelDecl| {
+        let blob = tmdl(name, decl)?;
+        let names = std::cell::OnceCell::new();
+        let named = |material: usize| {
+            let names = names.get_or_init(|| {
+                let source = crate::resolve_source(assets_root, platform, &decl.file);
+                source.map(|s| material_names(&s)).unwrap_or_default()
+            });
+            names.get(material).cloned()
+        };
+        maps_by_submesh(decl, &blob, &|_, material| named(material))
+    };
+    let models = manifest.models.iter();
+    models
+        .filter(|(_, decl)| !decl.maps.is_empty())
+        .filter_map(|(name, decl)| Some((format!("models/{name}"), of(name, decl)?)))
+        .collect()
+}
+
+/// What each submesh of the baked `tmdl` is shaded by: `name` gives the name
+/// of submesh `i`'s glTF material, whose place in the file comes with it.
+pub fn maps_by_submesh(
+    decl: &crate::manifest::ModelDecl,
+    tmdl: &[u8],
+    name: &dyn Fn(usize, usize) -> Option<String>,
+) -> Option<Vec<Option<trino_core::Surface>>> {
+    let mesh = trino_core::Mesh::from_tmdl(tmdl).ok()?;
+    let of = |i: usize| {
+        let maps = match mesh.submesh(i)?.material {
+            trino_core::NO_MATERIAL => decl.maps.get("#default"),
+            at => name(i, at as usize)
+                .and_then(|n| decl.maps.get(&n))
+                .or_else(|| decl.maps.get(&format!("#{at}"))),
+        };
+        Some(maps?.surface())
+    };
+    Some(match mesh.submesh_count() {
+        // One surface: the one entry there is.
+        0 => vec![decl.maps.values().next().map(|m| m.surface())],
+        n => (0..n).map(of).collect(),
+    })
+}
+
+/// The data maps a glTF's own materials name: what to put in `[models.x]
+/// maps` once they are sprites. By material, then `normalTexture`,
+/// `metallicRoughnessTexture` and `occlusionTexture`, each by its file, its
+/// name or its place in the file.
+pub fn gltf_map_names(path: &Path) -> Vec<(String, Vec<(&'static str, String)>)> {
+    let Ok(gltf) = gltf::Gltf::open(path) else {
+        return Vec::new();
+    };
+    let name = |t: gltf::Texture| {
+        let image = t.source();
+        match image.source() {
+            gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => uri.to_string(),
+            _ => match image.name() {
+                Some(n) => n.to_string(),
+                None => format!("image #{}", image.index()),
+            },
+        }
+    };
+    gltf.materials()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            let rough = m.pbr_metallic_roughness().metallic_roughness_texture();
+            let maps: Vec<_> = [
+                ("normalTexture", m.normal_texture().map(|t| t.texture())),
+                ("metallicRoughnessTexture", rough.map(|t| t.texture())),
+                (
+                    "occlusionTexture",
+                    m.occlusion_texture().map(|t| t.texture()),
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(field, t)| Some((field, name(t?))))
+            .collect();
+            let called = m.name().map_or_else(|| format!("#{i}"), String::from);
+            (!maps.is_empty()).then_some((called, maps))
+        })
+        .collect()
 }
 
 #[cfg(test)]

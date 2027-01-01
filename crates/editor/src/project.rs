@@ -30,6 +30,8 @@ pub struct SpriteAsset {
     /// What the 3DS samples from the sprite's 3DS format (the bake's
     /// `preview_3ds`), drawn by the Game view's 3DS profile.
     pub preview_3ds: Option<Vec<u8>>,
+    /// What the N64 draws of a sprite with `bake_light`, for its look.
+    pub graded: Option<Vec<u8>>,
     /// The PC's BCn blocks (the bake's `compressed`): the Game view's PC
     /// profile draws them decoded, what any BC GPU samples.
     pub compressed: Option<pipeline::CompressedSprite>,
@@ -38,6 +40,8 @@ pub struct SpriteAsset {
     pub mipmaps: bool,
     /// How that chain is averaged (the manifest's `mip_alpha`).
     pub mip_alpha: trino_core::mip::MipAlpha,
+    /// What its texels are (the manifest's `kind`).
+    pub kind: pipeline::texture::TexKind,
     pub thumb: Option<egui::TextureHandle>,
 }
 
@@ -225,6 +229,20 @@ impl Project {
         self.models.values().map(count).collect()
     }
 
+    /// What `manifest` gives each model's submeshes to be shaded by
+    /// (`Library::model_maps`), of the models as they are loaded.
+    pub fn model_maps(&self, manifest: &pipeline::Manifest) -> pipeline::ModelMapsMap {
+        let models = manifest.models.iter().filter(|(_, d)| !d.maps.is_empty());
+        models
+            .filter_map(|(name, decl)| {
+                let m = self.models.get(&format!("models/{name}"))?;
+                let called = |i: usize, _| m.submeshes.get(i).cloned();
+                let maps = pipeline::maps_by_submesh(decl, &m.tmdl, &called)?;
+                Some((m.logical.clone(), maps))
+            })
+            .collect()
+    }
+
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).
     pub fn model_bounds(&self) -> BTreeMap<String, trino_scene::ModelBounds> {
         self.models
@@ -304,6 +322,8 @@ impl Project {
                 s.id,
                 n64_tmem(manifest.as_ref(), &s.logical, s.width, s.height),
             );
+            let decl = manifest.as_ref().zip(s.logical.strip_prefix("sprites/"));
+            let decl = decl.and_then(|(m, name)| m.sprites.get(name));
             self.sprites.insert(
                 s.logical.clone(),
                 SpriteAsset {
@@ -313,9 +333,11 @@ impl Project {
                     height: s.height,
                     rgba: s.rgba,
                     preview_3ds: s.preview_3ds,
+                    graded: s.graded,
                     compressed: s.compressed,
                     mipmaps: s.mipmaps,
                     mip_alpha: s.mip_alpha,
+                    kind: decl.map(|d| d.tex_kind()).unwrap_or_default(),
                     thumb: None,
                 },
             );
@@ -472,6 +494,11 @@ impl Project {
         }
         if target != trino_scene::Target::N64 {
             return;
+        }
+        for s in self.sprites.values() {
+            if let Some(lit) = &s.graded {
+                r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, lit);
+            }
         }
         for name in pipeline::impostor::names(&self.assets_dir()) {
             let file = self.assets_dir().join(format!("n64/impostors/{name}.png"));
@@ -751,6 +778,21 @@ impl Project {
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
         self.edit_manifest(&[("sprites", name)], |t| {
             edit::set_sprite_mipmaps(t, name, chain)
+        })
+    }
+
+    /// Say what a sprite's texels are (`kind`), without the keys another kind
+    /// had. Live: the watcher rebakes.
+    pub fn set_sprite_kind(
+        &self,
+        logical: &str,
+        kind: pipeline::texture::TexKind,
+    ) -> Result<(), String> {
+        let name = logical
+            .strip_prefix("sprites/")
+            .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_kind(t, name, kind)
         })
     }
 

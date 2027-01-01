@@ -183,6 +183,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 | [0117](adr/0117-faces.md) | Faces: joints on PC and Web, eye and mouth cells on the consoles, one `Face` API (`TFAC`) |
 | [0119](adr/0119-debug-views.md) | Debug views: what a surface is made of, drawn in a second pass of values and read at a pixel; a material's preview at its real size |
+| [0121](adr/0121-surface-maps.md) | Surface maps on the PC and the Web: normal, occlusion / roughness / metalness and height textures as data (`kind`, BC4/BC5/BC7, linear KTX2), one interned `Surface` per draw or submesh with the layers in it, `maps` and `layers` in material files, TSCN v23, `bake_light` for the consoles |
 
 ## Plans and history
 

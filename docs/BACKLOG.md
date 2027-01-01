@@ -233,6 +233,13 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
+- **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
+  - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
+    `QualitySettings`, and the presets hold it.
+  - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
+  - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
+  - Toon, water and liquid draws take no maps.
+  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call

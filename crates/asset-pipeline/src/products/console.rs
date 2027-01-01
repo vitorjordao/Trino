@@ -43,7 +43,9 @@ pub fn console_scene(
     let lut = lut.as_deref().map(trino_core::Lut::parse).transpose();
     let lut = lut.map_err(|e| format!("{}: {e:?}", decl.file))?;
     let (bounds, submeshes) = crate::model::manifest_model_facts(assets_root);
-    let lib = crate::model::scene_library(assets_root, &decl.file, bounds, submeshes)?;
+    // (No console draws a surface with maps.)
+    let maps = Default::default();
+    let lib = crate::model::scene_library(assets_root, &decl.file, bounds, submeshes, maps)?;
     let meshes = MapMeshes { models, project };
     let scene = scene_name(manifest, &decl.file);
     // Base first, then the expanded tier (`tier_twins`' order).

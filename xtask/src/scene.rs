@@ -93,6 +93,7 @@ pub fn load_library(root: &Path) -> Library {
     let mut lib = Library::load(root);
     (lib.model_bounds, lib.model_submeshes) =
         trino_asset_pipeline::manifest_model_facts(&root.join("assets"));
+    lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
     lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }

@@ -201,6 +201,15 @@ level_enum!(
     PostSetting
 );
 
+level_enum!(
+    /// How much of a surface's maps is drawn on the native profile and the Web
+    /// (issue #365, ADR 0121): `Off` draws the texture and its layers alone,
+    /// with the draw's own gloss and metal. `Low`, `Medium` and `High` all
+    /// draw the normal, the packed map and the height; they differ in the
+    /// parallax (issue #366). Consoles load no map and ignore it.
+    SurfaceSetting
+);
+
 impl AoSetting {
     /// The game's AO quality under this cap (`None`: no pass).
     pub const fn cap(self, game: AoQuality) -> Option<AoQuality> {
@@ -283,6 +292,8 @@ pub struct QualitySettings {
     pub shadows: ShadowSetting,
     /// #64 (not consumed yet).
     pub post: PostSetting,
+    /// The maps of the surfaces that have some (ADR 0121).
+    pub surface: SurfaceSetting,
     /// Multiplies the LOD start distances ([`crate::scene::Lods::pick`]):
     /// above 1 detail stays farther out, below 1 it drops sooner.
     pub lod_bias: f32,
@@ -311,6 +322,7 @@ impl QualitySettings {
         ao: AoSetting::Off,
         shadows: ShadowSetting::Off,
         post: PostSetting::Low,
+        surface: SurfaceSetting::Off,
         lod_bias: 0.6,
         particle_scale: 0.5,
         texture_filter: TexFilter::Default,
@@ -329,6 +341,7 @@ impl QualitySettings {
         ao: AoSetting::Low,
         shadows: ShadowSetting::Low,
         post: PostSetting::Medium,
+        surface: SurfaceSetting::Low,
         lod_bias: 0.8,
         particle_scale: 0.75,
         texture_filter: TexFilter::Default,
@@ -345,6 +358,7 @@ impl QualitySettings {
         ao: AoSetting::High,
         shadows: ShadowSetting::Medium,
         post: PostSetting::High,
+        surface: SurfaceSetting::Medium,
         lod_bias: 1.0,
         particle_scale: 1.0,
         texture_filter: TexFilter::Default,
@@ -361,6 +375,7 @@ impl QualitySettings {
         ao: AoSetting::High,
         shadows: ShadowSetting::High,
         post: PostSetting::High,
+        surface: SurfaceSetting::High,
         lod_bias: 1.5,
         particle_scale: 1.0,
         texture_filter: TexFilter::Default,
@@ -394,6 +409,7 @@ impl QualitySettings {
             ao: AoSetting::Off,
             shadows: ShadowSetting::Off,
             post: PostSetting::Off,
+            surface: SurfaceSetting::Off,
             lod_bias: 1.0,
             particle_scale: 1.0,
             texture_filter: TexFilter::Default,
@@ -494,6 +510,7 @@ impl QualitySettings {
         writeln!(out, "ao={}", self.ao.key())?;
         writeln!(out, "shadows={}", self.shadows.key())?;
         writeln!(out, "post={}", self.post.key())?;
+        writeln!(out, "surface={}", self.surface.key())?;
         writeln!(out, "lod_bias={:.2}", self.lod_bias)?;
         writeln!(out, "particle_scale={:.2}", self.particle_scale)?;
         writeln!(out, "texture_filter={}", filter_key(self.texture_filter))?;
@@ -545,6 +562,7 @@ impl QualitySettings {
             "ao" => AoSetting::parse(v).map(|l| self.ao = l).is_some(),
             "shadows" => ShadowSetting::parse(v).map(|l| self.shadows = l).is_some(),
             "post" => PostSetting::parse(v).map(|l| self.post = l).is_some(),
+            "surface" => SurfaceSetting::parse(v).map(|l| self.surface = l).is_some(),
             "lod_bias" => num(v).map(|x| self.lod_bias = x).is_some(),
             "particle_scale" => num(v).map(|x| self.particle_scale = x).is_some(),
             "texture_filter" => parse_filter(v).map(|f| self.texture_filter = f).is_some(),
@@ -873,6 +891,7 @@ mod tests {
             ao: AoSetting::High,
             shadows: ShadowSetting::Low,
             post: PostSetting::Off,
+            surface: SurfaceSetting::High,
             lod_bias: 1.5,
             particle_scale: 0.25,
             texture_filter: TexFilter::Bilinear,

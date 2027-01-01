@@ -2252,6 +2252,28 @@ since #122.
   - Editor: `viewport/surface_view.rs`, and a material at its real size in `material_preview.rs`.
   - Tests: `crates/platform-pc/tests/debug_view.rs` (each view against a ray cast, goldens `view_*`),
     `xtask/tests/view_cli.rs`, `crates/editor/src/ui_tests_surface.rs`.
+- **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
+  roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
+  their profiles draw the base texture.
+  - **Pipeline:** `kind = "normal" | "orm" | "height" | "mask" | "nrh"` on `[sprites.*]`
+    (`texture/kind.rs`); without it a sprite keeps its bytes. Levels by kind (`MipAlpha::{Linear, Normal}`),
+    BC4 and BC5 (own encoder), BC7 with modes 4 and 5 (`texture/bc7_planes.rs`, data maps alone), linear
+    KTX2 UASTC. `SpriteDecl::bakes_on`: no console bakes one; `bake_light` puts their shade in the color there.
+    `flip_green`, `max_angle`; `cargo xtask texture normal-from-height | pack-orm`.
+  - **API:** `Renderer::surface(&Surface { maps, layers, detail, .. }) -> LayersId` (tag `0xC000`) into
+    `ModelParams::layers` or `SubmeshSurface::layers`. The reference is `trino_core::surface_set`.
+  - **Renderer:** `renderer/surface.rs` copies the base and the linear modules and replaces pieces of their
+    fragment (`patched`, each asserted to be there once); `surface.wgsl` has the rest. Family chosen at record
+    time by `TexKey::has_maps`; pipelines at the first draw, or in the warm-up once a host
+    called `note_data_map` (`PrecompileRequest::with_surfaces`).
+  - **Files:** `maps:` and `layers:` in `material.ron` (`scene/src/surface.rs`), TSCN v23 (`surface_sets()`, a
+    table of 104-byte sets), `scene::draw_nodes_surfaced(renderer, nodes, &view, sets)`, `BakedScene::draw`,
+    `EntityStore::spawn_surfaced`; `draw_nodes` draws no maps (`LayersId::UNNAMED`, a warning). `scene_check::material_problems` asks the manifest for each picture's kind. `[models.x] maps`
+    (`ModelDecl::maps`) are for the entities without a material (`Library::model_maps`).
+  - `QualitySettings::surface` (`SurfaceSetting`, off in Low: the layers alone).
+  - Tests: `crates/platform-pc/tests/surface_maps.rs` (a whole frame against the reference,
+    `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
+    `crates/asset-pipeline/tests/data_textures.rs`.
 
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
@@ -4030,9 +4052,9 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
-- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
-  any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
-  measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
+- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120): `bytes`, `levels` and
+  `memory_bytes` come from the format's choice (`texture::Choice`), so a new reader counts nothing itself;
+  it agrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.
@@ -4162,6 +4184,17 @@ cargo test --workspace
   dropped the wait itself, and only the compiler's warning said so.
 - **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
   the width the lit side lost.
+- **A picture of numbers without its `kind` bakes as a color** (ADR 0121): its levels are averaged in linear
+  light, its KTX2 is read through sRGB and `auto` takes a format that bends normals. Nothing fails; the
+  light is wrong. `scene check` refuses it in a material, code that names it gets no warning.
+- **A byte of a normal map is `(v - 128) / 127`** on every path: with `v / 255 * 2 - 1` no byte is flat, and a
+  flat map tilts the light by 0.2 degrees everywhere.
+- **Edit a fragment in `SCENE_WGSL`, `shaders_tnl_lit.wgsl` or `linear.wgsl` and `renderer/surface.rs` may have
+  to follow:** it replaces pieces of those by their text and panics at the first surface when one is
+  gone. `webgl2_translates_every_module_and_its_twin` finds it without a GPU.
+- **Two endpoints a block don't hold three channels that go their own ways:** BC7 mode 6 alone left an
+  occlusion / roughness / metalness map at 22 to 25 dB. A new packed format is measured on channels that
+  are not correlated.
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.

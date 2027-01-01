@@ -887,9 +887,11 @@ fn what_is_seen_through_hides_no_vertex() {
                 height: 2,
                 rgba,
                 preview_3ds: None,
+                graded: None,
                 compressed: None,
                 mipmaps: false,
                 mip_alpha: Default::default(),
+                kind: Default::default(),
                 thumb: None,
             },
         );

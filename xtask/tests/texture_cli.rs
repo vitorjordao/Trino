@@ -1,7 +1,7 @@
 //! `cargo xtask texture inspect` through the real binary: the engine's own
 //! self-test cards (one per 3DS format) and the usage on bad invocations.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn root() -> PathBuf {
@@ -181,4 +181,201 @@ fn bad_texture_invocations_fail_with_the_usage_or_a_reason() {
     ]);
     assert!(!o.status.success());
     assert!(text(&o.stderr).contains("--platform"));
+}
+
+// --- data maps (issue #365, ADR 0121) ----------------------------------------
+
+const SIDE: u32 = 64;
+
+fn write_png(path: &Path, rgba: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let png = trino_asset_pipeline::font::encode_png(SIDE, SIDE, rgba).unwrap();
+    std::fs::write(path, png).unwrap();
+}
+
+/// Round studs on a plate: every slope there is, both ways.
+fn studs() -> Vec<u8> {
+    let at = |v: u32| (v % 16) as f32 - 7.5;
+    (0..SIDE * SIDE)
+        .flat_map(|i| {
+            let (x, y) = (at(i % SIDE), at(i / SIDE));
+            let h = (1.0 - (x * x + y * y) / 49.0).max(0.0).sqrt();
+            let h = (h * 255.0) as u8;
+            [h, h, h, 255]
+        })
+        .collect()
+}
+
+fn in_project(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("texture")
+        .args(args)
+        .current_dir(dir)
+        .env_remove("TRINO_PROJECT")
+        .output()
+        .expect("spawn xtask")
+}
+
+fn json(o: &Output) -> serde_json::Value {
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", text(&o.stdout)))
+}
+
+/// A project of a plate with studs: its normal map and its packed map are
+/// written by the commands, then declared, inspected and reported.
+#[test]
+fn a_set_is_made_inspected_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    let shared = "assets/shared/sprites";
+    std::fs::write(
+        p.join("trino.toml"),
+        "[project]\nname = \"plate\"\ntitle = \"Plate\"\nplatforms = [\"pc\", \"web\", \"n64\"]\n\n\
+         [n64]\npackage = \"plate\"\n\n[web]\npackage = \"plate\"\n",
+    )
+    .unwrap();
+    write_png(&p.join(shared).join("plate_h.png"), &studs());
+    let gray: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|_| [150, 150, 150, 255])
+        .collect();
+    write_png(&p.join(shared).join("plate.png"), &gray);
+
+    let height = format!("{shared}/plate_h.png");
+    let normal = format!("{shared}/plate_n.png");
+    let make = ["normal-from-height", &height, "--span-mm", "3", "--tile-m"];
+    let made = json(&in_project(
+        p,
+        &[&make[..], &["0.25", "--out", &normal, "--json"]].concat(),
+    ));
+    assert_eq!((&made["width"], &made["bits"]), (&64.into(), &8.into()));
+    let steep = made["steepest_degrees"].as_f64().unwrap();
+    // (3 mm go down in about three texels of 3.9 mm.)
+    assert!((10.0..20.0).contains(&steep), "{steep}");
+    let orm = format!("{shared}/plate_orm.png");
+    let o = in_project(
+        p,
+        &[
+            "pack-orm",
+            "--occlusion",
+            &height,
+            "--smoothness",
+            "0.7",
+            "--metal",
+            "1",
+            "--out",
+            &orm,
+        ],
+    );
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains("kind = \"orm\""));
+    let packed = trino_asset_pipeline::decode_png(&p.join(&orm)).unwrap();
+    assert_eq!((packed.0, packed.1), (SIDE, SIDE));
+    let middle = ((8 * SIDE + 8) * 4) as usize;
+    let want = [studs()[middle], 77, 255, 255];
+    assert_eq!(packed.2[middle..middle + 4], want);
+
+    // The same map with its green upside down, as DirectX tools write it.
+    let (_, _, mut flipped) = trino_asset_pipeline::decode_png(&p.join(&normal)).unwrap();
+    for t in flipped.as_chunks_mut::<4>().0 {
+        t[1] = 255 - t[1];
+    }
+    write_png(&p.join(shared).join("dx_n.png"), &flipped);
+    let entry = |name: &str, kind: &str, more: &str| {
+        format!("[sprites.{name}]\nfile = \"sprites/{name}.png\"\nkind = \"{kind}\"\n{more}")
+    };
+    let manifest = |dx: &str| {
+        let all = [
+            "version = 1\n".to_string(),
+            entry(
+                "plate",
+                "color",
+                "mipmaps = true\nformats = { n64 = \"CI4\" }\n",
+            ),
+            entry("plate_n", "normal", ""),
+            entry("plate_orm", "orm", ""),
+            entry("plate_h", "height", ""),
+            entry("dx_n", "normal", dx),
+        ];
+        std::fs::write(p.join("assets/manifest.toml"), all.concat()).unwrap();
+    };
+    manifest("");
+
+    let doc = json(&in_project(p, &["inspect", "sprites/plate_n", "--json"]));
+    let platforms = doc["platforms"].as_array().unwrap();
+    let names: Vec<&str> = platforms
+        .iter()
+        .filter_map(|p| p["platform"].as_str())
+        .collect();
+    assert_eq!(names, ["pc", "web"], "no console holds a normal map");
+    let pc = &platforms[0];
+    assert_eq!(pc["kind"], "normal");
+    assert_eq!(pc["format"], "BC5");
+    // 64, 32, 16, 8, 4: a byte a texel.
+    assert_eq!((&pc["bytes"], &pc["levels"]), (&5456.into(), &5.into()));
+    assert!(pc["angle_mean"].as_f64().unwrap() <= pc["max_angle_mean"].as_f64().unwrap());
+    assert_eq!(pc["looks_flipped"], false);
+    assert_eq!(pc["warnings"], serde_json::json!([]));
+    assert_eq!(platforms[1]["format"], "KTX2-UASTC");
+
+    // Said on stderr beside the JSON, and gone with the key it names.
+    let o = in_project(p, &["inspect", "sprites/dx_n", "--json"]);
+    assert_eq!(json(&o)["platforms"][0]["looks_flipped"], true);
+    assert!(
+        text(&o.stderr).contains("flip_green"),
+        "{}",
+        text(&o.stderr)
+    );
+    manifest("flip_green = true\n");
+    let o = in_project(p, &["inspect", "sprites/dx_n", "--json"]);
+    assert_eq!(json(&o)["platforms"][0]["looks_flipped"], false);
+    assert!(!text(&o.stderr).contains("flip_green"));
+
+    let doc = json(&in_project(p, &["report", "--json"]));
+    let totals = doc["totals"].as_array().unwrap();
+    let of = |platform: &str| totals.iter().find(|t| t["platform"] == platform).unwrap();
+    let kinds = &of("pc")["kinds"];
+    assert_eq!(kinds["normal"]["textures"], 2);
+    assert_eq!(kinds["normal"]["memory_bytes"], 2 * 5456);
+    assert_eq!(kinds["orm"]["memory_bytes"], 5456);
+    assert_eq!(kinds["height"]["memory_bytes"], 5456 / 2);
+    let n64 = of("n64")["kinds"].as_object().unwrap();
+    assert_eq!(n64.keys().collect::<Vec<_>>(), ["color"]);
+}
+
+#[test]
+fn a_map_that_cannot_be_made_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    let toml = "[project]\nname = \"p\"\ntitle = \"P\"\nplatforms = [\"pc\"]\n";
+    std::fs::write(p.join("trino.toml"), toml).unwrap();
+    write_png(&p.join("h.png"), &studs());
+    let small = trino_asset_pipeline::font::encode_png(8, 8, &[9; 8 * 8 * 4]).unwrap();
+    std::fs::write(p.join("small.png"), small).unwrap();
+    let out = ["--out", "x.png"];
+    let fails = |args: &[&str], why: &str| {
+        let o = in_project(p, &[args, &out[..]].concat());
+        assert!(!o.status.success(), "{args:?}");
+        assert!(text(&o.stderr).contains(why), "{why}: {}", text(&o.stderr));
+        assert!(!p.join("x.png").exists());
+    };
+    let height = ["normal-from-height", "h.png"];
+    fails(&height, "--span-mm is missing");
+    let flat = ["--span-mm", "0", "--tile-m", "1"];
+    fails(&[&height[..], &flat].concat(), "a number over 0");
+    fails(
+        &[
+            "normal-from-height",
+            "no.png",
+            "--span-mm",
+            "1",
+            "--tile-m",
+            "1",
+        ],
+        "no.png",
+    );
+    fails(&["pack-orm", "--metal", "2"], "a number is 0 to 1");
+    let both = ["pack-orm", "--roughness", "0.5", "--smoothness", "0.5"];
+    fails(&both, "not both");
+    let sizes = ["pack-orm", "--occlusion", "h.png", "--metal", "small.png"];
+    fails(&sizes, "one size for the three");
 }

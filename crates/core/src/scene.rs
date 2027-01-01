@@ -306,7 +306,16 @@ pub struct SceneNode {
 /// has the bytes it had; a blob with them is a v13 one
 /// ([`TSCN_MATERIAL_VERSION`]), which a reader that knows only the old bits
 /// refuses.
+///
+/// A surface with maps (issue #365, ADR 0121) is named, not held: bit 2 of
+/// the filter's byte says that the detail's id is 1 + a place in the scene's
+/// table of sets ([`crate::SurfaceSets`]) instead, and the detail layer, if the
+/// material has one, is in the set. Those blobs are v23 ones
+/// ([`TSCN_SURFACE_VERSION`]).
 pub const SURFACE_RECORD_BYTES: usize = 20;
+
+/// The bit of a surface record's filter byte that says it names a set.
+const RECORD_SET: u8 = 4;
 
 /// Bytes of a node's surfaces block ([`SceneNode::surfaces`], TSCN v12): the
 /// number of surfaces (`u8`, 1 to [`crate::MAX_SUBMESHES`]), three reserved
@@ -392,6 +401,34 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
     b
 }
 
+/// [`node_surfaces`] whose submesh `i` is drawn with the surface in place
+/// `sets[i] - 1` of the scene's table ([`crate::SurfaceSets`]; 0 or past the
+/// list's end: none). That surface's detail layer is the set's
+/// ([`crate::Surface::detail`]): a record has room for one of the two.
+pub const fn node_surfaces_with_sets(
+    surfaces: &[SubmeshSurface],
+    sets: &[u16],
+) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = node_surfaces(surfaces);
+    let mut i = 0;
+    while i < b[0] as usize && i < sets.len() {
+        if sets[i] != 0 {
+            let at = 4 + i * SURFACE_RECORD_BYTES;
+            b[at] &= !16;
+            b[at + 2] |= RECORD_SET;
+            b[at + 3] &= 0xF0;
+            let id = (sets[i] as u32).to_le_bytes();
+            let mut k = 0;
+            while k < 4 {
+                b[at + 16 + k] = id[k];
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    b
+}
+
 /// The first byte of a block that holds a liquid: no count of surfaces.
 const LIQUID_BLOCK: u8 = 0xFF;
 
@@ -404,6 +441,11 @@ const CUTOFF_BLOCK: u8 = 0xFE;
 /// count of surfaces. After its bytes, whether the material has an alpha cutoff
 /// too and which (TSCN v21, ADR 0115).
 const TOON_BLOCK: u8 = 0xFD;
+/// The first byte of a block that names the surface with maps of a whole
+/// model (TSCN v23, issue #365, ADR 0121): no count of surfaces. Then an alpha
+/// cutoff as [`node_surfaces_with_cutoff`] has it, zero, and the name (`u32`),
+/// the rest zero.
+const MAPS_BLOCK: u8 = 0xFC;
 
 const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
 const _: () = assert!(1 + crate::toon::TOON_BYTES + 2 <= NODE_SURFACES_BYTES);
@@ -468,6 +510,22 @@ pub const fn node_toon(
     b
 }
 
+/// A node's surfaces block for a model drawn whole with the surface in place
+/// `set - 1` of the scene's table ([`crate::SurfaceSets`]): its detail layer
+/// stays the node's ([`ModelParams::detail`]).
+pub const fn node_surface(set: u16, cutoff: Option<u8>) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = [0u8; NODE_SURFACES_BYTES];
+    b[0] = MAPS_BLOCK;
+    if let Some(c) = cutoff {
+        b[1] = 1;
+        b[2] = c;
+    }
+    let id = set.to_le_bytes();
+    b[4] = id[0];
+    b[5] = id[1];
+    b
+}
+
 /// Whether a draw has what a v13 scene is written for: an emissive strength
 /// or a metal ([`TSCN_MATERIAL_VERSION`]).
 pub fn has_material(strength: EmissiveStrength, metal: u8) -> bool {
@@ -485,6 +543,10 @@ fn block_len(block: &[u8; NODE_SURFACES_BYTES]) -> Option<usize> {
 #[derive(Clone, Copy, Debug)]
 pub struct SubmeshSurfaces {
     list: [SubmeshSurface; crate::MAX_SUBMESHES],
+    /// 1 + the place of each one's maps in the scene's table, 0 = none. (The
+    /// consoles' scenes hold none.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    sets: [u16; crate::MAX_SUBMESHES],
     len: usize,
 }
 
@@ -493,6 +555,8 @@ impl SubmeshSurfaces {
     pub fn decode(block: &[u8; NODE_SURFACES_BYTES]) -> Self {
         let mut out = SubmeshSurfaces {
             list: [SubmeshSurface::of(&ModelParams::DEFAULT); crate::MAX_SUBMESHES],
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            sets: [0; crate::MAX_SUBMESHES],
             len: 0,
         };
         let Some(n) = block_len(block) else {
@@ -501,6 +565,10 @@ impl SubmeshSurfaces {
         for (i, slot) in out.list.iter_mut().enumerate().take(n) {
             let at = 4 + i * SURFACE_RECORD_BYTES;
             let flags = block[at];
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            if block[at + 2] & RECORD_SET != 0 {
+                out.sets[i] = rd_u32(block, at + 16) as u16;
+            }
             *slot = SubmeshSurface {
                 tint: rd_rgba(block, at + 4),
                 emissive: Color {
@@ -518,7 +586,7 @@ impl SubmeshSurfaces {
                 double_sided: flags & 4 != 0,
                 texture: (flags & 8 != 0).then(|| crate::render::SpriteId(rd_u32(block, at + 12))),
                 gloss: block[at + 1],
-                filter: match block[at + 2] & 0x0F {
+                filter: match block[at + 2] & 3 {
                     1 => crate::render::TexFilter::Point,
                     2 => crate::render::TexFilter::Bilinear,
                     _ => crate::render::TexFilter::Default,
@@ -534,10 +602,37 @@ impl SubmeshSurfaces {
                 } else {
                     crate::render::Blend::Alpha
                 },
+                layers: crate::layers::LayersId::NONE,
             };
         }
         out.len = n;
         out
+    }
+
+    /// The place in the scene's table of submesh `i`'s surface with maps
+    /// ([`crate::SurfaceSets::get`]), `None` when its material has none.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn set(&self, i: usize) -> Option<usize> {
+        let set = self.as_slice().get(i).map(|_| self.sets[i])?;
+        (set as usize).checked_sub(1)
+    }
+
+    /// Ask `renderer` for the surfaces these name in `sets`
+    /// ([`Renderer::surface`]), so that [`as_slice`](Self::as_slice) draws
+    /// with them. One that is not in `sets` is [`crate::LayersId::UNNAMED`].
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn intern(&mut self, renderer: &mut dyn Renderer, sets: crate::SurfaceSets<'_>) {
+        for i in 0..self.len {
+            let Some(place) = self.set(i) else {
+                continue;
+            };
+            if let Some(set) = sets.get(place) {
+                self.list[i].layers = renderer.surface(&set);
+                self.list[i].detail = set.detail;
+            } else {
+                self.list[i].layers = crate::LayersId::UNNAMED;
+            }
+        }
     }
 
     /// The surfaces, submesh 0 first.
@@ -717,7 +812,7 @@ impl SceneNode {
     /// hands [`Renderer::draw_model_submeshes`].
     pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
         self.surfaces
-            .filter(|b| !matches!(b[0], LIQUID_BLOCK | CUTOFF_BLOCK | TOON_BLOCK))
+            .filter(|b| !matches!(b[0], LIQUID_BLOCK | CUTOFF_BLOCK | TOON_BLOCK | MAPS_BLOCK))
             .map(SubmeshSurfaces::decode)
     }
 
@@ -730,7 +825,7 @@ impl SceneNode {
         } else if block[0] == TOON_BLOCK {
             let cut = &block[1 + crate::toon::TOON_BYTES..];
             (cut[0] != 0).then_some(cut[1])
-        } else if block_len(block).is_some() && block[1] != 0 {
+        } else if (block[0] == MAPS_BLOCK || block_len(block).is_some()) && block[1] != 0 {
             Some(block[2])
         } else {
             None
@@ -752,6 +847,23 @@ impl SceneNode {
         let block = self.surfaces.filter(|b| b[0] == LIQUID_BLOCK)?;
         let packed = block[1..].first_chunk()?;
         Some(LiquidSurface::unpack(packed))
+    }
+
+    /// The surface with maps its whole model is drawn with, out of its
+    /// scene's `sets` (issue #365, ADR 0121). `None` without one, or with one
+    /// per submesh ([`SubmeshSurfaces::set`]). What a game that draws the node
+    /// itself, or keeps it as an [`Entity`](crate::Entity), asks once:
+    /// `node.surface(sets).map(|s| s.over(renderer, &node.params))`.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surface(&self, sets: crate::SurfaceSets<'_>) -> Option<crate::Surface> {
+        sets.get(self.surface_name()?.checked_sub(1)?)
+    }
+
+    /// 1 + the place of its whole model's surface in the scene's table.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub(crate) fn surface_name(&self) -> Option<usize> {
+        let block = self.surfaces.filter(|b| b[0] == MAPS_BLOCK)?;
+        Some(rd_u32(block, 4) as usize)
     }
 
     /// The stylized toon surface its model carries (ADR 0115), `None` for the
@@ -919,6 +1031,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a particle effect or a camera on some node (with or without the rest) | v19 ([`TSCN_TABLES_VERSION`]) |
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
+/// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -982,7 +1095,17 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// a cutoff, in its surfaces block ([`node_toon`]). v19's layout; only the PC's
 /// and the Web's bakes write it.
 ///
-/// Readers take v8 to v21; an older reader refuses what is above its version.
+/// v23 (issue #365, ADR 0121): some node's material has maps
+/// ([`crate::Surface`]). The environment ends with v22's pointer (8 bytes,
+/// length 0 here: v22 is the scene directory's) and where the table of sets is
+/// (8 more): `u32 count`, then `count` times
+/// [`crate::surface_set::SURFACE_SET_BYTES`] ([`crate::Surface::pack`]), each
+/// set once, in the order the nodes first name them. A surface record names
+/// one ([`node_surfaces_with_sets`]). Only the PC's and the Web's bakes write
+/// it. `parse` does not look at it ([`BakedScene::validate_surface_sets`]).
+///
+/// Readers take v8 to v21 and v23; an older reader refuses what is above its
+/// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -1020,6 +1143,9 @@ pub const TSCN_CUTOFF_VERSION: u16 = 20;
 /// (v21, ADR 0115: v19's layout with a [`TOON_BLOCK`] entry in the surfaces
 /// section, PC and Web bakes only).
 pub const TSCN_TOON_VERSION: u16 = 21;
+/// The version of a scene where some node's material has maps (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_SURFACE_VERSION: u16 = 23;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1040,6 +1166,15 @@ pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES
 /// The effects section's and the cameras section's (offset, length) at the end
 /// of a v19 environment.
 pub const TSCN_ENV_TABLES_BYTES: usize = 16;
+/// The environment of a v22 blob: a v19 one and the pointer of the scene
+/// directory. A v23 blob always has it, with no length when it has none.
+pub const TSCN_ENV_V22_BYTES: usize = TSCN_ENV_V19_BYTES + 8;
+/// The environment of a v23 blob: a v22 one and the pointer of the table of
+/// surface sets.
+pub const TSCN_ENV_V23_BYTES: usize = TSCN_ENV_V22_BYTES + TSCN_ENV_SETS_BYTES;
+/// The table of surface sets' (offset, length) at the end of a v23
+/// environment.
+pub const TSCN_ENV_SETS_BYTES: usize = 8;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -1106,6 +1241,9 @@ pub enum SceneError {
     /// The effects section or the cameras section (v19):
     /// [`BakedScene::validate_tables`] found it damaged.
     BadTables,
+    /// The table of surface sets (v23): [`BakedScene::validate_surface_sets`]
+    /// found it damaged, or a node names a set it does not have.
+    BadSurfaceSets,
 }
 
 /// A parsed baked scene, borrowing a `'static` blob (`Platform::blob`).
@@ -1200,8 +1338,10 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // the defaults, a v15 one is a v16 without the lights section's, and a
     // v16 one is a v17 with a block of props per node, and a v17 one a v18
     // with the first nine types, and a v18 one a v19 without the effects
-    // section's pointer and the cameras section's.
+    // section's pointer and the cameras section's, and a v21 one a v23
+    // without the scene directory's pointer and the surface sets'.
     let env = match version {
+        TSCN_SURFACE_VERSION => TSCN_ENV_V23_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
@@ -1367,6 +1507,13 @@ fn parse_surfaces(data: &[u8], node_count: usize) -> Result<(), SceneError> {
                 }
             }
             LIQUID_BLOCK => {}
+            MAPS_BLOCK => {
+                let cut = block[1] > 1 || (block[1] == 0 && block[2] != 0);
+                let more = block[3] != 0 || block[8..].iter().any(|&b| b != 0);
+                if cut || more || block[4..8] == [0; 4] {
+                    return Err(bad);
+                }
+            }
             TOON_BLOCK => {
                 let cut = &block[1 + crate::toon::TOON_BYTES..];
                 if cut[0] > 1 || (cut[0] == 0 && cut[1] != 0) || cut[2..].iter().any(|&b| b != 0) {
@@ -1426,6 +1573,80 @@ fn tscn_table(bytes: &[u8], env: usize, strings: usize, which: usize) -> &[u8] {
         .checked_add(off)
         .and_then(|start| bytes.get(start..start.checked_add(len)?))
         .unwrap_or(&[])
+}
+
+/// The table of surface sets of a blob laid out as `tscn_layout` says (v23):
+/// its count, then its bytes. Empty without one or when its pointer leaves the
+/// data table.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn tscn_sets(bytes: &[u8], env: usize, strings: usize) -> &[u8] {
+    if env < TSCN_ENV_V23_BYTES {
+        return &[];
+    }
+    let e = TSCN_HEADER + TSCN_ENV_V22_BYTES;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    strings
+        .checked_add(off)
+        .and_then(|start| bytes.get(start..start.checked_add(len)?))
+        .unwrap_or(&[])
+}
+
+/// The sets of a table's bytes: as many as it says and holds.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn sets_of(data: &[u8]) -> crate::SurfaceSets<'_> {
+    let Some((count, sets)) = data.split_first_chunk() else {
+        return crate::SurfaceSets::NONE;
+    };
+    let len = (u32::from_le_bytes(*count) as usize)
+        .saturating_mul(crate::surface_set::SURFACE_SET_BYTES)
+        .min(sets.len());
+    crate::SurfaceSets::new(&sets[..len])
+}
+
+/// The table is whole, and every surface record that names a set names one of
+/// it ([`BakedScene::validate_surface_sets`]).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn tscn_validate_sets(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> Result<(), SceneError> {
+    let data = tscn_sets(bytes, env, strings);
+    let count = match data.split_first_chunk() {
+        Some((n, _)) => u32::from_le_bytes(*n) as usize,
+        None => 0,
+    };
+    let said = match env >= TSCN_ENV_V23_BYTES {
+        true => rd_u32(bytes, TSCN_HEADER + TSCN_ENV_V22_BYTES + 4) as usize,
+        false => 0,
+    };
+    let want = count
+        .checked_mul(crate::surface_set::SURFACE_SET_BYTES)
+        .and_then(|n| n.checked_add(4));
+    let whole = data.len() == said && (said == 0 || want == Some(said));
+    let blocks = tscn_surfaces(bytes, env, strings)?.unwrap_or(&[]);
+    let named = |node: usize| {
+        let Some(block) = section_surfaces(blocks, node) else {
+            return true;
+        };
+        if block[0] == MAPS_BLOCK {
+            return rd_u32(block, 4) as usize <= count;
+        }
+        if block_len(block).is_none() {
+            return true;
+        }
+        let s = SubmeshSurfaces::decode(block);
+        (0..s.len).all(|i| (s.sets[i] as usize) <= count)
+            && (0..s.len).all(|i| {
+                let at = 4 + i * SURFACE_RECORD_BYTES;
+                block[at + 2] & RECORD_SET == 0 || rd_u32(block, at + 16) == s.sets[i] as u32
+            })
+    };
+    match whole && (0..node_count).all(named) {
+        true => Ok(()),
+        false => Err(SceneError::BadSurfaceSets),
+    }
 }
 
 fn tscn_validate_tables(
@@ -1543,6 +1764,18 @@ impl<'a> TscnView<'a> {
     /// [`BakedScene::validate_surfaces`].
     pub fn validate_surfaces(&self) -> Result<(), SceneError> {
         tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// [`BakedScene::surface_sets`].
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surface_sets(&self) -> crate::SurfaceSets<'a> {
+        sets_of(tscn_sets(self.bytes, self.env, self.strings))
+    }
+
+    /// [`BakedScene::validate_surface_sets`].
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn validate_surface_sets(&self) -> Result<(), SceneError> {
+        tscn_validate_sets(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// [`BakedScene::validate_lights`].
@@ -1670,6 +1903,36 @@ impl BakedScene {
     /// and the fuzz target do.
     pub fn validate_surfaces(&self) -> Result<(), SceneError> {
         tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// The surfaces with maps its nodes' materials are (v23, issue #365, ADR
+    /// 0121): what [`draw_nodes_surfaced`] takes, and
+    /// [`SceneNode::surface`]. None when the table is damaged, and on the
+    /// consoles, whose scenes hold none.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surface_sets(&self) -> crate::SurfaceSets<'static> {
+        let bytes: &'static [u8] = self.bytes;
+        sets_of(tscn_sets(bytes, self.env, self.strings))
+    }
+
+    /// Whether the table of surface sets (v23) is whole and every node names
+    /// one of it. `parse` does not run it.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn validate_surface_sets(&self) -> Result<(), SceneError> {
+        tscn_validate_sets(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// Draw its nodes as `view` sees them, each in the whole of its material:
+    /// [`draw_nodes_surfaced`] with the scene's own table. What a game that
+    /// draws a baked scene as it is calls.
+    pub fn draw(&self, renderer: &mut dyn Renderer, view: &NodeView) {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let sets = self.surface_sets();
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let sets = crate::SurfaceSets::NONE;
+        for node in self.nodes() {
+            draw_nodes_surfaced(renderer, core::slice::from_ref(&node), view, sets);
+        }
     }
 
     /// The lights the scene's nodes carry (v16, issue #176, ADR 0088): what
@@ -2072,6 +2335,9 @@ pub fn draw_nodes_in(
 /// [`draw_nodes_in`] as the player's accessibility settings see it (issue
 /// #96): semantic slots in their color-vision mode, and in high contrast
 /// each outlined node's ring before it (one more unlit draw per node).
+///
+/// A material with maps is drawn as its texture, and the renderer says so
+/// once: [`draw_nodes_surfaced`] and [`BakedScene::draw`] draw the maps.
 pub fn draw_nodes_with(
     renderer: &mut dyn Renderer,
     nodes: &[SceneNode],
@@ -2081,6 +2347,48 @@ pub fn draw_nodes_with(
     visible: u64,
     access: &NodeAccess,
 ) {
+    let view = NodeView {
+        root,
+        time,
+        eye,
+        visible,
+        access,
+    };
+    draw_nodes_surfaced(renderer, nodes, &view, crate::SurfaceSets::NONE);
+}
+
+/// How a scene's nodes are seen: what [`draw_nodes_with`] takes one by one.
+#[derive(Clone, Copy)]
+pub struct NodeView<'a> {
+    pub root: &'a Mat34,
+    /// Seconds, for the clips.
+    pub time: f32,
+    /// The camera's place, for the levels of detail.
+    pub eye: Vec3,
+    /// The cells to draw ([`crate::vis::Cells::visible`]), `u64::MAX` for all.
+    pub visible: u64,
+    pub access: &'a NodeAccess<'a>,
+}
+
+/// [`draw_nodes_with`] whose materials have their maps (issue #365, ADR
+/// 0121): `sets` is the scene's table ([`BakedScene::surface_sets`], or the
+/// `surface_sets()` an exported scene's file has).
+pub fn draw_nodes_surfaced(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    view: &NodeView,
+    sets: crate::SurfaceSets<'_>,
+) {
+    let &NodeView {
+        root,
+        time,
+        eye,
+        visible,
+        access,
+    } = view;
+    // (No code for the sets on the consoles: their scenes hold none.)
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    let _ = sets;
     // The quality's LOD bias (1 on the consoles), read once per call.
     let bias = renderer.lod_bias();
     for node in nodes {
@@ -2104,6 +2412,10 @@ pub fn draw_nodes_with(
                 params = liquid.over(renderer, &params);
             } else if let Some(toon) = node.toon() {
                 params = toon.over(renderer, &params);
+            } else if let Some(surface) = node.surface(sets) {
+                params = surface.over(renderer, &params);
+            } else if node.surface_name().is_some_and(|n| n != 0) {
+                params.layers = crate::LayersId::UNNAMED;
             }
         }
         if let Some((clip, speed)) = node.anim {
@@ -2134,7 +2446,13 @@ pub fn draw_nodes_with(
         }
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         renderer.set_draw_lod(node.lod_tag(pick));
-        match (pick, node.submesh_surfaces()) {
+        #[allow(unused_mut)]
+        let mut surfaces = node.submesh_surfaces();
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(s) = &mut surfaces {
+            s.intern(renderer, sets);
+        }
+        match (pick, surfaces) {
             // The node's own model, drawn under one material per submesh
             // (a LOD level is another model: it draws with `params`).
             (LodPick::Model(m), Some(set)) if Some(m) == node.model => {

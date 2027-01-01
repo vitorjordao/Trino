@@ -6,6 +6,8 @@ use std::path::Path;
 use serde::Deserialize;
 use trino_core::mip::MipAlpha;
 
+use crate::texture::TexKind;
+
 /// A bake target. Mirrors the engine's platforms.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Platform {
@@ -346,6 +348,14 @@ pub struct ModelDecl {
     /// `materials` list can still replace any of them per entity.
     #[serde(default)]
     pub textures: BTreeMap<String, String>,
+    /// The data maps of a glTF's materials (issue #365, ADR 0121), by the same
+    /// names as `textures`:
+    /// `maps = { wall = { normal = "sprites/wall_n", orm = "sprites/wall_orm" } }`.
+    /// A scene's entity that gives the model no material draws each submesh
+    /// with them, on the PC and the Web; a material file says its own. UVs are
+    /// kept. Without `submeshes` the model is one surface: give one entry.
+    #[serde(default)]
+    pub maps: BTreeMap<String, ModelMaps>,
     /// Bake a box per joint (TMDL `JBND`, issue #180): the vertices each
     /// joint owns, in its own space, for hit tests against a part
     /// (`Renderer::joint_bounds`). Default `false` (a model without it bakes
@@ -396,6 +406,45 @@ pub struct EventDecl {
     pub name: String,
 }
 
+/// One glTF material's data maps in `[models.<name>.maps]` (issue #365).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelMaps {
+    /// A sprite of `kind = "normal"` (the glTF's `normalTexture`).
+    #[serde(default)]
+    pub normal: Option<String>,
+    /// A sprite of `kind = "orm"`: the glTF's `occlusionTexture` and
+    /// `metallicRoughnessTexture` in one (`cargo xtask texture pack-orm`).
+    #[serde(default)]
+    pub orm: Option<String>,
+}
+
+impl ModelMaps {
+    /// Each map there is: its field, the kind it has to be, its sprite.
+    pub fn each(&self) -> impl Iterator<Item = (&'static str, TexKind, &str)> {
+        [
+            self.normal
+                .as_deref()
+                .map(|s| ("normal", TexKind::Normal, s)),
+            self.orm.as_deref().map(|s| ("orm", TexKind::Orm, s)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// What a draw shades with.
+    pub fn surface(&self) -> trino_core::Surface {
+        let id = |s: &Option<String>| match s {
+            Some(s) => trino_core::SpriteId::from_path(s),
+            None => trino_core::surface_set::NO_MAP,
+        };
+        trino_core::Surface::of(trino_core::SurfaceMaps::new(
+            id(&self.normal),
+            id(&self.orm),
+        ))
+    }
+}
+
 impl ModelDecl {
     /// Is this model baked for `target` (a platform or a hardware tier)? A
     /// list naming the PC bakes for the Web too (a PC-class model is a Web
@@ -420,6 +469,7 @@ impl ModelDecl {
         opts.budget = crate::model::SkinBudget::of(platform).for_model(&format!("models/{name}"));
         let pc_web = matches!(platform, Platform::Pc | Platform::Web);
         opts.write_toon = pc_web;
+        opts.keep_uvs &= pc_web;
         opts.outline_normals = self.outline_normals && pc_web;
         opts.outline_hull = self.outline_hull.filter(|_| !pc_web);
         opts.bake_helpers = matches!(platform, Platform::Pc | Platform::Web);
@@ -451,6 +501,7 @@ impl ModelDecl {
         opts.mirror_x = self.mirror_x;
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();
+        opts.keep_uvs = !self.maps.is_empty();
         opts.joint_bounds = self.joint_bounds;
         opts.outline_normals = self.outline_normals;
         opts.events = self
@@ -500,19 +551,73 @@ pub struct SpriteDecl {
     /// `trino_core::mip`): a texture that tiles a floor, a sea or a wall
     /// seen from far stops shimmering. Both sides must be powers of two
     /// (the bake fails otherwise); +33 % of its memory. The consoles ignore
-    /// it.
+    /// it. Left out: `false` for a color, `true` for a data map (`kind`),
+    /// which always has its chain.
     #[serde(default)]
-    pub mipmaps: bool,
+    pub mipmaps: Option<bool>,
     /// What the chain's alpha means (`trino_core::mip::MipAlpha`):
     /// `"opacity"` (the default) weighs each color by it, `"data"` takes
     /// the plain mean, for a texture whose alpha is a height, a gloss or a
     /// mask on an opaque surface. Needs `mipmaps = true`.
     #[serde(default)]
     pub mip_alpha: Option<String>,
+    /// What its texels are (issue #365, `crate::texture::TexKind`):
+    /// `"color"` (the default), or a map a surface is shaded by: `"normal"`,
+    /// `"orm"` (occlusion, roughness, metal), `"height"`, `"mask"`, `"nrh"` (a
+    /// painted layer's normal, roughness and height in one). A map is
+    /// linear, has its chain, and bakes for the PC and the Web only.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The mean angle in degrees a normal map may lose in its format, in
+    /// place of its `quality`'s (low 2, normal 1, high 0.5); one texel in a
+    /// hundred may lose four times as much.
+    #[serde(default)]
+    pub max_angle: Option<f64>,
+    /// A normal map made for DirectX (its green points down): turn it into
+    /// glTF's on the way in.
+    #[serde(default)]
+    pub flip_green: bool,
+    /// Paint the light of a normal map into this color on the consoles,
+    /// which have none (issue #365).
+    #[serde(default)]
+    pub bake_light: Option<BakeLight>,
     /// Where this sprite came from (`crate::origin`, issue #403). Read by
     /// tools only: never affects baked bytes or the bake record.
     #[serde(default)]
     pub origin: crate::origin::OriginField,
+}
+
+/// A fixed light painted into a color on the consoles, from the maps the PC
+/// and the Web shade by: `bake_light = { normal = "sprites/brick_n", orm =
+/// "sprites/brick_orm", dir = [0.4, 0.6, 0.7], ambient = 0.5 }`. Each texel is
+/// multiplied by `occlusion * (ambient + (1 - ambient) * max(n . dir, 0))`,
+/// scaled so that a flat, open texel keeps its color.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BakeLight {
+    /// A `kind = "normal"` sprite of the manifest.
+    #[serde(default)]
+    pub normal: Option<String>,
+    /// A `kind = "orm"` sprite: its occlusion.
+    #[serde(default)]
+    pub orm: Option<String>,
+    /// Toward the light, in the texture's own space: +X right, +Y up the
+    /// picture, +Z out of the surface.
+    #[serde(default = "BakeLight::default_dir")]
+    pub dir: [f32; 3],
+    /// The share of light that comes from everywhere, 0..=1.
+    #[serde(default = "BakeLight::default_ambient")]
+    pub ambient: f32,
+}
+
+impl BakeLight {
+    fn default_dir() -> [f32; 3] {
+        [0.4, 0.5, 0.77]
+    }
+
+    fn default_ambient() -> f32 {
+        0.5
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -696,6 +801,8 @@ impl Manifest {
         }
         for (name, decl) in &manifest.sprites {
             decl.check_mip_alpha()
+                .and_then(|()| decl.check_kind())
+                .and_then(|()| manifest.check_bake_light(decl))
                 .map_err(|e| format!("{}: `sprites/{name}`: {e}", path.display()))?;
         }
         let audio = [
@@ -801,6 +908,35 @@ impl Manifest {
                     ));
                 }
             }
+            if m.maps.len() > 1 && !m.submeshes {
+                return Err(format!(
+                    "{}: model `{name}`: `maps` names {} materials, so it needs \
+                     `submeshes = true` (without it the model is one surface)",
+                    path.display(),
+                    m.maps.len()
+                ));
+            }
+            for (material, maps) in &m.maps {
+                for (field, wants, sprite) in maps.each() {
+                    let problem = match sprite
+                        .strip_prefix("sprites/")
+                        .and_then(|n| manifest.sprites.get(n))
+                    {
+                        None => "is not a sprite of the manifest (`sprites/<name>`)".to_string(),
+                        Some(s) if s.tex_kind() != wants => format!(
+                            "is {} there: set `kind = \"{}\"` on [sprites.{}]",
+                            s.tex_kind().name(),
+                            wants.name(),
+                            &sprite["sprites/".len()..]
+                        ),
+                        Some(_) => continue,
+                    };
+                    return Err(format!(
+                        "{}: model `{name}`: maps `{material}`: {field} = `{sprite}` {problem}",
+                        path.display()
+                    ));
+                }
+            }
             m.topology
                 .config(name)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -900,11 +1036,214 @@ impl Manifest {
     }
 }
 
+/// A sprite's pixels as a console's bake converts them
+/// ([`Manifest::console_color`]).
+pub struct ConsoleColor {
+    /// The master file it came from.
+    pub source: std::path::PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    /// The pixels are not the file's any more (a light or a LUT went in).
+    pub painted: bool,
+}
+
+impl Manifest {
+    /// `decl`'s master for `platform`, a console: the light of its maps
+    /// painted in (`bake_light`), then its `grading` LUT (issue #64).
+    pub fn console_color(
+        &self,
+        assets_root: &Path,
+        platform: Platform,
+        decl: &SpriteDecl,
+    ) -> Result<ConsoleColor, String> {
+        let source = crate::resolve_source(assets_root, platform, &decl.file)?;
+        let (width, height, mut rgba) = decl.decode(&source)?;
+        let mut painted = self.paint_light(assets_root, decl, width, height, &mut rgba)?;
+        if let Some(blob) = self.console_grading(assets_root, platform, decl.grading.as_deref())? {
+            let lut = trino_core::Lut::parse(&blob).map_err(|e| format!("grading: {e:?}"))?;
+            crate::lut::grade_rgba(&mut rgba, &lut);
+            painted = true;
+        }
+        Ok(ConsoleColor {
+            source,
+            width,
+            height,
+            rgba,
+            painted,
+        })
+    }
+
+    /// Paint `decl`'s `bake_light` into `rgba` (`w` x `h`), from the maps
+    /// the PC shades by. `false`: it has none.
+    pub(crate) fn paint_light(
+        &self,
+        assets_root: &Path,
+        decl: &SpriteDecl,
+        w: u32,
+        h: u32,
+        rgba: &mut [u8],
+    ) -> Result<bool, String> {
+        let Some(light) = &decl.bake_light else {
+            return Ok(false);
+        };
+        let map = |named: &Option<String>| {
+            let Some(d) = named
+                .as_deref()
+                .and_then(|n| n.strip_prefix("sprites/"))
+                .and_then(|n| self.sprites.get(n))
+            else {
+                return Ok(None);
+            };
+            let source = crate::resolve_source(assets_root, Platform::Pc, &d.file)?;
+            d.decode(&source).map(Some)
+        };
+        let (normal, orm) = (map(&light.normal)?, map(&light.orm)?);
+        crate::texture::bake_light(
+            (w, h, rgba),
+            light,
+            normal.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
+            orm.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
+        );
+        Ok(true)
+    }
+
+    /// The sprites `decl`'s `bake_light` reads, as manifest entries.
+    pub(crate) fn light_maps<'a>(
+        &'a self,
+        decl: &'a SpriteDecl,
+    ) -> impl Iterator<Item = &'a SpriteDecl> {
+        let maps = decl
+            .bake_light
+            .iter()
+            .flat_map(|l| [l.normal.as_deref(), l.orm.as_deref()]);
+        maps.flatten()
+            .filter_map(|n| self.sprites.get(n.strip_prefix("sprites/")?))
+    }
+
+    /// `bake_light` names maps of the right kind, and its light is one.
+    fn check_bake_light(&self, decl: &SpriteDecl) -> Result<(), String> {
+        let Some(l) = &decl.bake_light else {
+            return Ok(());
+        };
+        if decl.tex_kind().is_data() {
+            return Err("bake_light paints into a color, and this is a data map".into());
+        }
+        if l.normal.is_none() && l.orm.is_none() {
+            return Err(
+                "bake_light needs the maps it takes the light from: normal = \"sprites/x_n\", \
+                 orm = \"sprites/x_orm\", or both"
+                    .into(),
+            );
+        }
+        for (key, named, kind) in [
+            ("normal", &l.normal, TexKind::Normal),
+            ("orm", &l.orm, TexKind::Orm),
+        ] {
+            let Some(named) = named else { continue };
+            let found = named
+                .strip_prefix("sprites/")
+                .and_then(|n| self.sprites.get(n))
+                .map(SpriteDecl::tex_kind);
+            if found != Some(kind) {
+                return Err(format!(
+                    "bake_light: {key} `{named}` is not a `kind = \"{}\"` sprite of the manifest",
+                    kind.name()
+                ));
+            }
+        }
+        if !l.dir.iter().all(|v| v.is_finite()) || l.dir[2] <= 0.0 {
+            return Err(format!(
+                "bake_light: dir {:?} (toward the light: +X right, +Y up, +Z out of the surface, \
+                 and Z more than 0)",
+                l.dir
+            ));
+        }
+        if !(0.0..=1.0).contains(&l.ambient) {
+            return Err(format!("bake_light: ambient {} (0 to 1)", l.ambient));
+        }
+        Ok(())
+    }
+}
+
 impl SpriteDecl {
+    /// What its texels are (validated at load).
+    pub fn tex_kind(&self) -> TexKind {
+        self.kind
+            .as_deref()
+            .and_then(TexKind::parse)
+            .unwrap_or_default()
+    }
+
     /// The mipmap chain it asks for (validated at load).
     pub fn chain(&self) -> Option<MipAlpha> {
+        if let Some(mean) = self.tex_kind().mip() {
+            return Some(mean);
+        }
         let alpha = self.mip_alpha.as_deref().and_then(MipAlpha::parse);
-        self.mipmaps.then(|| alpha.unwrap_or_default())
+        self.mipmaps
+            .unwrap_or_default()
+            .then(|| alpha.unwrap_or_default())
+    }
+
+    /// Is it baked for `platform`? A data map is not for a console: it has
+    /// no surface maps, and its color carries the light (`bake_light`).
+    pub fn bakes_on(&self, platform: Platform) -> bool {
+        !self.tex_kind().is_data() || matches!(platform, Platform::Pc | Platform::Web)
+    }
+
+    /// Its master (`source`, a PNG) as the bake takes it: width, height and
+    /// RGBA8, a DirectX normal map's green turned.
+    pub fn decode(&self, source: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+        let (w, h, mut rgba) = crate::decode_png(source)?;
+        if self.flip_green {
+            crate::texture::flip_green(&mut rgba);
+        }
+        Ok((w, h, rgba))
+    }
+
+    fn check_kind(&self) -> Result<(), String> {
+        if let Some(k) = self.kind.as_deref()
+            && TexKind::parse(k).is_none()
+        {
+            return Err(format!("kind `{k}` ({})", TexKind::names()));
+        }
+        let kind = self.tex_kind();
+        if kind.is_data() {
+            let word = kind.name();
+            let refused = [
+                ("grading", self.grading.is_some()),
+                ("cvd_icon", self.cvd_icon.is_some()),
+                ("mip_alpha", self.mip_alpha.is_some()),
+            ];
+            if let Some((key, _)) = refused.iter().find(|(_, set)| *set) {
+                return Err(format!(
+                    "{key} is a color's, and `kind = \"{word}\"` is a data map"
+                ));
+            }
+            if self.mipmaps == Some(false) {
+                return Err(format!(
+                    "`kind = \"{word}\"` always has its mipmaps: without them a far surface \
+                     sparkles"
+                ));
+            }
+        }
+        if !kind.has_normal() {
+            for (key, set) in [
+                ("flip_green", self.flip_green),
+                ("max_angle", self.max_angle.is_some()),
+            ] {
+                if set {
+                    return Err(format!("{key} is a normal map's: add `kind = \"normal\"`"));
+                }
+            }
+        }
+        match self.max_angle {
+            Some(v) if !(v.is_finite() && v > 0.0 && v <= 45.0) => Err(format!(
+                "max_angle {v} (degrees, more than 0 and at most 45)"
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn check_mip_alpha(&self) -> Result<(), String> {
@@ -912,7 +1251,7 @@ impl SpriteDecl {
             Some(a) if MipAlpha::parse(a).is_none() => {
                 Err(format!("mip_alpha `{a}` (opacity, data)"))
             }
-            Some(_) if !self.mipmaps => {
+            Some(_) if !self.mipmaps.unwrap_or_default() && !self.tex_kind().is_data() => {
                 Err("mip_alpha says how a mipmap chain is averaged: add `mipmaps = true`".into())
             }
             _ => Ok(()),
@@ -921,11 +1260,18 @@ impl SpriteDecl {
 
     /// What `crate::texture::choose` needs for `platform`.
     pub fn settings(&self, platform: Platform) -> crate::texture::TextureSettings {
-        texture_settings(
-            self.formats.get(platform.key()),
-            self.quality.as_deref(),
-            self.min_psnr,
-        )
+        crate::texture::TextureSettings {
+            kind: self.tex_kind(),
+            max_angle: self.max_angle,
+            chain: self
+                .chain()
+                .filter(|_| matches!(platform, Platform::Pc | Platform::Web)),
+            ..texture_settings(
+                self.formats.get(platform.key()),
+                self.quality.as_deref(),
+                self.min_psnr,
+            )
+        }
     }
 
     /// The declared format for `platform` (`"auto"` included) or the
@@ -974,7 +1320,7 @@ pub(crate) fn texture_settings(
             .and_then(crate::texture::Quality::parse)
             .unwrap_or_default(),
         min_psnr,
-        default: None,
+        ..Default::default()
     }
 }
 
@@ -1193,8 +1539,8 @@ pub mod edit {
         set_key(text, kind, name, "formats", value.as_deref())
     }
 
-    /// Set or remove a texture's `quality` (`"high"`, written quoted) or
-    /// `min_psnr` (a number): `key` is either.
+    /// Set or remove a texture's `quality` (`"high"`, written quoted),
+    /// `min_psnr` or `max_angle` (numbers), or `flip_green` (`true`).
     pub fn set_texture_key(
         text: &str,
         kind: &str,
@@ -1204,15 +1550,38 @@ pub mod edit {
     ) -> Result<String, String> {
         let value = match (key, value) {
             ("quality", Some(q)) => Some(format!("\"{q}\"")),
-            ("min_psnr", Some(v)) => Some(v.to_string()),
+            ("min_psnr" | "max_angle" | "flip_green", Some(v)) => Some(v.to_string()),
             (_, None) => None,
             (other, _) => {
                 return Err(format!(
-                    "`{other}` is not a texture key (quality, min_psnr)"
+                    "`{other}` is not a texture key (quality, min_psnr, max_angle, flip_green)"
                 ));
             }
         };
         set_key(text, kind, name, key, value.as_deref())
+    }
+
+    /// Say what a sprite's texels are (`kind`; a color is the default, left
+    /// out), and drop the keys the new kind refuses or reads otherwise: a
+    /// format is chosen among its kind's.
+    pub fn set_sprite_kind(
+        text: &str,
+        name: &str,
+        kind: crate::texture::TexKind,
+    ) -> Result<String, String> {
+        let mut drop = vec!["formats", "min_psnr", "mip_alpha", "mipmaps"];
+        if kind.is_data() {
+            drop.extend(["cvd_icon", "grading", "bake_light"]);
+        }
+        if !kind.has_normal() {
+            drop.extend(["flip_green", "max_angle"]);
+        }
+        let mut text = text.to_string();
+        for key in drop {
+            text = set_key(&text, "sprites", name, key, None)?;
+        }
+        let word = kind.is_data().then(|| format!("\"{}\"", kind.name()));
+        set_key(&text, "sprites", name, "kind", word.as_deref())
     }
 
     /// Set a sprite's mipmap chain: none, or one averaged as its alpha

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::bake::BakedEntry;
 use crate::manifest::BlobDecl;
-use crate::model::{ModelBoundsMap, SubmeshCounts};
+use crate::model::{ModelBoundsMap, ModelMapsMap, SubmeshCounts};
 use crate::record::{Session, UnitBake};
 use crate::{Manifest, Platform};
 
@@ -24,6 +24,8 @@ pub(crate) struct SceneBake<'a, 's> {
     pub session: &'a Session<'s>,
     pub bounds: &'a ModelBoundsMap,
     pub submeshes: &'a SubmeshCounts,
+    /// The surfaces the manifest gives its models (issue #365).
+    pub maps: &'a ModelMapsMap,
     /// The models this bake wrote, `(logical path, file)`.
     pub models: &'a [(String, String)],
 }
@@ -38,6 +40,7 @@ impl SceneBake<'_, '_> {
             &decl.file,
             self.bounds.clone(),
             self.submeshes.clone(),
+            self.maps.clone(),
         )?;
         let target: Target = self.platform.into();
         let (scene, mut resolved) = resolve_scene(project, &decl.file, &lib, target, None)?;

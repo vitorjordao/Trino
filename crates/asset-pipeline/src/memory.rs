@@ -338,10 +338,12 @@ pub fn plan_of_the_rest(
         let choice = crate::texture::choose(
             platform, logical, m.source, &settings, m.width, m.height, &m.rgba,
         )?;
-        let report = crate::texture::report(platform, choice, m.width, m.height);
-        Ok(report.with_mipmaps(m.mipmaps).memory_bytes)
+        Ok(crate::texture::report(platform, choice, m.width, m.height).memory_bytes)
     };
-    for name in manifest.sprites.keys() {
+    for (name, decl) in &manifest.sprites {
+        if !decl.bakes_on(platform) {
+            continue;
+        }
         let logical = format!("sprites/{name}");
         add(
             &logical,
@@ -430,22 +432,37 @@ pub fn plan_of_the_rest(
     // What the scenes' products are made from (issue #381): a model is baked
     // again, and held, only when a scene that makes some asks for it.
     let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
+    // (No console draws a surface with maps.)
+    let maps = match platform {
+        Platform::Pc | Platform::Web => {
+            use crate::products::MeshSource;
+            crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
+                Some(meshes.tmdl(&format!("models/{name}"))?.into_owned())
+            })
+        }
+        _ => Default::default(),
+    };
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
-        let made =
-            crate::model::scene_library(assets_root, &decl.file, bounds.clone(), submeshes.clone())
-                .and_then(|lib| {
-                    let req = crate::products::Request {
-                        scene: name,
-                        target,
-                        lib: &lib,
-                        manifest: &manifest,
-                        meshes: &meshes,
-                        stages: crate::products::Stages::ALL,
-                        cancel: None,
-                    };
-                    crate::products::bake_scene(project, &decl.file, &req, None)
-                });
+        let made = crate::model::scene_library(
+            assets_root,
+            &decl.file,
+            bounds.clone(),
+            submeshes.clone(),
+            maps.clone(),
+        )
+        .and_then(|lib| {
+            let req = crate::products::Request {
+                scene: name,
+                target,
+                lib: &lib,
+                manifest: &manifest,
+                meshes: &meshes,
+                stages: crate::products::Stages::ALL,
+                cancel: None,
+            };
+            crate::products::bake_scene(project, &decl.file, &req, None)
+        });
         match made {
             Ok((blob, products)) => {
                 if decl.blob {

@@ -108,6 +108,10 @@ pub fn engine_checks(
         if crate::linear_sky::linear_sky(renderer)? {
             platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
         }
+        platform.log("TRINO_STEP:surface maps\n");
+        if crate::surface_maps::surface_maps(renderer)? {
+            platform.log("TRINO_STEP:surface maps probed 48 cells of three cards\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {

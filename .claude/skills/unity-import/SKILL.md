@@ -44,6 +44,11 @@ Read `docs/unity/IMPORT.md` for what each part becomes. Rules to keep when chang
 - **Only the generated block of `assets/manifest.toml` is rewritten**; a name the project
   declares itself is an error. `assets/unity-import/index.txt` lists what to remove on a re-run.
 - A new kind of conversion is a report line first: nothing is dropped without one.
+- **Normal, metallic and occlusion maps are fields** (ADR 0121, `xtask/src/unity_import/maps.rs`): a normal
+  map goes over with `kind = "normal"`, the other two become one `<names>-orm` picture with `kind = "orm"`,
+  and the material gets `maps:`. What can't go is a report line: a side that is no power of two, a
+  gray height Unity turns into normals itself, a smoothness kept in the base map's alpha. A material
+  with maps and no base map takes `sprites/maps-white`, or its model would lose the texture coordinates.
 
 ## Export a project
 

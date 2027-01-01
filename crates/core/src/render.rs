@@ -561,7 +561,7 @@ pub struct ModelParams {
 /// [`ModelParams`] a *material* sets, which differ from one submesh of a
 /// model to the next. [`Renderer::draw_model_submeshes`] draws submesh `i`
 /// with `surfaces[i]` over the call's params; everything a material does
-/// not set (pose, palette, shadows, water, layers) stays the call's.
+/// not set (pose, palette, shadows, water) stays the call's.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SubmeshSurface {
     /// Replaces [`ModelParams::tint`].
@@ -581,6 +581,10 @@ pub struct SubmeshSurface {
     pub metal: u8,
     /// Replaces [`ModelParams::flags`].
     pub flags: crate::surface::DrawFlags,
+    /// Replaces [`ModelParams::layers`]: the submesh's own layers or maps
+    /// ([`Renderer::surface`], issue #365). [`crate::LayersId::NONE`] keeps
+    /// the call's.
+    pub layers: crate::layers::LayersId,
 }
 
 impl SubmeshSurface {
@@ -599,6 +603,7 @@ impl SubmeshSurface {
             emissive_strength: p.emissive_strength,
             metal: p.metal,
             flags: p.flags.material(),
+            layers: p.layers,
         }
     }
 
@@ -620,6 +625,11 @@ impl SubmeshSurface {
             metal: self.metal,
             // Whether it receives shadows is the whole draw's.
             flags: self.flags.material().with(base.flags.draw()),
+            layers: if self.layers.is_none() {
+                base.layers
+            } else {
+                self.layers
+            },
             ..*base
         }
     }
@@ -1245,6 +1255,16 @@ pub trait Renderer {
     /// [`Caps::toon`] is false (consoles and console simulation profiles)
     /// return [`crate::LayersId::NONE`], leaving the draw plain.
     fn toon(&mut self, _surface: &crate::toon::ToonSurface) -> crate::layers::LayersId {
+        crate::layers::LayersId::NONE
+    }
+
+    /// The id of a surface with maps for [`ModelParams::layers`]
+    /// ([`crate::surface_set`], issue #365, ADR 0121), interned by value as
+    /// [`surface_layers`](Self::surface_layers) are: a surface of layers
+    /// alone gets those layers' id. Targets where [`Caps::surface_maps`] is
+    /// false hand out its layers' id, or [`crate::LayersId::NONE`]: the draw
+    /// shows its texture. [`crate::Surface::over`] asks and fills the draw.
+    fn surface(&mut self, _surface: &crate::surface_set::Surface) -> crate::layers::LayersId {
         crate::layers::LayersId::NONE
     }
 

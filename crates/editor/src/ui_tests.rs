@@ -334,11 +334,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
     // Inspector page of every asset kind.
     cmd(
         &mut h,
-        Cmd::NewMaterial(
-            "probe-mat".into(),
-            trino_scene::MaterialDef::default(),
-            None,
-        ),
+        Cmd::NewMaterial("probe-mat".into(), Box::default(), None),
     );
     assert_eq!(
         h.state().asset_sel,

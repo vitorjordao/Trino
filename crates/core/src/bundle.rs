@@ -60,6 +60,7 @@ pub enum EntryKind {
     Blob = 8,
     /// The PC's console-graded twin of the previous model entry (`TMDL`,
     /// issue #64): what the PC's console profiles draw.
+    /// (Or a sprite's with its `bake_light` painted in, after the sprite.)
     ModelGraded = 9,
 }
 

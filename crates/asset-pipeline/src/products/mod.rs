@@ -571,6 +571,8 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 item.surfaces.clear();
                 item.liquid = None;
                 item.toon = None;
+                item.surface = None;
+                item.sets.clear();
             }
             Edit::Model { model, lod } => {
                 if let Some(m) = products.models.get(*model) {
@@ -698,6 +700,8 @@ fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> Dra
         surfaces: Vec::new(),
         liquid: None,
         toon: None,
+        surface: None,
+        sets: Vec::new(),
         alpha_cutoff: None,
         art: None,
     }

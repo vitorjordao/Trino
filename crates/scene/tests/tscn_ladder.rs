@@ -16,6 +16,7 @@
 //! | an enumeration, flags, a structure, a block reference or a curve in some props | v18: v16's layout |
 //! | a particle effect or a camera on some node, with or without the rest | v19: v16's layout plus two pointers |
 //! | a stylized toon surface (ramp/outline) on some node | v21: v19's layout |
+//! | a surface with maps on some node (`surface_sets.rs`) | v23: v19's layout plus two pointers |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer

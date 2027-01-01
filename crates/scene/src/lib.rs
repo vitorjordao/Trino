@@ -63,6 +63,7 @@ pub mod services;
 mod splice;
 pub use splice::lost_comments;
 pub mod steam;
+pub mod surface;
 pub mod tags;
 pub mod tally;
 pub mod toon;
@@ -87,6 +88,7 @@ pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
     resolve_part, resolve_without_into,
 };
+pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef};
 pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};

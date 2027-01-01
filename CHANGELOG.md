@@ -330,6 +330,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   cell, on every target, with no projection at run time. A `decal: true` material dropped on a wall
   in the editor makes the entity. Decals born while the game runs and decals on moving things are
   not there. A scene without `decal` bakes the same bytes.
+  Six marks come with it (leak, damp foot, soot, crack, moss, paint wear; `materials/decal-*`,
+  group `decal_marks`): 1024 px wide with soft alpha and normal maps on the PC and the Web, small
+  copies on the consoles. The Inspector's platform budgets count the decals.
 
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`

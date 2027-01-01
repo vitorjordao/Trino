@@ -230,9 +230,14 @@ A leak, a stain, a crack or a poster cut onto whatever static geometry is behind
 - The entity has no `model`. The material is an ordinary one; `texture` with alpha, `tint`.
 - Receivers are `static: true`, opaque and not water. `on` narrows them by tag or collision
   layer. `angle` leaves out faces turned further away (a sill's side).
-- `rect` picks a strip of a sheet. `sprites/decals` (`materials/grime`) has four, from the
-  top: leak `(0, 0, 1, 0.25)`, crack `(0, 0.25, 1, 0.5)`, stain `(0, 0.5, 1, 0.75)`, worn line
-  `(0, 0.75, 1, 1)`. Decals of one material, `order` and cell are one draw.
+- `rect` picks a strip of a sheet. The starter marks (`assets/trims/decals.trim.ron`, group
+  `decal_marks`: the scene must `require` it) are `materials/decal-<name>`; give each its
+  strip's rect and a box of its shape, or stretched pixels show:
+  `leak` `(0, 0, 1, 0.25)` 2 × 1 m, `damp` `(0, 0.25, 1, 0.4375)` 2 × 0.75, `soot`
+  `(0, 0.4375, 1, 0.625)` 2 × 0.75, `crack` `(0, 0.625, 1, 0.75)` 2 × 0.5, `moss`
+  `(0, 0.75, 1, 0.875)` 2 × 0.5, `wear` `(0, 0.875, 1, 1)` 2 × 0.5. Damp and moss go with
+  their bottom edge on the ground. Dropping one in the editor sets both.
+- Decals of one material, `order` and cell are one draw.
 - Where water runs, where hands touch, where feet pass: a leak under a sill, damp at the foot
   of a wall, a crack across the seam of two kit pieces, wear on the floor before a door.
 - The N64 draws decals on the CPU (64 triangles at most each): leave the small ones out

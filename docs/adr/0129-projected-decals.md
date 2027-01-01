@@ -88,15 +88,23 @@ borrows a copy of the scene too, and one projector's cut cannot replace its tria
 mesh it shares with the rest of its sheet. `cut_one` is public and the editor does not use
 it.
 
-### 7. The starter sheet
+### 7. The starter marks
 
-`sprites/decals`, 64 × 64, four strips: a leak, a crack, a stain, a worn line, white on
-transparent, colored by the material (`materials/grime`). Drawn by `tools/decal_sheet.py`
-(original, CC0). Soot and moss are the stain with another tint.
+Six marks, each its own drawing, one strip each of the trim `assets/trims/decals.trim.ron`:
+leak, damp foot, soot, crack, moss and paint wear, 1024 × 2048 at 512 px/m, color with soft
+alpha, with one normal map for the crack, the moss and the paint wear (PC and Web; `BC7` and
+`UASTC`). `tools/decal_marks.py` writes them: the leak and the damp foot start from ambientCG's
+CC0 leaking sets, the moss from its moss scan, the paint wear's under-coat from its plaster
+scan; the soot and the crack are drawn by the script. Each has a material,
+`materials/decal-<strip>`; dropped on a wall, the editor gives the decal the strip's rect and
+its shape (2 × 1 m for the leak, 2 × 0.75 for the damp foot and the soot, 2 × 0.5 the rest).
 
-On the N64 the sheet is `CI4`. A textured draw there is alpha tested, not blended, and an
-`I8` mask's color is its coverage: its faint texels would draw black around every mark.
-`CI4`'s one-bit alpha cuts them, so the marks have hard edges on that console.
+The consoles have small copies in the same arrangement, so one rect means one mark
+everywhere: 64 × 128 on the 3DS (`RGBA4`) and 32 × 64 on the N64 (`CI4`). A textured draw on
+the N64 is alpha tested, not blended, so the marks have hard dithered edges there.
+
+`sprites/decals` (64 × 64, `tools/decal_sheet.py`, material `materials/grime`) stays as the
+self-test's sheet.
 
 ## What doesn't work
 
@@ -139,7 +147,7 @@ runner (`the_ui_threads_share_of_a_drag`, 10,001 items):
 So the frame that starts a job pays about 2.2 ms, still a little over the 2 ms aimed at.
 The rest of it is the comparison of 10,000 items; taking the changed ranges from the
 editor's kept resolve would remove it, but an open prefab instance renames owners outside
-that record.
+that record. The figure was accepted as it is (2027-01-01).
 
 `cargo xtask scene check` on the whole repository, five runs each, alternating: 0.84 s on
 `main` before the products stage, on the epic before this branch and with it; the

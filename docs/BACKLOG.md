@@ -363,6 +363,9 @@ shipping a 3D game first**, then by cost:
 
 ## Left by projected decals (GitHub #373, ADR 0129)
 
+- The Inspector's component reset puts a starter mark's decal back to 1 × 1 m with no `rect`:
+  only a drop and Add component take the strip.
+- The N64's marks are 32 × 64 in all, with one-bit alpha: hard dithered edges.
 - The editor cuts a dragged decal with the whole product job, so the picture is a job
   behind the box (about 21 ms of job on 10,000 entities).
 - Overlapping decals of different `order` can swap on the painter-sorted targets.

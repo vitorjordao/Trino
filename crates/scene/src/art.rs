@@ -450,6 +450,9 @@ pub struct ArtItem {
     pub proxy: Option<ProxyDef>,
     /// Item index of the root this item is under (itself for the root).
     pub proxy_root: Option<u32>,
+    /// A cell's own size under a proxy, metres: what is inside it, turned as
+    /// the cell is, is no outside of the building.
+    pub room: Option<[f32; 3]>,
     /// Item index of the run entity this piece came from.
     pub run: Option<u32>,
     pub kit: Option<KitRef>,

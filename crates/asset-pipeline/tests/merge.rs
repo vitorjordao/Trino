@@ -505,3 +505,61 @@ fn a_room_under_a_proxy_keeps_its_own_clusters() {
         assert_eq!(cells, [cell, trino_core::NO_CELL], "{target:?}");
     }
 }
+
+/// The area of the proxy's mesh.
+fn proxy_area(scene: &Scene, models: &BTreeMap<String, Vec<u8>>) -> f32 {
+    let resolved = resolve_for(scene, &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, models, &repo());
+    let proxy = made.models.iter().find(|m| m.kind == Kind::Proxy);
+    let mesh = MeshData::from_tmdl(&proxy.expect("a proxy").tmdl).unwrap();
+    let mut sum = 0.0;
+    for t in mesh.indices.chunks(3) {
+        let p: [[f32; 3]; 3] = std::array::from_fn(|k| mesh.positions[t[k] as usize]);
+        let [u, v]: [[f32; 3]; 2] =
+            std::array::from_fn(|e| std::array::from_fn(|k| p[e + 1][k] - p[0][k]));
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        sum += (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() * 0.5;
+    }
+    sum
+}
+
+#[test]
+fn a_turned_house_keeps_its_walls() {
+    // Each wall in three pieces, as a kit lays them.
+    let mut parts = String::new();
+    let third = 4.0 / 3.0;
+    for (k, along) in [-third, 0.0, third].into_iter().enumerate() {
+        for (side, pos, rot, scale) in [
+            ("s", [along, 1.5, 2.0], [90.0, 0.0, 0.0], [third, 1.0, 3.0]),
+            (
+                "n",
+                [along, 1.5, -2.0],
+                [-90.0, 0.0, 0.0],
+                [third, 1.0, 3.0],
+            ),
+            ("e", [2.0, 1.5, along], [0.0, 0.0, -90.0], [3.0, 1.0, third]),
+            ("w", [-2.0, 1.5, along], [0.0, 0.0, 90.0], [3.0, 1.0, third]),
+        ] {
+            let rest = r#"model: Some((path: "models/b"))"#;
+            parts += &entity(&format!("{side}{k}"), pos, rot, scale, rest);
+        }
+    }
+    parts += &entity(
+        "room",
+        [0.0, 1.5, 0.0],
+        [0.0; 3],
+        [1.0; 3],
+        "vis: Some(Cell(size: (3.8, 2.8, 3.8)))",
+    );
+    // (And a table indoors, which no proxy shows.)
+    parts += &upright("table", "a", [0.0, 1.0, 0.0], "");
+    let models = models();
+    let straight = proxy_area(&a_house(0.0, "proxy: At(30.0)", &parts), &models);
+    assert!((straight - 48.0).abs() < 1.0, "{straight}");
+    let turned = proxy_area(&a_house(45.0, "proxy: At(30.0)", &parts), &models);
+    assert!((turned - straight).abs() < 1.0, "{turned} of {straight}");
+}

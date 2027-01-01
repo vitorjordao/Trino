@@ -11,8 +11,7 @@ use std::collections::BTreeMap;
 
 use trino_core::math3d::{cos, sin, sqrt};
 use trino_core::shadow::ShadowCast;
-use trino_core::vis::VisVolume;
-use trino_core::{Blend, Color, ModelId, ModelParams, Shading, Vec3, asset_id};
+use trino_core::{Blend, Color, Mat34, ModelId, ModelParams, Shading, Vec3, asset_id};
 use trino_scene::art::ProxyDef;
 use trino_scene::{DrawItem, LodDraw};
 
@@ -211,21 +210,52 @@ fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// The inside of one cell, turned as the cell is.
+struct Room {
+    /// From metres about the proxy's pivot to the cell's own space.
+    to_cell: Mat34,
+    half: V3,
+}
+
+impl Room {
+    fn of(item: &DrawItem, pivot: Vec3) -> Option<Room> {
+        let size = item.art.as_ref()?.room?;
+        let m = &item.matrix;
+        // (The walls stand on the room's faces: only what is 5 cm clear of
+        // them is indoors.)
+        let half = std::array::from_fn(|k| {
+            let axis = Vec3::new(m.m[0][k], m.m[1][k], m.m[2][k]);
+            size[k] * 0.5 - 0.05 / sqrt(axis.dot(axis)).max(1e-6)
+        });
+        let mut from_pivot = *m;
+        for (row, at) in from_pivot.m.iter_mut().zip([pivot.x, pivot.y, pivot.z]) {
+            row[3] -= at;
+        }
+        Some(Room {
+            to_cell: from_pivot.inverse(),
+            half,
+        })
+    }
+
+    fn holds(&self, p: V3) -> bool {
+        let p = self.to_cell.transform_point(Vec3::new(p[0], p[1], p[2]));
+        [p.x, p.y, p.z]
+            .iter()
+            .zip(self.half)
+            .all(|(v, half)| v.abs() < half)
+    }
+}
+
 /// Keep the faces that can be seen: above the ground, outside every room, and
 /// reached from at least one outside direction.
-fn visible(soup: &Soup, ground: Option<f32>, rooms: &[(V3, V3)]) -> Vec<bool> {
+fn visible(soup: &Soup, ground: Option<f32>, rooms: &[Room]) -> Vec<bool> {
     let corners: Vec<[V3; 3]> = soup
         .faces
         .iter()
         .map(|f| f.corners.map(|i| soup.positions[i as usize]))
         .collect();
     let buried = |t: &[V3; 3]| ground.is_some_and(|g| t.iter().all(|p| p[1] < g - 0.01));
-    let indoors = |t: &[V3; 3]| {
-        rooms.iter().any(|(lo, hi)| {
-            t.iter()
-                .all(|p| (0..3).all(|k| p[k] > lo[k] && p[k] < hi[k]))
-        })
-    };
+    let indoors = |t: &[V3; 3]| rooms.iter().any(|r| t.iter().all(|p| r.holds(*p)));
     let mut keep: Vec<bool> = corners.iter().map(|t| !buried(t) && !indoors(t)).collect();
     // What is left is what hides what.
     let solid: Vec<[V3; 3]> = corners
@@ -324,25 +354,11 @@ fn generate_one(
             resolved.items.get(i as usize).is_some_and(|i| !under(i))
         })
         .map(|(t, _, _)| from.y - t - pivot.y);
-    let rooms: Vec<(V3, V3)> = resolved
+    let rooms: Vec<Room> = resolved
         .items
         .iter()
         .filter(|i| under(i))
-        .filter_map(|i| {
-            let half = match i.vis? {
-                VisVolume::Cell { half } | VisVolume::Room { half, .. } => half,
-                _ => return None,
-            };
-            let c = origin(&i.matrix) - pivot;
-            // (The walls stand on the room's faces: only what is clear of
-            // them is indoors.)
-            let half = [half.x - 0.05, half.y - 0.05, half.z - 0.05];
-            let c = [c.x, c.y, c.z];
-            Some((
-                std::array::from_fn(|k| c[k] - half[k]),
-                std::array::from_fn(|k| c[k] + half[k]),
-            ))
-        })
+        .filter_map(|i| Room::of(i, pivot))
         .collect();
     let keep = visible(&soup, ground, &rooms);
     let mesh = mesh_of(&soup, &keep);

@@ -576,6 +576,10 @@ fn art_of(
         foliage,
         proxy,
         proxy_root: ctx.art.proxy_root,
+        room: match &e.vis {
+            Some(crate::VisComponent::Cell { size, .. }) => ctx.art.proxy_root.map(|_| *size),
+            _ => None,
+        },
         run: None,
         kit: e.kit.clone(),
     };

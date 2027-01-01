@@ -54,14 +54,23 @@ cube trap, ADR 0084 §2). A tile is the map size, clamped so the atlas fits the 
 - A far cascade's box is 20 % wider than its slice needs (`FAR_MARGIN`), and the map is
   kept while it stays valid.
 - It is **lost**, and drawn at once, when the box no longer holds the slice, the sun
-  turned about 3 degrees, or the settings changed.
+  turned about 3 degrees, or the settings changed. Every map is lost when more than half
+  of the casters changed (another level) or the frame before planned no cascades.
+- It is **drawn at once** as well when a changed caster casts into its box and lies in or
+  near its slice (within two radii of it, along the view): a runner's shadow stays under
+  its feet.
 - It is **stale** when the camera used half the margin, the sun turned about 0.1 degree,
   or a caster over its box changed (the casters' state hash, as the lamps' maps do).
-  At most one stale map is drawn a frame, the oldest first.
+  At most one stale map is drawn a frame, the oldest first; none in the frame of a lost
+  one, and beside one drawn for a moving caster only every other frame.
 - `PcFrameTimes::cascades_drawn` and `cascades_kept` count them. Each map has its own GPU
   zone (`cascade 0` to `cascade 3`).
 
-A moving caster far away therefore updates its shadow every second or third frame.
+A moving caster therefore updates at once the shadow that falls in its own part of the
+view; a shadow it throws far past that part may follow a frame later. The rule was added
+in review: the first version let a runner 6 to 10 m away trail 10 to 20 cm
+(`a_runner_keeps_its_shadow_at_its_feet`: 4310 pixels past 8/255 without the rule, 0 with
+it).
 
 ### 6. Casters
 

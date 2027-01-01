@@ -813,8 +813,9 @@ fn far_maps_are_kept_and_drawn_one_a_frame() {
     let d = Vec3::new(1.0, 0.0, 0.0);
     (tower.min, tower.max) = (tower.min + d, tower.max + d);
     let after: Vec<u32> = (0..6).map(|_| count(&mut r, &blocks, CAMERA)).collect();
+    // The map of its part at once, then the others that hold it.
     assert!(
-        after.iter().all(|&n| n <= 2) && after.contains(&2) && after.ends_with(&[1]),
+        after[0] >= 2 && after[1..].iter().all(|&n| n <= 2) && after.ends_with(&[1]),
         "{after:?}"
     );
 }
@@ -1007,6 +1008,91 @@ fn a_walk_at_1080p_shows_what_fresh_maps_show() {
         assert!(lamps.is_empty() || faces > 0, "no lamp cast");
         assert!(worst * 500 <= 1920 * 1080, "{worst} pixels differ");
     }
+}
+
+/// Pixels of `a` more than 8/255 from `b`.
+fn past_8(a: &[u8], b: &[u8]) -> usize {
+    (a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
+        .count()
+}
+
+/// A runner 8 m ahead of a camera that follows, past where the first map
+/// ends: its shadow stays under its feet, as with maps drawn anew.
+#[test]
+fn a_runner_keeps_its_shadow_at_its_feet() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let mut blocks = street();
+    let runner = blocks.len();
+    blocks.push(Block::new([1.0, 0.9, 6.0], [0.5, 1.8, 0.5], STONE, true));
+    for r in [&mut kept, &mut fresh] {
+        r.set_internal_size(960, 540);
+        upload(r, &blocks);
+    }
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    let mut worst = 0;
+    for f in 0..48u32 {
+        // 6 m/s at 60 frames a second, camera and runner together.
+        let d = Vec3::new(0.0, 0.0, f as f32 * 0.1);
+        let home = Block::new([1.0, 0.9, 6.0], [0.5, 1.8, 0.5], STONE, true);
+        (blocks[runner].min, blocks[runner].max) = (home.min + d, home.max + d);
+        let shot = |shadows| Shot {
+            camera: Camera3 {
+                eye: CAMERA.eye + d,
+                target: CAMERA.target + d,
+                ..CAMERA
+            },
+            ..Shot::with(shadows)
+        };
+        let a = frame(&mut kept, &blocks, shot(Some(&s)));
+        frame(&mut fresh, &blocks, shot(Some(&one)));
+        let b = frame(&mut fresh, &blocks, shot(Some(&s)));
+        worst = worst.max(past_8(&a, &b));
+        if f == 31 {
+            shot_out(&kept, &a, "cascades_runner");
+        }
+    }
+    eprintln!("runner: worst {worst} pixels past 8/255");
+    assert!(worst <= 20, "{worst} pixels differ");
+}
+
+/// Another level under the same camera and sun: its first frame shows its
+/// own shadows.
+#[test]
+fn a_level_change_shows_no_old_shadows() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let first = street();
+    // Every post and the tower somewhere else.
+    let mut second = street();
+    for b in second.iter_mut().skip(2) {
+        let d = Vec3::new(2.0, 0.0, 4.0);
+        (b.min, b.max) = (b.min + d, b.max + d);
+    }
+    for r in [&mut kept, &mut fresh] {
+        upload(r, &first);
+    }
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    for _ in 0..3 {
+        draw(&mut kept, &first, Shot::with(Some(&s)));
+    }
+    let a = frame(&mut kept, &second, Shot::with(Some(&s)));
+    assert_eq!(kept.frame_times().cascades_drawn, 3);
+    let b = frame(&mut fresh, &second, Shot::with(Some(&s)));
+    let far = past_8(&a, &b);
+    assert!(far <= 20, "{far} pixels of the old level");
 }
 
 /// A sheet of holes in a far map, and a see-through pane that takes shadows

@@ -117,6 +117,22 @@ strict mode.
   draws only. An unlit draw, or quality `surface: Off`, draws the three UV slots alone.
 - `TSCN` 24, v23's layout: written when a set has a palette or one of these.
 
+## Cost
+
+1080p, 4x MSAA, Radeon Renoir iGPU (RADV), a wall covering the picture, the median of six
+alternated rounds of 120 frames (`platform-pc/tests/palette_bench.rs`, ignored):
+
+| Wall over the whole picture | GPU ms | over one texture |
+|---|---|---|
+| one texture | 3.29 | |
+| palette, one surface | 4.02 | +0.73 |
+| palette, two surfaces | 4.28 | +0.98 |
+| palette, three surfaces | 4.73 | +1.44 |
+
+The first surface pays for what the one-texture wall does not do at all (the maps, the
+normal, the height blend's weights); the second blended surface added 0.25 ms and the
+third 0.46 ms. Timings of one machine, not gates.
+
 ## Limits
 
 - A palette draw does not dither while a level of detail changes (ADR 0132): the cut rides

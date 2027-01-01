@@ -2224,6 +2224,23 @@ since #122.
   - **Not done:** the importer (#173), incremental export, a run on a Unity version other
     than 6000.3.24f1.
 
+- **Levels of detail made by the bake (2027-01-01, ADR 0132, GitHub #376):** `lods = { levels = 3, error =
+  [0.004, 0.012, 0.04], lock = "borders" }` on a `[models.*]` entry.
+  - `asset-pipeline/src/simplify.rs` is our own quadric collapse (no libm, no hash order: the same bytes on
+    the three systems): points only move onto neighbors, the error is measured in metres, shading
+    included, and `_LOD` (0..1) is the artist's mask. `Manifest::parse` adds the levels as ordinary models
+    `models/x.lodN` (`ModelDecl::generated`), so groups, memory and live reload need nothing more.
+  - `Lods::Auto(&[(LodLevel, reach)])` (TSCN v27: a negative distance, the reach in the record's word 4)
+    starts where the error is a pixel of 1080 lines at 60°; `Renderer::lod_view` moves it with the picture's
+    lines and the camera's angle. `scene::lod_start` is the one rule; a level once drawn starts 10 %
+    nearer (`LodState`, in `NodeOpts::lod` or the `EntityStore`'s slots: presentation, never hashed).
+  - `Renderer::set_lod_fade(Some(LodFade))` answers true on the PC native profile and the Web: both levels
+    are drawn 0.25 s, each pixel of one of them (`renderer/cut.rs`, `cut.wgsl`), the maps of the sun and
+    of the lamps too; what blends fades by its opacity. Consoles change at once.
+  - `model inspect` lists the levels; the editor: `panels/levels.rs`. Impostors are drawn with their
+    model's baked texture.
+  - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
+    `crates/asset-pipeline/tests/generated_lods.rs`.
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and
@@ -2612,6 +2629,16 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
+  under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
+- **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
+  `r.lod_view()` as well as `r.lod_bias()`, adds the reach after both, and never does it for a level written
+  by hand (`scene::lod_start`).
+- **A new way to draw a mesh asks `Cut`** (ADR 0132 §5, `renderer/cut.rs`): one that doesn't shows both
+  levels of a change whole, for a quarter of a second, and a still test never sees it.
+  `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.
+- **What a model's record keeps of its settings leaves `lods` out** (`bake.rs`): it changes other models'
+  bytes, not its own. A new manifest field that makes *another* asset does the same.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

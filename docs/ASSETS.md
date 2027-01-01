@@ -731,9 +731,14 @@ workflow (moving an approved part back to `Review` whenever a vertex changes).
   `outline_normals = true` in `[models.*]` stores angle-weighted welded smooth normals in `TOON`.
   Consoles omit `TOON` and draw plain shading, with an optional static baked hull via
   `outline_hull = { width_cm = 0.8, color = [r, g, b] }` in `[models.*]`.
+- **Levels of detail** (`lods = { levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }` in
+  `[models.*]`, [ADR 0132](adr/0132-levels-of-detail-made-by-the-bake.md)): the bake makes lighter
+  meshes, each within an error in metres of the model, as `models/<x>.lod1` and on. A scene's `lod:
+  Auto` draws each from where its error is a pixel. `model inspect` lists them with their
+  error and their start per platform; the same bytes on every host.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
-  billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.
+  billboard, under the textures baked into the model. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.
   On the N64 an impostor can cost more than the RSP draw it replaces, so give the N64 its
   own distance.
 - **Particle effects** (`*.particles.ron`): emitter settings with a cap per platform.

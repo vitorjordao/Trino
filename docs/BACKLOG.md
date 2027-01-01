@@ -346,6 +346,17 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
+
+`lods` on a model bakes lighter meshes within an error in metres, by our own simplifier
+(`asset-pipeline/src/simplify.rs`); `lod: Auto` draws each from where its error is one pixel; a level
+once drawn starts 10 % nearer; the PC and the Web take a quarter of a second between two, the shadow
+maps too; impostors are drawn with their model's texture. What was left out is in the ADR.
+
+Follow-ups: a per-sample coverage mask for the change of level under MSAA (each pixel belongs to one
+level now, so an edge inside the change has one sample's worth of it); a material's own texture on an
+impostor; an impostor of a prefab.
+
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 
 | What | Where it is checked |
@@ -1764,7 +1775,7 @@ a core change already needs a restart.
 | Editor LOD panel (chain, per-platform starts, cost per level, preview slider), budget HUD LOD counts and impostor cost, N64 atlas in the N64 Game view | widget tests, the kittest flow, the layout audit at 960x600 and 1600x940 with both panels open |
 
 Deviation: the bake renders vertex colors only (textured models lose their texture in the
-atlas) and a model, not a prefab. Follow-ups: textured and prefab impostors; an N64
+atlas) and a model, not a prefab. Follow-ups: prefab impostors (textured ones came with #376); an N64
 impostor as an RDP rectangle with depth (cheaper than CPU-submitted triangles).
 
 ## Done — platform variants in scenes and a layout-safe editor (2026-10-15, branch `editor/platform-variants`, ADR 0009)

@@ -84,6 +84,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **An entity's level of detail holds on for 10 % of its distance** (every target,
+  [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)). `EntityStore::draw` remembers the
+  level it drew, which starts 10 % nearer until the object leaves it, so a camera that breathes at a
+  start no longer flips the mesh. `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and
+  pick as before; `draw_nodes_opts` with `lod` states is the one that holds on.
+
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
@@ -270,6 +276,17 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   and one dropped on a row of the Hierarchy is no longer lost.
 
 ### New
+
+- **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
+  GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
+  `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a
+  scene draws each from where its error is one pixel, for the object's scale, the picture's lines and
+  the camera's angle. On the PC and the Web the change takes a quarter of a second, in the shadow
+  maps too: `Renderer::set_lod_fade`, `draw_nodes_opts` with a `LodState` a node, or an
+  `EntityStore`, which keeps its own. A project without `lods` bakes the same bytes.
+- **Impostors are drawn with their model's texture** (same ADR), the one baked into the model
+  (`texture` in the manifest), its holes cut out. `cargo xtask impostor check` calls one of a textured
+  model stale once: bake it again.
 
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the

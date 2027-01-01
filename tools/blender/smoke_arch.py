@@ -1,0 +1,768 @@
+# Smoke test of tools/blender/arch_tools.py (issue #371): every helper on a small house, with
+# planted defects that each check must see.
+#
+#   blender --background --factory-startup --python tools/blender/smoke_arch.py -- <out_dir> [--no-render]
+#   (or: cargo xtask blender arch-smoke, which runs it twice and compares the bytes)
+#
+# Writes house.glb, house_n64.glb, the chamfered and the six-segment boxes, the baked maps,
+# the part sheet and the rendered pairs into <out_dir>, and prints one JSON line
+# `TRINO_BLENDER_SMOKE {...}`.
+import bmesh, bpy, json, math, os, struct, sys
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke_util.py"), encoding="utf-8").read())
+
+
+# ---- the house -----------------------------------------------------------------
+PLASTER, BRICK, ROOF, TIMBER = "plaster", "brick", "roof", "timber"
+COLORS = {PLASTER: (0.80, 0.74, 0.62), BRICK: (0.47, 0.16, 0.10), ROOF: (0.33, 0.09, 0.06),
+          TIMBER: (0.14, 0.08, 0.04)}
+
+
+def material(name):
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        bsdf = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+        bsdf.inputs["Base Color"].default_value = (*COLORS[name], 1.0)
+    return m
+
+
+def quad(bm, points, mat, uv_axis=None):
+    vs = [bm.verts.get((tuple(p))) if False else bm.verts.new(p) for p in points]
+    f = bm.faces.new(vs)
+    f.material_index = mat
+    return f
+
+
+def wall_panel(bm, a, b, z0, z1, mat):
+    """A vertical quad from ground point a to b, z0..z1, facing right of a->b seen from above
+    (outward when walking the footprint counterclockwise)."""
+    uv = bm.loops.layers.uv.verify()
+    f = bm.faces.new([bm.verts.new((a[0], a[1], z0)), bm.verts.new((b[0], b[1], z0)),
+                      bm.verts.new((b[0], b[1], z1)), bm.verts.new((a[0], a[1], z1))])
+    f.material_index = mat
+    run = math.dist(a, b)
+    for l, (u, v) in zip(f.loops, [(0, z0), (run, z0), (run, z1), (0, z1)]):
+        l[uv].uv = (u * 0.5, v * 0.5)
+    return f
+
+
+def link(name, bm, mats, location=(0, 0, 0)):
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    o = mesh_obj(name, bm, location)
+    for m in mats:
+        o.data.materials.append(material(m))
+    return o
+
+
+W, H = 3.0, 2.4
+
+
+def make_walls(name="Walls", door=True):
+    """A 3 m square house shell: brick to 1 m, plaster above, a door on the front (-Y)."""
+    bm = bmesh.new()
+    h = W / 2
+    corners = [(-h, -h), (h, -h), (h, h), (-h, h)]
+    for i in range(4):
+        a, b = corners[i], corners[(i + 1) % 4]
+        t = lambda s, a=a, b=b: (a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s)
+        cuts = [0.0, 0.35, 0.65, 1.0] if (i == 0 and door) else [0.0, 1.0]
+        for k in range(len(cuts) - 1):
+            lo, hi = cuts[k], cuts[k + 1]
+            if not (door and i == 0 and k == 1):
+                wall_panel(bm, t(lo), t(hi), 0.0, 1.0, 1)
+                wall_panel(bm, t(lo), t(hi), 1.0, 2.0, 0)
+            wall_panel(bm, t(lo), t(hi), 2.0, H, 0)
+    o = link(name, bm, [PLASTER, BRICK])
+    for x in (-h, h):
+        e = bpy.data.objects.new("snap.side", None)
+        bpy.context.scene.collection.objects.link(e)
+        e.parent = o
+        e.location = (x, 0.0, 0.0)
+    return o
+
+
+def make_roof(name="Roof"):
+    """Two slopes with a ridge along X, overhanging 0.2 m."""
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new("UVMap")
+    h, over, rise = W / 2, 0.2, 1.0
+    ridge_l, ridge_r = bm.verts.new((-h - over, 0, H + rise)), bm.verts.new((h + over, 0, H + rise))
+    for side in (-1, 1):
+        low_l = bm.verts.new((-h - over, side * (h + over), H))
+        low_r = bm.verts.new((h + over, side * (h + over), H))
+        vs = [low_l, low_r, ridge_r, ridge_l] if side < 0 else [low_r, low_l, ridge_l, ridge_r]
+        f = bm.faces.new(vs)
+        for l in f.loops:
+            l[uv].uv = (l.vert.co.x * 0.5, l.vert.co.y * 0.5)
+    o = mesh_obj(name, bm)
+    o.data.materials.append(material(ROOF))
+    return o
+
+
+def make_tile(name="Tile", w=0.28, l=0.34, t=0.035):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((0, l / 2, t / 2)) @ Matrix.Diagonal((w, l, t, 1.0)))
+    o = mesh_obj(name, bm)
+    o.data.materials.append(material(ROOF))
+    return o
+
+
+def cube(name, size=1.0, location=(0, 0, 0)):
+    o = add_box(name, (size, size, size), location)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    uv = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        for l, c in zip(f.loops, [(0, 0), (1, 0), (1, 1), (0, 1)]):
+            l[uv].uv = c
+    bm.to_mesh(o.data)
+    bm.free()
+    return o
+
+
+# ---- reading a .glb back ----------------------------------------------------------
+def glb(path):
+    b = open(path, "rb").read()
+    n = struct.unpack_from("<I", b, 12)[0]
+    doc = json.loads(b[20:20 + n])
+    binary = b[20 + n + 8:]
+
+    def accessor(i):
+        a = doc["accessors"][i]
+        view = doc["bufferViews"][a["bufferView"]]
+        dtype = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}[a["componentType"]]
+        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
+        off = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.frombuffer(binary, dtype, a["count"] * width, off).reshape(a["count"], width)
+
+    return doc, accessor
+
+
+def primitives(path):
+    doc, acc = glb(path)
+    out = []
+    for m in doc.get("meshes", []):
+        for p in m["primitives"]:
+            attrs = {k: acc(i) for k, i in p["attributes"].items()}
+            attrs["indices"] = acc(p["indices"]).ravel()
+            out.append(attrs)
+    return out
+
+
+# ---- a small renderer for the pictures' numbers ----------------------------------
+def raster(tris, shade, size=320, view=(0.55, -0.75, 0.38), extent=0.78):
+    """Orthographic picture of triangles (N,3,3) looked at from `view`, with
+    `shade(tri_ids, barycentrics)` giving gray values. Returns (image, coverage)."""
+    d = np.array(view, float)
+    d /= np.linalg.norm(d)
+    right = np.cross((0.0, 0.0, 1.0), d)
+    right /= np.linalg.norm(right)
+    up = np.cross(d, right)
+    sx = (tris @ right) / extent * size / 2 + size / 2
+    sy = size / 2 - (tris @ up) / extent * size / 2
+    depth = tris @ d
+    zbuf = np.full((size, size), -np.inf)
+    image = np.zeros((size, size))
+    cover = np.zeros((size, size), bool)
+    for i in range(len(tris)):
+        x, y = sx[i], sy[i]
+        x0, x1 = int(max(x.min() - 1, 0)), int(min(x.max() + 2, size))
+        y0, y1 = int(max(y.min() - 1, 0)), int(min(y.max() + 2, size))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        det = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if abs(det) < 1e-9:
+            continue
+        px = np.arange(x0, x1)[None, :] + 0.5
+        py = np.arange(y0, y1)[:, None] + 0.5
+        b1 = ((px - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (py - y[0])) / det
+        b2 = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / det
+        b0 = 1.0 - b1 - b2
+        inside = (b0 >= -1e-7) & (b1 >= -1e-7) & (b2 >= -1e-7)
+        z = b0 * depth[i, 0] + b1 * depth[i, 1] + b2 * depth[i, 2]
+        near = inside & (z > zbuf[y0:y1, x0:x1])
+        if not near.any():
+            continue
+        zbuf[y0:y1, x0:x1][near] = z[near]
+        cover[y0:y1, x0:x1][near] = True
+        bary = np.stack([b0, b1, b2], axis=-1)[near]
+        image[y0:y1, x0:x1][near] = shade(np.full(len(bary), i), bary)
+    return image, cover
+
+
+def glb_triangles(path):
+    """The file's triangles in Blender's axes: positions (N,3,3) and normals (N,3,3)."""
+    back = lambda v: np.stack([v[:, 0], -v[:, 2], v[:, 1]], axis=1)
+    pos, nrm = [], []
+    for p in primitives(path):
+        i = p["indices"].reshape(-1, 3)
+        pos.append(back(p["POSITION"])[i])
+        nrm.append(back(p["NORMAL"])[i])
+    return np.concatenate(pos).astype(float), np.concatenate(nrm).astype(float)
+
+
+def lit(normals, light):
+    n = normals / np.linalg.norm(normals, axis=-1, keepdims=True)
+    l = np.array(light) / np.linalg.norm(light)
+    return 0.2 + 0.8 * np.clip(n @ l, 0.0, 1.0)
+
+
+def render_glb(path, light, size=320):
+    pos, nrm = glb_triangles(path)
+    return raster(pos, lambda t, b: lit(np.einsum("ni,nij->nj", b, nrm[t]), light), size)
+
+
+def save_gray(path, image):
+    rgb = np.repeat(np.clip(image * 255 + 0.5, 0, 255)[..., None], 3, axis=2)
+    arch["_arch_write_png"](path, rgb)
+
+
+# ---- checks ------------------------------------------------------------------------
+def uv_break_at_corners(o, seam=None):
+    """The largest UV jump across vertical edges between two walls that turn (one corner
+    left out: the seam a closed run must have)."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.normal_update()
+    uv = bm.loops.layers.uv.active
+    jumps = {}
+    for e in bm.edges:
+        faces = [f for f in e.link_faces if abs(f.normal.z) < 0.3]
+        if len(faces) != 2 or faces[0].normal.dot(faces[1].normal) > 0.9:
+            continue
+        key = (round(e.verts[0].co.x, 2), round(e.verts[0].co.y, 2))
+        worst = 0.0
+        for v in e.verts:
+            a, b = (next(l[uv].uv for l in f.loops if l.vert is v) for f in faces)
+            worst = max(worst, (a - b).length)
+        jumps[key] = max(jumps.get(key, 0.0), worst)
+    bm.free()
+    return jumps
+
+
+def profile(o, plane_x):
+    """The open-edge vertices of a part on the join plane x = plane_x, relative to the part:
+    what `kit check` compares between neighbours."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    pts = sorted({(round(v.co.y, 4), round(v.co.z, 4)) for e in bm.edges if e.is_boundary
+                  for v in e.verts if abs(v.co.x - plane_x) < 0.02})
+    bm.free()
+    return pts
+
+
+def edge_lengths(o, skip_under=True):
+    under = arch["_arch_attr_bools"](o.data, "arch_under") if skip_under else None
+    longest = 0.0
+    for p in o.data.polygons:
+        if under is not None and under[p.index]:
+            continue
+        pts = [o.data.vertices[i].co for i in p.vertices]
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            longest = max(longest, (a - b).length)
+    return longest
+
+
+def coords(o):
+    return np.array([v.co[:] for v in o.data.vertices])
+
+
+def dry_runs_change_nothing(report, name, calls):
+    before = scene_hash()
+    for call in calls:
+        call()
+    report.gate(name, scene_hash() == before, f"{len(calls)} dry run(s)")
+
+
+def main(out_dir, render, report):
+    global arch
+    arch = load_tools(out_dir, "qa_render.py", "ref_tools.py", "trino_export.py", "arch_tools.py")
+    foundation, loops, age, soft_edges = (arch[n] for n in ("foundation", "loops", "age", "soft_edges"))
+    roof_edges, stitch, masks = arch["roof_edges"], arch["stitch_corner"], arch["masks"]
+    bake_maps, density, variant = arch["bake_maps"], arch["density"], arch["variant"]
+    export = arch["export_glb"]
+
+    # ---- foundation --------------------------------------------------------------
+    walls = make_walls()
+    dry_runs_change_nothing(report, "foundation_dry", [lambda: foundation(walls, dry_run=True)])
+    before_uv = density(walls, texture_px=512)["before"]["median"]
+    r = foundation(walls, depth=4.0)
+    z = coords(walls)[:, 2]
+    under = arch["_arch_attr_bools"](walls.data, "arch_under")
+    # v = z / 2 on every wall: the underground continues it exactly.
+    off = 0.0
+    uv = walls.data.uv_layers.active.data
+    for p in walls.data.polygons:
+        for li in p.loop_indices:
+            vz = walls.data.vertices[walls.data.loops[li].vertex_index].co.z
+            off = max(off, abs(uv[li].uv.y - vz * 0.5))
+    report.checks("foundation", {
+        "bottom": (float(z.min()), -4.0, 1e-5), "top": (float(z.max()), H, 1e-5),
+        "under_faces": (int(under.sum()), r["faces_added"], None), "uv_continues": (off, 0.0, 1e-4)})
+    tree = BVHTree.FromObject(walls, bpy.context.evaluated_depsgraph_get())
+    step = tree.ray_cast(Vector((0.0, -5.0, -2.0)), Vector((0.0, 1.0, 0.0)))[0]
+    report.gate("foundation_door", step is not None and abs(step.y + W / 2) < 1e-4
+                and "closed 1 opening(s) underground" in r["did"], r["did"])
+    again = foundation(walls)
+    report.gate("foundation_once", again["did"] == ["nothing: it already has a foundation"], again["did"])
+    box = cube("SlabDefect", 1.0, (10, 0, 0.5))
+    r = foundation(box, depth=2.0)
+    report.gate("foundation_underside", "removed 1 underside face(s)" in r["did"]
+                and abs(coords(box)[:, 2].min() + 2.5) < 1e-5, r["did"])
+    bpy.data.objects.remove(box)
+
+    # ---- loops --------------------------------------------------------------------
+    dry_runs_change_nothing(report, "loops_dry", [lambda: loops(walls, max_len=0.5, dry_run=True)])
+    n_before = len(walls.data.vertices)
+    loops(walls, max_len=0.5)
+    longest = edge_lengths(walls)
+    off = 0.0
+    uv = walls.data.uv_layers.active.data
+    for p in walls.data.polygons:
+        for li in p.loop_indices:
+            vz = walls.data.vertices[walls.data.loops[li].vertex_index].co.z
+            off = max(off, abs(uv[li].uv.y - vz * 0.5))
+    report.gate("loops", longest <= 0.5 + 1e-4 and len(walls.data.vertices) > n_before and off < 1e-4,
+                {"longest_edge_m": round(longest, 4), "vertices": [n_before, len(walls.data.vertices)],
+                 "uv_off": off})
+    r = loops(walls, max_len=0.5)
+    report.gate("loops_enough", not r["cuts"], r["cuts"])
+
+    # ---- age: two parts still join --------------------------------------------------
+    def part(name, x):
+        o = make_walls(name, door=False)
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        # Keep the front wall only: an open strip with its two ends to join.
+        gone = [f for f in bm.faces if f.calc_center_median().y > -W / 2 + 0.01]
+        bmesh.ops.delete(bm, geom=gone, context='FACES')
+        bm.to_mesh(o.data)
+        bm.free()
+        o.location = (x, 5.0, 0.0)
+        loops(o, max_len=0.5)
+        return o
+
+    def seam_matches(a, b):
+        pa, pb = profile(a, W / 2), profile(b, -W / 2)
+        return len(pa) > 2 and len(pa) == len(pb) and all(
+            abs(u[0] - v[0]) < 1e-3 and abs(u[1] - v[1]) < 1e-3 for u, v in zip(pa, pb))
+
+    a, b = part("PartA", -W / 2), part("PartB", W / 2)
+    report.gate("age_seam_before", seam_matches(a, b), "the fresh parts join")
+    dry_runs_change_nothing(report, "age_dry", [lambda: age(a, amount=0.1, seed=1, dry_run=True)])
+    base = coords(a)
+    ra = age(a, amount=0.1, seed=1, lock=("borders",))
+    age(b, amount=0.1, seed=2, lock=("borders",))
+    moved = np.linalg.norm(coords(a) - base, axis=1)
+    report.gate("age_moves", ra["max_move_m"] > 0.03 and ra["mean_move_low_m"] > ra["mean_move_high_m"] * 1.3,
+                {k: ra[k] for k in ("max_move_m", "mean_move_low_m", "mean_move_high_m", "locked")})
+    report.gate("age_joins", seam_matches(a, b), "open borders unmoved: the profiles still match")
+    c, d = part("PartC", -W / 2), part("PartD", -W / 2)
+    age(c, amount=0.1, seed=1, lock=("borders",))
+    age(d, amount=0.1, seed=3, lock=("borders",))
+    report.gate("age_seed", np.allclose(coords(c), coords(a)) and not np.allclose(coords(d), coords(a)),
+                "the same seed, the same mesh; another seed, another")
+    s = part("PartS", 0.0)
+    socket = s.children[0]
+    socket.location = (0.0, -W / 2, 1.0)
+    bpy.context.view_layer.update()
+    base = coords(s)
+    age(s, amount=0.1, seed=1, lock=("sockets",), socket_radius=0.4)
+    moved = np.linalg.norm(coords(s) - base, axis=1)
+    near = np.linalg.norm(base - np.array((0.0, -W / 2, 1.0)), axis=1)
+    report.gate("age_sockets", (near <= 0.4).any() and moved[near <= 0.4].max() == 0.0 and moved[near > 1.0].max() > 0.01,
+                {"locked_max_m": float(moved[near <= 0.4].max()), "far_max_m": round(float(moved[near > 1.0].max()), 4)})
+    try:
+        age(s, lock=("no_such_group",), dry_run=True)
+        named = "no error"
+    except ValueError as err:
+        named = str(err)
+    report.gate("age_unknown_lock", "no_such_group" in named, named)
+    bpy.data.objects.remove(s, do_unlink=True)
+    e, f = part("PartE", -W / 2), part("PartF", W / 2)
+    age(e, amount=0.1, seed=1, lock=())
+    age(f, amount=0.1, seed=2, lock=())
+    report.gate("age_defect", not seam_matches(e, f), "planted: with nothing locked the seam opens")
+    for o in (a, b, c, d, e, f):
+        bpy.data.objects.remove(o, do_unlink=True)
+
+    # ---- stitched corners and density ----------------------------------------------
+    jumps = uv_break_at_corners(walls)
+    report.gate("stitch_defect", max(jumps.values()) > 0.5, f"before: {jumps}")
+    dry_runs_change_nothing(report, "stitch_dry", [lambda: stitch(walls, px_per_m=256, texture_px=512, dry_run=True)])
+    r = stitch(walls, px_per_m=256, texture_px=512)
+    jumps = uv_break_at_corners(walls)
+    unbroken = sorted(jumps.values())[:-1]
+    repeats = sorted(jumps.values())[-1]
+    dens = density(walls, texture_px=512)["before"]
+    report.checks("stitch", {
+        "closed": (r["closed"], 1, None), "corners": (r["corners"], 4, None),
+        "continuous_corners": (max(unbroken), 0.0, 1e-4),
+        "seam_whole_repeats": (abs(repeats - round(repeats)), 0.0, 1e-3),
+        "own_break": (r["max_break_uv"], 0.0, 1e-4),
+        "px_per_m": (dens["median"], 256.0, 256.0 * 0.05)})
+
+    unit = cube("DensityCube", 1.0, (0, -10, 0))
+    got = density(unit, texture_px=512)["before"]["median"]
+    unit.scale = (2, 2, 2)
+    bpy.context.view_layer.update()
+    scaled = density(unit, texture_px=512)["before"]["median"]
+    unit.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+    dry_runs_change_nothing(report, "density_dry", [lambda: density(unit, 256, texture_px=512, dry_run=True)])
+    density(unit, 256, texture_px=512)
+    halved = density(unit, texture_px=512)["before"]["median"]
+    report.checks("density", {"one_repeat": (got, 512.0, 0.5), "scaled_twice": (scaled, 256.0, 0.5),
+                              "set": (halved, 256.0, 0.5)})
+    # Underground faces don't count: ruin their UVs, the median stays.
+    keep = density(walls, texture_px=512)["before"]["median"]
+    uv = walls.data.uv_layers.active.data
+    under = arch["_arch_attr_bools"](walls.data, "arch_under")
+    saved = [tuple(u.uv) for u in uv]
+    for p in walls.data.polygons:
+        if under[p.index]:
+            for li in p.loop_indices:
+                uv[li].uv = (uv[li].uv.x * 40, uv[li].uv.y * 40)
+    report.gate("density_underground", abs(density(walls, texture_px=512)["before"]["median"] - keep) < 1e-3
+                and under.any(), {"median": keep, "under_faces": int(under.sum())})
+    for u, s in zip(uv, saved):
+        u.uv = s
+    bpy.data.objects.remove(unit)
+
+    # ---- masks ------------------------------------------------------------------
+    dry_runs_change_nothing(report, "masks_dry", [lambda: masks(walls, entries=[PLASTER, BRICK], dry_run=True)])
+    try:
+        masks(walls, entries=[PLASTER])
+        named = "no error"
+    except ValueError as err:
+        named = str(err)
+    report.gate("masks_unknown_entry", "brick" in named, named)
+    # An inside corner: a floor and a wall standing on it.
+    bm = bmesh.new()
+    for x0 in (0.0, 0.5, 1.0, 1.5):
+        for y0 in (0.0, 0.5, 1.0, 1.5):
+            quad(bm, [(x0, y0, 0), (x0 + .5, y0, 0), (x0 + .5, y0 + .5, 0), (x0, y0 + .5, 0)], 0)
+        for z0 in (0.0, 0.5, 1.0, 1.5):
+            quad(bm, [(x0, 2.0, z0), (x0 + .5, 2.0, z0), (x0 + .5, 2.0, z0 + .5), (x0, 2.0, z0 + .5)], 0)
+    corner = link("Corner", bm, [PLASTER], (20, 0, 0))
+    masks(corner, dirt=False, ao={"rays": 96, "distance": 2.0})
+    occ = {}
+    surf = arch["_arch_read_surf"](corner.data)
+    for p in corner.data.polygons:
+        for li in p.loop_indices:
+            co = corner.data.vertices[corner.data.loops[li].vertex_index].co
+            if p.normal.z > 0.5:
+                occ.setdefault(round(2.0 - co.y, 2), []).append(float(surf[li, 2]))
+    near, far = np.mean(occ[0.0]), np.mean(occ[2.0])
+    report.gate("masks_occlusion", near < far - 0.2, {"at_the_wall": round(float(near), 3),
+                                                      "two_metres_off": round(float(far), 3)})
+    bpy.data.objects.remove(corner)
+    r = masks(walls, entries=[PLASTER, BRICK], seed=4)
+    surf = arch["_arch_read_surf"](walls.data)
+    entry_ok = all(int(round(surf[li, 0])) == p.material_index for p in walls.data.polygons for li in p.loop_indices)
+    foot, head = [], []
+    under = arch["_arch_attr_bools"](walls.data, "arch_under")
+    for p in walls.data.polygons:
+        if under[p.index]:
+            continue
+        for li in p.loop_indices:
+            z = walls.data.vertices[walls.data.loops[li].vertex_index].co.z
+            (foot if z < 0.05 else head if z > 2.0 else []).append(float(surf[li, 1]))
+    report.gate("masks", entry_ok and np.mean(foot) > np.mean(head) + 0.25 and r["faces_per_entry"].keys() == {"0", "1"},
+                {"faces_per_entry": r["faces_per_entry"], "dirt_foot": round(float(np.mean(foot)), 3),
+                 "dirt_top": round(float(np.mean(head)), 3), "occlusion_min": r["occlusion_min"]})
+    first = surf.copy()
+    masks(walls, entries=[PLASTER, BRICK], seed=4)
+    report.gate("masks_same", np.array_equal(first, arch["_arch_read_surf"](walls.data)), "same seed, same masks")
+
+    # ---- roof edges ----------------------------------------------------------------
+    roof, tile = make_roof(), make_tile()
+    dry_runs_change_nothing(report, "roof_dry", [lambda: roof_edges(roof, tile, seed=2, dry_run=True)])
+    r1 = roof_edges(roof, tile, rows=1, seed=2)
+    r = roof_edges(roof, tile, rows=2, seed=2)
+    kids = [c for c in roof.children]
+    eave_len = W + 0.4
+    per_eave = round(eave_len / 0.28)
+    report.checks("roof_edges", {
+        "runs": (r["runs"], {"eave": 2, "verge": 4, "ridge": 1}, None),
+        "eaves_one_row": (r1["eaves"], 2 * per_eave, None),
+        "eaves_two_rows": (r["eaves"], 2 * (per_eave + per_eave - 1), None),
+        "replaced": (len(kids), r["instances"], None),
+        "instanced": (len({c.data.name for c in kids}), 1, None)})
+    at = [tuple(np.round(np.array(c.matrix_basis).ravel(), 5)) for c in kids]
+    r = roof_edges(roof, tile, rows=2, seed=2)
+    again = [tuple(np.round(np.array(c.matrix_basis).ravel(), 5)) for c in roof.children]
+    roof_edges(roof, tile, rows=2, seed=3)
+    other = [tuple(np.round(np.array(c.matrix_basis).ravel(), 5)) for c in roof.children]
+    report.gate("roof_seeded", sorted(at) == sorted(again) and sorted(at) != sorted(other),
+                "the same seed, the same tiles")
+    # Each a little off: the eave tiles' origins sit near their eave, their heights a few mm apart.
+    roof_edges(roof, tile, rows=1, seed=2)
+    eaves = [c for c in roof.children if c["arch_roof_edge"] == "eave"]
+    lift = [c.matrix_basis.translation.z - H for c in eaves]
+    turned = [abs(c.matrix_basis.to_3x3().normalized()[0][1]) for c in eaves]
+    report.gate("roof_jitter", 0.001 < max(lift) - min(lift) < 0.05 and max(turned) > 1e-3
+                and max(turned) < math.sin(math.radians(4)),
+                {"lift_spread_mm": round((max(lift) - min(lift)) * 1000, 2), "turn": round(max(turned), 4)})
+    tile.hide_render = True
+
+    # ---- the house, exported ------------------------------------------------------
+    foundation(roof)  # a roof has no lower border at its bottom: nothing to do but safe
+    masks(roof, dirt={"ground": 0.0, "cavity": 0.0}, entries={ROOF: 2})
+    house = os.path.join(out_dir, "house.glb")
+    export(["Walls", "Roof"], house, animations=False)
+    doc, acc = glb(house)
+    prims = primitives(house)
+    surf_ok = all("_SURF" in p and p["_SURF"].dtype == np.float32 and p["_SURF"].shape[1] == 4
+                  and len(p["_SURF"]) == len(p["POSITION"]) for p in prims if "_SURF" in p)
+    walls_entries = sorted({int(round(float(v))) for p in prims if "_SURF" in p for v in p["_SURF"][:, 0]})
+    colored = [k for p in prims for k in p if k.startswith("COLOR")]
+    report.gate("masks_exported", surf_ok and any("_SURF" in p for p in prims) and walls_entries == [0, 1, 2]
+                and not colored,
+                {"primitives": len(prims), "entries": walls_entries, "color_sets": colored})
+
+    # ---- soft edges -------------------------------------------------------------------
+    soft = cube("SoftBox", 1.0, (0, -20, 0))
+    dry_runs_change_nothing(report, "soft_dry", [lambda: soft_edges(soft, width=0.06, dry_run=True)])
+    r = soft_edges(soft, width=0.06)
+    soft.location = (0, 0, 0)
+    bpy.context.view_layer.update()
+    soft_path = os.path.join(out_dir, "soft_box.glb")
+    export(["SoftBox"], soft_path, animations=False)
+    six = cube("BevelBox", 1.0)
+    bm = bmesh.new()
+    bm.from_mesh(six.data)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.06, segments=6, profile=0.5, affect='EDGES')
+    for face in bm.faces:
+        face.smooth = True
+    bm.to_mesh(six.data)
+    bm.free()
+    arch["_arch_canon"](six)
+    # The reference: the same rounded box with the normals of the exact rounded surface.
+    rounded = []
+    for v in six.data.vertices:
+        inner = Vector([max(-0.44, min(0.44, c)) for c in v.co])
+        rounded.append(tuple((v.co - inner).normalized()))
+    six.data.normals_split_custom_set_from_vertices(rounded)
+    six_path = os.path.join(out_dir, "bevel6_box.glb")
+    export(["BevelBox"], six_path, animations=False)
+    flat = cube("PlainBox", 1.0)
+    bm = bmesh.new()
+    bm.from_mesh(flat.data)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.06, segments=1, profile=0.5, affect='EDGES')
+    for face in bm.faces:
+        face.smooth = True  # smooth, but unweighted
+    bm.to_mesh(flat.data)
+    bm.free()
+    arch["_arch_canon"](flat)
+    plain_path = os.path.join(out_dir, "plain_box.glb")
+    export(["PlainBox"], plain_path, animations=False)
+    sizes = {n: len(glb_triangles(p)[0]) for n, p in (("soft", soft_path), ("six", six_path))}
+    pos, nrm = glb_triangles(soft_path)
+    on_face = (np.abs(np.abs(pos).max(axis=2) - 0.5) < 1e-4).any(axis=1)
+    big = np.linalg.norm(np.cross(pos[:, 1] - pos[:, 0], pos[:, 2] - pos[:, 0]), axis=1) > 0.5
+    face_n = np.cross(pos[big, 1] - pos[big, 0], pos[big, 2] - pos[big, 0])
+    face_n /= np.linalg.norm(face_n, axis=1, keepdims=True)
+    tilt = np.degrees(np.arccos(np.clip(np.einsum("ti,tvi->tv", face_n, nrm[big]), -1, 1))).max()
+    errors, plain_errors = [], []
+    pictures = []
+    for light in ((0.4, -0.5, 0.75), (-0.8, -0.2, 0.55)):
+        s, cs = render_glb(soft_path, light)
+        g, cg = render_glb(six_path, light)
+        p, cp = render_glb(plain_path, light)
+        both = cs & cg
+        errors.append(float(np.abs(s - g)[both].mean() * 255))
+        plain_errors.append(float(np.abs(p - g)[cp & cg].mean() * 255))
+        pictures.append(np.concatenate([s, g, np.clip(np.abs(s - g) * 4, 0, 1)], axis=1))
+    save_gray(os.path.join(out_dir, "soft_vs_bevel6.png"), np.concatenate(pictures, axis=0))
+    report.gate("soft_edges", sizes["soft"] == 44 and tilt < 0.5 and max(errors) < 2.0
+                and all(plain > 2 * e for plain, e in zip(plain_errors, errors)),
+                {"triangles": sizes["soft"], "bevel6_triangles": sizes["six"],
+                 "flat_face_tilt_deg": round(float(tilt), 2),
+                 "mean_error_255": [round(e, 3) for e in errors],
+                 "unweighted_error_255": [round(e, 3) for e in plain_errors]})
+
+    # ---- bake maps --------------------------------------------------------------------
+    low, high = ornament()
+    maps = os.path.join(out_dir, "ornament")
+    dry_runs_change_nothing(report, "bake_dry", [lambda: bake_maps(high, low, size=32, samples=4, out=maps, dry_run=True)])
+    r = bake_maps(high, low, size=128, out=maps, samples=32)
+    planted = bake_maps(high, low, size=64, out=None, samples=0, cage=0.002)
+    report.gate("bake_missed", r["missed"] == 0 and planted["missed"] > 20,
+                {"missed": r["missed"], "planted_short_cage": planted["missed"]})
+    images = {k: load_png(f"{maps}_{k}.png") for k in ("n", "orm", "h")}
+    n_map, orm, height = images["n"], images["orm"], images["h"]
+    # Flat corner of the plate; green up on the dome's upper half (higher v = top of the image).
+    flat_px = n_map[6, 6]
+    dome_top = n_map[int(128 * 0.28), 64]
+    dome_bottom = n_map[int(128 * 0.72), 64]
+    report.checks("bake_maps", {
+        "flat": (list(map(int, flat_px)), [128, 128, 255], 1.01),
+        "green_up_top": (bool(dome_top[1] > 160), True, None),
+        "green_up_bottom": (bool(dome_bottom[1] < 96), True, None),
+        "height_white_on_top": (int(height[64, 64][0]), 255, 2),
+        "height_black_at_base": (int(height[6, 6][0]), 0, 2),
+        "roughness": (int(orm[64, 64][1]), int(0.3 * 255 + 0.5), 1),
+        "contact_darker": (bool(orm[int(128 * 0.5), int(128 * 0.18)][0] < orm[6, 6][0]), True, None)})
+    errors, flat_errors, pictures = [], [], []
+    for light in ((0.55, 0.45, 0.70), (-0.75, -0.35, 0.56)):
+        truth = shade_high(high, light)
+        baked = shade_low(n_map, light)
+        bare = shade_low(np.full_like(n_map, (128, 128, 255)), light)
+        errors.append(float(np.abs(truth - baked).mean() * 255))
+        flat_errors.append(float(np.abs(truth - bare).mean() * 255))
+        pictures.append(np.concatenate([truth, baked, np.clip(np.abs(truth - baked) * 4, 0, 1)], axis=1))
+    save_gray(os.path.join(out_dir, "bake_vs_high.png"), np.concatenate(pictures, axis=0))
+    report.gate("bake_lit", max(errors) < 4.0 and min(flat_errors) > max(errors) * 3,
+                {"mean_error_255": [round(e, 2) for e in errors],
+                 "without_the_map_255": [round(e, 2) for e in flat_errors]})
+
+    # ---- drawings ------------------------------------------------------------------------
+    drawing = np.full((420, 400, 3), 255)
+    drawing[60:420, 50:350] = 60  # a 3 x 3.6 m facade at 100 px/m, ground at the bottom
+    front = os.path.join(out_dir, "front_drawing.png")
+    arch["_arch_write_png"](front, drawing)
+    r = arch["elevations"](front, 3.6, side=front)
+    planes = [o for o in bpy.data.objects if o.name.startswith("RefPlane_")]
+    figure = [o for o in bpy.data.objects if o.name.startswith("RefFigure_")]
+    report.checks("elevations", {
+        "px_per_m": (r["views"]["front"]["px_per_m"], 100.0, 0.5),
+        "width": (r["views"]["front"]["width_m"], 4.0, 0.05),
+        "planes": (len(planes) >= 2, True, None),
+        "figure": (round(max((o.dimensions.z for o in figure), default=0), 1), 1.8, 0.05)})
+    for o in list(bpy.data.objects):
+        if o.name.startswith("Ref"):
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # ---- part sheet ----------------------------------------------------------------------
+    if render:
+        sheet = os.path.join(out_dir, "part_sheet.png")
+        before_mats = [m.name for m in walls.data.materials]
+        before_attrs = sorted(a.name for a in walls.data.attributes)
+        arch["part_sheet"](sheet, walls)
+        report.gate("part_sheet", os.path.getsize(sheet) > 5000
+                    and [m.name for m in walls.data.materials] == before_mats
+                    and sorted(a.name for a in walls.data.attributes) == before_attrs,
+                    {"bytes": os.path.getsize(sheet), "left_alone": True})
+
+    # ---- console variant ------------------------------------------------------------------
+    dry_runs_change_nothing(report, "variant_dry", [lambda: variant(walls, dry_run=True), lambda: variant(soft, dry_run=True)])
+    vw = variant(walls, entry_colors={BRICK: (150, 70, 55)})
+    vr = variant(roof)
+    vs = variant(soft)
+    walls64 = bpy.data.objects[vw["variant"]]
+    col = walls64.data.color_attributes["Col"].data
+    lum_foot, lum_top = [], []
+    for p in walls64.data.polygons:
+        for li in p.loop_indices:
+            z = walls64.data.vertices[walls64.data.loops[li].vertex_index].co.z
+            if p.material_index == 0:
+                lum = sum(col[li].color[:3]) / 3
+                (lum_foot if z < 1.01 else lum_top if z > 2.0 else []).append(lum)
+    low_z = min(v.co.z for v in walls64.data.vertices)
+    house64 = os.path.join(out_dir, "house_n64.glb")
+    export([vw["variant"], vr["variant"]], house64, animations=False)
+    p64 = primitives(house64)
+    report.checks("variant", {
+        "fewer_triangles": (vw["triangles_after"] < vw["triangles_before"], True, None),
+        "no_underground": (low_z >= -1e-4, True, None),
+        "chamfers_gone": (vs["triangles_after"], 12, None),
+        "roof_edges_dropped": (vr["roof_edges_dropped"] > 0, True, None),
+        "no_roof_edges": (len(bpy.data.objects[vr["variant"]].children), 0, None),
+        "no_surf": (any("_SURF" in p for p in p64), False, None),
+        "vertex_colors": (all("COLOR_0" in p for p in p64), True, None),
+        "sockets_kept": (len([c for c in walls64.children if c.name.startswith("snap.")]), 2, None)})
+
+
+# ---- the ornament: a high-poly plate with a dome, and its flat low quad ---------------------
+DOME = 0.28  # radius on a 1 x 1 plate
+
+
+def ornament():
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new("UVMap")
+    n = 96
+    vs = []
+    for j in range(n + 1):
+        row = []
+        for i in range(n + 1):
+            x, y = i / n - 0.5, j / n - 0.5
+            r = math.hypot(x, y)
+            z = math.sqrt(max(DOME * DOME - r * r, 0.0)) * 0.45
+            row.append(bm.verts.new((x, y, z)))
+        vs.append(row)
+    for j in range(n):
+        for i in range(n):
+            f = bm.faces.new((vs[j][i], vs[j][i + 1], vs[j + 1][i + 1], vs[j + 1][i]))
+            f.smooth = True
+    high = mesh_obj("OrnamentHigh", bm, (0, -30, 0))
+    m = bpy.data.materials.new("stone_high")
+    m.use_nodes = True
+    next(x for x in m.node_tree.nodes if x.type == 'BSDF_PRINCIPLED').inputs["Roughness"].default_value = 0.3
+    high.data.materials.append(m)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new("UVMap")
+    f = bm.faces.new([bm.verts.new(p) for p in ((-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0))])
+    for l in f.loops:
+        l[uv].uv = (l.vert.co.x + 0.5, l.vert.co.y + 0.5)
+    low = mesh_obj("OrnamentLow", bm, (0, -30, 0))
+    bpy.context.view_layer.update()
+    return low, high
+
+
+def load_png(path):
+    img = bpy.data.images.load(path, check_existing=False)
+    img.colorspace_settings.name = 'Non-Color'
+    w, h = img.size
+    px = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(px)
+    bpy.data.images.remove(img)
+    return np.round(px.reshape(h, w, 4)[::-1, :, :3] * 255).astype(np.int32)
+
+
+def shade_high(high, light, size=128):
+    """The high mesh seen from above, smooth-shaded."""
+    me = high.data
+    me.calc_loop_triangles()
+    co = np.array([v.co[:] for v in me.vertices])
+    vn = np.array([v.normal[:] for v in me.vertices])
+    tris = np.array([t.vertices[:] for t in me.loop_triangles])
+    pos, nrm = co[tris], vn[tris]
+    # From straight above: x right, +y up in the picture.
+    image = np.zeros((size, size))
+    zbuf = np.full((size, size), -np.inf)
+    for i in range(len(pos)):
+        x = (pos[i, :, 0] + 0.5) * size
+        y = (0.5 - pos[i, :, 1]) * size
+        x0, x1 = int(max(x.min() - 1, 0)), int(min(x.max() + 2, size))
+        y0, y1 = int(max(y.min() - 1, 0)), int(min(y.max() + 2, size))
+        det = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if x1 <= x0 or y1 <= y0 or abs(det) < 1e-9:
+            continue
+        px = np.arange(x0, x1)[None, :] + 0.5
+        py = np.arange(y0, y1)[:, None] + 0.5
+        b1 = ((px - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (py - y[0])) / det
+        b2 = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / det
+        b0 = 1 - b1 - b2
+        inside = (b0 >= -1e-7) & (b1 >= -1e-7) & (b2 >= -1e-7)
+        z = b0 * pos[i, 0, 2] + b1 * pos[i, 1, 2] + b2 * pos[i, 2, 2]
+        near = inside & (z > zbuf[y0:y1, x0:x1])
+        zbuf[y0:y1, x0:x1][near] = z[near]
+        bary = np.stack([b0, b1, b2], -1)[near]
+        image[y0:y1, x0:x1][near] = lit(bary @ nrm[i], light)
+    return image
+
+
+def shade_low(n_map, light):
+    """The flat quad with its normal map, seen from above: T = +X, B = +Y (green up)."""
+    m = n_map.astype(float) / 255.0 * 2.0 - 1.0
+    m /= np.linalg.norm(m, axis=2, keepdims=True)
+    return lit(m, light)
+
+
+smoke_main(main)

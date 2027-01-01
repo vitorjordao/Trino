@@ -112,7 +112,8 @@ def scene_hash():
 
     kinds = {'FLOAT': ("value", 1), 'INT': ("value", 1), 'BOOLEAN': ("value", 1), 'INT8': ("value", 1),
              'FLOAT_VECTOR': ("vector", 3), 'FLOAT2': ("vector", 2), 'INT32_2D': ("value", 2),
-             'INT16_2D': ("value", 2), 'BYTE_COLOR': ("color", 4), 'FLOAT_COLOR': ("color", 4)}
+             'INT16_2D': ("value", 2), 'BYTE_COLOR': ("color", 4), 'FLOAT_COLOR': ("color", 4),
+             'QUATERNION': ("value", 4)}
     for col in sorted(p.identifier for p in bpy.data.bl_rna.properties if p.type == 'COLLECTION'):
         if col == "all_ids":  # the others again
             continue

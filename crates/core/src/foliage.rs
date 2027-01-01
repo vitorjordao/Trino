@@ -570,12 +570,18 @@ impl<'a> Foliage<'a> {
             plants: table(sizes[3]),
             patch_size,
         };
+        // (Each plant is one run's and each run one patch's, in order, as the
+        // bake writes them: drawing a file costs no more than its size.)
+        let mut next = 0u64;
         for r in out.runs.as_chunks::<RUN_BYTES>().0 {
-            let end = u32_at(r, 4) as u64 + u32_at(r, 8) as u64;
-            if u16_at(r, 0) as usize >= species || end > plants as u64 {
+            let first = u64::from(u32_at(r, 4));
+            let end = first + u64::from(u32_at(r, 8));
+            if u16_at(r, 0) as usize >= species || first < next || end > u64::from(plants) {
                 return Err(FoliageError::Range);
             }
+            next = end;
         }
+        let mut next = 0u64;
         for p in out.patches.as_chunks::<PATCH_BYTES>().0 {
             let (min, max) = (vec_at(p, 8), vec_at(p, 20));
             let ordered = min.x <= max.x && min.y <= max.y && min.z <= max.z;
@@ -585,9 +591,12 @@ impl<'a> Foliage<'a> {
             if !(ordered && finite) {
                 return Err(FoliageError::Value);
             }
-            if u32_at(p, 32) as u64 + u32_at(p, 36) as u64 > runs as u64 {
+            let first = u64::from(u32_at(p, 32));
+            let end = first + u64::from(u32_at(p, 36));
+            if first < next || end > u64::from(runs) {
                 return Err(FoliageError::Range);
             }
+            next = end;
         }
         Ok(out)
     }

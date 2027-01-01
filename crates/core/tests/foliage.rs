@@ -216,3 +216,25 @@ fn a_box_outside_the_view_is_not_visible() {
     let wide = ctx.box_visible(Vec3::new(-80.0, 0.0, 9.0), Vec3::new(80.0, 2.0, 11.0));
     assert!(wide, "its corners are out, its middle is not");
 }
+
+/// Runs and plants are used once each, in order: a file cannot ask for its
+/// plants over and over.
+#[test]
+fn shared_runs_and_plants_are_refused() {
+    let good = blob();
+    let patch = HEADER_BYTES + SPECIES_BYTES;
+    let run = patch + PATCH_BYTES;
+    // A second patch over the same run.
+    let mut b = good.clone();
+    let again = b[patch..patch + PATCH_BYTES].to_vec();
+    b.splice(run..run, again);
+    b[8] = 2;
+    assert_eq!(Foliage::parse(&b).err(), Some(FoliageError::Range));
+    // A second run, in the same patch, over the same plants.
+    let mut b = good.clone();
+    let again = b[run..run + RUN_BYTES].to_vec();
+    b.splice(run..run, again);
+    b[12] = 2;
+    b[patch + 36] = 2;
+    assert_eq!(Foliage::parse(&b).err(), Some(FoliageError::Range));
+}

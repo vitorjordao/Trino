@@ -1186,18 +1186,24 @@ pub fn tfol(data: &[u8]) {
     for i in 0..=f.species_count() {
         keep(f.species(i).map(|s| s.model.0));
     }
-    // Patches may share runs and runs plants: bound the walk.
-    let mut budget = 4096usize;
-    for patch in f.patches().take(256) {
-        for run in patch.runs().take(64) {
+    // No plant is two runs', nor a run two patches': the walk is the file's.
+    let mut walked = 0usize;
+    for patch in f.patches() {
+        for run in patch.runs() {
             assert!((run.species as usize) < f.species_count());
             keep(run.plant(run.len()).is_none());
-            for p in run.plants().take(budget) {
-                keep(p.matrix());
-                budget -= 1;
-            }
+            walked += run.len();
         }
     }
+    assert!(walked <= f.plant_count());
+    // What a game does each frame.
+    let eye = trino_core::Vec3::new(0.0, 2.0, 0.0);
+    f.visit(
+        &trino_core::foliage::FoliageView::new(eye),
+        |i, instance| {
+            keep((i, instance.matrix));
+        },
+    );
 }
 
 /// TPHY: the layer matrix.

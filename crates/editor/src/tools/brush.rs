@@ -141,6 +141,8 @@ pub struct Brush {
     pub settings: Settings,
     /// The instances of the stroke going on.
     stroke: Vec<Instance>,
+    /// The scene they are places in ([`ViewInput::scene_rev`] at the press).
+    over: u64,
     /// Where the stroke's last dab fell on screen.
     last: Option<Pos2>,
     /// Where the brush is over a surface, for the ring.
@@ -166,6 +168,7 @@ impl Default for Brush {
             on: false,
             settings: Settings::default(),
             stroke: Vec::new(),
+            over: 0,
             last: None,
             at: None,
             previews: Vec::new(),
@@ -531,7 +534,14 @@ impl Brush {
             })
         });
         let pressure = pressure.map_or(1.0, |f| f.clamp(0.05, 1.0));
-        if self.painting() && (escape || away) {
+        // A scene reloaded from outside (or edited by a key) has its entities
+        // elsewhere: the stroke's places are of the scene it started on.
+        let moved = self.painting() && input.scene_rev != self.over;
+        if moved {
+            self.said
+                .push("the scene changed under the brush: the stroke is dropped".to_string());
+        }
+        if self.painting() && (escape || away || moved) {
             // Esc puts the stroke back.
             self.stroke.clear();
             self.previews.clear();
@@ -554,6 +564,7 @@ impl Brush {
                 return false;
             }
             self.stroke = instances;
+            self.over = input.scene_rev;
             self.last = start;
             self.previews.clear();
             self.work_out_auto(ui.ctx(), input);

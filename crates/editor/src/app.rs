@@ -903,8 +903,9 @@ pub struct App {
     pub resolved_game: Resolved,
     /// The problems of the parts put away.
     pub away: crate::kept::Away,
-    pub scene_view: Viewport,
-    pub game_view: Viewport,
+    // The two views are 10 KB each: on the heap, or one more panel passes `App`'s limit.
+    pub scene_view: Box<Viewport>,
+    pub game_view: Box<Viewport>,
     pub thumbs: Thumbnailer,
     /// The pictures the panels showed this frame, to be made at its end.
     pub wanted: Wanted,
@@ -1126,6 +1127,8 @@ pub struct App {
     /// `assets/n64/...` override), or `None` for a model that platform does
     /// not bake. With the project generation it was read at.
     pub console_models: (u64, std::sync::Arc<ConsoleModels>),
+    /// The selection's texel density reading (issue #363).
+    pub texel: crate::texel::TexelCache,
     /// eframe's wgpu device (panels with their own preview renderer).
     pub render_state: eframe::egui_wgpu::RenderState,
 }
@@ -1520,8 +1523,8 @@ impl App {
             resolved: Resolved::default(),
             resolved_game: Resolved::default(),
             away: Default::default(),
-            scene_view,
-            game_view,
+            scene_view: Box::new(scene_view),
+            game_view: Box::new(game_view),
             thumbs,
             wanted: Default::default(),
             material_thumbs: Default::default(),
@@ -1675,6 +1678,7 @@ impl App {
             ripples: trino_core::RippleBuffer::new(),
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
+            texel: Default::default(),
             budget_job: Default::default(),
             products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),

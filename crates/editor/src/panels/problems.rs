@@ -235,13 +235,24 @@ impl App {
     /// that are not among them.
     pub fn problems(&self, some: std::ops::Range<usize>) -> Vec<Row> {
         let (seen, away) = (&self.resolved.warnings, &self.away.said);
-        let said = seen.len() + away.len();
+        // What refuses nothing comes after.
+        let notes = &self.resolved.notes;
+        let errors = seen.len() + away.len();
+        let said = errors + notes.len();
         let live = some.start.min(said)..some.end.min(said);
         let rest = some.start.max(said)..some.end.max(said);
         let live = live.map(|i| {
-            let (entity, message) = match i.checked_sub(seen.len()) {
-                None => (self.resolved.warned(i).map(<[usize]>::to_vec), &seen[i]),
-                Some(i) => (away[i].0.clone(), &away[i].1),
+            let (level, entity, message) = match (i.checked_sub(errors), i.checked_sub(seen.len()))
+            {
+                (Some(i), _) => {
+                    let at = self.resolved.noted(i).map(<[usize]>::to_vec);
+                    (Level::Warning, at, &notes[i])
+                }
+                (None, Some(i)) => (Level::Error, away[i].0.clone(), &away[i].1),
+                (None, None) => {
+                    let at = self.resolved.warned(i).map(<[usize]>::to_vec);
+                    (Level::Error, at, &seen[i])
+                }
             };
             let at = entity.as_ref().and_then(|p| self.doc.scene.draw_name(p));
             // (Of a level in several files, where its own file has it.)
@@ -250,7 +261,7 @@ impl App {
                 None => (&*self.doc.path, None),
             };
             Row {
-                level: Level::Error,
+                level,
                 file: Some(file.to_path_buf()),
                 entity,
                 name: at.unwrap_or_default(),
@@ -288,7 +299,8 @@ impl App {
 
     /// How many [`App::problems`] there are, for the tab's title.
     pub fn problems_count(&self) -> usize {
-        self.resolved.warnings.len() + self.away.said.len() + self.checked_only().count()
+        let open = self.resolved.warnings.len() + self.resolved.notes.len();
+        open + self.away.said.len() + self.checked_only().count()
     }
 
     /// Check what was just saved.

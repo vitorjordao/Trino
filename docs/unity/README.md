@@ -7,7 +7,9 @@ Nintendo 64 and the Nintendo 3DS.
 
 This page is the migration path, in the order you will need it. The same tables are in
 the editor: **Help › Coming from Unity**. To build a whole level, step by step, read
-[EDITING_LEVELS.md](../EDITING_LEVELS.md).
+[EDITING_LEVELS.md](../EDITING_LEVELS.md). To make the
+houses and streets in it, with no ProBuilder, Terrain or lightmaps to lean on, read
+[ENVIRONMENT_ART.md](../ENVIRONMENT_ART.md).
 
 Bringing over a game that already exists in Unity (its scenes, models, shaders, code and
 tests) is a project of its own: [MIGRATING.md](MIGRATING.md) is the step by step, and

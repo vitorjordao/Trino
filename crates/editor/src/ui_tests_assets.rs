@@ -687,5 +687,18 @@ fn a_surface_palette_is_shown_with_its_surfaces_and_ball() {
         );
     }
     evidence(&mut h, "palette_inspector.png");
+    // Edited outside, as an agent would: the open editor follows.
+    let file = std::path::Path::new("assets/surfaces/town.palette.ron");
+    let text = std::fs::read_to_string(file).unwrap();
+    std::fs::write(file, text.replace("#e8d9b0", "#2040c0")).unwrap();
+    let start = std::time::Instant::now();
+    while h.state().lib.surface_palettes[&logical].tints[0].color != "#2040c0" {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "the edit never reached the editor"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.run_steps(2);
+    }
     leave_temp_project(&repo);
 }

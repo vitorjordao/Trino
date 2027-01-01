@@ -120,6 +120,7 @@ fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     let folders = [
         "prefabs",
         "assets/materials",
+        "assets/surfaces",
         "assets/anim",
         "assets/foliage",
         "paint",
@@ -1093,6 +1094,7 @@ mod tests {
             "paint/a.tpnt",
             "kits/a.kit.ron",
             "assets/foliage/a.foliage.ron",
+            "assets/surfaces/town.palette.ron",
         ] {
             let before = stamp();
             let path = dir.path().join(file);

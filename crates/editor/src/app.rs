@@ -1472,6 +1472,7 @@ impl App {
             "assets/impostors",
             "assets/shared/particles",
             "assets/trims",
+            "assets/surfaces",
             "examples/platformer/src",
         ] {
             // (`scenes::folder_to_watch` reads `watched`: a folder inside
@@ -1479,7 +1480,8 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if (dir.starts_with("examples/") || dir == "assets/trims") && !Path::new(dir).is_dir() {
+            let kept = dir == "assets/trims" || dir == "assets/surfaces";
+            if (dir.starts_with("examples/") || kept) && !Path::new(dir).is_dir() {
                 continue;
             }
             let _ = std::fs::create_dir_all(dir);
@@ -2834,6 +2836,20 @@ impl App {
                     Ok(None) => {}
                     // (A prefab open here is not what its file has now.)
                     Err(_) if self.doc.holds(&p) => self.external_doc_change(&p),
+                    Err(e) => self.log.toast(Level::Error, e),
+                }
+            } else if s.ends_with(".palette.ron") {
+                // A palette's entries and tints (issue #367): what is drawn
+                // takes them; the bake of its textures comes on its own.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        self.project.generation += 1;
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
                     Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".scene.ron") {

@@ -99,6 +99,16 @@ pub struct Library {
     pub errors: Vec<String>,
 }
 
+/// Where the surface palettes are, and what ends their files.
+const PALETTES_DIR: &str = "assets/surfaces";
+const PALETTE_EXT: &str = ".palette.ron";
+
+fn load_palette(path: &Path) -> Result<crate::PaletteDef, String> {
+    let read = std::fs::read_to_string(path).map_err(|e| e.to_string());
+    read.and_then(|text| crate::PaletteDef::from_ron(&text))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// `prefix/<relative path without ext>` for every `*ext` file under `dir`.
 fn scan(dir: &Path, ext: &str, prefix: &str) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
@@ -171,14 +181,12 @@ impl Library {
             Ok(t) => lib.tags = t,
             Err(e) => lib.errors.push(e),
         }
-        let palettes = root.join("assets/surfaces");
-        for (logical, path) in scan(&palettes, ".palette.ron", "surfaces") {
-            let read = std::fs::read_to_string(&path).map_err(|e| e.to_string());
-            match read.and_then(|text| crate::PaletteDef::from_ron(&text)) {
+        for (logical, path) in scan(&root.join(PALETTES_DIR), PALETTE_EXT, "surfaces") {
+            match load_palette(&path) {
                 Ok(p) => {
                     lib.surface_palettes.insert(logical, p);
                 }
-                Err(e) => lib.errors.push(format!("{}: {e}", path.display())),
+                Err(e) => lib.errors.push(e),
             }
         }
         for (logical, path) in scan(&root.join(MATERIALS_DIR), MATERIAL_EXT, "materials") {
@@ -228,7 +236,8 @@ impl Library {
         root.join(PREFABS_DIR).join(format!("{rel}{PREFAB_EXT}"))
     }
 
-    /// Logical path for a file on disk, if it is a material, prefab or kit.
+    /// Logical path for a file on disk, if it is a material, prefab, kit or
+    /// surface palette.
     /// `./` components are ignored on both sides (`./prefabs/a` and
     /// `prefabs/a` are the same file to a watcher).
     pub fn logical_for_file(root: &Path, file: &Path) -> Option<String> {
@@ -242,6 +251,7 @@ impl Library {
         };
         rel(MATERIALS_DIR, MATERIAL_EXT, "materials")
             .or_else(|| rel(PREFABS_DIR, PREFAB_EXT, "prefabs"))
+            .or_else(|| rel(PALETTES_DIR, PALETTE_EXT, "surfaces"))
             .or_else(|| {
                 rel(
                     crate::kit::KITS_DIR,
@@ -259,6 +269,7 @@ impl Library {
         if !file.exists() {
             self.materials.remove(&logical);
             self.kits.remove(&logical);
+            self.surface_palettes.remove(&logical);
             if self.prefabs.remove(&logical).is_some() {
                 self.derive_from(&logical);
             }
@@ -267,6 +278,9 @@ impl Library {
         if logical.starts_with("materials/") {
             self.materials
                 .insert(logical.clone(), MaterialDef::load(file)?);
+        } else if logical.starts_with("surfaces/") {
+            self.surface_palettes
+                .insert(logical.clone(), load_palette(file)?);
         } else if logical.starts_with("kits/") {
             self.kits
                 .insert(logical.clone(), crate::kit::Kit::load(file)?);

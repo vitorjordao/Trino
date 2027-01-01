@@ -257,6 +257,41 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// A palette edited under a running editor or player (issue #367): its
+/// entries and tints are the file's again, a broken save keeps what there was
+/// and a removed file is gone.
+#[test]
+fn a_palette_file_hot_reloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("assets/surfaces/town.palette.ron");
+    let palette = |color: &str| {
+        format!(
+            r#"(version: 1, entries: [(index: 0, name: "plaster", color: "sprites/p",
+            tint: "walls")], tints: [(name: "walls", color: "{color}")])"#
+        )
+    };
+    write(&file, &palette("#e8d9b0"));
+    let mut lib = Library::load(root);
+    assert!(lib.errors.is_empty(), "{:?}", lib.errors);
+    let walls = |lib: &Library| lib.surface_palettes["surfaces/town"].tints[0].color.clone();
+    assert_eq!(walls(&lib), "#e8d9b0");
+
+    write(&file, &palette("#2040c0"));
+    let reloaded = lib.reload_file(root, &file).unwrap();
+    assert_eq!(reloaded.as_deref(), Some("surfaces/town"));
+    assert_eq!(walls(&lib), "#2040c0");
+
+    write(&file, "(oops");
+    let broken = lib.reload_file(root, &file).unwrap_err();
+    assert!(broken.contains("town.palette.ron"), "{broken}");
+    assert_eq!(walls(&lib), "#2040c0");
+
+    std::fs::remove_file(&file).unwrap();
+    lib.reload_file(root, &file).unwrap();
+    assert!(lib.surface_palettes.is_empty());
+}
+
 #[test]
 fn the_library_loads_and_hot_reloads_project_files() {
     let dir = tempfile::tempdir().unwrap();

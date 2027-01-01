@@ -141,6 +141,7 @@ fn engine_content(repo: &std::path::Path) -> &'static std::path::Path {
             "assets",
             "scenes",
             "prefabs",
+            "kits",
             "ui",
             "examples/platformer/src",
         ];

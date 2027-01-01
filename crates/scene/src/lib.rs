@@ -92,7 +92,7 @@ pub use resolve::{
     DrawItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into, resolve_part,
     resolve_without_into,
 };
-pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef};
+pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef, ProjectionDef};
 pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};

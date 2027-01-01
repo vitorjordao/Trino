@@ -1303,6 +1303,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
 /// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
+/// | a palette, a fourth or projected slot or a waterline in a set | v24 ([`TSCN_PALETTE_VERSION`]) |
 /// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
@@ -1435,6 +1436,10 @@ pub const TSCN_TOON_VERSION: u16 = 21;
 /// The version of a scene where some node's material has maps (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_SURFACE_VERSION: u16 = 23;
+/// A surface set that a v23 reader would draw differently: a palette (issue
+/// #367, ADR 0123), or a fourth slot, a projected one or a waterline (#188).
+/// The layout is v23's.
+pub const TSCN_PALETTE_VERSION: u16 = 24;
 /// The version of a scene where some node has levels of `lod: Auto` (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_LODS_VERSION: u16 = 27;
@@ -1643,7 +1648,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     let env = match version {
         // (v27 has the environment of the version before it: when one of v24 to
         // v26 adds bytes to it, v27 has them too, at length 0.)
-        TSCN_SURFACE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
+        TSCN_SURFACE_VERSION | TSCN_PALETTE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,

@@ -34,6 +34,16 @@ fn surf_or(map: f32, draw: f32) -> f32 {
     return select(draw, map, map >= 0.0);
 }
 
+// How far this pixel is under the frame's waterline
+// (`trino_core::layers::wetness`).
+var<private> surf_wet: f32 = 0.0;
+
+// The gloss of this pixel (`wet_gloss` of the map's, else the draw's).
+fn surf_gloss(map: f32, draw: f32) -> f32 {
+    let g = surf_or(map, draw);
+    return g + (max(g, 0.8) - g) * surf_wet;
+}
+
 // The directions of a texture on a surface (`trino_core::surface_set::Frame`).
 struct SurfFrame {
     // Where u grows, and up the picture.

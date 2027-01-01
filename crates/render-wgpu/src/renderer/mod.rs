@@ -719,9 +719,11 @@ pub struct PcRenderer {
     tex3d: HashMap<TexKey, wgpu::BindGroup>,
     /// The layers' uniform of each bind group whose draws scroll, and the
     /// repeats it was last written for (`layers::LayerUniform::scrolled`).
-    scrolled3d: HashMap<TexKey, (wgpu::Buffer, layers::LayerUniform, [i64; 2])>,
+    scrolled3d: HashMap<TexKey, (wgpu::Buffer, layers::LayerUniform, ScrollState)>,
     /// This frame's scrolled layers: what `TexKey::phase` names.
     layer_phases: layers::LayerPhases,
+    /// The frame's waterline (`set_waterline`).
+    waterline: Option<f32>,
     /// The surface layers handed out ([`Renderer::surface_layers`], ADR
     /// 0047): a `LayersId` (and a `TexKey`) holds the slot (index + 1) in
     /// this table, not the set. Interned by value, grows by distinct set and
@@ -1754,6 +1756,8 @@ struct SurfaceDraw {
 /// What a surface's group binds beside the others' ([`create_tex3d_bind_group`]).
 struct MapBind<'a> {
     views: [&'a wgpu::TextureView; 3],
+    /// The fourth layer slot's, in a surface's layout.
+    fourth: Option<&'a wgpu::TextureView>,
     sampler: &'a wgpu::Sampler,
     params: &'a wgpu::Buffer,
 }
@@ -1819,6 +1823,11 @@ fn tex3d_entries() -> [wgpu::BindGroupLayoutEntry; 10] {
     ]
 }
 
+/// What a cached bind group's uniform was last written with: the whole
+/// repeats a scroll dropped (or a liquid's or a fog's state) and the
+/// waterline.
+type ScrollState = ([i64; 2], Option<f32>);
+
 /// A 3D texture bind group: the base texture and the detail layer, each
 /// with its sampler, the surface layers, and a surface's maps (`layout` is
 /// [`surface::surf_bgl`]'s with them).
@@ -1830,6 +1839,12 @@ fn create_tex3d_bind_group(
     layers: &LayerBind,
     maps: Option<&MapBind>,
 ) -> wgpu::BindGroup {
+    let fourth = maps
+        .and_then(|m| m.fourth)
+        .map(|view| wgpu::BindGroupEntry {
+            binding: surface::LAYER3_BINDING,
+            resource: wgpu::BindingResource::TextureView(view),
+        });
     let maps = maps.map(|m| {
         let view = |i: usize| wgpu::BindGroupEntry {
             binding: surface::MAP_BINDINGS[i],
@@ -1894,6 +1909,7 @@ fn create_tex3d_bind_group(
     let entries: Vec<_> = entries
         .into_iter()
         .chain(maps.into_iter().flatten())
+        .chain(fourth)
         .collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("trino-tex3d-bg"),
@@ -3549,6 +3565,7 @@ impl PcRenderer {
             tex3d: HashMap::new(),
             scrolled3d: HashMap::new(),
             layer_phases: layers::LayerPhases::default(),
+            waterline: None,
             layer_sets: Vec::new(),
             liquids: Vec::new(),
             liquid_slots: HashMap::new(),
@@ -8578,7 +8595,8 @@ impl PcRenderer {
                     let u = layers::LayerUniform::toon(t, layers::LayerPhases::toon_fog(state));
                     uniform = u.buffer(&self.device, &self.queue);
                     if key.phase != 0 {
-                        self.scrolled3d.insert(key, (uniform.clone(), u, state));
+                        self.scrolled3d
+                            .insert(key, (uniform.clone(), u, (state, None)));
                     }
                     &uniform
                 }
@@ -8588,7 +8606,8 @@ impl PcRenderer {
                     let u = layers::LayerUniform::liquid(l, time, linear);
                     uniform = u.buffer(&self.device, &self.queue);
                     if key.phase != 0 {
-                        self.scrolled3d.insert(key, (uniform.clone(), u, state));
+                        self.scrolled3d
+                            .insert(key, (uniform.clone(), u, (state, None)));
                     }
                     &uniform
                 }
@@ -8596,9 +8615,13 @@ impl PcRenderer {
                     let loaded = |s: SpriteId| self.sprites.contains_key(&s.0);
                     let base = layers::LayerUniform::of(l, loaded);
                     let repeats = self.layer_phases.repeats(key.phase);
-                    uniform = base.scrolled(repeats).buffer(&self.device, &self.queue);
+                    let line = self.layer_phases.line(key.phase);
+                    uniform = base
+                        .scrolled(repeats)
+                        .tide(line)
+                        .buffer(&self.device, &self.queue);
                     if key.phase != 0 {
-                        let kept = (uniform.clone(), base, repeats);
+                        let kept = (uniform.clone(), base, (repeats, line));
                         self.scrolled3d.insert(key, kept);
                     }
                     &uniform
@@ -8633,6 +8656,7 @@ impl PcRenderer {
                 let m = &s.set.maps;
                 MapBind {
                     views: [m.normal, m.orm, m.height].map(|id| layer_view(Some(id))),
+                    fourth: Some(layer_view(surface.and_then(|l| l.fourth).map(|t| t.sprite))),
                     // Filtered and from their chains whatever the base asks
                     // for, over its edges as it goes.
                     sampler: match (key.wrap != TexWrap::Repeat, chains) {
@@ -8653,6 +8677,7 @@ impl PcRenderer {
                 let dirt = loaded.palette().dirt();
                 Some(MapBind {
                     views: [color, normals, layer_view(dirt)],
+                    fourth: None,
                     sampler: lbind.sampler,
                     params: &loaded.uniform,
                 })
@@ -8674,10 +8699,11 @@ impl PcRenderer {
         } else if key.phase != 0
             && let Some((buf, base, at)) = self.scrolled3d.get_mut(&key)
         {
-            // Another repeat since this group last drew.
+            // Another repeat since this group last drew, or another water.
             let repeats = self.layer_phases.repeats(key.phase);
-            if *at != repeats {
-                *at = repeats;
+            let line = self.layer_phases.line(key.phase);
+            if *at != (repeats, line) {
+                *at = (repeats, line);
                 let toon_surf = toon_of(&self.toons, key.layers);
                 let u = match liquid_of(&self.liquids, key.layers) {
                     // Another moment of the liquid.
@@ -8689,7 +8715,7 @@ impl PcRenderer {
                     None if let Some(t) = toon_surf => {
                         layers::LayerUniform::toon(t, layers::LayerPhases::toon_fog(repeats))
                     }
-                    None => base.scrolled(repeats),
+                    None => base.scrolled(repeats).tide(line),
                 };
                 self.queue.write_buffer(buf, 0, bytemuck::bytes_of(&u));
             }
@@ -10667,6 +10693,28 @@ impl PcRenderer {
         self.quality.surface.unwrap_or_default()
     }
 
+    /// The slot of `set` in the renderer's table of layers, one per value.
+    fn intern_layers(&mut self, set: &trino_core::SurfaceLayers) -> trino_core::LayersId {
+        use trino_core::LayersId;
+        if let Some(&k) = self.layer_slots.get(set) {
+            return LayersId(k);
+        }
+        if self.layer_sets.len() >= LayersId::MAX {
+            return LayersId::NONE;
+        }
+        self.layer_sets.push(*set);
+        let k = self.layer_sets.len() as u16;
+        self.layer_slots.insert(*set, k);
+        LayersId(k)
+    }
+
+    /// The waterline a draw of the layers `id` names shows: a surface's
+    /// whose layers wet, in a frame that has one.
+    fn tide_of(&self, id: trino_core::LayersId, surface: bool) -> Option<f32> {
+        let wets = surface && layer_set(&self.layer_sets, id.0).is_some_and(|l| l.wets);
+        self.waterline.filter(|_| wets)
+    }
+
     /// `params` as the paths any draw takes read them: where they name a
     /// surface with maps, its layers in its place, and the surface when this
     /// draw can shade with it. Not at the quality that leaves them out, nor
@@ -10688,7 +10736,11 @@ impl PcRenderer {
         let layers = trino_core::LayersId(set.map_or(0, |s| s.layers));
         let orm = set.is_some_and(|s| self.sprites.contains_key(&s.set.maps.orm.0));
         // (A palette alone is no maps: its own draw reads it, `palette_of`.)
-        let shades = set.is_some_and(|s| !s.set.maps.is_none() || s.set.parallax.is_some())
+        // (A fourth slot, a projected one and the waterline are the surface
+        // path's alone.)
+        let extended = layer_set(&self.layer_sets, layers.0).is_some_and(|l| l.is_extended());
+        let shades = set
+            .is_some_and(|s| !s.set.maps.is_none() || s.set.parallax.is_some() || extended)
             && self.surface_level() != trino_core::SurfaceSetting::Off
             && params.water.is_none()
             && params.shading != trino_core::Shading::Unlit
@@ -11289,6 +11341,7 @@ impl Renderer for PcRenderer {
         self.base_lit = 0;
         self.water_state = WaterState::NONE;
         self.layer_phases.begin_frame();
+        self.waterline = None;
         self.water_sets.clear();
         self.shadows.clear();
         self.shadow_game = None;
@@ -11798,16 +11851,12 @@ impl Renderer for PcRenderer {
         if !self.caps.surface_layers {
             return LayersId::NONE;
         }
-        if let Some(&k) = self.layer_slots.get(set) {
-            return LayersId(k);
+        // A fourth slot, a projected one or the waterline: the surface
+        // path's.
+        if set.is_extended() && self.caps.surface_maps {
+            return self.surface(&trino_core::Surface::NONE.with_layers(*set));
         }
-        if self.layer_sets.len() >= LayersId::MAX {
-            return LayersId::NONE;
-        }
-        self.layer_sets.push(*set);
-        let k = self.layer_sets.len() as u16;
-        self.layer_slots.insert(*set, k);
-        LayersId(k)
+        self.intern_layers(set)
     }
 
     fn liquid(&mut self, liquid: &trino_core::Liquid) -> trino_core::LayersId {
@@ -11857,8 +11906,9 @@ impl Renderer for PcRenderer {
             return *id;
         }
         let layers = match &surface.layers {
-            Some(l) => self.surface_layers(l),
-            None => LayersId::NONE,
+            // (Where layers are drawn: `surface_layers`' rule.)
+            Some(l) if self.caps.surface_layers => self.intern_layers(l),
+            _ => LayersId::NONE,
         };
         // (Not on the console profiles, which draw what the consoles do.)
         if !self.caps.surface_maps || surface.is_plain() {
@@ -11940,6 +11990,10 @@ impl Renderer for PcRenderer {
             return;
         }
         self.shadows.set_receivers(receivers);
+    }
+
+    fn set_waterline(&mut self, line: Option<f32>) {
+        self.waterline = line.filter(|y| y.is_finite());
     }
 
     fn set_water(&mut self, time: f32, ripples: &[Ripple]) {
@@ -12144,9 +12198,11 @@ impl Renderer for PcRenderer {
         // GPU; the console profiles tessellate here, as the consoles do.
         let native = self.profile.is_native();
         let time = self.water_state.time;
-        let phase = match liquid {
-            Some(l) => self.layer_phases.liquid(params.layers, time, l.linear),
-            None => self.layer_phases.slot(params, time),
+        let tide = self.tide_of(params.layers, surface.is_some());
+        let phase = match (liquid, tide) {
+            (Some(l), _) => self.layer_phases.liquid(params.layers, time, l.linear),
+            (None, Some(line)) => self.layer_phases.tide(params, time, line),
+            (None, None) => self.layer_phases.slot(params, time),
         };
         let texkey = texture.map(|t| TexKey::model(t.0, params, self.tex_filter).scrolled(phase));
         if let Some(w) = params.water {
@@ -12364,7 +12420,8 @@ impl Renderer for PcRenderer {
             .filter(|_| texture.is_some() && self.caps.surface_layers && palette.is_none());
         let relief = layers.is_some_and(|l| l.relief_mm > 0);
         // The mesh's colors weigh the layers instead of tinting.
-        let whole = liquid.is_some_and(|l| l.painted);
+        let whole = liquid.is_some_and(|l| l.painted)
+            || layers.is_some_and(|l| l.vertex_weights && l.fourth.is_some());
         let painted = whole || layers.is_some_and(|l| l.vertex_weights);
         let swell = liquid
             .and_then(|l| l.swell)
@@ -13049,7 +13106,9 @@ impl Renderer for PcRenderer {
                     None => (i.params(params, palettes), None, false),
                 };
                 let p = ModelParams { layers, ..p };
-                let whole = liquid.is_some_and(|l| l.painted);
+                let whole = liquid.is_some_and(|l| l.painted)
+                    || layer_set(&self.layer_sets, p.layers.0)
+                        .is_some_and(|l| l.vertex_weights && l.fourth.is_some());
                 let own_colors = mesh;
                 let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
                 let unlit = p.shading == trino_core::Shading::Unlit;
@@ -13169,12 +13228,14 @@ impl Renderer for PcRenderer {
                     let inst = gpu_tnl::swelling_instance(inst, swells);
                     let time = self.water_state.time;
                     let toon = ramp && lit;
+                    let tide = self.tide_of(p.layers, surface.is_some());
                     let phase = match liquid {
                         Some(l) => self.layer_phases.liquid(p.layers, time, l.linear),
                         None if toon => {
                             let fog = Some(self.light.fog).filter(|f| f.enabled());
                             (self.layer_phases).toon(p.layers, fog.map(|f| f.color))
                         }
+                        None if let Some(line) = tide => self.layer_phases.tide(&p, time, line),
                         None => self.layer_phases.slot(&p, time),
                     };
                     let key = if toon {

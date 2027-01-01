@@ -55,7 +55,7 @@ impl Fill {
     fn pixel(self, [lit_by, eye, to_sun, flat]: [&str; 4]) -> String {
         let call = match self {
             Fill::Maps => {
-                format!("surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, {eye}, {to_sun})")
+                format!("surf_pixel(in.uv, in.world, in.normal, in.weights, {eye}, {to_sun})")
             }
             Fill::Palette => {
                 format!("pal_pixel(in.uv, in.world, in.normal, in.weights, u32({flat} + 0.5))")
@@ -128,7 +128,7 @@ fn linear_patched(source: &str, fill: Fill) -> String {
             ),
             (
                 "max(f32(packed & 255u) / 255.0, wet * 0.9)",
-                "max(surf_or(sp.gloss, f32(packed & 255u) / 255.0), wet * 0.9)",
+                "max(surf_gloss(sp.gloss, f32(packed & 255u) / 255.0), wet * 0.9)",
             ),
             ("var visible = 1.0;", "var visible = sp.self_shadow;"),
             (
@@ -224,7 +224,7 @@ pub(crate) fn tri_base_wgsl(webgl2: bool, fill: Fill) -> String {
             ),
             (
                 "max(in.params.x, wet * 0.9)",
-                "max(surf_or(surf_shine.x, in.params.x), wet * 0.9)",
+                "max(surf_gloss(surf_shine.x, in.params.x), wet * 0.9)",
             ),
         ],
     ) + fill.wgsl()
@@ -277,7 +277,7 @@ pub(crate) fn mesh_base_wgsl(fill: Fill) -> String {
             ),
             (
                 "max(in.params.x, wet * 0.9)",
-                "max(surf_or(sp.gloss, in.params.x), wet * 0.9)",
+                "max(surf_gloss(sp.gloss, in.params.x), wet * 0.9)",
             ),
         ],
     ) + fill.wgsl()
@@ -382,7 +382,7 @@ impl SurfUniform {
             size: [height.0 as f32, height.1 as f32, 0.0, 0.0],
             a3: [0.0; 4],
             b3: [0.0; 4],
-            proj: [0.0; 4],
+            proj: projections(layers),
             water: [0.0; 4],
         }
     }
@@ -399,16 +399,28 @@ impl SurfUniform {
     }
 }
 
+/// `Projection::code` of each slot, the fourth last.
+fn projections(layers: Option<&SurfaceLayers>) -> [f32; 4] {
+    let Some(l) = layers else {
+        return [0.0; 4];
+    };
+    let [a, b, c] = l.layers;
+    [a, b, c, l.fourth].map(|s| s.map_or(0.0, |s| s.projection.code() as f32))
+}
+
 /// The maps' places in the group.
 pub(super) const MAP_BINDINGS: [u32; 3] = [10, 11, 12];
 pub(super) const PARAMS_BINDING: u32 = 13;
 pub(super) const SAMPLER_BINDING: u32 = 15;
+/// The fourth slot's picture, in a surface's layout only.
+pub(super) const LAYER3_BINDING: u32 = 14;
 
 /// The textures' layout of a draw with a surface: every other 3D draw's
 /// entries, and the maps.
 pub(super) fn surf_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let mut entries = super::tex3d_entries().to_vec();
     entries.extend(MAP_BINDINGS.map(super::tex_entry));
+    entries.push(super::tex_entry(LAYER3_BINDING));
     entries.push(uniform_entry(SurfUniform::SIZE));
     entries.push(super::sampler_entry(SAMPLER_BINDING));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

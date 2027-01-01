@@ -69,28 +69,73 @@ fn shown(c: [u8; 4], slot: u8, params: &ModelParams, mean: [u8; 3]) -> [u8; 4] {
     out
 }
 
-/// The mean color of a texture, weighted by alpha; white when it can't be
-/// read.
-fn mean_of(input: &Input<'_, '_>, id: u32, seen: &mut BTreeMap<u32, [u8; 3]>) -> [u8; 3] {
-    *seen.entry(id).or_insert_with(|| {
-        let pixels = texture_source(input.req, id)
-            .and_then(|b| crate::bake::decode_png_bytes(&b, "texture").ok());
-        let Some((_, _, rgba)) = pixels else {
-            return [255; 3];
-        };
-        let (mut sum, mut weight) = ([0u64; 3], 0u64);
-        for p in rgba.as_chunks::<4>().0 {
-            let a = p[3] as u64;
-            for k in 0..3 {
-                sum[k] += p[k] as u64 * a;
-            }
-            weight += a;
-        }
-        match weight {
-            0 => [255; 3],
-            w => sum.map(|s| ((s + w / 2) / w) as u8),
-        }
+/// A texture's pixels: width, height, RGBA. `None` when it can't be read.
+type Picture = Option<(u32, u32, Vec<u8>)>;
+
+fn picture<'a>(
+    input: &Input<'_, '_>,
+    id: u32,
+    seen: &'a mut BTreeMap<u32, Picture>,
+) -> &'a Picture {
+    seen.entry(id).or_insert_with(|| {
+        texture_source(input.req, id)
+            .and_then(|b| crate::bake::decode_png_bytes(&b, "texture").ok())
     })
+}
+
+/// The color a face shows of `picture`, weighted by alpha: sampled over the
+/// face's own coordinates, so a trim sheet's or an atlas's parts keep apart.
+/// White where there is nothing to read.
+fn face_color(picture: &(u32, u32, Vec<u8>), uv: [[f32; 2]; 3]) -> [u8; 3] {
+    const STEPS: u32 = 8;
+    let (w, h, rgba) = picture;
+    let (mut sum, mut weight) = ([0u64; 3], 0u64);
+    for i in 0..STEPS {
+        for j in 0..STEPS - i {
+            let a = (i as f32 + 1.0 / 3.0) / STEPS as f32;
+            let b = (j as f32 + 1.0 / 3.0) / STEPS as f32;
+            let at: [f32; 2] = std::array::from_fn(|k| {
+                uv[0][k] + (uv[1][k] - uv[0][k]) * a + (uv[2][k] - uv[0][k]) * b
+            });
+            let texel = |v: f32, n: u32| (((v - v.floor()) * n as f32) as u32).min(n - 1);
+            let o = (texel(at[1], *h) * w + texel(at[0], *w)) as usize * 4;
+            let Some(p) = rgba.get(o..o + 4) else {
+                continue;
+            };
+            for k in 0..3 {
+                sum[k] += p[k] as u64 * p[3] as u64;
+            }
+            weight += p[3] as u64;
+        }
+    }
+    match weight {
+        0 => [255; 3],
+        n => sum.map(|s| ((s + n / 2) / n) as u8),
+    }
+}
+
+/// Per vertex, the mean of [`face_color`] over the faces that use it.
+fn texture_colors(picture: &Picture, uvs: &[[f32; 2]], indices: &[u32], n: usize) -> Vec<[u8; 3]> {
+    let Some(picture) = picture.as_ref().filter(|_| uvs.len() == n) else {
+        return vec![[255; 3]; n];
+    };
+    let mut sums = vec![([0u32; 3], 0u32); n];
+    for t in indices.as_chunks::<3>().0 {
+        let color = face_color(picture, t.map(|i| uvs[i as usize]));
+        for &i in t {
+            let (sum, count) = &mut sums[i as usize];
+            for k in 0..3 {
+                sum[k] += color[k] as u32;
+            }
+            *count += 1;
+        }
+    }
+    sums.into_iter()
+        .map(|(sum, count)| match count {
+            0 => [255; 3],
+            n => sum.map(|s| ((s + n / 2) / n) as u8),
+        })
+        .collect()
 }
 
 /// Add what a static item shows from afar to the soup.
@@ -100,7 +145,7 @@ fn gather(
     item: &DrawItem,
     pivot: Vec3,
     sources: &mut Sources,
-    means: &mut BTreeMap<u32, [u8; 3]>,
+    pictures: &mut BTreeMap<u32, Picture>,
 ) {
     let Some((_, model)) = &item.model else {
         return;
@@ -143,16 +188,22 @@ fn gather(
                 .and_then(|s| s.texture);
             params.texture.map(|t| t.0).or(own).or(source.data.texture)
         };
-        let mean = texture.map_or([255; 3], |t| mean_of(input, t, means));
         let part = baked(
             source,
             sub,
             &item.matrix,
             pivot,
             input.req.target,
-            false,
+            texture.is_some(),
             true,
         );
+        let sampled = match texture {
+            Some(t) => {
+                let picture = picture(input, t, pictures);
+                texture_colors(picture, &part.uvs, &part.indices, part.positions.len())
+            }
+            None => vec![[255; 3]; part.positions.len()],
+        };
         // (Where layers take the vertex colors as weights, they are no color.)
         let weights = surface_of(item, sub)
             .and_then(|s| s.layers)
@@ -161,7 +212,7 @@ fn gather(
         for (i, &c) in part.colors.iter().enumerate() {
             let c = if weights { [255; 4] } else { c };
             let slot = part.slots.get(i).copied().unwrap_or(0);
-            soup.colors.push(shown(c, slot, &params, mean));
+            soup.colors.push(shown(c, slot, &params, sampled[i]));
         }
         soup.positions.extend(part.positions);
         soup.normals.extend(part.normals);
@@ -323,7 +374,7 @@ fn generate_one(
     root: u32,
     wanted: Option<f32>,
     sources: &mut Sources,
-    means: &mut BTreeMap<u32, [u8; 3]>,
+    pictures: &mut BTreeMap<u32, Picture>,
 ) -> Result<(GenModel, GenNode, Switch, String), String> {
     let resolved = input.resolved;
     let req = input.req;
@@ -335,7 +386,7 @@ fn generate_one(
     for member in resolved.items.iter().filter(|i| under(i)) {
         if member.art.as_ref().is_some_and(|a| a.fixed) && member.model.is_some() {
             members += 1;
-            gather(&mut soup, input, member, pivot, sources, means);
+            gather(&mut soup, input, member, pivot, sources, pictures);
         }
     }
     let name = &item.name;
@@ -492,7 +543,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         ..StageReport::default()
     };
     let mut sources = Sources::default();
-    let mut means = BTreeMap::new();
+    let mut pictures = BTreeMap::new();
     let mut nodes = Vec::new();
     for (root, proxy) in roots {
         let item = &resolved.items[root as usize];
@@ -535,7 +586,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             ProxyDef::At(d) => Some(*d),
             _ => None,
         };
-        match generate_one(input, root, wanted, &mut sources, &mut means) {
+        match generate_one(input, root, wanted, &mut sources, &mut pictures) {
             Ok((model, mut node, switch, said)) => {
                 report.decisions.push(said);
                 report.draws_after += 1;
@@ -551,4 +602,22 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     }
     out.nodes.extend(nodes);
     out.report.stages.push(report);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_face_takes_the_colors_its_coordinates_show() {
+        // A trim sheet: red on the left, blue on the right.
+        let sheet = (2, 1, vec![200, 0, 0, 255, 0, 0, 200, 255]);
+        let left = [[0.0, 0.0], [0.49, 0.0], [0.0, 1.0]];
+        let right = left.map(|[u, v]| [u + 0.5, v]);
+        assert_eq!(face_color(&sheet, left), [200, 0, 0]);
+        assert_eq!(face_color(&sheet, right), [0, 0, 200]);
+        let uvs: Vec<[f32; 2]> = [left, right].concat();
+        let colors = texture_colors(&Some(sheet), &uvs, &[0, 1, 2, 3, 4, 5], 6);
+        assert_eq!((colors[0], colors[5]), ([200, 0, 0], [0, 0, 200]));
+    }
 }

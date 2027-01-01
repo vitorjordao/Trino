@@ -27,8 +27,8 @@ use super::cvd::CvdKind;
 use super::family::{Family, Filler};
 use super::{MSAA_SAMPLES, SCENE_PIPES, WATER_PIPES, WaterGpu, scene_pipelines, upscale};
 use super::{
-    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cvd, depth_blit, gpu_tnl,
-    lamp_map, linear, post, shadow, shadow_map, stereo, toon,
+    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cascades, cvd, depth_blit,
+    gpu_tnl, lamp_map, linear, post, shadow, shadow_map, stereo, toon,
 };
 use web_time::Instant;
 
@@ -46,6 +46,11 @@ pub(crate) enum JobKind {
     Ao(bool),
     /// The shadow map's light and composite pipelines (`true`: MSAA).
     ShadowMap(bool),
+    /// The composite over cascades (ADR 0135): into the post stack's scene
+    /// (first `true`), over the multisampled depth (second).
+    Cascades(bool, bool),
+    /// The cascades' atlas: its light and clear pipelines.
+    CascadeAtlas,
     /// The atmosphere's passes (ADR 0048): over the HDR scene (first
     /// `true`) or the 8-bit one, over the multisampled depth (second).
     Atmosphere(bool, bool),
@@ -89,6 +94,8 @@ pub(crate) enum JobKind {
 pub(crate) enum Effect {
     Ao,
     ShadowMap,
+    /// The composite over cascades.
+    Cascades,
     Atmosphere,
 }
 
@@ -101,12 +108,14 @@ impl JobKind {
             JobKind::Atmosphere(hdr, _) | JobKind::Blend(_, hdr, _) => hdr,
             JobKind::Linear(v) => v.hdr,
             JobKind::Toon(v) => v.hdr,
+            JobKind::Cascades(hdr, _) => hdr,
             // (Named one by one: a new kind has to say.)
             JobKind::Scene
             | JobKind::MsScene
             | JobKind::ShadowPipes(_)
             | JobKind::Ao(_)
             | JobKind::ShadowMap(_)
+            | JobKind::CascadeAtlas
             | JobKind::Upscale
             | JobKind::DepthBlit
             | JobKind::Cvd(..)
@@ -135,6 +144,8 @@ impl JobKind {
             // (Named one by one: a new kind has to say.)
             JobKind::Ao(_)
             | JobKind::ShadowMap(_)
+            | JobKind::Cascades(..)
+            | JobKind::CascadeAtlas
             | JobKind::Atmosphere(..)
             | JobKind::Upscale
             | JobKind::DepthBlit
@@ -165,6 +176,10 @@ pub(crate) enum Built {
     ShadowPipes(u32, Box<shadow::ShadowPipes>),
     Ao(bool, Box<ao::AoPass>),
     ShadowMap(bool, Box<shadow_map::MapPass>),
+    Cascades(Box<shadow_map::CascadeMap>),
+    CascadeAtlas(Box<cascades::Atlas>),
+    /// For the composite of these samples and color format.
+    OverCascades(bool, wgpu::TextureFormat, Box<blend::Over>),
     Atmosphere(bool, bool, Box<atmosphere::AtmosPass>),
     Upscale(Box<upscale::Upscale>),
     DepthBlit(Box<depth_blit::DepthBlit>),
@@ -301,6 +316,15 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 i.webgl2 && !ms,
             )),
         ),
+        JobKind::Cascades(hdr, ms) => Built::Cascades(Box::new(shadow_map::CascadeMap::new(
+            d,
+            ms,
+            i.webgl2 && !ms,
+            if hdr { i.float } else { OFFSCREEN_FORMAT },
+        ))),
+        JobKind::CascadeAtlas => {
+            Built::CascadeAtlas(Box::new(cascades::Atlas::new(d, &i.tnl_groups[1])))
+        }
         JobKind::Atmosphere(hdr, ms) => Built::Atmosphere(
             hdr,
             ms,
@@ -356,7 +380,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         }
         JobKind::Linear(v) => {
             let src = (i.linear.as_ref()).expect("planned only with the linear tier asked for");
-            let shaders = src.shaders(d, v.terms, v.lamps);
+            let shaders = src.shaders(d, v.terms, v.maps);
             Built::Linear(
                 v,
                 Box::new(src.build(d, &shaders, v.format(i.float), v.samples())),
@@ -375,6 +399,10 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 Effect::Ao => Built::OverAo(ms, Box::new(ao::over(d, ms, webgl2, i.float))),
                 Effect::ShadowMap => {
                     Built::OverShadowMap(ms, Box::new(shadow_map::over(d, ms, webgl2, i.float)))
+                }
+                Effect::Cascades => {
+                    let over = shadow_map::over_cascades(d, ms, webgl2, i.float);
+                    Built::OverCascades(ms, i.float, Box::new(over))
                 }
                 Effect::Atmosphere => {
                     Built::OverAtmosphere(ms, Box::new(atmosphere::over(d, ms, webgl2, i.float)))

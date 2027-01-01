@@ -15,8 +15,9 @@ use trino_core::math3d::Mat34;
 use trino_core::{Color, ShadowSetting};
 
 use super::batch::TexKey;
+use super::cascades::CascadeFrame;
 
-const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The binding of the map's comparison sampler (after the WebGL2 depth
 /// sampler at [`super::NEAREST_DEPTH_BINDING`]'s 3).
@@ -106,6 +107,9 @@ pub struct MapUniform {
     /// [`trino_core::ShadowSettings::normal_bias`]: the casters moved, so a
     /// receiver looks from where it is.
     pub normal_bias: f32,
+    /// The maps the picture reads when there is more than one (ADR 0135);
+    /// [`fit`](Self::fit) and [`map_size`](Self::map_size) are the first's.
+    pub cascades: Option<CascadeFrame>,
 }
 
 impl MapUniform {
@@ -181,6 +185,62 @@ impl MapUniform {
             b[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
         b
+    }
+}
+
+/// Bytes of the cascade composite's params: [`MapUniform`]'s, the count and
+/// the paint flag, then each map's six rows.
+const CASCADE_BYTES: usize = 208 + 4 * 96;
+
+impl MapUniform {
+    /// The params of the composite over `frame`'s maps.
+    fn cascade_bytes(&self, frame: &CascadeFrame) -> [u8; CASCADE_BYTES] {
+        let mut b = [0u8; CASCADE_BYTES];
+        b[..192].copy_from_slice(&self.bytes());
+        b[192..196].copy_from_slice(&(frame.count as u32).to_le_bytes());
+        b[196..200].copy_from_slice(&(frame.paint as u32).to_le_bytes());
+        for i in 0..frame.count {
+            for (k, v) in self.cascade_rows(frame, i).iter().enumerate() {
+                let at = 208 + i * 96 + k * 4;
+                b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        b
+    }
+
+    /// Map `i`'s six rows, as both composites read them (`Cascade` in
+    /// shadow_cascades.wgsl, `SunCascade` in linear_cascades.wgsl).
+    pub(super) fn cascade_rows(&self, frame: &CascadeFrame, i: usize) -> [f32; 24] {
+        let (cols, rows) = trino_core::shadow_cascades::atlas(frame.count);
+        let (w, h) = (1.0 / cols as f32, 1.0 / rows as f32);
+        let fit = &frame.fits[i];
+        let (offset, across) = if self.normal_bias > 0.0 {
+            (0.0, fit.across())
+        } else {
+            (fit.texel, 0.0)
+        };
+        let spacing = (1.0 + self.softness as f32 / 255.0 * 1.5) / frame.tile as f32;
+        let mut f = [0.0; 24];
+        for (k, v) in fit.matrix.m.iter().flatten().enumerate() {
+            f[k] = *v;
+        }
+        let growth = self.soft_growth * 0.25 / fit.radius;
+        let (x, y) = ((i as u32 % cols) as f32 * w, (i as u32 / cols) as f32 * h);
+        f[12..].copy_from_slice(&[
+            offset,
+            fit.texel / fit.depth,
+            spacing,
+            across,
+            growth,
+            fit.depth,
+            frame.splits.end[i],
+            frame.splits.start[i],
+            x,
+            y,
+            w,
+            h,
+        ]);
+        f
     }
 }
 
@@ -365,13 +425,13 @@ impl CasterTris {
 }
 
 /// A `size`² depth map.
-pub(super) fn map_texture(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
+pub(super) fn map_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("trino-shadow-map"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -400,6 +460,7 @@ pub(super) fn compare_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 pub(super) struct LightPass {
     params: wgpu::Buffer,
     group: wgpu::BindGroup,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     cutout_pipeline: wgpu::RenderPipeline,
     /// The map and its size.
@@ -544,6 +605,7 @@ impl LightPass {
         LightPass {
             params: light_params,
             group: light_group,
+            bgl: light_bgl,
             pipeline: light,
             cutout_pipeline,
             map: None,
@@ -569,13 +631,10 @@ impl LightPass {
     ) -> (u32, bool) {
         let fresh = self.map.as_ref().is_none_or(|(s, _)| *s != size);
         if fresh {
-            self.map = Some((size, map_texture(device, size)));
+            self.map = Some((size, map_texture(device, (size, size))));
         }
         let (_, map) = self.map.as_ref().expect("made above");
-        let mut rows = [0u8; 48];
-        for (i, v) in matrix.m.iter().flatten().enumerate() {
-            rows[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-        }
+        let rows = matrix_bytes(matrix);
         queue.write_buffer(&self.params, 0, &rows);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -593,31 +652,238 @@ impl LightPass {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &self.group, &[]);
-            if !casters.solid.is_empty() {
-                pass.set_pipeline(&self.pipeline);
-            }
-            for (verts, run) in &casters.solid {
-                pass.set_vertex_buffer(0, verts.slice(..));
-                pass.draw(run.clone(), 0..1);
-            }
-            if !casters.cut.is_empty() {
-                pass.set_pipeline(&self.cutout_pipeline);
-            }
-            for (texture, verts, run) in &casters.cut {
-                pass.set_bind_group(1, *texture, &[]);
-                pass.set_vertex_buffer(0, verts.slice(..));
-                pass.draw(run.clone(), 0..1);
-            }
+            self.draw(&mut pass, &self.group, casters);
         }
         (rows.len() as u32, fresh)
     }
+
+    /// A matrix's buffer and its group for [`draw`](Self::draw): one for
+    /// each map of an atlas.
+    pub(super) fn matrix_group(&self, device: &wgpu::Device) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-shadow-light"),
+            size: 48,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("trino-shadow-light-bg"),
+            layout: &self.bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        (buffer, group)
+    }
+
+    /// Draw `casters` from the light of `group`'s matrix into `pass`.
+    pub(super) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        group: &wgpu::BindGroup,
+        casters: &Draws<'_>,
+    ) {
+        pass.set_bind_group(0, group, &[]);
+        if !casters.solid.is_empty() {
+            pass.set_pipeline(&self.pipeline);
+        }
+        for (verts, run) in &casters.solid {
+            pass.set_vertex_buffer(0, verts.slice(..));
+            pass.draw(run.clone(), 0..1);
+        }
+        if !casters.cut.is_empty() {
+            pass.set_pipeline(&self.cutout_pipeline);
+        }
+        for (texture, verts, run) in &casters.cut {
+            pass.set_bind_group(1, *texture, &[]);
+            pass.set_vertex_buffer(0, verts.slice(..));
+            pass.draw(run.clone(), 0..1);
+        }
+    }
+}
+
+/// A light pass's `Light` uniform: the matrix's three rows.
+pub(super) fn matrix_bytes(matrix: &Mat34) -> [u8; 48] {
+    let mut rows = [0u8; 48];
+    for (i, v) in matrix.m.iter().flatten().enumerate() {
+        rows[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    rows
 }
 
 /// `shadow_map.wgsl` for the scene depth it reads (ao.rs), then the map's
 /// type.
 pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
-    let source = include_str!("shadow_map.wgsl");
+    rewrite(include_str!("shadow_map.wgsl"), multisampled, webgl2)
+}
+
+/// The composite over cascades (ADR 0135): shadow_map.wgsl, its params grown
+/// by each map's, and shadow_cascades.wgsl with its `fs_cascades`.
+pub(crate) fn cascade_wgsl(multisampled: bool, webgl2: bool) -> String {
+    let base = include_str!("shadow_map.wgsl");
+    assert!(base.contains(PARAMS_END), "MapParams' end moved");
+    let source = base.replace(PARAMS_END, CASCADE_PARAMS_END)
+        + include_str!("cascade_color.wgsl")
+        + include_str!("shadow_cascades.wgsl");
+    rewrite(&source, multisampled, webgl2)
+}
+
+/// [`cascade_wgsl`] with the composite over a scene of linear light.
+pub(crate) fn over_cascade_wgsl(multisampled: bool, webgl2: bool) -> String {
+    let entry = ("fs_cascades", "fs_over_cascades", super::blend::Sum::Alpha);
+    super::blend::over_wgsl(&cascade_wgsl(multisampled, webgl2), &[entry])
+}
+
+/// The last member of `MapParams`, and what cascades add after it.
+const PARAMS_END: &str = "    depth: f32,\n};";
+const CASCADE_PARAMS_END: &str = "    depth: f32,\n    count: u32,\n    paint: u32,\n    \
+     cascades: array<Cascade, 4>,\n};";
+
+/// The composite over cascades (ADR 0135), built by the first frame that
+/// splits the sun's map, or by a warm-up's worker.
+pub(super) struct CascadeMap {
+    composite: wgpu::RenderPipeline,
+    bgl: wgpu::BindGroupLayout,
+    params: wgpu::Buffer,
+    compare: wgpu::Sampler,
+    /// WebGL2's reads of the depths.
+    nearest: Option<wgpu::Sampler>,
+    /// Over the atlas of this serial number and this scene depth.
+    group: Option<((u64, wgpu::TextureView), wgpu::BindGroup)>,
+    /// `multisampled`, `webgl2`.
+    kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
+    over: Option<super::blend::Over>,
+}
+
+impl CascadeMap {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        multisampled: bool,
+        webgl2: bool,
+        format: wgpu::TextureFormat,
+    ) -> CascadeMap {
+        let source = cascade_wgsl(multisampled, webgl2);
+        let shader = super::blend::module(device, "trino-shadow-cascades", source);
+        let bgl = layout_entries(device, multisampled, webgl2);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("trino-shadow-cascades-layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        CascadeMap {
+            composite: composite_pipeline(device, &shader, &layout, "fs_cascades", format),
+            bgl,
+            params: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-shadow-cascades-params"),
+                size: CASCADE_BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            compare: compare_sampler(device),
+            nearest: webgl2.then(|| {
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some("trino-shadow-map-nearest"),
+                    ..Default::default()
+                })
+            }),
+            group: None,
+            kind: (multisampled, webgl2),
+            format,
+            over: None,
+        }
+    }
+
+    /// Whether it is the composite for a depth of these samples and a scene
+    /// color of `format`.
+    pub(super) fn is_for(&self, multisampled: bool, format: wgpu::TextureFormat) -> bool {
+        self.kind.0 == multisampled && self.format == format
+    }
+
+    /// Both are the composite of one target.
+    pub(super) fn is_for_same(&self, other: &CascadeMap) -> bool {
+        self.is_for(other.kind.0, other.format)
+    }
+
+    /// Let go of what it bound.
+    pub(super) fn invalidate(&mut self) {
+        self.group = None;
+    }
+
+    /// Take the composite over a linear scene built ahead.
+    pub(super) fn adopt_over(&mut self, built: super::blend::Over) {
+        self.over.get_or_insert(built);
+    }
+
+    pub(super) fn has_over(&self) -> bool {
+        self.over.is_some()
+    }
+
+    /// Composite `frame`'s maps, already drawn into the atlas `map` of serial
+    /// number `serial`, into `color` over `depth` (`under` as
+    /// [`MapPass::encode`]'s). Returns the bytes uploaded.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &CascadeFrame,
+        (map, serial): (&wgpu::TextureView, u64),
+        depth: &wgpu::TextureView,
+        color: &wgpu::TextureView,
+        under: Option<&wgpu::TextureView>,
+        params: &MapUniform,
+        zone: super::gpu_zones::Mark<'_>,
+    ) -> u32 {
+        let stale = (self.group.as_ref()).is_none_or(|((s, d), _)| *s != serial || d != depth);
+        if stale {
+            let group = composite_group(
+                device,
+                &self.bgl,
+                &self.params,
+                depth,
+                map,
+                &self.compare,
+                self.nearest.as_ref(),
+            );
+            self.group = Some(((serial, depth.clone()), group));
+        }
+        let bytes = params.cascade_bytes(frame);
+        queue.write_buffer(&self.params, 0, &bytes);
+        zone(encoder, "shadow apply");
+        let group = &self.group.as_ref().expect("made above").1;
+        if let Some(from) = under {
+            let (ms, webgl2) = self.kind;
+            let format = self.format;
+            let over = self
+                .over
+                .get_or_insert_with(|| over_cascades(device, ms, webgl2, format));
+            over.encode(device, encoder, group, (from, color), params.size);
+        } else {
+            composite_pass(encoder, color, &self.composite, group, params.size);
+        }
+        bytes.len() as u32
+    }
+}
+
+/// [`CascadeMap`]'s composite over a scene of linear light.
+pub(super) fn over_cascades(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+    format: wgpu::TextureFormat,
+) -> super::blend::Over {
+    let bgl = layout_entries(device, multisampled, webgl2);
+    let source = over_cascade_wgsl(multisampled, webgl2);
+    let shader = super::blend::module(device, "trino-shadow-cascades (linear scene)", source);
+    super::blend::Over::new(device, &shader, "fs_over_cascades", &bgl, format)
+}
+
+/// The composite's source for the depth it reads and the platform's map.
+fn rewrite(source: &str, multisampled: bool, webgl2: bool) -> String {
     let source = if multisampled {
         source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
     } else if webgl2 {
@@ -722,6 +988,57 @@ pub(super) fn over(
     super::blend::Over::new(device, &shader, "fs_over_shadow_map", &bgl, format)
 }
 
+/// The fullscreen pass that blends the shadow color over the frame.
+fn composite_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    entry: &'static str,
+    color_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    // The shadow color over the frame by its alpha; the frame's alpha stays.
+    let blend = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::SrcAlpha,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+    };
+    crate::renderer::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some("trino-shadow-map"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_full"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        },
+    )
+}
+
 impl MapPass {
     /// `multisampled`: the scene depth it reads is the MSAA target's
     /// (each pixel's first sample). `tex3d_bgl`: the layout of a model
@@ -740,48 +1057,7 @@ impl MapPass {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
-        // The shadow color over the frame by its alpha; the frame's alpha
-        // stays.
-        let blend = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-        };
-        let composite = crate::renderer::pipes::render(
-            device,
-            wgpu::RenderPipelineDescriptor {
-                label: Some("trino-shadow-map"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_full"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_shadow_map"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: color_format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            },
-        );
+        let composite = composite_pipeline(device, &shader, &layout, "fs_shadow_map", color_format);
         MapPass {
             light: LightPass::new(device, tex3d_bgl),
             params: device.create_buffer(&wgpu::BufferDescriptor {
@@ -805,6 +1081,11 @@ impl MapPass {
     /// group on the next frame.
     pub(super) fn invalidate(&mut self) {
         self.group = None;
+    }
+
+    /// The scene color format it writes.
+    pub(super) fn format(&self) -> wgpu::TextureFormat {
+        self.format
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -847,43 +1128,15 @@ impl MapPass {
         }
         let map = self.light.view().expect("just drawn");
         if self.group.is_none() {
-            let mut entries = vec![
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(depth),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(map),
-                },
-                wgpu::BindGroupEntry {
-                    binding: SAMPLER_BINDING,
-                    resource: wgpu::BindingResource::Sampler(&self.compare),
-                },
-            ];
-            if let Some(s) = &self.nearest {
-                entries.push(wgpu::BindGroupEntry {
-                    binding: super::NEAREST_DEPTH_BINDING.1,
-                    resource: wgpu::BindingResource::Sampler(s),
-                });
-                entries.push(wgpu::BindGroupEntry {
-                    binding: MAP_FLOAT_BINDING,
-                    resource: wgpu::BindingResource::TextureView(map),
-                });
-                entries.push(wgpu::BindGroupEntry {
-                    binding: MAP_NEAREST_BINDING,
-                    resource: wgpu::BindingResource::Sampler(s),
-                });
-            }
-            self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("trino-shadow-map-bg"),
-                layout: &self.bgl,
-                entries: &entries,
-            }));
+            self.group = Some(composite_group(
+                device,
+                &self.bgl,
+                &self.params,
+                depth,
+                map,
+                &self.compare,
+                self.nearest.as_ref(),
+            ));
         }
         let p = params.bytes();
         queue.write_buffer(&self.params, 0, &p);
@@ -898,30 +1151,90 @@ impl MapPass {
             let group = self.group.as_ref().expect("made above");
             over.encode(device, encoder, group, (from, color), params.size);
         } else {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("trino-shadow-map-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let (w, h) = params.size;
-            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-            pass.set_pipeline(&self.composite);
-            pass.set_bind_group(0, self.group.as_ref().expect("made above"), &[]);
-            pass.draw(0..3, 0..1);
+            let group = self.group.as_ref().expect("made above");
+            composite_pass(encoder, color, &self.composite, group, params.size);
         }
         uploaded
     }
+}
+
+/// The composite's group 0 over `params`, the scene's depth and `map`.
+fn composite_group(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    params: &wgpu::Buffer,
+    depth: &wgpu::TextureView,
+    map: &wgpu::TextureView,
+    compare: &wgpu::Sampler,
+    nearest: Option<&wgpu::Sampler>,
+) -> wgpu::BindGroup {
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: params.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::TextureView(depth),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(map),
+        },
+        wgpu::BindGroupEntry {
+            binding: SAMPLER_BINDING,
+            resource: wgpu::BindingResource::Sampler(compare),
+        },
+    ];
+    if let Some(s) = nearest {
+        entries.push(wgpu::BindGroupEntry {
+            binding: super::NEAREST_DEPTH_BINDING.1,
+            resource: wgpu::BindingResource::Sampler(s),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: MAP_FLOAT_BINDING,
+            resource: wgpu::BindingResource::TextureView(map),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: MAP_NEAREST_BINDING,
+            resource: wgpu::BindingResource::Sampler(s),
+        });
+    }
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("trino-shadow-map-bg"),
+        layout: bgl,
+        entries: &entries,
+    })
+}
+
+/// Blend the composite over `color`'s top-left `size`.
+fn composite_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    color: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    group: &wgpu::BindGroup,
+    (w, h): (u32, u32),
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("trino-shadow-map-pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: color,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, group, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 #[cfg(test)]
@@ -988,6 +1301,7 @@ mod tests {
             soft_growth: 0.0,
             fade_distance: 0.0,
             normal_bias: 0.0,
+            cascades: None,
         };
         let b = u.bytes();
         let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());

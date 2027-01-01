@@ -20,6 +20,8 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
+use trino_core::shadow_cascades::MAX_CASCADES;
+
 use super::batch::TexKey;
 use super::shadow_map::{CasterTris, CutShadowVert, Draws};
 
@@ -283,9 +285,9 @@ pub(super) struct SunCasters {
     full: bool,
     /// One caster's triangles (scratch).
     one: CasterTris,
-    /// What the frame draws.
-    solid: Vec<Place>,
-    cut: Vec<(TexKey, Place)>,
+    /// What the frame draws into each map (one without cascades).
+    solid: [Vec<Place>; MAX_CASCADES],
+    cut: [Vec<(TexKey, Place)>; MAX_CASCADES],
 }
 
 impl SunCasters {
@@ -294,8 +296,8 @@ impl SunCasters {
         self.frame += 1;
         self.without = 0;
         self.loose.clear();
-        self.solid.clear();
-        self.cut.clear();
+        self.solid.iter_mut().for_each(Vec::clear);
+        self.cut.iter_mut().for_each(Vec::clear);
         std::mem::swap(&mut self.before, &mut self.now);
         self.now.clear();
         if self.full && self.frame.is_multiple_of(STILL as u64) {
@@ -341,14 +343,31 @@ impl SunCasters {
         hashes
     }
 
-    /// A caster that is another every frame.
-    pub fn loose(&mut self) -> &mut CasterTris {
-        &mut self.loose
+    /// A caster that is another every frame, its triangles by `emit`, into
+    /// the maps of `mask` (bit `i`: map `i`).
+    pub fn loose(&mut self, mask: u8, emit: impl FnOnce(&mut CasterTris)) {
+        let solid = self.loose.solid.len() as u32;
+        let cut = self.loose.cut.len() as u32;
+        emit(&mut self.loose);
+        let solid = solid..self.loose.solid.len() as u32;
+        // (The first run may have grown from one already there.)
+        let runs = self.loose.runs.iter().rev();
+        let runs = runs.take_while(|(_, r)| r.end > cut);
+        for i in maps(mask) {
+            if !solid.is_empty() {
+                self.solid[i].push((None, solid.clone()));
+            }
+            let new = runs
+                .clone()
+                .map(|(t, r)| (*t, (None, r.start.max(cut)..r.end)));
+            self.cut[i].extend(new);
+        }
     }
 
-    /// The caster of `state`, its triangles by `emit` when they aren't there.
-    /// `limit`: the most bytes the kept buffers may take.
-    pub fn add(&mut self, state: &[u32], limit: u64, emit: impl FnOnce(&mut CasterTris)) {
+    /// The caster of `state`, its triangles by `emit` when they aren't there,
+    /// into the maps of `mask`. `limit`: the most bytes the kept buffers may
+    /// take.
+    pub fn add(&mut self, state: &[u32], limit: u64, mask: u8, emit: impl FnOnce(&mut CasterTris)) {
         let hash = self.hasher.hash_one(state);
         let known = self.kept.get_mut(&hash);
         let free = known.is_none();
@@ -358,34 +377,44 @@ impl SunCasters {
             // (Two alike are one: the map can't tell.)
             if k.seen != self.frame {
                 k.seen = self.frame;
-                let solid = k.solid.iter().map(|s| (Some(s.block), s.at.clone()));
-                self.solid.extend(solid);
-                let cut = k.cut.iter();
-                self.cut
-                    .extend(cut.map(|(t, s)| (*t, (Some(s.block), s.at.clone()))));
+                place(&mut self.solid, &mut self.cut, mask, k);
             }
             return;
         }
         let same = self.before.get(&hash).copied().unwrap_or(0);
         if !free || same < STILL {
             self.now.insert(hash, same + 1);
-            emit(&mut self.loose);
+            self.loose(mask, emit);
             return;
         }
         let mut one = std::mem::take(&mut self.one);
         one.clear();
         emit(&mut one);
-        if !self.keep(hash, state, &one, limit) {
+        if !self.keep(hash, state, &one, limit, mask) {
             // No room: it asks again in a while.
             self.full = true;
             self.now
                 .insert(hash, STILL - WAIT - (hash % WAIT as u64) as i32);
-            self.loose.append(&one);
+            self.loose(mask, |out| out.append(&one));
         }
         self.one = one;
     }
 
-    fn keep(&mut self, hash: u64, state: &[u32], tris: &CasterTris, limit: u64) -> bool {
+    /// A caster of `state` no map draws this frame (a kept cascade's): it is
+    /// there all the same, so it isn't let go, and stays as still as it was.
+    pub fn see(&mut self, state: &[u32]) {
+        let hash = self.hasher.hash_one(state);
+        if let Some(k) = self.kept.get_mut(&hash)
+            && *k.state == *state
+        {
+            k.seen = self.frame;
+            return;
+        }
+        let same = self.before.get(&hash).copied().unwrap_or(0);
+        self.now.insert(hash, same + 1);
+    }
+
+    fn keep(&mut self, hash: u64, state: &[u32], tris: &CasterTris, limit: u64, mask: u8) -> bool {
         let mut k = Kept {
             state: state.into(),
             since: self.frame,
@@ -412,30 +441,22 @@ impl SunCasters {
             };
             k.cut.push((*texture, s));
         }
-        let solid = k.solid.iter().map(|s| (Some(s.block), s.at.clone()));
-        self.solid.extend(solid);
-        let cut = k.cut.iter();
-        self.cut
-            .extend(cut.map(|(t, s)| (*t, (Some(s.block), s.at.clone()))));
+        place(&mut self.solid, &mut self.cut, mask, &k);
         self.kept.insert(hash, k);
         true
     }
 
     /// Every caster was added: send what is new. The bytes sent.
     pub fn finish(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> u32 {
-        let l = &self.loose;
-        if !l.solid.is_empty() {
-            self.solid.push((None, 0..l.solid.len() as u32));
-        }
-        let runs = l.runs.iter().map(|(t, r)| (*t, (None, r.clone())));
-        self.cut.extend(runs);
         // Neighbors join: a level kept in one go is one draw.
-        self.solid.sort_unstable_by_key(|(b, r)| (*b, r.start));
-        self.solid.dedup_by(|b, a| joined(&mut a.0, &mut a.1, b));
-        self.cut
-            .sort_unstable_by_key(|(t, (b, r))| (t.group(), *b, r.start));
-        self.cut
-            .dedup_by(|b, a| a.0 == b.0 && joined(&mut a.1.0, &mut a.1.1, &mut b.1));
+        for solid in &mut self.solid {
+            solid.sort_unstable_by_key(|(b, r)| (*b, r.start));
+            solid.dedup_by(|b, a| joined(&mut a.0, &mut a.1, b));
+        }
+        for cut in &mut self.cut {
+            cut.sort_unstable_by_key(|(t, (b, r))| (t.group(), *b, r.start));
+            cut.dedup_by(|b, a| a.0 == b.0 && joined(&mut a.1.0, &mut a.1.1, &mut b.1));
+        }
         let mut sent = 0;
         for (kind, pool) in self.pools.iter_mut().enumerate() {
             sent += pool.flush(device, queue, STRIDES[kind]);
@@ -448,25 +469,30 @@ impl SunCasters {
 
     /// The textures that cut this frame's casters.
     pub fn textures(&self) -> impl Iterator<Item = &TexKey> {
-        self.cut.iter().map(|(t, _)| t)
+        self.cut.iter().flatten().map(|(t, _)| t)
     }
 
     /// How many runs the frame draws.
     pub fn draw_count(&self) -> usize {
-        self.solid.len() + self.cut.len()
+        let solid = self.solid.iter().map(Vec::len);
+        solid.chain(self.cut.iter().map(Vec::len)).sum()
     }
 
-    /// The frame's draws, with the groups of their textures.
-    pub fn draws<'a>(&'a self, groups: &'a HashMap<TexKey, wgpu::BindGroup>) -> Draws<'a> {
+    /// The frame's draws into map `map`, with the groups of their textures.
+    pub fn draws<'a>(
+        &'a self,
+        map: usize,
+        groups: &'a HashMap<TexKey, wgpu::BindGroup>,
+    ) -> Draws<'a> {
         let buffer = |kind: usize, block: Option<usize>| match block {
             Some(b) => self.pools[kind].buffers[b].as_ref(),
             None => self.loose_bufs[kind].buffer.as_ref(),
         };
         Draws {
-            solid: (self.solid.iter())
+            solid: (self.solid[map].iter())
                 .filter_map(|(b, r)| Some((buffer(SOLID, *b)?, r.clone())))
                 .collect(),
-            cut: (self.cut.iter())
+            cut: (self.cut[map].iter())
                 .filter_map(|(t, (b, r))| Some((groups.get(t)?, buffer(CUT, *b)?, r.clone())))
                 .collect(),
         }
@@ -485,8 +511,8 @@ impl SunCasters {
         self.kept.clear();
         self.before.clear();
         self.now.clear();
-        self.solid.clear();
-        self.cut.clear();
+        self.solid.iter_mut().for_each(Vec::clear);
+        self.cut.iter_mut().for_each(Vec::clear);
         self.pools = Default::default();
         self.loose_bufs = Default::default();
         self.without = 0;
@@ -501,6 +527,25 @@ impl SunCasters {
     /// The bytes of its buffers.
     pub fn bytes(&self) -> u64 {
         self.kept_bytes() + self.loose_bufs.iter().map(Loose::bytes).sum::<u64>()
+    }
+}
+
+/// The maps of `mask`.
+fn maps(mask: u8) -> impl Iterator<Item = usize> {
+    (0..MAX_CASCADES).filter(move |i| mask & (1 << i) != 0)
+}
+
+/// A kept caster's spans into the lists of the maps of `mask`.
+fn place(
+    solid: &mut [Vec<Place>; MAX_CASCADES],
+    cut: &mut [Vec<(TexKey, Place)>; MAX_CASCADES],
+    mask: u8,
+    k: &Kept,
+) {
+    for i in maps(mask) {
+        solid[i].extend(k.solid.iter().map(|s| (Some(s.block), s.at.clone())));
+        let runs = k.cut.iter();
+        cut[i].extend(runs.map(|(t, s)| (*t, (Some(s.block), s.at.clone()))));
     }
 }
 
@@ -548,7 +593,7 @@ mod tests {
         s.begin();
         let mut emitted = 0;
         for (k, solid, cut) in casters {
-            s.add(&[k], limit, |out| {
+            s.add(&[k], limit, 1, |out| {
                 emitted += 1;
                 out.solid.resize(out.solid.len() + solid, [k as f32; 3]);
                 let from = out.cut.len() as u32;
@@ -819,5 +864,40 @@ mod tests {
         k.state = [8].into();
         assert_eq!(frame(&mut s, 7..8, u64::MAX), 1);
         assert_eq!(s.loose.solid[0], [7.0; 3]);
+    }
+
+    #[test]
+    fn each_map_draws_its_own_casters() {
+        let mut s = SunCasters::default();
+        let emit = |k: u32| {
+            move |out: &mut CasterTris| out.solid.resize(out.solid.len() + 3, [k as f32; 3])
+        };
+        let count = |v: &[Place]| v.iter().map(|(_, r)| r.end - r.start).sum::<u32>();
+        let counts = |s: &SunCasters| {
+            let c = s.solid.each_ref().map(|v| count(v));
+            (c[0], c[1], c[2])
+        };
+        // Loose at first, then kept.
+        for f in 0..2 * STILL {
+            s.begin();
+            s.add(&[1], u64::MAX, 0b001, emit(1));
+            s.add(&[2], u64::MAX, 0b011, emit(2));
+            s.add(&[3], u64::MAX, 0b010, emit(3));
+            assert_eq!(counts(&s), (6, 6, 0), "frame {f}");
+        }
+        assert_eq!(s.kept.len(), 3);
+        // One no map draws is kept, and counted still.
+        s.begin();
+        s.see(&[1]);
+        s.see(&[4]);
+        assert_eq!(counts(&s), (0, 0, 0));
+        assert_eq!(s.kept.values().filter(|k| k.seen == s.frame).count(), 1);
+        for _ in 0..STILL {
+            s.begin();
+            s.see(&[4]);
+        }
+        s.begin();
+        s.add(&[4], u64::MAX, 0b100, emit(4));
+        assert_eq!(s.kept.len(), 4, "still the whole time it was only seen");
     }
 }

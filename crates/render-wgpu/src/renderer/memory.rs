@@ -532,6 +532,7 @@ impl PcRenderer {
             + self.blend_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.cvd.as_ref().map_or(0, |p| p.bytes())
             + self.stereo_pass.as_ref().map_or(0, |p| p.bytes())
+            + self.cascade_atlas.as_ref().map_or(0, |a| a.bytes())
     }
 
     /// Let go of them: each pass makes its own again when it runs.
@@ -547,6 +548,12 @@ impl PcRenderer {
             .flatten()
         {
             p.release();
+        }
+        if let Some(a) = &mut self.cascade_atlas {
+            a.release();
+        }
+        for c in &mut self.cascade_maps {
+            c.invalidate();
         }
         let parked = &mut self.parked;
         for s in self.hdr_sets.iter_mut().chain(&mut parked.sets).flatten() {

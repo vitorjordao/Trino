@@ -74,42 +74,39 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
     scene + include_str!("toon_ramp.wgsl") + include_str!("toon_tri.wgsl")
 }
 
-/// Shared linear-tier shading with `TOON = true` (and `LAMPS` when marked
-/// lamps cast shadows). Mirrors/measured/tabled stay `false` because the toon
-/// branch returns before ambient/reflections.
-fn linear_toon_shading(group: u32, lamps: bool) -> String {
-    let mut s = include_str!("linear.wgsl")
+/// Shared linear-tier shading with `TOON = true` (and the maps of `maps`).
+/// Mirrors/measured/tabled stay `false` because the toon branch returns
+/// before ambient/reflections.
+fn linear_toon_shading(group: u32, maps: linear::Maps) -> String {
+    let s = include_str!("linear.wgsl")
         .replace("LINEAR_GROUP", &group.to_string())
         .replace("SUNMAP", "texture_depth_2d")
         .replace("MIRRORS", "false")
         .replace("MEASURED", "false")
         .replace("TABLED", "false")
         .replace("const TOON: bool = false;", "const TOON: bool = true;");
-    if lamps {
-        s = linear::lamps_on(s);
-    }
-    s
+    maps.on(s)
 }
 
 /// Linear-tier GPU T&L toon ramp shader module.
-pub(crate) fn mesh_linear_wgsl(lamps: bool) -> String {
+pub(crate) fn mesh_linear_wgsl(maps: linear::Maps) -> String {
     [
         include_str!("shaders_tnl.wgsl"),
         include_str!("layers.wgsl"),
-        &linear_toon_shading(3, lamps),
+        &linear_toon_shading(3, maps),
         include_str!("linear_mesh_toon.wgsl"),
     ]
     .concat()
 }
 
 /// Linear-tier CPU T&L toon ramp shader module.
-pub(crate) fn tri_linear_wgsl(webgl2: bool, lamps: bool) -> String {
+pub(crate) fn tri_linear_wgsl(webgl2: bool, maps: linear::Maps) -> String {
     let scene = if webgl2 {
         super::depth_as_float(super::SCENE_WGSL)
     } else {
         super::SCENE_WGSL.to_string()
     };
-    scene + &linear_toon_shading(2, lamps) + include_str!("linear_tri.wgsl")
+    scene + &linear_toon_shading(2, maps) + include_str!("linear_tri.wgsl")
 }
 
 /// Inverted-hull outline shader module (`linear`: mix fog in linear light).
@@ -128,8 +125,8 @@ pub(crate) fn outline_wgsl(linear: bool) -> String {
 /// Which toon pipeline set a draw needs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Variant {
-    /// `None` = base tier; `Some(lamps)` = linear-light tier (with/without lamp shadows).
-    pub linear: Option<bool>,
+    /// `None` = base tier; `Some(maps)` = linear-light tier with those.
+    pub linear: Option<linear::Maps>,
     /// Linear-blend twin (`blend::twin`), returning linear color.
     pub blend: bool,
     /// Over the post stack's float target.
@@ -139,7 +136,7 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-    pub(crate) const COUNT: usize = 24;
+    pub(crate) const COUNT: usize = 40;
 
     /// Every one, in the order of their slots.
     pub(crate) const ALL: [Variant; Self::COUNT] = {
@@ -155,7 +152,7 @@ impl Variant {
             all[i] = Variant {
                 linear: match i / 8 {
                     0 => None,
-                    tier => Some(tier == 2),
+                    tier => Some(linear::Maps::ALL[tier - 1]),
                 },
                 blend: i & 4 != 0,
                 hdr: i & 2 != 0,
@@ -169,8 +166,7 @@ impl Variant {
     pub(crate) fn slot(self) -> usize {
         let tier = match self.linear {
             None => 0,
-            Some(false) => 1,
-            Some(true) => 2,
+            Some(maps) => 1 + maps.index(),
         };
         tier * 8 + self.blend as usize * 4 + self.hdr as usize * 2 + self.ms as usize
     }
@@ -275,7 +271,7 @@ impl ToonSource {
     pub(crate) fn shaders(
         &self,
         device: &wgpu::Device,
-        linear: Option<bool>,
+        linear: Option<linear::Maps>,
         blend: bool,
     ) -> [wgpu::ShaderModule; 3] {
         let (tri_src, mesh_src, outline_src) = match linear {
@@ -284,9 +280,9 @@ impl ToonSource {
                 MESH_BASE_WGSL.to_string(),
                 outline_wgsl(false),
             ),
-            Some(lamps) => (
-                tri_linear_wgsl(self.webgl2, lamps),
-                mesh_linear_wgsl(lamps),
+            Some(maps) => (
+                tri_linear_wgsl(self.webgl2, maps),
+                mesh_linear_wgsl(maps),
                 outline_wgsl(true),
             ),
         };
@@ -374,8 +370,8 @@ impl ToonSource {
 pub(super) struct ToonGpu {
     source: ToonSource,
     /// Shader modules indexed by `tier * 2 + blend` (`tier`: 0=base,
-    /// 1=linear, 2=linear+lamps).
-    shaders: [Option<[wgpu::ShaderModule; 3]>; 6],
+    /// 1 + [`linear::Maps::index`] = linear).
+    shaders: [Option<[wgpu::ShaderModule; 3]>; 10],
     pipes: [Option<ToonPipes>; Variant::COUNT],
 }
 
@@ -384,7 +380,7 @@ impl ToonGpu {
         ToonGpu {
             source,
             shaders: Default::default(),
-            pipes: Default::default(),
+            pipes: std::array::from_fn(|_| None),
         }
     }
 
@@ -410,8 +406,7 @@ impl ToonGpu {
         }
         let tier = match v.linear {
             None => 0,
-            Some(false) => 1,
-            Some(true) => 2,
+            Some(maps) => 1 + maps.index(),
         };
         let key = tier * 2 + v.blend as usize;
         let shaders =

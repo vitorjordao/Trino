@@ -519,7 +519,7 @@ An entity scatters them (scene v18; the editor's Inspector › Add component ›
 ```ron
 (name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
     foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
-    platforms: (n3ds: Some((foliage: 0.2)), n64: Some((foliage: 0.0)))),
+    platforms: (n3ds: Some((foliage: Some(0.2))), n64: Some((foliage: Some(0.0))))),
 ```
 
 - `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),

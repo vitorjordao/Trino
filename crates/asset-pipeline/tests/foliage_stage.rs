@@ -178,7 +178,7 @@ fn a_pc_area_becomes_one_blob_of_plants_off_the_road_and_out_of_the_room() {
     // moves this on purpose.
     let again = yard.make(SCENE, Target::Pc).1;
     assert_eq!(again.blobs[0].bytes, blob.bytes);
-    assert_eq!(fnv(&blob.bytes), 0, "the blob's hash");
+    assert_eq!(fnv(&blob.bytes), 0x6080_8d66_9a32_8de6, "the blob's hash");
     assert!(
         made.report
             .stages
@@ -208,7 +208,7 @@ fn a_console_merges_patches_under_its_triangle_ceiling() {
     // With the entity's 3DS density lowered it fits: a mesh and a node a patch.
     let lower = SCENE.replace(
         r#"(name: "lawn", "#,
-        r#"(name: "lawn", platforms: (n3ds: Some((foliage: 0.2))), "#,
+        r#"(name: "lawn", platforms: (n3ds: Some((foliage: Some(0.2)))), "#,
     );
     let (resolved, made) = yard.make(&lower, Target::N3ds);
     assert_eq!(made.problems, []);

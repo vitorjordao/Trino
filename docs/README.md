@@ -182,6 +182,9 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0115](adr/0115-toon-ramp-and-hull-outline.md) | Toon look: bands of light and hull outlines along smooth normals on PC and Web (TMDL `TOON`, TSCN v21), a baked shell on the consoles |
 | [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 | [0117](adr/0117-faces.md) | Faces: joints on PC and Web, eye and mouth cells on the consoles, one `Face` API (`TFAC`) |
+| [0121](adr/0121-surface-maps.md) | Surface maps on the PC and the Web: normal, occlusion / roughness / metalness and height textures as data (`kind`, BC4/BC5/BC7, linear KTX2), one interned `Surface` per draw or submesh with the layers in it, `maps` and `layers` in material files, TSCN v23, `bake_light` for the consoles |
+| [0132](adr/0132-levels-of-detail-made-by-the-bake.md) | Levels of detail made by the bake: our own simplifier, `lod: Auto` from an error in pixels, 10 % to come back, a dissolve on the PC and the Web |
+| [0133](adr/0133-house-interiors.md) | Houses with interiors: the street as a cell, portals that open and shut with rooms loaded before their door does, cells turned about Y, an environment per cell, TSCN v22 chunks |
 
 ## Plans and history
 

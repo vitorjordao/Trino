@@ -76,6 +76,9 @@ pub struct PrecompileRequest {
     /// Stylized toon ramp and outline pipelines ([`with_toon`](Self::with_toon)).
     /// `false`: built on first use, so games that never use toon pay nothing.
     pub toon: bool,
+    /// The pipelines of the draws with maps ([`with_surfaces`](Self::with_surfaces)).
+    /// `false`: built on first use.
+    pub surfaces: bool,
 }
 
 /// What a game's frames under [`Renderer::set_linear_light`] ask for
@@ -139,6 +142,7 @@ impl PrecompileRequest {
         linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
         toon: false,
+        surfaces: false,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
@@ -147,6 +151,7 @@ impl PrecompileRequest {
         linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
         toon: false,
+        surfaces: false,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
@@ -193,6 +198,16 @@ impl PrecompileRequest {
     /// The same and the stylized toon ramp and outline pipelines (ADR 0115).
     pub const fn with_toon(self) -> PrecompileRequest {
         PrecompileRequest { toon: true, ..self }
+    }
+
+    /// The same and the pipelines of the draws with maps
+    /// ([`crate::Renderer::surface`], ADR 0121): of the base light, and with
+    /// [`with_linear`](Self::with_linear) of the linear one.
+    pub const fn with_surfaces(self) -> PrecompileRequest {
+        PrecompileRequest {
+            surfaces: true,
+            ..self
+        }
     }
 }
 

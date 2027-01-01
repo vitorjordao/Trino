@@ -232,6 +232,7 @@ fn audit_web_dir(
         for forbidden in [
             ".3ds.sprite",
             ".graded.model",
+            ".graded.sprite",
             ".t3x",
             ".wav64",
             ".z64",

@@ -75,6 +75,7 @@ pub fn preset_json(q: &QualitySettings) -> serde_json::Value {
         "ao": q.ao.key(),
         "shadows": q.shadows.key(),
         "post": q.post.key(),
+        "surface": q.surface.key(),
         "lod_bias": n(q.lod_bias),
         "particle_scale": n(q.particle_scale),
         "texture_filter": trino_core::quality::filter_key(q.texture_filter),
@@ -108,7 +109,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
         }
     );
     println!(
-        "  {:<7} {:>5} {:<13} {:>4} {:<6} {:<7} {:<7} {:>4} {:>5} {:>5} {:>5} {:<8}",
+        "  {:<7} {:>5} {:<13} {:>4} {:<6} {:<7} {:<7} {:<7} {:>4} {:>5} {:>5} {:>5} {:<8}",
         "preset",
         "scale",
         "dynres",
@@ -116,6 +117,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
         "ao",
         "shadows",
         "post",
+        "surface",
         "lod",
         "parts",
         "aniso",
@@ -128,7 +130,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
             format!("{:.2}-{:.2}", d.min_scale, d.max_scale)
         });
         println!(
-            "  {:<7} {:>5.2} {:<13} {:>4} {:<6} {:<7} {:<7} {:>4.2} {:>5.2} {:>5} {:>5.2} {:<8}{}",
+            "  {:<7} {:>5.2} {:<13} {:>4} {:<6} {:<7} {:<7} {:<7} {:>4.2} {:>5.2} {:>5} {:>5.2} {:<8}{}",
             p.preset.key(),
             p.render_scale,
             dynres,
@@ -136,6 +138,7 @@ fn show(root: &Path, json: bool) -> Result<(), String> {
             p.ao.key(),
             p.shadows.key(),
             p.post.key(),
+            p.surface.key(),
             p.lod_bias,
             p.particle_scale,
             p.anisotropy,
@@ -201,7 +204,7 @@ fn set(root: &Path, preset: &str, changes: &[&str], say: bool) -> Result<(), Str
         if k.trim() == "preset" || !s.set_field(k, v) {
             return Err(format!(
                 "xtask: `{c}`: keys are render_scale, dynamic_resolution (off|on|<target_us>,<min>,<max>), \
-                 msaa, ao, shadows, post, lod_bias, particle_scale, texture_filter, anisotropy, \
+                 msaa, ao, shadows, post, surface, lod_bias, particle_scale, texture_filter, anisotropy, \
                  sharpen, frame_limit (vsync|unlimited|<fps>)"
             ));
         }

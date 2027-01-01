@@ -523,6 +523,12 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
         }
         problems += p.len();
     }
+    let levels = idle_levels(&manifest, &lib, &scenes);
+    if !json {
+        for l in &levels {
+            println!("note: {l}");
+        }
+    }
     let origin = trino_asset_pipeline::origin::check_origins(root, &manifest);
     if !json {
         for e in &origin.errors {
@@ -541,6 +547,7 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
                 "ok": ok,
                 "groups": manifest.group_names(),
                 "scenes": rows,
+                "idle_levels": levels,
                 "origin_errors": origin.errors,
                 "origin_warnings": origin.warnings,
             }))
@@ -563,6 +570,51 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
         );
     }
     Ok(ok)
+}
+
+/// The generated levels of detail (`lods`) no scene of the project draws on a
+/// console that has their model: each takes room in the image, and memory once
+/// its group loads. A game that draws them from code is right to have them, so
+/// it is said and is no error.
+fn idle_levels(manifest: &Manifest, lib: &Library, scenes: &[SceneFile]) -> Vec<String> {
+    let mut drawn = BTreeSet::new();
+    for scene in scenes.iter().filter_map(|s| s.scene.as_ref().ok()) {
+        for target in [Platform::N64, Platform::N3ds].map(Platform::target) {
+            let resolved = trino_scene::resolve_for(scene, lib, 0.0, target);
+            for item in &resolved.items {
+                drawn.extend(item.model.as_ref().map(|m| m.0.0));
+                drawn.extend(item.lod.iter().filter_map(|l| match &l.draw {
+                    trino_scene::LodDraw::Model(m, _) => Some(m.0),
+                    _ => None,
+                }));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (name, decl) in manifest.models.iter().filter(|(_, d)| d.lods.is_some()) {
+        let tier = |p| trino_asset_pipeline::tier::model_tier(decl, p);
+        if tier(Platform::N64).is_none() && tier(Platform::N3ds).is_none() {
+            continue;
+        }
+        let levels = manifest.models.iter().filter(|(_, d)| {
+            let of = d.generated.as_ref().map(|g| g.of.as_str());
+            of == Some(name)
+        });
+        let logical = |n: &String| format!("models/{n}");
+        let idle: Vec<String> = levels
+            .map(|(n, _)| logical(n))
+            .filter(|l| !drawn.contains(&trino_core::asset_id(l)))
+            .collect();
+        if !idle.is_empty() {
+            out.push(format!(
+                "no scene draws {} on a console (`lod: Auto` on models/{name}): they still go in \
+                 the images of the consoles that have the model, unless they are no lighter than \
+                 the level before",
+                idle.join(", ")
+            ));
+        }
+    }
+    out
 }
 
 fn credits(root: &Path, opts: &[&str], json: bool) -> Result<bool, String> {

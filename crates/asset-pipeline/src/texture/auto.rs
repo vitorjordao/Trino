@@ -8,13 +8,22 @@
 //! - **Ties:** among formats of the same size, the higher PSNR; on the N64
 //!   a format that fits TMEM comes first.
 //! - **Explicit formats** are the author's choice: only a texture that sets
-//!   `min_psnr` checks them, and a miss fails the bake with the formats that
-//!   would pass.
+//!   `min_psnr` (or a normal map's `max_angle`) checks them, and a miss fails
+//!   the bake with the formats that would pass.
+//! - **Data maps** (`kind`, [`TexKind`]) have formats of their own per
+//!   platform, and measures of their own: a normal map keeps an angle (mean
+//!   and the worst in a hundred), the others the PSNR of their worst
+//!   channel, unweighted.
 //! - **Not measured** (no PSNR): an N64 palette the master doesn't fit
 //!   losslessly (mksprite's quantizer), a BCn texture whose sides are not
 //!   multiples of 4. `auto` never picks those.
 
-use super::{BcFormat, Ktx2Mode, N3dsFormat, N64Format, ktx2, n64, psnr};
+use trino_core::mip::MipAlpha;
+
+use super::{
+    AngleError, BcFormat, Ktx2Mode, N3dsFormat, N64Format, TexKind, angle_error, ktx2, n64, psnr,
+    psnr_channels,
+};
 use crate::Platform;
 
 /// A texture's quality preset (`quality = "high"` in the manifest).
@@ -49,6 +58,39 @@ impl Quality {
             Quality::High => 40.0,
         }
     }
+
+    /// The same for a texture that holds `kind`. A data map is judged by its
+    /// worst channel alone, where a color's error is the mean over four: the
+    /// same loss in one channel reads up to 6 dB less.
+    pub fn min_psnr_of(self, kind: TexKind) -> f64 {
+        match kind {
+            TexKind::Color => self.min_psnr(),
+            _ => self.min_psnr() - 5.0,
+        }
+    }
+
+    /// The angle `auto` keeps `kind`'s normals within at this preset: twice
+    /// as far where the platform has no block for two channels alone (a
+    /// browser's KTX2, a packed layer), since the next format up is four
+    /// times the memory.
+    pub fn max_angle(self, kind: TexKind, platform: Platform) -> AngleError {
+        let mean = match self {
+            Quality::Low => 2.0,
+            Quality::Normal => 1.0,
+            Quality::High => 0.5,
+        };
+        let pair = kind == TexKind::Normal && platform == Platform::Pc;
+        max_angle(if pair { mean } else { mean * 2.0 })
+    }
+}
+
+/// The limits a mean angle stands for: one texel in a hundred may be four
+/// times as far.
+fn max_angle(mean: f64) -> AngleError {
+    AngleError {
+        mean,
+        p99: mean * 4.0,
+    }
 }
 
 /// What a sprite or font declares about one platform's texture.
@@ -58,6 +100,12 @@ pub struct TextureSettings {
     pub format: Option<String>,
     pub quality: Quality,
     pub min_psnr: Option<f64>,
+    /// What the texels are, and the mean angle in degrees a normal map may
+    /// lose (else its quality's).
+    pub kind: TexKind,
+    pub max_angle: Option<f64>,
+    /// Its mipmap chain on this platform: counted in the bytes.
+    pub chain: Option<MipAlpha>,
     /// The asset kind's own default (fonts: CI4 on the N64), before the
     /// platform's.
     pub default: Option<&'static str>,
@@ -119,8 +167,11 @@ pub struct Candidate {
     /// Bytes as the platform stores it (3DS: padded to a power of two;
     /// N64: texels plus palette).
     pub bytes: u64,
-    /// PSNR in dB (`INFINITY` when lossless), `None` when not measured.
+    /// PSNR in dB (`INFINITY` when lossless), `None` when not measured. A
+    /// data map's is its worst channel's ([`psnr_channels`]).
     pub psnr: Option<f64>,
+    /// How far a normal map's directions are from the master's.
+    pub angle: Option<AngleError>,
     /// Fits the platform's texture memory as one load (N64 TMEM).
     pub fits: bool,
     /// Why it isn't measured, or why it doesn't fit.
@@ -133,10 +184,18 @@ pub struct Choice {
     pub format: String,
     /// Picked by `auto` (else declared or the platform default).
     pub auto: bool,
+    /// Level 0's bytes, what the candidates were weighed by.
     pub bytes: u64,
+    /// Its mipmap levels, and the bytes of them all.
+    pub levels: u32,
+    pub chain_bytes: u64,
     pub psnr: Option<f64>,
     /// The PSNR the choice had to keep, if any.
     pub threshold: Option<f64>,
+    pub kind: TexKind,
+    pub angle: Option<AngleError>,
+    /// The angles the choice had to stay within, if any.
+    pub max_angle: Option<AngleError>,
     pub content: Content,
     /// One line: what `auto` weighed, or "declared".
     pub reason: String,
@@ -145,8 +204,23 @@ pub struct Choice {
     pub candidates: Vec<Candidate>,
 }
 
-/// The hardware formats of `platform`, smallest first.
-pub fn formats(platform: Platform) -> Vec<&'static str> {
+/// The hardware formats of `platform` for a texture of `kind`, smallest
+/// first. A data map has none on a console. On the PC a normal map's two
+/// channels are BC5's and a height's one (or a red-only mask's) is BC4's; on the Web the
+/// two-color blocks of ETC1S would break them, so only UASTC is offered.
+pub fn formats(platform: Platform, kind: TexKind) -> Vec<&'static str> {
+    match (platform, kind) {
+        (_, TexKind::Color) => color_formats(platform),
+        (Platform::N64 | Platform::N3ds, _) => Vec::new(),
+        (Platform::Web, _) => vec!["KTX2-UASTC", "RGBA8"],
+        (Platform::Pc, TexKind::Normal) => vec!["BC5", "BC7", "RGBA8"],
+        (Platform::Pc, TexKind::Orm) => vec!["BC1", "BC7", "RGBA8"],
+        (Platform::Pc, TexKind::Height | TexKind::Mask) => vec!["BC4", "BC7", "RGBA8"],
+        (Platform::Pc, TexKind::Nrh) => vec!["BC7", "RGBA8"],
+    }
+}
+
+fn color_formats(platform: Platform) -> Vec<&'static str> {
     match platform {
         Platform::Pc => vec!["BC1", "BC3", "BC7", "RGBA8"],
         Platform::N64 => N64Format::ALL.iter().map(|f| f.name()).collect(),
@@ -160,10 +234,31 @@ pub fn formats(platform: Platform) -> Vec<&'static str> {
     }
 }
 
+/// Write what `got` keeps of `master` into `c`, by the texture's kind.
+fn score(c: &mut Candidate, kind: TexKind, master: &[u8], got: &[u8]) {
+    if kind == TexKind::Color {
+        c.psnr = Some(psnr(master, got));
+        return;
+    }
+    let mut used = kind.channels(master);
+    if kind.has_normal() {
+        c.angle = Some(angle_error(master, got));
+    }
+    if kind == TexKind::Normal {
+        used = [true, true, false, false];
+    }
+    let worst = psnr_channels(master, got)
+        .into_iter()
+        .zip(used)
+        .filter_map(|(db, used)| used.then_some(db))
+        .fold(f64::INFINITY, f64::min);
+    c.psnr = Some(worst);
+}
+
 /// Measure `format` on `platform` (a hardware format, not `auto`).
 pub fn measure(
     platform: Platform,
-    source: Source,
+    (source, kind): (Source, TexKind),
     format: &str,
     width: u32,
     height: u32,
@@ -174,19 +269,28 @@ pub fn measure(
         format: format.to_string(),
         bytes: 0,
         psnr: None,
+        angle: None,
         fits: true,
         note: None,
     };
     match platform {
         Platform::Pc if format == "RGBA8" => {
             c.bytes = width as u64 * height as u64 * 4;
-            c.psnr = Some(f64::INFINITY);
+            score(&mut c, kind, rgba, rgba);
         }
         Platform::Pc => {
             let f = BcFormat::parse(format).ok_or_else(unknown)?;
             if BcFormat::fits(width, height) {
                 c.bytes = f.texture_bytes(width, height);
-                c.psnr = Some(psnr(rgba, &f.preview(width, height, rgba)));
+                // The same encoder as the file's (`bc::encode_chain`): a data
+                // map's goes through more of BC7 than a color's.
+                let back = match kind.mip() {
+                    Some(MipAlpha::Linear | MipAlpha::Normal) => {
+                        f.preview_numbers(width, height, rgba)
+                    }
+                    _ => f.preview(width, height, rgba),
+                };
+                score(&mut c, kind, rgba, &back);
             } else {
                 c.bytes = width as u64 * height as u64 * f.bits_per_texel() as u64 / 8;
                 c.note = Some(format!(
@@ -203,14 +307,19 @@ pub fn measure(
         // texels); its VRAM is `Ktx2Mode::gpu_bytes` (`texture::report`).
         Platform::Web if format == "RGBA8" => {
             c.bytes = width as u64 * height as u64 * 4;
-            c.psnr = Some(f64::INFINITY);
+            score(&mut c, kind, rgba, rgba);
         }
         Platform::Web => {
             let mode = Ktx2Mode::parse(format).ok_or_else(unknown)?;
             if BcFormat::fits(width, height) {
-                let e = ktx2::encode_cached(mode, width, height, rgba)?;
+                // (A data map's file says that it is linear, so it is encoded
+                // as it ships, chain and all.)
+                let e = match kind.mip() {
+                    Some(mean) => ktx2::encode_mipmapped(mode, width, height, rgba, mean)?,
+                    None => ktx2::encode_cached(mode, width, height, rgba)?,
+                };
                 c.bytes = e.ktx2.len() as u64;
-                c.psnr = Some(psnr(rgba, &e.decoded));
+                score(&mut c, kind, rgba, &e.decoded);
             } else {
                 c.bytes = mode.gpu_bytes(width, height, true);
                 c.note = Some(format!(
@@ -242,15 +351,63 @@ pub fn measure(
 /// Every format of `platform` measured on the master, smallest first.
 pub fn candidates(
     platform: Platform,
-    source: Source,
+    (source, kind): (Source, TexKind),
     width: u32,
     height: u32,
     rgba: &[u8],
 ) -> Vec<Candidate> {
-    formats(platform)
+    formats(platform, kind)
         .into_iter()
-        .map(|f| measure(platform, source, f, width, height, rgba).expect("own format"))
+        .map(|f| measure(platform, (source, kind), f, width, height, rgba).expect("own format"))
         .collect()
+}
+
+/// What a format has to keep.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    psnr: Option<f64>,
+    angle: Option<AngleError>,
+}
+
+impl Limits {
+    /// Does `c` keep them? One that isn't measured doesn't.
+    fn kept_by(&self, c: &Candidate) -> bool {
+        self.psnr.is_none_or(|min| c.psnr.is_some_and(|p| p >= min))
+            && self.angle.is_none_or(|max| {
+                c.angle
+                    .is_some_and(|a| a.mean <= max.mean && a.p99 <= max.p99)
+            })
+            && (c.psnr.is_some() || c.angle.is_some())
+    }
+
+    fn describe(&self) -> String {
+        let angle = self
+            .angle
+            .map(|a| format!("{}° ({}° for 99 in 100)", a.mean, a.p99));
+        let psnr = self.psnr.map(|p| format!("{p} dB"));
+        [angle, psnr]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" and ")
+    }
+}
+
+/// What `c` kept, as one cell.
+pub fn kept(psnr: Option<f64>, angle: Option<AngleError>, kind: TexKind) -> String {
+    match (angle, kind) {
+        (Some(a), TexKind::Normal) => angle_text(a),
+        (Some(a), _) => format!("{}, {}", angle_text(a), db(psnr)),
+        (None, _) => db(psnr),
+    }
+}
+
+pub fn angle_text(a: AngleError) -> String {
+    if a == AngleError::default() {
+        "lossless".into()
+    } else {
+        format!("{:.2}° ({:.2}°)", a.mean, a.p99)
+    }
 }
 
 pub fn db(v: Option<f64>) -> String {
@@ -273,6 +430,12 @@ pub fn choose(
     rgba: &[u8],
 ) -> Result<Choice, String> {
     let content = Content::of(rgba);
+    let kind = settings.kind;
+    let of = (source, kind);
+    let what = match kind {
+        TexKind::Color => content.describe(),
+        _ => kind.describe(),
+    };
     let requested = match &settings.format {
         Some(f) => f.clone(),
         None => settings
@@ -289,51 +452,81 @@ pub fn choose(
             })?,
     };
     if requested != "auto" {
-        if !platform
-            .supported_texture_formats()
-            .contains(&requested.as_str())
-        {
+        let supported = match kind {
+            TexKind::Color => platform.supported_texture_formats().to_vec(),
+            _ => formats(platform, kind),
+        };
+        if !supported.contains(&requested.as_str()) {
             return Err(format!(
-                "`{logical}`: format `{requested}` is not supported on {} (supported: auto, {})",
+                "`{logical}`: format `{requested}` is not supported on {}{} (supported: auto, {})",
                 platform.key(),
-                platform.supported_texture_formats().join(", ")
+                if kind.is_data() {
+                    format!(" for `kind = \"{}\"`", kind.name())
+                } else {
+                    String::new()
+                },
+                supported.join(", ")
             ));
         }
-        let c = measure(platform, source, &requested, width, height, rgba)?;
+        let c = measure(platform, of, &requested, width, height, rgba)?;
         if let (Platform::Pc | Platform::Web, Some(note)) = (platform, &c.note) {
             return Err(format!("`{logical}`: {requested}: {note}"));
         }
-        if let (Some(min), Some(got)) = (settings.min_psnr, c.psnr)
-            && got < min
-        {
-            let all = candidates(platform, source, width, height, rgba);
+        let limits = Limits {
+            psnr: settings.min_psnr,
+            angle: settings.max_angle.map(max_angle),
+        };
+        if (c.psnr.is_some() || c.angle.is_some()) && !limits.kept_by(&c) {
+            let all = candidates(platform, of, width, height, rgba);
             let pass: Vec<&str> = all
                 .iter()
-                .filter(|o| o.psnr.is_some_and(|p| p >= min))
+                .filter(|o| limits.kept_by(o))
                 .map(|o| o.format.as_str())
                 .collect();
-            let auto = pick(&all, min).map_or(String::new(), |p| {
-                format!("`auto` (picks {}, {}), ", p.format, db(p.psnr))
+            let auto = pick(&all, limits).map_or(String::new(), |p| {
+                format!(
+                    "`auto` (picks {}, {}), ",
+                    p.format,
+                    kept(p.psnr, p.angle, kind)
+                )
             });
+            let pass = match &pass[..] {
+                [] => "none".to_string(),
+                some => some.join(", "),
+            };
+            if let Some(max) = limits.angle {
+                return Err(format!(
+                    "`{logical}`: {} {requested} keeps {} ({what}), and `max_angle` asks for {} — \
+                     use {auto}a format that passes ({pass}), or raise `max_angle`",
+                    platform.key(),
+                    kept(c.psnr, c.angle, kind),
+                    Limits {
+                        psnr: limits.psnr,
+                        angle: Some(max)
+                    }
+                    .describe(),
+                ));
+            }
+            let (got, min) = (c.psnr, limits.psnr.unwrap_or_default());
             return Err(format!(
-                "`{logical}`: {} {requested} keeps {} < min_psnr {min} ({}) — use {auto}a format \
-                 that passes ({}), or lower `min_psnr`",
+                "`{logical}`: {} {requested} keeps {} < min_psnr {min} ({what}) — use {auto}a \
+                 format that passes ({pass}), or lower `min_psnr`",
                 platform.key(),
-                db(Some(got)),
-                content.describe(),
-                if pass.is_empty() {
-                    "none".into()
-                } else {
-                    pass.join(", ")
-                }
+                db(got),
             ));
         }
+        let (levels, chain_bytes) = chain_bytes(platform, settings, &c, width, height, rgba)?;
         return Ok(Choice {
             format: requested,
             auto: false,
             bytes: c.bytes,
+            levels,
+            chain_bytes,
             psnr: c.psnr,
             threshold: settings.min_psnr,
+            kind,
+            angle: c.angle,
+            max_angle: limits.angle,
             content,
             reason: if settings.format.is_some() {
                 "declared".into()
@@ -345,35 +538,50 @@ pub fn choose(
             candidates: vec![c],
         });
     }
-    let threshold = settings.min_psnr.unwrap_or(settings.quality.min_psnr());
-    let all = candidates(platform, source, width, height, rgba);
-    let Some(best) = pick(&all, threshold).cloned() else {
+    let limits = Limits {
+        // A normal map is judged by its angles; `min_psnr` is asked for.
+        psnr: match kind {
+            TexKind::Normal => settings.min_psnr,
+            _ => Some(
+                settings
+                    .min_psnr
+                    .unwrap_or(settings.quality.min_psnr_of(kind)),
+            ),
+        },
+        angle: kind.has_normal().then(|| {
+            settings
+                .max_angle
+                .map_or(settings.quality.max_angle(kind, platform), max_angle)
+        }),
+    };
+    let all = candidates(platform, of, width, height, rgba);
+    let Some(best) = pick(&all, limits).cloned() else {
         let best = all
             .iter()
             .filter(|c| c.psnr.is_some())
             .max_by(|a, b| a.psnr.partial_cmp(&b.psnr).expect("no NaN"));
         return Err(format!(
-            "`{logical}`: no {} format keeps {threshold} dB ({}; best {}) — lower `min_psnr` or \
+            "`{logical}`: no {} format keeps {} ({what}; best {}) — lower `min_psnr` or \
              `quality`, or declare a format",
             platform.key(),
-            content.describe(),
+            limits.describe(),
             best.map_or("none measured".into(), |b| format!(
                 "{} {}",
                 b.format,
-                db(b.psnr)
+                kept(b.psnr, b.angle, kind)
             ))
         ));
     };
     let smaller: Vec<String> = all
         .iter()
         .filter(|c| c.bytes < best.bytes || (c.bytes == best.bytes && c.format != best.format))
-        .map(|c| format!("{} {}", c.format, db(c.psnr)))
+        .map(|c| format!("{} {}", c.format, kept(c.psnr, c.angle, kind)))
         .collect();
     let reason = format!(
-        "auto ({}, keep {threshold} dB): {} {}{}{}",
-        content.describe(),
+        "auto ({what}, keep {}): {} {}{}{}",
+        limits.describe(),
         best.format,
-        db(best.psnr),
+        kept(best.psnr, best.angle, kind),
         if smaller.is_empty() {
             String::new()
         } else {
@@ -385,28 +593,64 @@ pub fn choose(
             "; nothing that keeps it fits TMEM"
         }
     );
+    let (levels, chain_bytes) = chain_bytes(platform, settings, &best, width, height, rgba)?;
     Ok(Choice {
         format: best.format.clone(),
         auto: true,
         bytes: best.bytes,
+        levels,
+        chain_bytes,
         psnr: best.psnr,
-        threshold: Some(threshold),
+        threshold: limits.psnr,
+        kind,
+        angle: best.angle,
+        max_angle: limits.angle,
         content,
         reason,
         candidates: all,
     })
 }
 
-/// The smallest candidate that keeps `threshold` (fitting memory first;
-/// the higher PSNR among equal sizes).
-fn pick(all: &[Candidate], threshold: f64) -> Option<&Candidate> {
-    all.iter()
-        .filter(|c| c.psnr.is_some_and(|p| p >= threshold))
-        .min_by(|a, b| {
-            (!a.fits, a.bytes)
-                .cmp(&(!b.fits, b.bytes))
-                .then(b.psnr.partial_cmp(&a.psnr).expect("no NaN"))
-        })
+/// The levels `c` ships on `platform` and their bytes: what the GPU stores
+/// (the Web: the whole `.ktx2`).
+fn chain_bytes(
+    platform: Platform,
+    settings: &TextureSettings,
+    c: &Candidate,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<(u32, u64), String> {
+    let chain = settings
+        .chain
+        .filter(|_| matches!(platform, Platform::Pc | Platform::Web))
+        .filter(|_| trino_core::mip::chainable(width, height));
+    let Some(mean) = chain else {
+        return Ok((1, c.bytes));
+    };
+    let bytes = match (BcFormat::parse(&c.format), Ktx2Mode::parse(&c.format)) {
+        (Some(f), _) => f.chain_bytes(width, height),
+        (_, Some(mode)) => match mode.chain_file_bytes(width, height, mean) {
+            Some(bytes) => bytes,
+            None => ktx2::encode_mipmapped(mode, width, height, rgba, mean)?
+                .ktx2
+                .len() as u64,
+        },
+        _ => trino_core::mip::rgba8_chain_bytes(width, height) as u64,
+    };
+    Ok((trino_core::mip::levels(width, height), bytes))
+}
+
+/// The smallest candidate that keeps `limits` (fitting memory first; the
+/// closer one among equal sizes).
+fn pick(all: &[Candidate], limits: Limits) -> Option<&Candidate> {
+    let mean = |c: &Candidate| c.angle.map_or(0.0, |a| a.mean);
+    all.iter().filter(|c| limits.kept_by(c)).min_by(|a, b| {
+        (!a.fits, a.bytes)
+            .cmp(&(!b.fits, b.bytes))
+            .then(mean(a).total_cmp(&mean(b)))
+            .then(b.psnr.partial_cmp(&a.psnr).expect("no NaN"))
+    })
 }
 
 #[cfg(test)]
@@ -438,6 +682,37 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    /// A report adds up a chain's bytes; it has nothing of it encoded.
+    #[test]
+    fn measuring_a_mipmapped_texture_encodes_no_more_than_a_plain_one() {
+        let encodes = |green: u8, chain| {
+            let declared = TextureSettings {
+                chain,
+                ..settings(Some("KTX2-UASTC"))
+            };
+            // (Another picture each time: none is remembered.)
+            let rgba = [10, green, 30, 255].repeat(64 * 64);
+            let before = ktx2::ENCODES.get();
+            let c = choose(
+                Platform::Web,
+                "sprites/x",
+                Source::Sprite,
+                &declared,
+                64,
+                64,
+                &rgba,
+            )
+            .unwrap();
+            (ktx2::ENCODES.get() - before, c)
+        };
+        let (plain, one) = encodes(201, None);
+        let (mipmapped, all) = encodes(202, Some(MipAlpha::Opacity));
+        assert!(plain > 0);
+        assert_eq!(mipmapped, plain);
+        assert_eq!((one.levels, all.levels), (1, 5));
+        assert!(all.chain_bytes > one.chain_bytes);
     }
 
     fn auto(platform: Platform, kind: &str) -> Choice {
@@ -626,8 +901,24 @@ mod tests {
     #[test]
     fn a_font_atlas_is_staged_for_n64_intensity() {
         let rgba = fixture("mask");
-        let font = measure(Platform::N64, Source::FontAtlas, "I8", 32, 32, &rgba).unwrap();
-        let sprite = measure(Platform::N64, Source::Sprite, "I8", 32, 32, &rgba).unwrap();
+        let font = measure(
+            Platform::N64,
+            (Source::FontAtlas, TexKind::Color),
+            "I8",
+            32,
+            32,
+            &rgba,
+        )
+        .unwrap();
+        let sprite = measure(
+            Platform::N64,
+            (Source::Sprite, TexKind::Color),
+            "I8",
+            32,
+            32,
+            &rgba,
+        )
+        .unwrap();
         // A white-mask sprite is staged by its coverage too (`n64::stage`):
         // far closer than mksprite's solid white, though (i, i, i, i)
         // still attenuates twice.

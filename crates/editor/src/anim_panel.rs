@@ -439,8 +439,7 @@ const MODEL_SEARCH_FROM: usize = 12;
 /// Models with a skeleton and clips, by logical path.
 fn animated(app: &App) -> Vec<String> {
     app.project
-        .models
-        .values()
+        .own_models()
         .filter(|m| m.joints > 0 && !m.clips.is_empty())
         .map(|m| m.logical.clone())
         .collect()
@@ -481,7 +480,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let still_loaded = still
         .as_ref()
         .is_some_and(|m| app.project.models.contains_key(m));
-    let still_models = app.project.models.len().saturating_sub(models.len());
+    let all = app.project.own_models().count();
+    let still_models = all.saturating_sub(models.len());
     let selected_model = selected_model.filter(|m| models.contains(m));
     // (Another entity with the same model is a new selection too.)
     let following = selected_model.as_ref().map(|m| format!("{selection} {m}"));

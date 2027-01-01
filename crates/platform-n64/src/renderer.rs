@@ -2107,6 +2107,10 @@ impl Renderer for N64Renderer {
         Some(self.camera.eye)
     }
 
+    fn lod_view(&self) -> f32 {
+        trino_core::scene::lod_view_of(self.tnl_ctx.focal())
+    }
+
     fn set_camera(&mut self, camera: &Camera3) {
         self.flush_model_batch();
         // The same camera every frame (most frames of most games) keeps

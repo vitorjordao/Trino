@@ -6,11 +6,12 @@ use std::collections::HashSet;
 
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
-    AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
-    SpriteId, Vec3, VisFlags, VisVolume,
+    AnimRef, ClipId, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane, SpriteId, Vec3,
+    VisFlags, VisVolume,
 };
 
-use crate::art::{ArtItem, DecalOn, MergeDef};
+use crate::art::{ArtItem, DecalOn, LodChain, MergeDef};
+use crate::lod::{LodDraw, LodItem, auto_levels};
 use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
@@ -79,7 +80,8 @@ pub struct DrawItem {
     pub more_props: Vec<crate::PropsComponent>,
     /// One surface per submesh of its model (`materials`, issue #177): empty
     /// for the usual single-surface model. Only the model's own draw uses
-    /// them (a LOD level draws with `params`).
+    /// them, and that of a level the bake made of it (another model as a LOD
+    /// level draws with `params`).
     pub surfaces: Vec<trino_core::SubmeshSurface>,
     /// The stylized liquid its model is (a material's `liquid`, ADR 0073),
     /// on the platforms that draw liquids; `params` is its plain form. Then
@@ -88,6 +90,13 @@ pub struct DrawItem {
     /// The stylized toon surface its model carries (a material's `ramp` and/or
     /// `outline`, ADR 0115), on PC and Web; `None` on consoles.
     pub toon: Option<trino_core::ToonSurface>,
+    /// The maps and layers its whole model is drawn with (a material's `maps`
+    /// and `layers`, ADR 0121), on the PC and the Web. With one material per
+    /// submesh they are in [`sets`](Self::sets).
+    pub surface: Option<trino_core::Surface>,
+    /// The same of each of [`surfaces`](Self::surfaces), by place; empty when
+    /// none has any. The detail layer stays in `surfaces`.
+    pub sets: Vec<Option<trino_core::Surface>>,
     /// Whole-model alpha cutoff (`0..=255`, ADR 0085 §6), on the PC and the
     /// Web (`Caps::draw_modes`); `None` on the consoles and when unset.
     pub alpha_cutoff: Option<u8>,
@@ -131,9 +140,10 @@ impl DrawItem {
         r: &mut dyn trino_core::Renderer,
         model: ModelId,
         matrix: &Mat34,
-        params: &ModelParams,
+        given: &ModelParams,
         access: &trino_core::scene::NodeAccess,
     ) {
+        let params = given;
         if access.high_contrast
             && let (Some(camera), Some(o)) = (access.camera, &self.outline)
         {
@@ -147,23 +157,42 @@ impl DrawItem {
         } else {
             None
         };
-        let params = liquid.as_ref().or(toon.as_ref()).unwrap_or(params);
+        let maps = self.surface.map(|s| s.over(r, params));
+        let params = liquid.as_ref().or(toon.as_ref()).or(maps.as_ref());
+        let params = params.unwrap_or(given);
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
         match &self.model {
-            Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
-                model,
-                matrix,
-                trino_core::Material::VertexLit,
-                params,
-                &self.surfaces,
-            ),
+            Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
+                let material = trino_core::Material::VertexLit;
+                let named = self.named_surfaces(r);
+                let surfaces = named.as_ref().unwrap_or(&self.surfaces);
+                r.draw_model_submeshes(model, matrix, material, params, surfaces);
+            }
             _ => r.draw_model_matrix(model, matrix, trino_core::Material::VertexLit, params),
         }
         if self.alpha_cutoff.is_some() {
             r.set_alpha_cutoff(None);
         }
+    }
+
+    /// [`surfaces`](Self::surfaces) with the ids `r` gives their maps and
+    /// layers, `None` when none has any.
+    fn named_surfaces(
+        &self,
+        r: &mut dyn trino_core::Renderer,
+    ) -> Option<Vec<trino_core::SubmeshSurface>> {
+        if self.sets.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut out = self.surfaces.clone();
+        for (s, set) in out.iter_mut().zip(&self.sets) {
+            if let Some(set) = set {
+                s.layers = r.surface(set);
+            }
+        }
+        Some(out)
     }
 
     /// A doorway's `stand_in` model: the game draws it while the door is
@@ -184,85 +213,6 @@ impl DrawItem {
             || self.particles.is_some()
             || self.camera.is_some()
             || self.props.is_some()
-    }
-
-    /// Model to draw for a camera at `eye` (LOD applied; `None` for an
-    /// impostor level too — see [`lod_from`](Self::lod_from)).
-    pub fn model_from(&self, eye: trino_core::Vec3) -> Option<ModelId> {
-        self.lod_from(eye).model()
-    }
-
-    /// What to draw for a camera at `eye`: what the game's
-    /// `SceneNode::lod_from` picks for the same node.
-    pub fn lod_from(&self, eye: trino_core::Vec3) -> LodPick {
-        self.lod_from_biased(eye, 1.0)
-    }
-
-    /// [`lod_from`](Self::lod_from) with the LOD starts multiplied by `bias`
-    /// (`SceneNode::lod_from_biased`; the quality preset's `lod_bias`).
-    pub fn lod_from_biased(&self, eye: trino_core::Vec3, bias: f32) -> LodPick {
-        let p = self.matrix.transform_point(trino_core::Vec3::ZERO);
-        let d = p - eye;
-        self.pick_sq(d.dot(d), bias)
-    }
-
-    /// What to draw at `distance` from the camera (the editor's LOD
-    /// preview slider).
-    pub fn lod_at(&self, distance: f32) -> LodPick {
-        self.pick_sq(distance * distance, 1.0)
-    }
-
-    /// Index of the level drawn at `distance` (`None` = the base model).
-    pub fn level_at(&self, distance: f32) -> Option<usize> {
-        let d2 = distance * distance;
-        self.lod
-            .iter()
-            .take_while(|l| d2 >= l.distance * l.distance)
-            .count()
-            .checked_sub(1)
-    }
-
-    fn pick_sq(&self, dist_sq: f32, bias: f32) -> LodPick {
-        let mut pick = self
-            .model
-            .as_ref()
-            .map_or(LodPick::None, |(id, _)| LodPick::Model(*id));
-        for l in &self.lod {
-            let start = l.distance * bias;
-            if dist_sq >= start * start {
-                pick = l.draw.pick();
-            } else {
-                break;
-            }
-        }
-        pick
-    }
-}
-
-/// One resolved LOD level.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LodItem {
-    /// Where it starts on the resolved platform.
-    pub distance: f32,
-    pub draw: LodDraw,
-}
-
-/// What a resolved LOD level draws.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LodDraw {
-    Model(ModelId, String),
-    /// `impostors/<name>` and its baked descriptor for the platform.
-    Impostor(String, trino_core::Impostor),
-    Cull,
-}
-
-impl LodDraw {
-    pub fn pick(&self) -> LodPick {
-        match self {
-            LodDraw::Model(id, _) => LodPick::Model(*id),
-            LodDraw::Impostor(_, imp) => LodPick::Impostor(*imp),
-            LodDraw::Cull => LodPick::None,
-        }
     }
 }
 
@@ -977,6 +927,8 @@ impl DrawItem {
             surfaces: _,
             liquid: _,
             toon: _,
+            surface: _,
+            sets: _,
             alpha_cutoff: _,
         } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
@@ -1444,17 +1396,18 @@ fn visit(
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let mut liquid = None;
     let mut toon = None;
+    let mut surface = None;
+    let mut sets: Vec<Option<trino_core::Surface>> = Vec::new();
     let mut own_liquid = false;
     let mut alpha_cutoff = None;
+    // The consoles' is `params` alone: their scenes store no liquid, toon
+    // surface, maps or alpha cutoff (`Caps::draw_modes` is false).
+    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
                 Some(def) => {
                     own_liquid = def.liquid.is_some();
-                    // The consoles' is `params` alone: their scenes store no
-                    // liquid, toon surface or alpha cutoff (`Caps::draw_modes`
-                    // is false).
-                    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
                     if draws {
                         if m.materials.is_empty() {
                             liquid = def.liquid_surface(m.tint);
@@ -1462,6 +1415,7 @@ fn visit(
                                 toon = def.toon_surface();
                             }
                         }
+                        surface = def.surface();
                         alpha_cutoff = def.alpha_cutoff_byte();
                     }
                     def.params(m.tint)
@@ -1476,6 +1430,21 @@ fn visit(
             None => crate::MaterialDef::default().params(m.tint),
         };
         material = m.material.clone();
+        // No material: the model's own maps, a submesh each.
+        let own: &[Option<trino_core::Surface>] = match ctx.lib.model_maps.get(&m.path) {
+            Some(own) if draws && m.material.is_none() => own,
+            _ => &[],
+        };
+        if m.materials.is_empty() {
+            match own {
+                [] => {}
+                [one] => surface = *one,
+                all => {
+                    surfaces.resize(all.len(), trino_core::SubmeshSurface::of(&params));
+                    sets.extend_from_slice(all);
+                }
+            }
+        }
         // One surface per submesh: entry `i`'s material, or the model's own.
         if m.materials.len() > trino_core::MAX_SUBMESHES {
             ctx.out.warnings.push(format!(
@@ -1484,9 +1453,15 @@ fn visit(
                 trino_core::MAX_SUBMESHES
             ));
         }
-        for path in m.materials.iter().take(trino_core::MAX_SUBMESHES) {
+        for (i, path) in m
+            .materials
+            .iter()
+            .take(trino_core::MAX_SUBMESHES)
+            .enumerate()
+        {
             if path.is_empty() {
                 surfaces.push(trino_core::SubmeshSurface::of(&params));
+                sets.push(surface.or_else(|| own.get(i).copied().flatten()));
                 continue;
             }
             let def = match ctx.lib.materials.get(path) {
@@ -1496,6 +1471,7 @@ fn visit(
                         .warnings
                         .push(format!("{name}: unknown material `{path}`"));
                     surfaces.push(trino_core::SubmeshSurface::of(&params));
+                    sets.push(surface);
                     continue;
                 }
             };
@@ -1530,6 +1506,13 @@ fn visit(
                 ));
             }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
+            sets.push(def.surface().filter(|_| draws));
+        }
+        if !m.materials.is_empty() {
+            surface = None;
+        }
+        if sets.iter().all(Option::is_none) {
+            sets.clear();
         }
         // (A liquid in the list has said so itself.)
         let listed = m.materials.iter().take(trino_core::MAX_SUBMESHES);
@@ -1685,9 +1668,18 @@ fn visit(
             (None, Some(p)) => LodDraw::Model(ModelId(trino_core::asset_id(p)), p.clone()),
             (None, None) => LodDraw::Cull,
         };
-        lod.push(LodItem { distance, draw });
+        lod.push(LodItem::at(distance, draw));
     }
     lod.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    // (`auto_levels` gives its own in order: those of the bake before what a
+    // person wrote, whose distance is of another kind.)
+    if let Some(m) = model_c
+        && let LodChain::Auto(auto) = &m.lod
+    {
+        let warnings = &mut ctx.out.warnings;
+        let say = |w| warnings.push(format!("{name}: {w}"));
+        lod = auto_levels(ctx.lib, ctx.target, &m.path, &matrix, auto, say);
+    }
     // Variants are a look, not gameplay: the collider stays the PC one
     // (the base model's bounds, the base scale), so a game's simulation is
     // the same on every target. Only `disabled` removes it.
@@ -1902,6 +1894,8 @@ fn visit(
         surfaces,
         liquid,
         toon,
+        surface,
+        sets,
         alpha_cutoff,
         art,
     });

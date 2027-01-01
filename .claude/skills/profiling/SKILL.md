@@ -81,6 +81,12 @@ the frame means the GPU (resolution, MSAA, post); `batch`/`tnl` spikes mean CPU-
 draws; `update` spikes are the game's own. `scene budget` predicts the same split
 offline.
 
+**Parallax** (ADR 0122) runs in the scene pass, so `gpu_us` and the dynamic resolution see
+it. A test counts its samples with `PcRenderer::set_surface_view(SurfaceView::Steps)`: red is
+the samples over 64, green the rest, black a pixel that takes none (past the fade, or no
+parallax). A wall that stays red far away wants a shorter `fade` or fewer `steps`. A steps
+view for people comes with the debug views (#362).
+
 **Meshes sent for nothing.** `PcFrameTimes::dynamic_bytes` (`PcRenderer::frame_times`) is what the
 frame's `draw_mesh` calls sent. When it stays up in a scene where nothing is rebuilt, the game's meshes
 at rest go up every frame: give them `mesh.kept(id, version)` (ADR 0095). A test of such a gain counts

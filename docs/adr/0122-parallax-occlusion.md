@@ -1,0 +1,110 @@
+# ADR 0122: Parallax occlusion mapping: depth in a surface's height, with a distance where it ends
+
+Status: accepted (January 2027, #366, part of #381).
+
+## Context
+
+ADR 0121 gave a surface a height map; it only tilted the light. A wall of stones stayed a flat
+wall: no stone hid its neighbor and none shaded it. This needs no new pass, only a march through
+the height in the fragment shader, on the PC and the Web.
+
+## Decisions
+
+### 1. A block on the material, in millimetres of the surface
+
+`parallax: (depth_mm: 40, steps: 24, fade: (12.0, 18.0), shadow: true, write_depth: false)` next
+to `maps.height` or over `layers`. The depth is a length on the surface, turned into coordinates
+by how many metres one repeat of the picture covers (the frame ADR 0121 already works out), so a
+wall keeps its depth when its tiling changes. `depth_mm` is 1..=500, `steps` 4..=64, `fade` two
+metres from the eye with the end at least 0.1 m past the start. `scene check` and the editor say
+what is wrong by its name. There is no scene or prefab field: the depth belongs to the surface,
+and the baked scene's surface block (TSCN v23) already had room for it, so no format changed.
+
+### 2. One measure: metres from the eye
+
+The depth is `depth_m · (1 − t)`, `t = clamp((dist − start) / (end − start), 0, 1)`. The step
+count is `clamp(ceil(mix(steps, steps / 4, view.z) · (1 − t)), 4, steps)`: all the steps grazing,
+a quarter facing, fewer as the depth shrinks. At `t = 1` there is no march at all (a uniform
+branch), not a march of depth zero. Texels per pixel would have tied the depth to the resolution
+and to the render scale, so a wall's depth would change with the quality preset.
+
+### 3. Linear search and a secant
+
+The search walks down the depth in equal steps until the height is above the ray, then takes the
+secant between the last two samples. Sample gradients are taken before the loop, at the pixel's
+own coordinates. The view vector's z is floored at 0.1 (the silhouette's clip): the shift never
+passes ten depths, and there is no `discard` at a face's edge. Silhouettes stay the polygon's:
+parallax does not move them.
+
+### 4. Offset limiting is the cheap level
+
+One sample and one shift of `(1 − h) · depth` along the view, not divided by its z (Welsh 2004),
+so it never swims past the depth.
+
+### 5. The relief's own shadow
+
+Eight samples from the hit toward the sun, only where the face looks at the sun, at the `High`
+level with `shadow: true`: `1 − clamp(max(h_i − ray_i) · 6, 0, 1) · (1 − t)`. It multiplies the
+sun's light and highlight, beside the sun's shadow map.
+
+### 6. Depth and the sun map
+
+The sun's and the lamps' maps are read at the displaced point in the linear tier. The base tier's
+sun map is composited from the depth buffer after the scene, so it follows the flat face unless
+`write_depth`. `write_depth: true` writes `1 − (1 − d) / (1 + lift / dist)`: what stands on the
+ground then sits in its hollows. It turns off the early depth test for those draws, so it is
+opt-in, and it builds pipelines of its own only for surfaces that ask (none otherwise).
+
+### 7. Layers: the two heaviest
+
+A layered pixel marches the heights of the two slots with the most weight there (the base counts
+as one), the weights held along the ray; the others keep the pixel's own height. Their heights are
+their textures' alpha, as `Height` blending already reads.
+
+### 8. Quality
+
+`surface` Low preset: none (Off draws no maps). Medium preset: offset limiting. High: the march.
+Ultra: the march with its own shadow. Consoles draw the surface flat; `scene check` says so on a
+project that ships one. The march runs inside the scene pass, so the dynamic resolution's GPU
+timer sees it. The default preset is High.
+
+### 9. The step count
+
+`PcRenderer::set_surface_view(SurfaceView::Steps)` paints each surface pixel by its samples:
+red = count / 64, black where none. It is a test hook, how the tests count that nothing marches
+past the fade. The switch for people is to be a debug view of #362 (not on this branch): one
+`DebugView` entry, the count in its `ViewSurface` and `surf_heat`'s colors, so there is no
+second switch.
+
+### 10. Relaxed cone maps: not built
+
+Measured offline before deciding (a CPU program outside the tree: 128 × 128 pictures, 80 mm
+on a 2 m tile, 20 000 rays, against a 4096-sample march; a ray is "off" when its hit is more
+than a tenth of the depth away):
+
+| Picture, angle | Linear 24 + secant | Linear 48 + secant | Relaxed cone, 15 + 6 |
+|---|---|---|---|
+| smooth hills, 75° | 0.00 % | 0.00 % | 0.00 % |
+| stepped bricks, 45° | 0.10 % | 0.04 % | 0.03 % |
+| stepped bricks, 75° | 0.72 % | 0.30 % | 0.07 % |
+| ridges 2 texels wide, 45° | 0.84 % | 0.28 % | 2.87 % |
+| ridges 2 texels wide, 75° | 4.25 % | 1.92 % | 57.21 % |
+
+The cone map (built as the chapter's preprocessing, which takes the rays that start above each
+texel) was better on the stepped bricks at a grazing angle and much worse on the thin ridges it
+is meant for; it may be our preprocessing, but it was not shown to help. It also costs a second
+channel in the height picture, a second format (BC5), and a bake of 73 to 248 s per 128 × 128
+picture (4 threads, on a loaded machine). Decision: not built; the linear search with more steps
+at grazing angles is what ships. `docs/BACKLOG.md` keeps it for a picture that shows the need.
+
+## Measurements
+
+MEASURE_COST
+
+## Consequences
+
+- A surface without `parallax` draws the bytes it drew: its shader branches on the same uniform
+  block, and no pipeline is added (the depth variants are planned only for surfaces that write
+  depth).
+- Silhouettes stay flat; screen-space displacement or tessellation is #368's comparison.
+- The march costs per covered pixel and per step: the budget is the step count and the fade.

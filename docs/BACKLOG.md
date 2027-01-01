@@ -235,7 +235,11 @@ shipping a 3D game first**, then by cost:
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
+  - Palettes (#367) have their field in the set and no shader yet.
+- **Parallax: what is left** (ADR 0122, GitHub #366):
+  - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
+  - Silhouettes stay flat: displacement is #368's comparison.
+  - The base tier's sun map follows the flat face without `write_depth`.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call

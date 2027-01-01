@@ -2248,6 +2248,21 @@ since #122.
     `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
     `crates/asset-pipeline/tests/data_textures.rs`.
 
+- **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
+  `parallax: (depth_mm, steps, fade, shadow, write_depth)` on a material with `maps.height` or
+  `layers`: the textures are read where the view ray meets the height. PC native and Web; the
+  consoles draw it flat (`scene check` says so where a project ships one).
+  - **Reference:** `trino_core::surface_set::{march, self_shadow, fade_of, steps_for}`
+    (not on the consoles), `crates/platform-pc/tests/common/surface_ref.rs`.
+  - **Shader:** `renderer/surface.wgsl` (`surf_parallax`, `surf_march`, `surf_height_at`,
+    the height sampler the layers share); `write_depth` draws with `_depth` fragment entries
+    built by `renderer/surface.rs::with_depth`, only for sets that ask.
+  - **Quality:** `surface` Low = one shift, Medium = the march, High = with its own shadow.
+  - **Step count:** the test hook `PcRenderer::set_surface_view(SurfaceView::Steps)`; a
+    debug view for people is to come with #362.
+  - Tests: `crates/platform-pc/tests/parallax.rs`, `crates/core/tests/parallax.rs`, the
+    `parallax` self-test step (PC and the browsers; goldens `parallax_*`).
+
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and

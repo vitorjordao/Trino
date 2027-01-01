@@ -417,6 +417,12 @@ fn write_wall(path: &Path) {
 fn the_shots_draw_the_maps() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
+    // (Without it the command reads the engine's own scenes.)
+    std::fs::write(
+        p.join("trino.toml"),
+        "[project]\nname = \"maps\"\ntitle = \"Maps\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
     let shared = p.join("assets/shared/sprites");
     let gray = [150, 150, 150, 255].repeat((SIDE * SIDE) as usize);
     write_png(&shared.join("plate.png"), &gray);
@@ -446,7 +452,8 @@ fn the_shots_draw_the_maps() {
         let scene = format!("scenes/{name}.scene.ron");
         let text = format!(
             "(version: 3, name: \"{name}\", environment: (camera: (eye: (0.0, 0.0, -2.0), \
-             target: (0.0, 0.0, 0.0), fov: 50.0), light: (dir: (0.7, -0.3, 0.6), ambient: 0.2)), \
+             target: (0.0, 0.0, 0.0), fov: 50.0), light: (dir: (0.7, -0.3, 0.6), \
+             color: (255, 255, 255), ambient: 0.2, ambient_color: (255, 255, 255))), \
              entities: [(name: \"wall\", model: Some({model}))])"
         );
         std::fs::write(p.join(&scene), text).unwrap();

@@ -169,6 +169,29 @@ that record. The figure was accepted as it is (2027-01-01).
 differences are within the runs' spread.
 
 The base N64's image grows by 600 bytes (320 of `.text`, 280 of `.rodata`) over the branch
-it started from: the self-test step and the two flag bits a baked node now reads. Its slack
-there is 40,960 bytes against a gate of 32,768. No GPU, N64 or 3DS frame time was
-measured: a decal is an ordinary blended draw of its target.
+it started from: the self-test step and the two flag bits a baked node now reads. The
+self-test's slack there with the corner step is 65,536 bytes against a gate of 32,768
+(ares, on a GitHub runner).
+
+What one decal costs the N64's CPU, in ares (`TRINO_DECAL_COST`): the corner's frame takes
+2.60 ms without its mark and 4.65 ms with it, 13 blended triangles. ares does not time the
+RDP, and no 3DS time was measured.
+
+100 decals on the ground of the old street (1,102 draw items against 1,002, about 1,250 more
+triangles, one more draw), on a laptop, 1920 × 1080, the native profile at High, 300
+frames, three runs of each alternating:
+
+| Old street | without | with 100 decals |
+|---|---|---|
+| frame, average | 15.4 to 15.5 ms | 16.0 to 16.1 ms |
+| `gpu_us`, median (spread) | 11.9 ms (11.6 to 12.0) | 12.3 ms (11.1 to 13.6) |
+| `pipes=` | 17 | 21 |
+
+The GPU's spread between runs is wider than the difference, so no GPU cost is claimed.
+
+A drag of one of the decals in the editor (the kittest harness, release build, medians of
+the dragged frames, two runs alternating): 321 and 333 ms before the budgets kept their
+manifest by its own key, 324 and 324 ms after. At 1,102 items the budgets were already
+made by a thread, so the change shows only in scenes of 200 items or fewer and in the
+manifest's reread. The same street with no decal drags at 301 ms a frame. The thread's
+budgets take 1.1 s with the 100 decals and 0.1 s without.

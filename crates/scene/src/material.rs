@@ -152,6 +152,16 @@ pub struct MaterialDef {
         serialize_with = "crate::anim::bare_ser"
     )]
     pub layers: Option<crate::LayersDef>,
+    /// The pictures are read where the view ray meets the height
+    /// (`parallax: (depth_mm: 40)` over `maps.height` or `layers`, issue
+    /// #366, ADR 0122). PC and Web only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub parallax: Option<crate::ParallaxDef>,
     /// `Add`: light added to the frame (sparks, flames, glows; ADR 0043
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
@@ -405,6 +415,7 @@ impl Default for MaterialDef {
             outline: None,
             maps: None,
             layers: None,
+            parallax: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
@@ -469,17 +480,27 @@ impl MaterialDef {
         }
         let maps = self.maps.iter().flat_map(|m| m.problems());
         out.extend(maps.chain(self.layers.iter().flat_map(|l| l.problems())));
-        if self.maps.is_some() || self.layers.is_some() {
+        if let Some(p) = &self.parallax {
+            out.extend(p.problems());
+            let height = self.maps.as_ref().is_some_and(|m| !m.height.is_empty());
+            if !height && self.layers.is_none() {
+                out.push("parallax without maps.height or layers: nothing to march".into());
+            }
+        }
+        if self.maps.is_some() || self.layers.is_some() || self.parallax.is_some() {
             let other = [
                 (self.liquid.is_some(), "a liquid"),
                 (self.water.is_some(), "a water surface"),
                 (self.toon_surface().is_some(), "a toon material"),
             ];
             for (_, what) in other.iter().filter(|(is, _)| *is) {
-                out.push(format!("maps and layers do nothing on {what}"));
+                out.push(format!("maps, layers and parallax do nothing on {what}"));
             }
             if self.maps.is_some() && self.shading == ShadingDef::Unlit {
                 out.push("maps do nothing under shading Unlit: there is no light to turn".into());
+            }
+            if self.parallax.is_some() && self.shading == ShadingDef::Unlit {
+                out.push("parallax does nothing under shading Unlit".into());
             }
         }
         let s = self.emissive_strength;
@@ -582,6 +603,7 @@ impl MaterialDef {
                 .as_ref()
                 .map_or(trino_core::SurfaceMaps::NONE, crate::MapsDef::core),
             layers: self.layers.as_ref().map(crate::LayersDef::core),
+            parallax: self.parallax.as_ref().map(crate::ParallaxDef::core),
             ..Surface::NONE
         };
         (!s.is_none()).then_some(s)

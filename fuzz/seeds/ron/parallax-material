@@ -1,0 +1,6 @@
+(
+    version: 1,
+    texture: Some("sprites/bricks"),
+    maps: (height: "sprites/bricks_h"),
+    parallax: (depth_mm: 40, steps: 24, fade: (12.0, 18.0), shadow: false, write_depth: true),
+)

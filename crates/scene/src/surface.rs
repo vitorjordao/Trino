@@ -1,12 +1,14 @@
-//! Surfaces with maps in a material file (`maps:` and `layers:` in
-//! `assets/materials/*.material.ron`, issue #365, ADR 0121): serde mirrors of
-//! [`trino_core::SurfaceMaps`] and [`trino_core::SurfaceLayers`].
+//! Surfaces with maps in a material file (`maps:`, `layers:` and `parallax:`
+//! in `assets/materials/*.material.ron`, issue #365, ADR 0121; issue #366,
+//! ADR 0122): serde mirrors of [`trino_core::SurfaceMaps`],
+//! [`trino_core::SurfaceLayers`] and [`trino_core::Parallax`].
 //!
 //! ```ron
 //! (
 //!     version: 1,
 //!     texture: Some("sprites/plaster"),
-//!     maps: (normal: "sprites/plaster_n", orm: "sprites/plaster_orm"),
+//!     maps: (normal: "sprites/plaster_n", orm: "sprites/plaster_orm", height: "sprites/plaster_h"),
+//!     parallax: (depth_mm: 40, steps: 24, fade: (12.0, 18.0), shadow: true),
 //!     layers: (
 //!         mask: "sprites/wall_ctl",
 //!         mask_repeats: 16.0,
@@ -26,7 +28,7 @@
 use serde::{Deserialize, Serialize};
 use trino_core::layers::MAX_LAYERS;
 use trino_core::surface_set::NO_MAP;
-use trino_core::{LayerBlend, SpriteId, SurfaceLayer, SurfaceLayers, SurfaceMaps};
+use trino_core::{LayerBlend, Parallax, SpriteId, SurfaceLayer, SurfaceLayers, SurfaceMaps};
 
 fn one() -> f32 {
     1.0
@@ -172,6 +174,104 @@ impl MapsDef {
                  slope already"
                     .into(),
             );
+        }
+        out
+    }
+}
+
+fn default_steps() -> u8 {
+    24
+}
+
+fn default_fade() -> (f32, f32) {
+    (12.0, 18.0)
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+/// Mirror of [`trino_core::Parallax`]: the material's pictures are read where
+/// the view ray meets the height (`maps.height`, or the layers' heights), so
+/// that what stands out hides what lies behind it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ParallaxDef {
+    /// How far black lies under white, in millimetres of the real surface
+    /// (one world unit is a metre), whatever the tiling.
+    pub depth_mm: u16,
+    /// The most samples of the march: all at a grazing angle, a quarter
+    /// facing the surface.
+    #[serde(default = "default_steps")]
+    pub steps: u8,
+    /// Where the depth starts to shrink and where it is gone, in metres from
+    /// the eye. Past the end the draw is a normal-mapped one.
+    #[serde(default = "default_fade")]
+    pub fade: (f32, f32),
+    /// The relief shades itself from the sun (the `High` surface level).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub shadow: bool,
+    /// Write the depth of the point shown, so that what stands on the surface
+    /// sits in its hollows. Costs the early depth test.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub write_depth: bool,
+}
+
+impl ParallaxDef {
+    /// What a material starts with in the editor.
+    pub const DEFAULT: ParallaxDef = ParallaxDef {
+        depth_mm: 30,
+        steps: 24,
+        fade: (12.0, 18.0),
+        shadow: true,
+        write_depth: false,
+    };
+    /// The editor's slider ranges (and `scene check`'s).
+    pub const DEPTH_RANGE: (u16, u16) = (1, 500);
+    pub const STEPS_RANGE: (u8, u8) = (Parallax::MIN_STEPS, Parallax::MAX_STEPS);
+    /// The farthest a fade ends, in metres (kept in decimetres).
+    pub const FADE_MAX: f32 = 1000.0;
+
+    pub fn core(&self) -> Parallax {
+        let dm = |m: f32| (m.clamp(0.0, Self::FADE_MAX) * 10.0 + 0.5) as u16;
+        Parallax {
+            depth_mm: self.depth_mm,
+            steps: self.steps,
+            fade_dm: [dm(self.fade.0), dm(self.fade.1)],
+            flags: (self.shadow as u8 * Parallax::SHADOW)
+                | (self.write_depth as u8 * Parallax::WRITE_DEPTH),
+        }
+    }
+
+    /// What is out of range, if anything (`scene check`).
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let (lo, hi) = Self::DEPTH_RANGE;
+        if !(lo..=hi).contains(&self.depth_mm) {
+            out.push(format!(
+                "parallax.depth_mm {} is outside {lo}..={hi}",
+                self.depth_mm
+            ));
+        }
+        let (lo, hi) = Self::STEPS_RANGE;
+        if !(lo..=hi).contains(&self.steps) {
+            out.push(format!(
+                "parallax.steps {} is outside {lo}..={hi}",
+                self.steps
+            ));
+        }
+        let (start, end) = self.fade;
+        // (A NaN is in no order.)
+        if !(start >= 0.0 && end <= Self::FADE_MAX && end - start >= 0.1) {
+            out.push(format!(
+                "parallax.fade ({start}, {end}) must start at 0 or more and end at least \
+                 0.1 m further, at most {} m",
+                Self::FADE_MAX
+            ));
         }
         out
     }

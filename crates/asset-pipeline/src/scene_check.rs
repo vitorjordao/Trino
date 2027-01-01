@@ -896,8 +896,8 @@ pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
     out
 }
 
-/// Materials whose maps the project's consoles leave out, and whose texture
-/// does not have their shade either.
+/// What the project's consoles leave out of materials: maps whose shade the
+/// texture does not have either, and parallax.
 fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
     // (Without the list a project is made for the PC and both consoles. The
     // engine's own folder has no file, and ships nothing.)
@@ -911,6 +911,11 @@ fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<Str
     }
     let mut out = Vec::new();
     for (logical, def) in &lib.materials {
+        if def.parallax.is_some() {
+            out.push(format!(
+                "{logical}: the consoles draw its surface flat, without the parallax"
+            ));
+        }
         let maps = def.maps.iter().flat_map(|m| m.slots());
         if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
             continue;

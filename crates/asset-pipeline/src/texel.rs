@@ -192,8 +192,9 @@ impl Manifest {
             .and_then(|d| d.texel_density.0.as_ref())
             .and_then(|v| v.get(platform));
         let groups = &self.art.as_ref()?.groups;
-        let held =
-            groups.is_empty() || decl.is_some_and(|d| d.groups.iter().any(|g| groups.contains(g)));
+        // (`groups_of`: a model that names no group is in `boot`.)
+        let held = groups.is_empty()
+            || decl.is_some() && self.groups_of(model).iter().any(|g| groups.contains(g));
         own.or_else(|| project.get(platform).filter(|_| held))
     }
 
@@ -208,9 +209,10 @@ impl Manifest {
             a.check()?;
             // A group no model is in holds nothing: a typo would read as
             // "every surface is on target".
-            if let Some(g) =
-                (a.groups.iter()).find(|g| !self.models.values().any(|d| d.groups.contains(g)))
-            {
+            let held: Vec<String> = (self.models.keys())
+                .flat_map(|m| self.groups_of(&format!("models/{m}")))
+                .collect();
+            if let Some(g) = a.groups.iter().find(|g| !held.contains(g)) {
                 return Err(format!("[art] groups: no model is in `{g}`"));
             }
         }

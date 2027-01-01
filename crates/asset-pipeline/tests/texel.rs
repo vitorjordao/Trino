@@ -678,3 +678,23 @@ fn art_groups_say_which_models_the_target_holds() {
     let err = manifest(dir.path()).unwrap_err();
     assert!(err.contains("stret"), "{err}");
 }
+
+#[test]
+fn art_groups_may_name_boot() {
+    let dir = tmp();
+    project(
+        dir.path(),
+        &format!("{ART}groups = [\"boot\"]\n[groups.street]\n"),
+    );
+    let path = dir.path().join("assets/manifest.toml");
+    // The house is in a group of its own, the cube names none: `boot`.
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "submeshes = true\n",
+        "submeshes = true\ngroups = [\"street\"]\n",
+    );
+    std::fs::write(&path, &text).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/cube", Platform::Pc), Some(512.0));
+    assert_eq!(m.texel_target("models/house", Platform::Pc), None);
+    assert_eq!(m.texel_target("models/nothing", Platform::Pc), None);
+}

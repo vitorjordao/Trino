@@ -13,13 +13,13 @@ Ask the two questions in order: does it change the outline, and how many pixels 
 |---|---|---|---|
 | Changes the outline against the sky (eaves, ridge, corner stones, broken wall) | Geometry | The eye reads the edge before the surface; no texture changes an edge | Every target. Model the edge only; the middle stays flat |
 | Sticks out 5 cm or more, near | Geometry | Its shadow moves with the sun | Every target |
-| Joints of 1 to 5 cm, near (stones, bricks) | A texture with the shade painted in; model the few stones at the corner or the door | At 1 m a 2 cm joint is 23 pixels: it will look flat from the side, so break the edges | A normal map in the material on the PC and the Web (`maps:`); no parallax (#366), no displaced edge (#368) |
+| Joints of 1 to 5 cm, near (stones, bricks) | A texture with the shade painted in; model the few stones at the corner or the door | At 1 m a 2 cm joint is 23 pixels: it will look flat from the side, so break the edges | A normal map (`maps:`) and parallax (ADR 0122) in the material on the PC and the Web; no displaced edge (#368) |
 | Same, over 10 m away | A texture that repeats | Under 3 pixels | `mipmaps = true` on the PC and the Web |
 | Grain under 1 cm | Texture, or a detail layer (`detail` in a material) | No outline, no shadow | Every target; on the N64 the base can't be `CI4`/`CI8` with a detail |
 | A gradient: damp foot, soot, shade under eaves | Vertex color | Free, and it hides the repeat | Every target; needs vertices where the color changes |
 | A stain with a shape | Another texture on those faces, or a decal | A shape needs texture pixels | `decal: true` on faces that lie in the surface; not projected (#373) |
 | Plaster that fell off and shows brick | Cut the faces and give them the other material, with a modeled lip when near | The border is an outline | `layers:` in a material, by mask or vertex weight, PC and Web; the consoles draw the base |
-| Leaves, ivy, grates, nets | Cards with holes in the texture | The outline is in the alpha | `alpha_cutoff: 0.5, double_sided: true` in the material. The consoles ignore the cutoff: look at it there, or leave the card out. Nothing scatters or moves them (#374) |
+| Leaves, ivy, grates, nets | Cards with holes in the texture | The outline is in the alpha | `alpha_cutoff: 0.5, double_sided: true` in the material. The consoles ignore the cutoff: look at it there, or leave the card out. A foliage rules file scatters models of them and the wind moves them (ADR 0130) |
 
 ## 2. One long model, or a segment
 

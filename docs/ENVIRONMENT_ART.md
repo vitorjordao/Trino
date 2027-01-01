@@ -125,14 +125,16 @@ Platforms).
 ## What is there, and what is not
 
 Trino draws a wall with a color texture, vertex colors and the sun's light per vertex or per pixel.
-On the PC and the Web a material can also carry normal and roughness maps and layered pictures; the
-consoles draw the color. Kits with sockets and their check, trim sheets, lighter copies made by the
-bake, and doors that hide a room work today.
+On the PC and the Web a material can also carry normal and roughness maps, parallax (depth in the
+height map, [ADR 0122](adr/0122-parallax-occlusion.md); the outline stays flat) and layered pictures;
+the consoles draw the color. Kits with sockets and their check, trim sheets, lighter copies made by
+the bake, and doors that hide a room work today. Plants scattered by rules and moved by the wind do
+too, with limits ([ADR 0130](adr/0130-foliage.md)): the base N64 grows none, and a game draws a baked
+scene's plants itself.
 
 These are planned, in the epic [#381](https://github.com/vitorjordao/Trino/issues/381), and
-**do not work today**: parallax ([#366](https://github.com/vitorjordao/Trino/issues/366)), decals
-thrown over any shape ([#373](https://github.com/vitorjordao/Trino/issues/373)), plants
-([#374](https://github.com/vitorjordao/Trino/issues/374)), terrain
+**do not work today**: decals thrown over any shape
+([#373](https://github.com/vitorjordao/Trino/issues/373)), terrain
 ([#375](https://github.com/vitorjordao/Trino/issues/375); until then the ground is a mesh made in
 Blender) and merging far houses ([#378](https://github.com/vitorjordao/Trino/issues/378)). Plan a
 place for what exists, and keep the drawing.

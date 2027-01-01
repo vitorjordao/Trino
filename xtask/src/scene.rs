@@ -116,16 +116,25 @@ fn platform_message(path: &Path, target: Target, w: &str) -> String {
     }
 }
 
+/// A file under the project as `--json` names it: with `/` on every system.
+fn under(root: &Path, file: &Path) -> String {
+    let path = file
+        .strip_prefix(root)
+        .unwrap_or(file)
+        .display()
+        .to_string();
+    path.replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// `scene check --json`'s problem: the file, the entity's index path and name
 /// when it is one entity's, and what the plain command prints after them.
 fn problem_json(root: &Path, p: &scene_check::Problem) -> serde_json::Value {
-    let under = |f: &PathBuf| f.strip_prefix(root).unwrap_or(f).display().to_string();
     serde_json::json!({
-        "file": p.file.as_ref().map(under),
+        "file": p.file.as_ref().map(|f| under(root, f)),
         "entity": p.entity,
         "name": p.name,
         "message": p.message,
-        "levels": p.levels.iter().map(under).collect::<Vec<_>>(),
+        "levels": p.levels.iter().map(|f| under(root, f)).collect::<Vec<_>>(),
     })
 }
 
@@ -149,11 +158,10 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
         None => ExitCode::SUCCESS,
     };
     if json {
-        let under = |f: &Path| f.strip_prefix(root).unwrap_or(f).display().to_string();
         let scenes: Vec<_> = report
             .scenes
             .iter()
-            .map(|(path, items)| serde_json::json!({ "path": under(path), "items": items }))
+            .map(|(path, items)| serde_json::json!({ "path": under(root, path), "items": items }))
             .collect();
         let mut warnings: Vec<_> = report.warnings().map(|p| problem_json(root, p)).collect();
         warnings.extend(texel.iter().map(|m| serde_json::json!({ "message": m })));
@@ -346,7 +354,16 @@ fn export_code(
         return Err(format!("{}: {}", input.display(), p.message));
     }
     products::apply(&mut resolved, &made);
-    Ok(codegen::to_rust_of(&scene, lib, &resolved, target))
+    let (code, mut warnings) = codegen::to_rust_of(&scene, lib, &resolved, target);
+    // (The PC's and the Web's plants are blobs, which code does not hold.)
+    let areas = made.blobs.iter().filter(|b| b.format == "TFOL").count();
+    if areas > 0 {
+        warnings.push(format!(
+            "{areas} area(s) of plants left out: exported code has none. A game that draws \
+             them loads the scene's bake (TSCN) and its `FOLI` chunk"
+        ));
+    }
+    Ok((code, warnings))
 }
 
 /// `target`'s own models (console overrides included; a tier has its

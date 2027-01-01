@@ -117,6 +117,8 @@ fn what_reaches_further_is_left_to_the_whole() {
         Some(VisComponent::Cell {
             size: [1.0; 3],
             groups: Vec::new(),
+            exterior: false,
+            environment: None
         })));
     assert!(!try_part(scene(), &[0, 1], |e| {
         let value = PropValue::Entity("street-1".into());
@@ -208,6 +210,10 @@ fn a_portal_with_a_warning_is_left_to_the_whole() {
         size: [1.0; 3],
         a: "nowhere".into(),
         b: "here".into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     let all = resolve_for(&s, &lib(), 1.0, Target::Pc);
     assert_eq!(all.warnings.len(), 1, "{:#?}", all.warnings);
@@ -290,6 +296,13 @@ fn a_problem_the_other_of_a_name_has_is_not_said_for_it() {
     }
 }
 
+/// A `leaf:` tag that names no door is warned of, which takes the whole.
+#[test]
+fn a_leaf_of_no_door_is_the_wholes() {
+    let tag = |e: &mut Entity| e.tags.push("leaf:nowhere".into());
+    assert!(!try_part(scene(), &[1, 1], tag));
+}
+
 /// An entity inside a cell keeps the cell; the cell itself is the whole's.
 #[test]
 fn a_part_stays_in_its_cell() {
@@ -298,6 +311,8 @@ fn a_part_stays_in_its_cell() {
     s.get_mut(&[1]).unwrap().vis = Some(VisComponent::Cell {
         size: [9.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     assert!(try_part(s.clone(), &[1, 1], |e| e.transform.pos[0] = 4.0));
     assert!(!try_part(s, &[1], |e| e.transform.pos[0] = 4.0));

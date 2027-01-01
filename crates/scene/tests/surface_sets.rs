@@ -8,7 +8,7 @@ use trino_core::surface_set::SURFACE_SET_BYTES;
 use trino_core::{LayerBlend, SpriteId, Surface, SurfaceMaps};
 use trino_scene::{
     DetailDef, Entity, LayerBlendDef, LayerDef, LayersDef, Library, LodDef, MapsDef, MaterialDef,
-    ModelComponent, Scene, ShadingDef, Target, bake, codegen, resolve_for,
+    ModelComponent, ParallaxDef, Scene, ShadingDef, Target, bake, codegen, resolve_for,
 };
 
 const WALL: &str = r#"(
@@ -208,7 +208,10 @@ fn what_is_wrong_is_said_by_its_name() {
         water: Some(Default::default()),
         ..maps(of)
     };
-    says(&water, "maps and layers do nothing on a water surface");
+    says(
+        &water,
+        "maps, layers and parallax do nothing on a water surface",
+    );
     assert_eq!(water.surface(), None);
 
     let layers = |l: LayersDef| MaterialDef {
@@ -286,7 +289,7 @@ fn a_console_bakes_none_of_it() {
     let (s, lib) = town();
     let mut bare = lib.clone();
     for m in bare.materials.values_mut() {
-        (m.maps, m.layers) = (None, None);
+        (m.maps, m.layers, m.parallax) = (None, None, None);
     }
     for target in [Target::N64, Target::N3ds] {
         let r = resolve_for(&s, &lib, 0.0, target);
@@ -303,6 +306,80 @@ fn a_console_bakes_none_of_it() {
     let scene = BakedScene::parse(leak(blob)).unwrap();
     assert!(scene.surface_sets().is_empty());
     assert_eq!(scene.validate_surface_sets(), Ok(()));
+}
+
+#[test]
+fn a_parallax_reads_writes_bakes_and_says_what_is_wrong() {
+    let text = r#"(
+        version: 1,
+        texture: Some("sprites/stone"),
+        maps: (height: "sprites/stone_h"),
+        parallax: (depth_mm: 40, steps: 32, fade: (8.0, 14.5), write_depth: true),
+    )"#;
+    let m = MaterialDef::from_ron(text).expect("a parallax");
+    let p = m.parallax.expect("its block");
+    assert!(p.shadow && p.write_depth, "{p:?}");
+    assert_eq!(MaterialDef::from_ron(&m.to_ron()).unwrap(), m);
+    assert!(!MaterialDef::default().to_ron().contains("parallax"));
+    assert!(MaterialDef::from_ron(&text.replace("steps", "step")).is_err());
+    let core = m.surface().unwrap().parallax.expect("in the surface");
+    assert_eq!(
+        (core.depth_mm, core.steps, core.fade_dm),
+        (40, 32, [80, 145])
+    );
+
+    let mut lib = Library::default();
+    lib.materials.insert("materials/stone".into(), m.clone());
+    let mut s = Scene::new("floor");
+    s.entities = vec![Entity::new("slab").with_model(ModelComponent {
+        material: Some("materials/stone".into()),
+        ..ModelComponent::new("models/slab")
+    })];
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.node(0).surface(scene.surface_sets()), m.surface());
+
+    let says = |m: &MaterialDef, what: &str| {
+        let p = m.problems();
+        assert!(p.iter().any(|p| p.contains(what)), "{what}: {p:?}");
+    };
+    assert_eq!(m.problems(), Vec::<String>::new());
+    let with = |p: ParallaxDef| MaterialDef {
+        parallax: Some(p),
+        ..m.clone()
+    };
+    let d = ParallaxDef::DEFAULT;
+    says(
+        &with(ParallaxDef { depth_mm: 0, ..d }),
+        "parallax.depth_mm 0 is outside",
+    );
+    says(
+        &with(ParallaxDef { steps: 100, ..d }),
+        "parallax.steps 100 is outside",
+    );
+    let back = ParallaxDef {
+        fade: (10.0, 10.0),
+        ..d
+    };
+    says(&with(back), "parallax.fade (10, 10)");
+    // A decimetre apart, as written, is far enough.
+    let close = ParallaxDef {
+        fade: (5.0, 5.1),
+        ..d
+    };
+    assert_eq!(with(close).problems(), Vec::<String>::new());
+    let nothing = MaterialDef {
+        maps: None,
+        ..m.clone()
+    };
+    says(&nothing, "parallax without maps.height or layers");
+    let unlit = MaterialDef {
+        shading: ShadingDef::Unlit,
+        ..m.clone()
+    };
+    says(&unlit, "parallax does nothing under shading Unlit");
 }
 
 #[test]
@@ -497,7 +574,7 @@ fn exported_code_holds_the_same_sets() {
     // And where no platform has any there is nothing at all.
     let mut bare = lib.clone();
     for m in bare.materials.values_mut() {
-        (m.maps, m.layers) = (None, None);
+        (m.maps, m.layers, m.parallax) = (None, None, None);
     }
     let (code, _) = codegen::to_rust_for(&s, &bare, Target::Pc);
     assert!(!code.contains("surface_sets"), "{code}");

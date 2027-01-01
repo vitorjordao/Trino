@@ -2316,6 +2316,23 @@ since #122.
     `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
     `crates/asset-pipeline/tests/data_textures.rs`.
 
+- **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
+  `parallax: (depth_mm, steps, fade, shadow, write_depth)` on a material with `maps.height` or
+  `layers`: the textures are read where the view ray meets the height. PC native and Web; the
+  consoles draw it flat (`scene check` says so where a project ships one).
+  - **Reference:** `trino_core::surface_set::{march, self_shadow, fade_of, steps_for}`
+    (not on the consoles), `crates/platform-pc/tests/common/surface_ref.rs`.
+  - **Shader:** `renderer/surface.wgsl` (`surf_parallax`, `surf_march`, `surf_height_at`,
+    the height sampler the layers share); `write_depth` draws with `_depth` fragment entries
+    built by `renderer/surface.rs::with_depth`, only for sets that ask; while a warm-up is
+    still building one, the draw goes without the written depth (`surface_coming`).
+  - **Quality:** `surface` Low = one shift, Medium = the march, High = with its own shadow.
+  - **Views and shadows:** the `steps` debug view counts the march; every view reads the
+    point the parallax shows (`debug_view_maps.wgsl`). A caster is asked about where the
+    light's ray through that point crosses its face (`surf_lit_at`), or it shadows itself.
+  - Tests: `crates/platform-pc/tests/parallax.rs`, `crates/core/tests/parallax.rs`, the
+    `parallax` self-test step (PC and the browsers; goldens `parallax_*`).
+
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and
@@ -2418,6 +2435,23 @@ since #122.
   `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. A material
   draws a sheet's maps through its `maps` (ADR 0121), and a sheet swap takes them along;
   the shipped materials don't (the color has the relief).
+- **A house with an interior (2027-01-01, ADR 0133, issues #360, #377):** cells and portals
+  that doors close, the outside and turned houses, on every target.
+  - **Names:** a portal finds its cells in its own prefab instance first, then outward, then in
+    the scene; an ambiguous name is a note (`Resolved::notes`, a warning of `scene check`).
+  - **Core:** `VisVolume::{Room, Opening}` with `VisFlags`, `Cells::set_open`, one cell as the
+    **exterior** (the street is seen and loaded from inside only through a doorway), turned
+    volumes, `CellGroups::stream_at` (rooms behind shut doors from near), `trino_core::Door`
+    (`update` follows this machine's loading: presentation; `step` + `cover` in a simulation),
+    `CellEnv` + `vis::blend_env`. A level with none of these answers as before.
+  - **Format:** scene v18 (`Cell(exterior, environment)`, `Portal(open, preload, limit,
+    stand_in)`), TSCN v22's **chunk directory** (`BakedScene::chunk(tag)`; `bake::Chunks`) with
+    `DOOR` and `CENV`.
+  - **Editor:** the cell's exterior and environment and the portal's door fields in the
+    Inspector, turned wireframes, why the scene's camera draws a cell, GameObject › Wrap
+    Selection in a Cell. `scene check` says thin doorways and what is on which side.
+  - **Worked example:** `scenes/door.scene.ron`; self-test step `door`; the recipe in the
+    `scene-authoring` skill.
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -2430,6 +2464,45 @@ since #122.
   holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
   keys are refused.
 
+- **Foliage, first part (issue #374, ADR 0130):** plants placed by rules, and wind.
+  - **Rules and scatter (`trino_scene::foliage`):** `assets/foliage/<name>.foliage.ron`
+    (species, `keep_off`, margin, seed); `cargo xtask foliage check [--json]`. `scatter`
+    is a pure function over `ScatterWorld` (ground, keep_off, rooms): candidates come
+    from a world grid hashed by cell, so a moved wall changes only the plants near it.
+  - **`TFOL` v1** (`trino_core::foliage`, no_std, no allocation): 8 m patches, bounds,
+    a run per species ordered by rank, 16 bytes a plant; fuzz target `tfol`.
+  - **Wind (`trino_core::wind`):** `Renderer::set_wind` and `set_sway` (defaults, cleared
+    at `begin_frame`, `Caps::wind_sway`: PC native and Web). The GPU T&L sways in the
+    vertex stage; `WindFrame::sway` is the CPU reference, used by the CPU T&L and the
+    shadow casters. No wind: the same frame and pipelines.
+  - **Plants:** `tools/blender/foliage_models.py` → `models/foliage_{grass,fern,ivy,bush}`
+    (24 to 72 triangles, vertex colors, group `foliage`, PC and Web).
+  - **In scenes:** an entity's `foliage: (rules, area: Box|Mesh|Map, density, seed)` is a
+    products stage: on the PC and the Web a `TFOL` blob per area (scene player, `scene
+    shot`, the editor), thinned with distance by `FoliageView` and the preset's
+    `foliage_density`; on the consoles merged 8 m patches under `Caps::max_foliage_tris`
+    (0 on the base N64; past it the bake fails). The editor's Inspector has the Foliage
+    component; self-test step `foliage` (PC, Web).
+  - **Baked scenes:** TSCN v26 names the blobs in the `FOLI` chunk
+    (`trino_core::foliage::foli_ids`); the game draws them.
+  - **Not yet:** plants in exported Rust code, the editor's brush, impostors far away.
+- **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
+  panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
+  `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no
+  manifest entry). `trino_core::story::{StoryBlob, StoryPlayer}` (`no_std`, sprites,
+  rectangles and text only) runs on `dt` alone: a voiced panel's length is baked from its
+  longest voice, the audio clock is never read. Per-panel asset groups; a story started
+  with `start(Some(group))` covers that load, its panels' groups asked with
+  `Platform::load_group_first` (every loader serves those first and takes the other
+  bundle up where it was). `voice_language` names the default voices' language; a player
+  without a recording reads the caption. A advances, Start pauses, held B skips
+  (toggle with hold-to-toggle); reduced motion holds the camera and fades; 3DS layers at
+  stereo depths, captions on the touch screen; N64 two layers (its bake and check refuse
+  more), each drawn in strips that fit texture memory.
+  `cargo xtask story check|shot|play`, the editor's Story tab, the `tsto` fuzz target,
+  the `story` self-test step (`castle64::story_check`; in the N64 ROM only with
+  `TRINO_N64_STORY=1`, ~20 KB of code the base console's self-test can't spare). Demo:
+  `stories/lamplighter.story.ron` (art and voices by `tools/story/lamplighter_story.py`).
 - **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
   the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
   room behind a door, six cameras as entities. It is photographed again as each feature lands, so nothing
@@ -2616,6 +2689,9 @@ cargo xtask ui shot <screen> [--platform p] [--size WxH] [--lang l] [--scale S] 
 TRINO_STEREO=anaglyph[:0.5] TRINO_SIM=3ds cargo run -p trino-app-pc   # the 3DS profile's stereo preview (side-by-side|left|right|flip)
 cargo xtask ui export <screen> <out.rs> [--json]                    # static Rust for include! (a game without blobs)
 cargo xtask ui list [--json]                                        # screens and languages
+cargo xtask story check [name..] [--platform p] [--json]            # stories: missing images/voices/strings by panel, captions at 200 %, texture memory
+cargo xtask story shot <name> [--platform p] [--lang l] [--panel n] [--at s] [--captions] [--reduce-motion] [--out x.png] [--json]
+cargo xtask story play <name> [--lang l] [--headless] [--json]      # a window, or the timeline and its hash
 cargo xtask access check [dir] [--platform p] [--json]              # palettes apart/readable per color-vision mode, theme 7:1, captions per language, every screen at 200 %
 cargo xtask access shot <screen|scene.ron> [--cvd m] [--view m|off] [--text 200] [--contrast] [--platform p] [--out x.png] [--json]   # as a player with those settings sees it
 cargo xtask i18n check [--platform p] [--strict] [--dir <project>] [--json]   # keys, placeholders, plurals, glyphs per target, UI overflow per language, TMEM
@@ -2770,6 +2846,11 @@ cargo test --workspace
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
   after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
   per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A level with an exterior streams with `CellGroups::stream_at`**, not `stream` (ADR 0133):
+  `neighbors` of the exterior is every house with a window, at any distance.
+- **`Door::update` differs between machines** (it waits for this machine's loads): a door whose
+  angle drives a collider or enters `state_hash` uses `Door::step` with a fixed delay.
+- **A turned cell is about Y only**; any other tilt keeps the enclosing box and is a note.
 - **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
   under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
 - **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
@@ -3214,6 +3295,11 @@ cargo test --workspace
   worktree) commits it as an embedded repository. Exclude the folder
   (`.git/info/exclude`) or add paths by name.
 
+- **The wind is draw state** (`set_sway`), so a draw that should move must be between
+  `set_sway(k)` and `set_sway(0.0)`, every frame. Flat-shaded, skinned, water and
+  toon-outline draws stand. A new vertex path on the PC (its own WGSL vertex stage, as
+  `toon_outline.wgsl` has) or a new CPU displacement must take the sway too, or shadows
+  and plants part.
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
   through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
   array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,
@@ -3409,6 +3495,16 @@ cargo test --workspace
 - **An N64 failure only CI sees can be the data layout:** CI's toolchain path (in the
   ROM's panic strings) differs from yours. Rebuild with `--remap-path-prefix` to CI's
   path (the `ci` skill › Debugging) before calling it flaky.
+- **A 2D picture larger than a console's texture memory is drawn in regions** (#380): PC
+  strict mode counts a `draw_sprite` at 2 bytes a texel of its region, and the story's
+  160×120 layers panicked in the N64 profile's `asset groups` test though the story tools'
+  own renders passed (they are not strict). `StoryPlayer` draws strips; run a new
+  full-screen picture through a strict host.
+- **`story check` measures texture memory on the consoles only:** choosing the Web's KTX2
+  format takes minutes a picture in a dev build, and the editor's check timed out on it.
+- **Content added to the engine's `assets/` reaches the castle64 and showcase templates**
+  (`copy_demo` copies them): art for `stories/` or anything else a project doesn't get is
+  stripped there (`without_story`, `without_tuning`).
 - **`SceneNode` bytes are paid per node and per `EntityStore` slot, in console RAM.** Two
   decoded fields (44 bytes) for #96's slot colors and outline left the 4 MB N64 ~22 KB
   short. Its 79 200-byte batch reserve then failed after `castle64 golden frame`, which
@@ -4362,3 +4458,17 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
+  can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
+  parallax depth variants). Draw without the feature while the job is still to come, and test
+  it with the ask made late, under `hold_precompile`.
+- **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
+  `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
+  on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same
+  derivatives, and the pictures were all but the same. A level read is wrong in silence:
+  test it minified, against levels that each hold another value (`surf_lod` was once untested:
+  every test texture had one level).
+- **Bench a texture-heavy shader with textures as the bake makes them** (block compressed,
+  with mip chains): uploading 512² RGBA8 without mips made the march cost three times as much
+  and hid where the time went (#366). Alternate the two binaries run by run, and drop runs
+  taken while the clock was climbing (`pp_dpm_sclk`).

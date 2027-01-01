@@ -50,6 +50,8 @@ pub(crate) struct Groups {
     /// Bundle path per group (`index.tsv`'s `group` lines).
     files: BTreeMap<u32, String>,
     current: Option<Loading>,
+    /// Loads set aside for one asked first, as far as they got.
+    parked: Vec<Loading>,
     /// What each loaded or loading group holds, and every held asset's
     /// (references, heap bytes).
     held_by: BTreeMap<u32, Vec<(EntryKind, u32)>>,
@@ -201,6 +203,7 @@ impl Groups {
             table: GroupTable::new(),
             files: BTreeMap::new(),
             current: None,
+            parked: Vec::new(),
             held_by: BTreeMap::new(),
             held: BTreeMap::new(),
             blobs: BTreeMap::new(),
@@ -343,6 +346,7 @@ impl N3dsAssets {
                 // Waits for its decodes still on the worker.
                 platform.groups.current = None;
             }
+            platform.groups.parked.retain(|c| c.group != g);
             release(g, renderer, audio, platform);
         }
         if platform.groups.table.loading() == 0 {
@@ -352,10 +356,18 @@ impl N3dsAssets {
         let tier = runtime::hw_tier();
         let start = runtime::now_us();
         loop {
+            let next = platform.groups.table.current_load();
+            if let Some(c) = platform.groups.current.take_if(|c| Some(c.group) != next) {
+                platform.groups.parked.push(c);
+            }
             if platform.groups.current.is_none() {
-                let Some(g) = platform.groups.table.current_load() else {
+                let Some(g) = next else {
                     break;
                 };
+                if let Some(i) = platform.groups.parked.iter().position(|c| c.group == g) {
+                    platform.groups.current = Some(platform.groups.parked.swap_remove(i));
+                    continue;
+                }
                 match open(&platform.groups, g, tier) {
                     Some(l) => platform.groups.current = Some(l),
                     None => {

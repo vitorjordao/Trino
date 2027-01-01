@@ -140,7 +140,7 @@ pub(super) fn frame_for(
 
 /// Greedy word wrap of `text` at `max` wide: each line to `emit`. A word
 /// wider than `max` gets a line of its own (and overflows).
-pub(super) fn wrap(text: &str, max: f32, width: &dyn Fn(&str) -> f32, emit: &mut dyn FnMut(&str)) {
+pub(crate) fn wrap(text: &str, max: f32, width: &dyn Fn(&str) -> f32, emit: &mut dyn FnMut(&str)) {
     for para in text.split('\n') {
         let mut start = 0;
         let mut fit_end: Option<usize> = None;

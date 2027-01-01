@@ -710,14 +710,16 @@ pub struct TestOptions {
 /// per-pixel difference and share of far pixels (`fbgolden::distance`).
 /// Browsers rasterize, filter and resolve on their own GPU paths
 /// (SwiftShader, llvmpipe, WebKit's), like Azahar on different hosts.
-pub const GOLDENS: [&str; 7] = [
+pub const GOLDENS: &[&str] = &[
     "showcase",
     "castle64_hub",
     "texture_formats",
     "draw_2d",
     "linear_sky",
     "scene_lights",
+    "story",
     "surface_maps",
+    "parallax",
 ];
 pub const MAX_MEAN: f32 = 3.0;
 pub const MAX_FAR: f32 = 0.02;
@@ -802,7 +804,7 @@ fn test_inner(project: &Project, opts: &TestOptions) -> Result<(), String> {
             ));
             continue;
         }
-        let goldens: &[&str] = if project.is_engine { &GOLDENS } else { &[] };
+        let goldens: &[&str] = if project.is_engine { GOLDENS } else { &[] };
         for golden in goldens {
             let png = out.join(&name).join(format!("{golden}.png"));
             let img = match crate::fbgolden::read_png(&png) {

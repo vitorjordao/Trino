@@ -5,16 +5,23 @@
 //! live whenever any of those files change on disk (edit in the editor, a
 //! text editor or an AI agent — the running game follows).
 //!
+//! Its doors (portals, issue #377) open when the camera comes within 2.5 m
+//! and shut when it leaves; A (the Z key) opens or shuts the nearest. An
+//! entity tagged `leaf:<portal name>` is that door's leaf and is hidden
+//! while it stands open.
+//!
 //! PC-only by design (it parses RON); console builds ship scenes through
 //! `cargo xtask scene export` instead (see `examples/showcase`).
 
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 use trino_asset_pipeline::Manifest;
-use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
+use trino_asset_pipeline::products::{self, DirMeshes, MeshSource, Products, Request, Stages};
 
 use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
+use trino_core::foliage::{Foliage, FoliageView};
+use trino_core::quality::QualitySettings;
 use trino_core::{
     Button, Camera3, CellGroups, Color, GroupId, InputState, ModelId, Renderer, SpriteId,
     SpriteParams, Vec2, Vec3,
@@ -71,7 +78,10 @@ pub struct ScenePlayer {
     select: bool,
     /// The quality's, over each effect's cap.
     particle_scale: f32,
+    /// The quality preset's plant density and LOD bias.
+    quality: QualitySettings,
     groups: SceneGroups,
+    doors: Doors,
 }
 
 /// The asset groups the scene has loaded (issue #56): what it `requires` as
@@ -84,6 +94,8 @@ struct SceneGroups {
     named: Vec<Vec<String>>,
     /// The last frame's cells, the visible ones and the eye.
     view: Option<(Box<trino_core::Cells<256>>, u64, Vec3)>,
+    /// The cells whose groups were loaded before this frame.
+    loaded: u64,
     /// The scene was read again: the streamer and `required` are old.
     stale: bool,
 }
@@ -98,9 +110,32 @@ impl Default for SceneGroups {
             cells: CellGroups::new(LINGER),
             named: Vec::new(),
             view: None,
+            loaded: u64::MAX,
             stale: true,
         }
     }
+}
+
+/// How near a doorway the camera opens its door, in metres.
+const DOOR_NEAR: f32 = 2.5;
+
+/// The scene's doors as the player plays them.
+#[derive(Default)]
+struct Doors {
+    /// In `Resolved::doors`' order.
+    played: Vec<PlayedDoor>,
+    /// A was down in the last update.
+    a: bool,
+    /// A was pressed: the nearest door opens or shuts at the next frame.
+    toggle: bool,
+}
+
+struct PlayedDoor {
+    door: trino_core::Door,
+    /// As the scene has it.
+    starts: bool,
+    wanted: bool,
+    near: bool,
 }
 
 /// Sum of modification times of everything a scene of the project at `root`
@@ -277,7 +312,9 @@ impl ScenePlayer {
             through: None,
             select: false,
             particle_scale: 1.0,
+            quality: QualitySettings::HIGH,
             groups: SceneGroups::default(),
+            doors: Doors::default(),
         };
         player.report();
         player.make_products();
@@ -316,6 +353,23 @@ impl ScenePlayer {
             eprintln!("scene: {}", p.message);
         }
         self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        // The plants of its foliage are drawn by no item: their meshes too.
+        let plants: std::collections::BTreeSet<u32> = made
+            .blobs
+            .iter()
+            .filter(|b| b.format == "TFOL")
+            .filter_map(|b| Foliage::parse(&b.bytes).ok())
+            .flat_map(|f| f.models().map(|m| m.0).collect::<Vec<_>>())
+            .collect();
+        for name in manifest.models.keys() {
+            let logical = format!("models/{name}");
+            let id = trino_core::asset_id(&logical);
+            if plants.contains(&id)
+                && let Some(tmdl) = meshes.tmdl(&logical)
+            {
+                self.uploads.push((ModelId(id), tmdl.into_owned()));
+            }
+        }
         self.products = made.problems.is_empty().then_some(made);
     }
 
@@ -362,6 +416,7 @@ impl ScenePlayer {
                 self.effects.clear();
                 self.groups.stale = true;
                 self.groups.view = None;
+                self.doors.played.clear();
                 self.defs = particles::load_all(&self.root.join("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
@@ -397,6 +452,9 @@ impl ScenePlayer {
             self.levels.clear();
         }
         self.select = select;
+        let a = input.is_down(Button::A);
+        self.doors.toggle |= a && !self.doors.a;
+        self.doors.a = a;
         self.yaw += d.x * 1.6 * dt;
         self.pitch = (self.pitch + d.y * dt).clamp(-0.2, 1.45);
         if input.is_down(Button::L) {
@@ -416,6 +474,7 @@ impl ScenePlayer {
             Target::N64 | Target::N3ds => 1.0,
             _ => platform.quality().particle_scale,
         };
+        self.quality = platform.quality();
         self.access_data.get(platform);
     }
 
@@ -428,6 +487,7 @@ impl ScenePlayer {
         if let Some((cells, visible, eye)) = &self.groups.view {
             self.groups.cells.stream_at(platform, cells, *visible, *eye);
         }
+        self.groups.loaded = self.groups.cells.ready_cells(platform, u64::MAX);
     }
 
     /// Take the scene's groups as it is now: load what it requires, and let
@@ -502,12 +562,24 @@ impl ScenePlayer {
             .as_ref()
             .map_or(camera, |(item, view)| view.at(&item.matrix));
         r.set_camera(&camera);
-        r.set_light(&env.core_light());
+        let dt = std::mem::take(&mut self.pending);
+        // The doors, then what is seen through them (issue #377).
+        let mut cells = resolved.cells();
+        let loaded = self.groups.loaded;
+        self.doors
+            .play(&resolved, &mut cells, camera.eye, dt, loaded);
+        // The room the camera is in (a cell's `environment`).
+        let room = resolved.env_in(&cells, &env.cell_env(), camera.eye, 1.0);
+        r.set_light(&trino_core::Light {
+            ambient: room.ambient,
+            ambient_color: room.ambient_color,
+            fog: room.fog,
+            ..env.core_light()
+        });
         r.set_ambient_occlusion(env.core_ao().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
         // Graph-animated entities: their pose, carried by their root motion.
-        let dt = std::mem::take(&mut self.pending);
         for e in self.graphs.step(&mut resolved.items, dt) {
             if !self.reported.contains(&e) {
                 eprintln!("anim graph: {e}");
@@ -516,7 +588,15 @@ impl ScenePlayer {
         }
         // Post-processing (issue #64): the PC runs the stack, the console
         // profiles draw their bake's grading and the glows.
-        r.set_post(resolved.post.as_ref());
+        // A room's exposure is in stops over the scene's.
+        let post = if room.exposure != 0.0 {
+            let mut post = resolved.post.unwrap_or_default();
+            post.exposure *= room.exposure.exp2();
+            Some(post)
+        } else {
+            resolved.post
+        };
+        r.set_post(post.as_ref());
         // Shadows (ADR 0025): the target's tier, onto the scene's receivers.
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
@@ -526,9 +606,12 @@ impl ScenePlayer {
         }
         let caps = r.caps();
         let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
-        let visible = resolved.visible_cells(&camera, screen);
+        let visible = match resolved.items.iter().any(|i| i.vis.is_some()) {
+            true => cells.visible(&camera, screen),
+            false => u64::MAX,
+        };
         if !self.groups.cells.groups().is_empty() {
-            self.groups.view = Some((Box::new(resolved.cells()), visible, camera.eye));
+            self.groups.view = Some((Box::new(cells), visible, camera.eye));
         }
         let view = trino_core::LightView::new(&camera, screen);
         let sources = resolved.light_sources(visible);
@@ -540,8 +623,18 @@ impl ScenePlayer {
         let fades = r.set_lod_fade(None);
         let fresh = trino_core::LodState::NEW;
         self.levels.resize(resolved.items.len(), fresh);
-        for (item, level) in resolved.items.iter().zip(&mut self.levels) {
+        for (i, (item, level)) in resolved.items.iter().zip(&mut self.levels).enumerate() {
+            // A doorway's `stand_in` shows while its door is covered.
+            let covered = || {
+                let mut doors = resolved.doors.iter().zip(&self.doors.played);
+                doors.any(|(d, p)| d.item as usize == i && p.door.covered())
+            };
+            let open_leaf = resolved
+                .leaf_of(item)
+                .is_some_and(|d| self.doors.played[d].door.amount() >= 0.5);
             if !trino_core::vis::in_view(item.cell, visible)
+                || (item.stand_in() && !covered())
+                || open_leaf
                 || through
                     .as_ref()
                     .is_some_and(|(from, view)| !item.shown_by(from, view, &self.lib.model_bounds))
@@ -556,6 +649,16 @@ impl ScenePlayer {
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
+            }
+        }
+        // The scene's plants (issue #374).
+        let plants = FoliageView::with_quality(camera.eye, &self.quality);
+        let seen = resolved.plants_seen(visible);
+        for blob in self.products.iter().filter(|_| seen).flat_map(|p| &p.blobs) {
+            if blob.format == "TFOL"
+                && let Ok(foliage) = Foliage::parse(&blob.bytes)
+            {
+                foliage.draw(r, &plants);
             }
         }
         // The entities' effects (issue #339), after what they stand in.
@@ -589,6 +692,57 @@ impl ScenePlayer {
             }
         }
         r.end_frame();
+    }
+}
+
+impl Doors {
+    /// Open and shut the scene's doors, by the camera's nearness and by A,
+    /// and set `cells` as they stand. One waits for its rooms to be among
+    /// the `loaded` cells, as in a game.
+    fn play(
+        &mut self,
+        resolved: &trino_scene::Resolved,
+        cells: &mut trino_core::Cells<256>,
+        eye: Vec3,
+        dt: f32,
+        loaded: u64,
+    ) {
+        if self.played.len() != resolved.doors.len() {
+            let played = resolved.doors.iter().map(|d| {
+                let starts = cells.open(d.portal) > 0.0;
+                PlayedDoor {
+                    door: trino_core::Door::new(d.portal, starts, d.limit),
+                    starts,
+                    wanted: starts,
+                    near: false,
+                }
+            });
+            self.played = played.collect();
+        }
+        let far = |d: &trino_core::DoorDef| {
+            let to = resolved.items[d.item as usize]
+                .matrix
+                .transform_point(Vec3::ZERO)
+                - eye;
+            to.dot(to)
+        };
+        for (def, played) in resolved.doors.iter().zip(&mut self.played) {
+            let near = far(def) < DOOR_NEAR * DOOR_NEAR;
+            if near != played.near {
+                played.near = near;
+                played.wanted = near || played.starts;
+            }
+        }
+        if std::mem::take(&mut self.toggle) {
+            let doors = resolved.doors.iter().enumerate();
+            if let Some((i, _)) = doors.min_by(|a, b| far(a.1).total_cmp(&far(b.1))) {
+                self.played[i].wanted ^= true;
+            }
+        }
+        for played in &mut self.played {
+            played.door.ask(played.wanted);
+            played.door.update_loaded(dt, cells, loaded);
+        }
     }
 }
 
@@ -748,6 +902,86 @@ mod tests {
             let own = flying(console, 0.25);
             assert!(own > least, "{own} on {console:?}");
         }
+    }
+
+    /// The door of issue #377's house: shut, only the street is drawn; A opens
+    /// it and shuts it again; the camera near it opens it by itself. A door
+    /// standing open leaves its two leaves out.
+    #[test]
+    fn a_door_opens_by_a_and_by_the_cameras_nearness() {
+        let repo = repo();
+        let mut p = ScenePlayer::load_in(&repo, repo.join("scenes/door.scene.ron")).unwrap();
+        let mut r = Seen::default();
+        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
+            for _ in 0..frames {
+                let mut input = InputState::default();
+                input.set(Button::A, a);
+                p.update(&input, DT);
+                p.render(&mut r);
+            }
+            r.models
+        };
+        // Ten of the street's, eleven of the room's.
+        let shut = models(&mut p, false, 2);
+        assert_eq!(shut, 10);
+        // Held is one press: the room, and neither leaf.
+        assert_eq!(models(&mut p, true, 30), 19);
+        models(&mut p, false, 1);
+        models(&mut p, true, 30);
+        assert_eq!(models(&mut p, false, 30), shut);
+
+        let (target, dist) = (p.target, p.dist);
+        (p.target, p.dist) = (Vec3::new(1.0, 1.1, -0.2), 1.5);
+        assert!(models(&mut p, false, 30) > shut, "near it opens");
+        (p.target, p.dist) = (target, dist);
+        assert_eq!(models(&mut p, false, 30), shut, "and shuts behind");
+    }
+
+    /// A door waits, shut, for its room's asset groups as the player streams
+    /// them; past its limit it opens all the same, behind its `stand_in`,
+    /// which goes once the room is there.
+    #[test]
+    fn a_door_waits_for_its_rooms_groups() {
+        let root = project("door-waits");
+        write(&root, "assets/manifest.toml", "version = 1\n");
+        write(
+            &root,
+            "scenes/house.scene.ron",
+            r#"(version: 18, name: "house",
+                environment: (camera: (eye: (0.0, 1.0, -9.0), target: (0.0, 1.0, 0.0), fov: 60.0)),
+                entities: [
+                    (name: "street", vis: Some(Cell(size: (40.0, 20.0, 40.0), exterior: true))),
+                    (name: "room", transform: (pos: (0.0, 1.5, 3.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        vis: Some(Cell(size: (4.0, 3.0, 4.0))),
+                        children: [(name: "table", model: Some((path: "models/table")))]),
+                    (name: "door", transform: (pos: (0.0, 1.0, 1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        model: Some((path: "models/card")),
+                        vis: Some(Portal(size: (1.0, 2.0, 0.1), a: "street", b: "room",
+                            open: false, stand_in: true, limit: 0.5))),
+                ])"#,
+        );
+        let mut p = ScenePlayer::load_in(&root, root.join("scenes/house.scene.ron")).unwrap();
+        let mut r = Seen::default();
+        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
+            for _ in 0..frames {
+                let mut input = InputState::default();
+                input.set(Button::A, a);
+                p.update(&input, DT);
+                p.render(&mut r);
+            }
+            r.models
+        };
+        p.groups.loaded = 0;
+        assert_eq!(models(&mut p, false, 2), 0);
+        assert_eq!(models(&mut p, true, 10), 0, "it waits, shut");
+        assert_eq!(models(&mut p, false, 60), 2, "the table and the card");
+        p.groups.loaded = u64::MAX;
+        assert_eq!(models(&mut p, false, 2), 1, "the table");
+        // Shut and asked again with the room there: no wait, no card.
+        models(&mut p, true, 1);
+        assert_eq!(models(&mut p, false, 60), 0);
+        models(&mut p, true, 1);
+        assert_eq!(models(&mut p, false, 5), 1);
     }
 
     /// An effect is read again when its file changes, wherever the manifest has

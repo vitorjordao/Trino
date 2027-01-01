@@ -15,6 +15,8 @@ fn cell(name: &str, x: f32) -> Entity {
     e.vis = Some(VisComponent::Cell {
         size: [4.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     e
 }
@@ -25,6 +27,10 @@ fn portal(name: &str, a: &str, b: &str) -> Entity {
         size: [0.2, 2.0, 1.0],
         a: a.into(),
         b: b.into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     e
 }

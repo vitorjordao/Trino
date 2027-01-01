@@ -118,6 +118,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
   measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
   `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.
+- **A portal finds its cells in its own instance first** (every target, GitHub #360). A prefab
+  with rooms and a doorway, placed twice, joined the second doorway to the first house's rooms;
+  each now joins its own. A name that only fits outside the instance resolves as before, and a
+  name that fits two cells is a problem said with the portal's name.
 - **An entity's level of detail holds on for 10 % of its distance** (every target,
   [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
@@ -335,6 +339,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
   bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).
+- **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
+  GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
+  the layers: joints hide behind stones, and at the Ultra preset the stones shade them. It fades with the
+  distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
+  `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
+  preset: one shift; High: the march; consoles draw the surface flat.
+- **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
+  `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
+  `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
+  check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
+- **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
+  was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
 
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
@@ -370,6 +386,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
   #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
   collider is on the PC and not on a console the project builds.
+- **Houses with interiors** ([ADR 0133](docs/adr/0133-house-interiors.md), GitHub #377). The
+  street is a cell (`Cell(exterior: true)`) seen from a room only through an open door or window.
+  A portal takes `open`, `preload`, `limit` and `stand_in`; `Door` opens it without showing an
+  empty room (a room loads before its door opens, or the door opens covered). Cells and portals
+  turn about Y with their entity. A cell takes an `environment` (ambient light, fog, exposure on
+  the PC and the Web), blended across a doorway. The scene player opens doors by nearness and by
+  A, once their rooms' asset groups are loaded, the editor previews them open and wraps a selection in a cell, `scene check` refuses rooms
+  that leave a gap at their doorway, and `assets check` budgets a street one house at a time.
+- **Wind and foliage rules** (issue #374, [ADR 0130](docs/adr/0130-foliage.md)).
+  `Renderer::set_wind` and `set_sway` make plants lean and shake on the PC and the Web;
+  elsewhere they do nothing. `Caps` has a new field, `wind_sway`: code that builds a `Caps`
+  from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
+  file over a box, a mesh or a density map: the PC and the Web draw them instanced and
+  thin them with distance (the quality presets have a new `foliage_density`), the consoles
+  get merged patches. `Caps` also has `max_foliage_tris`.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

@@ -852,6 +852,8 @@ fn doors_join_the_rooms_they_did() {
             e.vis = Some(VisComponent::Cell {
                 size: [*size, 1.0, 1.0],
                 groups: Vec::new(),
+                exterior: false,
+                environment: None,
             });
         }
         if r.often(20) {
@@ -883,7 +885,15 @@ fn doors_join_the_rooms_they_did() {
         let mut e = Entity::new(name);
         some_out(r, &mut e);
         let size = [1.0; 3];
-        e.vis = Some(VisComponent::Portal { size, a, b });
+        e.vis = Some(VisComponent::Portal {
+            size,
+            a,
+            b,
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
+        });
         e
     }
     /// Now and then it is not there on a platform.
@@ -903,6 +913,8 @@ fn doors_join_the_rooms_they_did() {
         e.vis = Some(VisComponent::Cell {
             size,
             groups: Vec::new(),
+            exterior: false,
+            environment: None,
         });
         e
     }

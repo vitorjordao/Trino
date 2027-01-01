@@ -199,6 +199,7 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         PathBuf::from("paint"),
         PathBuf::from("kits"),
         PathBuf::from(crate::ui::UI_DIR),
+        PathBuf::from(trino_scene::story::STORY_DIR),
     ];
     // The manifest's scenes, by file, and the parts of those that are levels.
     let scenes = {
@@ -301,7 +302,14 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         .watch(&watched_root, RecursiveMode::Recursive)
         .map_err(|e| format!("failed to watch {}: {e}", watched_root.display()))?;
     if let Some(project) = watched_root.parent() {
-        for dir in ["scenes", "prefabs", "paint", "kits", crate::ui::UI_DIR] {
+        for dir in [
+            "scenes",
+            "prefabs",
+            "paint",
+            "kits",
+            crate::ui::UI_DIR,
+            trino_scene::story::STORY_DIR,
+        ] {
             let d = project.join(dir);
             if d.is_dir() {
                 debouncer

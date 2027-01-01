@@ -66,7 +66,9 @@ code translates, and how far the result is from the original.
 | Localization tables | `assets/i18n/<lang>.ron` | **By hand**: one small converter |
 | PlayerPrefs | Versioned saves | **By hand**: write a new format |
 | PlayMode tests and bots | The headless test mode | **Today** |
-| Timeline, NavMesh, Terrain | None | Not planned |
+| Terrain details (grass, ferns) and a `WindZone` | `foliage:` rules scattered over an area, `Renderer::set_wind` and `set_sway` ([ADR 0130](../adr/0130-foliage.md)); the consoles draw merged patches | **Today** on the PC and the Web in scenes, without a paint brush |
+| Timeline for a painted cutscene (images, camera moves, subtitles, voice) | `stories/*.story.ron` ([ADR 0136](../adr/0136-story-scenes.md)) | **By hand** |
+| Timeline for a 3D cutscene, NavMesh, Terrain | None | Not planned |
 | Touch controls with several fingers | `InputState::touches()`, up to five on the PC and the Web ([below](#touch-controls)) | **Today** |
 | WebGL build with your own page | The engine's page | **Not yet** ([#201](https://github.com/vitorjordao/Trino/issues/201)) |
 
@@ -303,7 +305,7 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
 | Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
 | Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
-| Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map | **Today**; parallax is #366 |
+| Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map; `parallax: (depth_mm: 40)` reads the textures where the view meets the height (URP's Parallax node, HDRP's per-pixel displacement) | **Today** (PC and Web) |
 | Displacement or tessellation on a stone or brick surface | `relief_edges` on the model: the bake cuts its sharp edges and pushes them in by the height ([ADR 0124](../adr/0124-relief-that-breaks-the-outline.md)); the middle of a face stays flat | **Today** for edges (a bake, not a shader) |
 | Detail maps | `detail` (a color, multiplied); layers in the file (`layers: (slots: [..])`) | **Today**; no detail normal map |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |

@@ -828,6 +828,10 @@ impl<'a> Checker<'a> {
             found.say(Level::Warning, at, n.clone());
             found.out.last_mut().expect("just said").resolved = true;
         }
+        for (level, owner, message) in shell_problems(&r) {
+            found.say(level, Some(owner), message);
+            found.out.last_mut().expect("just said").resolved = true;
+        }
         if let Some(manifest) = &self.manifest {
             platform_problems(scene, lib, manifest, &self.targets, &mut found);
             product_problems(self.root, lib, manifest, &self.targets, &mut found);
@@ -843,6 +847,7 @@ impl<'a> Checker<'a> {
             }
         }
         floating(lib, &r, &mut found);
+        plant_problems(self.root, lib, &r, &mut found);
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -890,6 +895,188 @@ fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> V
             format!("{}: {}", file.display(), MapsDef::RELIEF_BESIDE_NORMAL)
         })
         .collect()
+}
+
+/// The shell of a house with an interior (issue #377, ADR 0133), checked in
+/// a level with an exterior cell. Refused: a doorway that stops short of a
+/// room it joins, and two rooms a doorway joins whose boxes do not meet (an
+/// eye in that gap is in no room, so it sees only the street). Said: a
+/// doorway thinner than 10 cm, a room whose box stops short of the outer face
+/// of its doorway to the street, and a model of the street inside a room
+/// (indoors it would be drawn only through a door or a window) by more than
+/// the wall's thickness, which that doorway spans.
+fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
+    use trino_core::vis::{NO_TURN, turn_of};
+    use trino_core::{Vec3, VisFlags};
+    const THIN: f32 = 0.1;
+    // What two boxes may be apart and still meet.
+    const GAP: f32 = 0.01;
+    // Cells in cell order: name, centre, half extents, turn.
+    let cells: Vec<_> = r
+        .items
+        .iter()
+        .filter(|i| i.vis.is_some_and(|v| v.is_cell()))
+        .map(|i| {
+            let v = i.vis.expect("a cell");
+            let turn = if v.flags().has(VisFlags::TURNED) {
+                turn_of(&i.matrix)
+            } else {
+                NO_TURN
+            };
+            (i, v.half(), turn, v.flags().has(VisFlags::EXTERIOR))
+        })
+        .collect();
+    let Some(exterior) = cells.iter().position(|c| c.3) else {
+        return Vec::new();
+    };
+    // `p` along cell `c`'s axes, from its centre.
+    let local = |c: usize, p: Vec3| {
+        let (item, _, turn, _) = &cells[c];
+        let d = p - item.matrix.transform_point(Vec3::ZERO);
+        Vec3::new(
+            d.x * turn[0] + d.z * turn[1],
+            d.y,
+            d.z * turn[0] - d.x * turn[1],
+        )
+    };
+    // How far `p` is past cell `c`'s box (negative: inside, by how much).
+    let past = |c: usize, p: Vec3| {
+        let (l, h) = (local(c, p), cells[c].1);
+        (l.x.abs() - h.x).max(l.y.abs() - h.y).max(l.z.abs() - h.z)
+    };
+    // Whether the boxes of cells `a` and `b` meet or overlap: no axis of
+    // either separates them.
+    let meet = |a: usize, b: usize| {
+        let (ia, ha, ta, _) = &cells[a];
+        let (ib, hb, tb, _) = &cells[b];
+        let apart = ib.matrix.transform_point(Vec3::ZERO) - ia.matrix.transform_point(Vec3::ZERO);
+        let axes = [ta, tb].map(|t| [(t[0], t[1]), (-t[1], t[0])]);
+        let reach = |h: &Vec3, t: &[f32; 2], n: (f32, f32)| {
+            h.x * (t[0] * n.0 + t[1] * n.1).abs() + h.z * (t[0] * n.1 - t[1] * n.0).abs()
+        };
+        apart.y.abs() <= ha.y + hb.y + GAP
+            && axes.as_flattened().iter().all(|&n| {
+                (apart.x * n.0 + apart.z * n.1).abs() <= reach(ha, ta, n) + reach(hb, tb, n) + GAP
+            })
+    };
+    // How thick each room's wall to the street is: its thickest doorway there.
+    let mut walls = vec![GAP; cells.len()];
+    for v in r.items.iter().filter_map(|i| i.vis) {
+        if let Some((a, b)) = v.ends() {
+            let (a, b, h) = (usize::from(a), usize::from(b), v.half());
+            let thick = h.x.min(h.y).min(h.z) * 2.0;
+            for (room, other) in [(a, b), (b, a)] {
+                if other == exterior && room < cells.len() {
+                    walls[room] = walls[room].max(thick);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for item in &r.items {
+        let origin = item.matrix.transform_point(Vec3::ZERO);
+        match item.vis.map(|v| (v, v.ends())) {
+            Some((v, Some((a, b)))) => {
+                let h = v.half();
+                let thin = h.x.min(h.y).min(h.z);
+                if thin * 2.0 < THIN - 1e-4 {
+                    out.push((
+                        Level::Warning,
+                        item.owner.clone(),
+                        format!(
+                            "{}: a doorway {:.2} m thick: make the walls and the portal at least \
+                             {THIN} m, or light and shadow show through a crack",
+                            item.name,
+                            thin * 2.0
+                        ),
+                    ));
+                }
+                for end in [usize::from(a), usize::from(b)] {
+                    if end != exterior && end < cells.len() && past(end, origin) > thin + GAP {
+                        out.push((
+                            Level::Error,
+                            item.owner.clone(),
+                            format!(
+                                "{}: the portal does not reach the room `{}`: an eye in the gap \
+                                 between them is in the street",
+                                item.name, cells[end].0.name
+                            ),
+                        ));
+                    }
+                }
+                let (a, b) = (usize::from(a), usize::from(b));
+                // The face of a doorway to the street that is away from
+                // its room: the outer face of the wall.
+                let room = match (a == exterior, b == exterior) {
+                    (false, true) => Some(a),
+                    (true, false) => Some(b),
+                    _ => None,
+                };
+                if let Some(room) = room.filter(|&c| c < cells.len())
+                    && past(room, origin) <= thin + GAP
+                {
+                    let turn = if v.flags().has(VisFlags::TURNED) {
+                        turn_of(&item.matrix)
+                    } else {
+                        NO_TURN
+                    };
+                    let axis = if thin == h.y {
+                        Vec3::new(0.0, 1.0, 0.0)
+                    } else if thin == h.x {
+                        Vec3::new(turn[0], 0.0, turn[1])
+                    } else {
+                        Vec3::new(-turn[1], 0.0, turn[0])
+                    };
+                    let away = origin - cells[room].0.matrix.transform_point(Vec3::ZERO);
+                    let along = away.x * axis.x + away.y * axis.y + away.z * axis.z;
+                    let face = origin + axis * if along < 0.0 { -thin } else { thin };
+                    let short = past(room, face);
+                    if short > GAP {
+                        out.push((
+                            Level::Warning,
+                            item.owner.clone(),
+                            format!(
+                                "{}: the room `{}` stops {short:.2} m short of the doorway's \
+                                 outer face: an eye in the wall beside it is in the street — \
+                                 make the room's box reach the outer face of its walls",
+                                item.name, cells[room].0.name
+                            ),
+                        ));
+                    }
+                }
+                let rooms = a != exterior && b != exterior && a.max(b) < cells.len();
+                if rooms && !meet(a, b) {
+                    out.push((
+                        Level::Error,
+                        item.owner.clone(),
+                        format!(
+                            "{}: the rooms `{}` and `{}` do not meet: an eye in the wall beside \
+                             the doorway is in no room and sees only the street — make their \
+                             boxes meet inside the wall",
+                            item.name, cells[a].0.name, cells[b].0.name
+                        ),
+                    ));
+                }
+            }
+            _ if item.model.is_some() && usize::from(item.cell) == exterior => {
+                let room = (0..cells.len()).find(|&c| c != exterior && past(c, origin) < -walls[c]);
+                if let Some(room) = room {
+                    out.push((
+                        Level::Warning,
+                        item.owner.clone(),
+                        format!(
+                            "{}: inside the room `{}` but the street's: indoors it is drawn only \
+                             through a door or a window — make it a child of the room if it \
+                             belongs there",
+                            item.name, cells[room].0.name
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The maps and layers of the project's materials against the manifest (issue
@@ -971,8 +1158,8 @@ pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
     out
 }
 
-/// Materials whose maps the project's consoles leave out, and whose texture
-/// does not have their shade either.
+/// What the project's consoles leave out of materials: maps whose shade the
+/// texture does not have either, and parallax.
 fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
     // (Without the list a project is made for the PC and both consoles. The
     // engine's own folder has no file, and ships nothing.)
@@ -986,6 +1173,11 @@ fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<Str
     }
     let mut out = Vec::new();
     for (logical, def) in &lib.materials {
+        if def.parallax.is_some() {
+            out.push(format!(
+                "{logical}: the consoles draw its surface flat, without the parallax"
+            ));
+        }
         let maps = def.maps.iter().flat_map(|m| m.slots());
         if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
             continue;
@@ -1148,6 +1340,26 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
                 item.name
             );
             found.error(Some(&item.owner), message);
+        }
+    }
+}
+
+/// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
+/// answers to: a warning. (Rules that don't load are the products' to say.)
+fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    for item in &r.items {
+        let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
+            continue;
+        };
+        let rules = trino_scene::foliage::rules_path(&def.rules)
+            .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+            .and_then(|text| trino_scene::foliage::FoliageRules::from_ron(&text).ok());
+        let Some(rules) = rules else {
+            continue;
+        };
+        for said in crate::products::foliage::unmatched_keep_off(&rules, r, lib) {
+            let message = format!("{}: {said}", item.name);
+            found.say(Level::Warning, Some(item.owner.clone()), message);
         }
     }
 }

@@ -100,6 +100,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tsto"
+path = "fuzz_targets/tsto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tstr"
 path = "fuzz_targets/tstr.rs"
 test = false
@@ -158,6 +165,13 @@ bench = false
 [[bin]]
 name = "tphy"
 path = "fuzz_targets/tphy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tfol"
+path = "fuzz_targets/tfol.rs"
 test = false
 doc = false
 bench = false

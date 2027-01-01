@@ -52,6 +52,8 @@ fn cell(e: &mut Entity) {
     e.vis = Some(VisComponent::Cell {
         size: [1.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
 }
 
@@ -200,6 +202,10 @@ fn world(random: &mut Random, lib: &Library) -> Scene {
             size: [1.0; 3],
             a: end(random),
             b: end(random),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
     }
     s.entities.push(holder);

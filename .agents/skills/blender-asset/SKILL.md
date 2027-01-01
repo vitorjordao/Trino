@@ -406,6 +406,20 @@ about the origin.
    `TEXCOORD_0`), declare the sprite (`formats = { n64 = "CI4" }` or `CI8`), or set
    `texture` in a material to swap it per entity.
 
+## Plants (`tools/blender/foliage_models.py`, issue #374)
+
+The engine's grass, fern, ivy and bush are that script's; a rules file
+(`assets/foliage/*.foliage.ron`, the `scene-authoring` skill) names them. For a new plant:
+
+- Open leaves of a few triangles with flat vertex colors, no texture: a scatter places
+  thousands. Draw them double-sided.
+- Root at the origin: the wind bends a vertex by its height above it.
+- Custom normals that lean up, so both sides of a blade are lit alike.
+- Ivy and other covers grow flat, their up axis out of the surface (`align: 1`).
+- A closed core under a bush's leaf cards hides the gaps between them.
+- Manifest: `topology = { allow = ["open-borders", "islands"], reason = .. }`, its own
+  asset group, and `origin`.
+
 ## Levels of detail: what to leave to the bake (#376, ADR 0132)
 
 `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on `[models.x]` makes the lighter meshes

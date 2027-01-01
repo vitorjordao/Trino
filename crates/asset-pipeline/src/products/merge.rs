@@ -647,6 +647,25 @@ fn parts_of(
 /// and the model with whether it is the item's own (`None`: culled).
 type PastFirst = (bool, f32, f32, Option<(String, bool)>);
 
+/// What products of the proxy root `root` are named after: its name, with its
+/// place in the scene when another root has the name too.
+pub(super) fn root_name(items: &[DrawItem], root: u32) -> String {
+    let Some(item) = items.get(root as usize) else {
+        return String::new();
+    };
+    let shared = items.iter().enumerate().any(|(i, other)| {
+        let is_root = other
+            .art
+            .as_ref()
+            .is_some_and(|a| a.proxy_root == Some(i as u32));
+        is_root && i as u32 != root && other.name == item.name
+    });
+    match shared {
+        true => format!("{}#{:?}", item.name, item.owner),
+        false => item.name.clone(),
+    }
+}
+
 /// Where a cluster belongs: a proxy root, else a cell, else a square.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
@@ -807,10 +826,7 @@ fn build(
     };
     let (place, cell) = match c.place {
         Place::Root(root) => (
-            resolved
-                .items
-                .get(root as usize)
-                .map_or_else(String::new, |r| r.name.clone()),
+            root_name(&resolved.items, root),
             resolved.items[first.item as usize].cell,
         ),
         Place::Cell(cell) => (format!("cell{cell}"), cell),

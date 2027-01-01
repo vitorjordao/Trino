@@ -744,3 +744,28 @@ fn a_tall_house_casts_a_blob_as_wide_as_it_stands() {
     };
     assert!((blob_radius - 2.0).abs() < 0.1, "{blob_radius}");
 }
+
+#[test]
+fn two_houses_may_share_a_name() {
+    let house = |x: f32| {
+        let parts = [
+            upright("w0", "a", [-1.0, 1.0, 0.0], ""),
+            upright("w1", "b", [1.0, 1.0, 0.0], ""),
+        ]
+        .concat();
+        let rest = format!("static: true, proxy: At(30.0), children: [{parts}]");
+        entity("house", [x, 0.0, 0.0], [0.0; 3], [1.0; 3], &rest)
+    };
+    let scene = scene(&[house(0.0), house(20.0)].concat());
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    for kind in [Kind::Proxy, Kind::Cluster] {
+        let mut names: Vec<&String> = (made.models.iter())
+            .filter(|m| m.kind == kind)
+            .map(|m| &m.name)
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 2, "{kind:?} {names:?}");
+    }
+}

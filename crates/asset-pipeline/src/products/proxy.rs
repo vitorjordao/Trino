@@ -16,7 +16,8 @@ use trino_scene::art::ProxyDef;
 use trino_scene::{DrawItem, LodDraw};
 
 use super::merge::{
-    Sources, baked, drawn_subs, farther, origin, range, surface_of, texture_source, translation,
+    Sources, baked, drawn_subs, farther, origin, range, root_name, surface_of, texture_source,
+    translation,
 };
 use super::{
     Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name, groups_for, key,
@@ -389,7 +390,7 @@ fn generate_one(
             gather(&mut soup, input, member, pivot, sources, pictures);
         }
     }
-    let name = &item.name;
+    let name = &root_name(&resolved.items, root);
     if soup.faces.is_empty() {
         return Err(format!(
             "{name}: `proxy` with nothing static and opaque under it"
@@ -571,7 +572,10 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             ));
             report.draws_after += 1;
             nodes.push(GenNode {
-                name: format!("gen/proxy-{:08x}", asset_id(&item.name)),
+                name: format!(
+                    "gen/proxy-{:08x}",
+                    asset_id(&root_name(&resolved.items, root))
+                ),
                 matrix: item.matrix,
                 model: None,
                 cell: item.cell,

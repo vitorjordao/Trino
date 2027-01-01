@@ -698,3 +698,27 @@ fn a_mesh_copied_many_times_leaves_the_rest_to_merge() {
         made.report
     );
 }
+
+#[test]
+fn a_caster_under_a_proxy_leaves_on_its_frame() {
+    // On a console a caster joins no other, but none may be drawn beside the
+    // proxy: its walls would fight the proxy's.
+    let cast = r#"shadow: Some((cast: Mesh))"#;
+    let parts = [
+        upright("north", "a", [0.0, 1.0, -4.0], cast),
+        upright("south", "b", [0.0, 1.0, 4.0], cast),
+    ]
+    .concat();
+    let scene = a_house(0.0, "proxy: At(30.0)", &parts);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let made = run(&resolved, Target::N64, &models(), &repo());
+    let mut names = taken(&made, &resolved);
+    names.sort();
+    assert_eq!(names, ["house/north", "house/south"], "{:?}", made.edits);
+    let nodes = under_a_proxy(&made);
+    assert_eq!(nodes.len(), 2);
+    for n in nodes {
+        assert_eq!(n.lod.last(), Some(&(30.0, 0.0, None)), "{}", n.name);
+        assert_ne!(n.params.shadow, trino_core::shadow::ShadowCast::None);
+    }
+}

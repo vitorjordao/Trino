@@ -226,6 +226,9 @@ struct Part {
     lo: Vec3,
     hi: Vec3,
     vertices: usize,
+    /// A caster that joins no other: a cluster of its own, about the pivot of
+    /// its proxy.
+    alone: bool,
 }
 
 /// The matrix that only moves to `p`.
@@ -502,6 +505,7 @@ fn parts_of(
     }
     let limit = limits(req.target);
     let mut out = Vec::new();
+    let drawn_parts = drawn.len();
     for (sub, params) in drawn {
         let mut params = params;
         if params.blend != Blend::Alpha || params.flags.blend() {
@@ -535,11 +539,17 @@ fn parts_of(
         {
             return Err("samples a texture that blends");
         }
-        if params.shadow != ShadowCast::None && !merges_casters(req.target) {
-            return Err("casts a shadow");
-        }
-        if matches!(params.shadow, ShadowCast::Blob { .. }) {
-            return Err("casts a blob, one a caster");
+        // A caster that may not join another still moves to its proxy's pivot,
+        // alone, to leave on the proxy's frame.
+        let caster = match params.shadow {
+            ShadowCast::None => None,
+            ShadowCast::Blob { .. } => Some("casts a blob, one a caster"),
+            _ => (!merges_casters(req.target)).then_some("casts a shadow"),
+        };
+        if let Some(why) = caster
+            && (art.proxy_root.is_none() || drawn_parts > 1)
+        {
+            return Err(why);
         }
         let Some((lo, hi, vertices)) = extent(&source.data, sub, &item.matrix) else {
             return Err("draws no triangles");
@@ -608,8 +618,10 @@ fn parts_of(
             .collect();
         // (No product spans two cells: a room's pieces hide with it.)
         let state = format!(
-            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}{}",
-            item.alpha_cutoff, item.cell
+            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}{}{:?}",
+            item.alpha_cutoff,
+            item.cell,
+            caster.map(|_| index),
         );
         out.push(Part {
             item: index,
@@ -625,6 +637,7 @@ fn parts_of(
             lo,
             hi,
             vertices: most,
+            alone: caster.is_some(),
         });
     }
     Ok(out)
@@ -951,8 +964,19 @@ fn decide(
         .iter()
         .map(|(c, m)| {
             let n = c.parts.len();
-            if n < 2 {
+            let moved = n == 1 && parts[c.parts[0]].alone;
+            if n < 2 && !moved {
                 return (None, String::new(), None);
+            }
+            if moved {
+                let said = format!(
+                    "{}: a caster moved to its proxy's pivot, {:.1} KB",
+                    m.identity,
+                    m.bytes as f64 / 1024.0
+                );
+                // (It saves no draw: on a console, what clusters leave of the
+                // budget.)
+                return (Some(!console), said, None);
             }
             if parts[c.parts[0]].always {
                 let said = format!("merged {} (`merge: Always`)", describe(m, n));
@@ -988,7 +1012,7 @@ fn decide(
         .collect();
     if console {
         let mut order: Vec<usize> = (0..made.len())
-            .filter(|&i| made[i].0.parts.len() >= 2 && out[i].0 == Some(false))
+            .filter(|&i| out[i].0 == Some(false))
             .collect();
         // Most draws saved per byte first.
         order.sort_by(|&a, &b| {
@@ -1009,7 +1033,13 @@ fn decide(
             let said = std::mem::take(&mut out[i].1);
             out[i] = if used + bytes <= budget * 1024 {
                 used += bytes;
-                (Some(true), format!("merged {said}"), None)
+                let merged = made[i].0.parts.len() > 1;
+                let said = if merged {
+                    format!("merged {said}")
+                } else {
+                    said
+                };
+                (Some(true), said, None)
             } else {
                 let said = format!("kept apart {said}: over the {budget} KB merge budget");
                 (Some(false), said, None)

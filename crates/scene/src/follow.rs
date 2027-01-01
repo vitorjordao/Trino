@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::changes::{absolute, relative, target_path};
-use crate::clip::{EVERY_TARGET, Refs, Room, has_portals, shown_on, top_level};
+use crate::clip::{EVERY_TARGET, On, Refs, Room, has_portals, top_level};
 use crate::prefab::Around;
 use crate::resolve::name_matches;
 use crate::{Entity, Library, PrefabInstance, Scene, VisComponent};
@@ -148,8 +148,8 @@ struct Top {
     new: String,
     /// Where it goes among the others ([`order`]).
     order: Vec<(usize, usize)>,
-    /// The targets all above it is shown on, where it is and where it goes.
-    shown: [u8; 2],
+    /// Where all above it is, where it is and where it goes.
+    shown: [On; 2],
 }
 
 /// Its place in the order of the tree, comparable with one that something is
@@ -167,10 +167,10 @@ fn joined(above: &str, name: &str) -> String {
     }
 }
 
-/// The targets all of `path` is shown on.
-fn shown_at(scene: &Scene, path: &[usize]) -> u8 {
-    let above = (1..=path.len()).map(|n| scene.get(&path[..n]).map_or(0, shown_on));
-    above.fold(EVERY_TARGET, |all, own| all & own)
+/// Where all of `path` is.
+fn shown_at(scene: &Scene, path: &[usize]) -> On {
+    let above = (1..=path.len()).map(|n| scene.get(&path[..n]).map_or(On::NOWHERE, On::of));
+    above.fold(On::EVERY, On::and)
 }
 
 fn tops(scene: &Scene, edit: Reshape) -> Vec<Top> {
@@ -492,7 +492,7 @@ impl Index<'_, '_> {
             for (i, e) in scene.entities.iter().enumerate() {
                 path.push(i);
                 name.clone_from(&e.name);
-                let shown = [EVERY_TARGET; 2];
+                let shown = [On::EVERY; 2];
                 index.visit(e, &mut path, &mut name, None, shown, &mut around);
                 path.pop();
             }
@@ -506,7 +506,7 @@ impl Index<'_, '_> {
         path: &mut Vec<usize>,
         name: &mut String,
         mut goes: Option<usize>,
-        mut shown: [u8; 2],
+        mut shown: [On; 2],
         around: &mut Around,
     ) {
         crate::tally::visit();
@@ -516,10 +516,11 @@ impl Index<'_, '_> {
             goes = Some(top);
             shown[1] = self.tops[top].shown[1];
         }
-        let own = shown_on(e);
-        shown = shown.map(|above| above & own);
+        let own = On::of(e);
+        shown = shown.map(|above| above.and(own));
         if let Some(named) = self.wanted.get_mut(name.as_str()) {
             let id = self.next;
+            let shown = shown.map(|on| on.named(e));
             named.push(Named { id, goes, shown });
             self.next += 1;
         }
@@ -841,7 +842,7 @@ fn link_portals(
     new: &mut [Option<String>],
     gained: &mut Vec<(String, String)>,
 ) -> Result<(), Clash> {
-    let into = |at: &[usize]| tops.iter().find(|t| t.path == at).map(|t| t.shown[1]);
+    let into = |at: &[usize]| tops.iter().find(|t| t.path == at).map(|t| t.shown[1].seen);
     let rooms = Room::tree(&scene.entities, lib, &into);
     let after: Vec<Cell> = rooms
         .iter()

@@ -1581,6 +1581,8 @@ fn double_clicking_a_prefab_opens_it() {
     };
     let before = entity_count(&h);
     h.state_mut().assets_tab = crate::panels::assets::AssetTab::Prefabs;
+    // (The kits' prefabs come before it, a screen of them.)
+    h.state_mut().assets_filter = "tree".into();
     h.run_steps(3);
     // (A search typed in the scene's Hierarchy must not follow into the
     // prefab: "tree" would hide the prefab's own parts.)

@@ -218,7 +218,7 @@ commands:
                        the game starts blank or as a copy of a demo
   new                  the same, asking for name, folder and template
   gen-assets           regenerate the sample master assets (dev utility)
-  scene check [file..] validate scenes/prefabs/materials (text-first loop)
+  scene check [file..] [--json] validate scenes/prefabs/materials (text-first loop)
   kit check <kit> [--platform p] [--json]
                        a modular kit's parts: footprints and origins, sockets
                        on the grid, foundations, borders that must match,

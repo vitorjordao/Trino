@@ -15,7 +15,9 @@
 //!   gives a part too, and with `assets/tags.ron` every tag to that list
 //!   (issue #335). An override whose target names several parts, and a
 //!   transform whose `rot` and `quat` are two rotations (issue #327), are
-//!   warnings, and the exit code stays 0.
+//!   warnings, and the exit code stays 0. So is a camera inside a solid
+//!   collider or under a surface it then does not see (issue #381).
+//!   `--json` prints the scenes, errors and warnings as JSON.
 //! - `scene export [--platform pc|n64|3ds] <scene.ron> <out.rs>` writes the
 //!   scene as `no_std` Rust data (`trino_core::SceneNode`) for console
 //!   games, with that platform's variants applied (default `pc`; a hardware
@@ -34,7 +36,7 @@ use trino_asset_pipeline::scene_check::{self, Checker};
 use trino_asset_pipeline::texel::{self, Periods, ProjectArt, Textures};
 use trino_scene::{Library, Resolved, Scene, Target, codegen, resolve_for};
 
-const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
+const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...] [--json]\n  \
                      cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] \
                      [--bake-grading] <scene.ron> <out.rs>\n  \
                      cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] \
@@ -114,7 +116,22 @@ fn platform_message(path: &Path, target: Target, w: &str) -> String {
     }
 }
 
-fn check(root: &Path, files: &[&str]) -> ExitCode {
+/// `scene check --json`'s problem: the file, the entity's index path and name
+/// when it is one entity's, and what the plain command prints after them.
+fn problem_json(root: &Path, p: &scene_check::Problem) -> serde_json::Value {
+    let under = |f: &PathBuf| f.strip_prefix(root).unwrap_or(f).display().to_string();
+    serde_json::json!({
+        "file": p.file.as_ref().map(under),
+        "entity": p.entity,
+        "name": p.name,
+        "message": p.message,
+        "levels": p.levels.iter().map(under).collect::<Vec<_>>(),
+    })
+}
+
+fn check(root: &Path, args: &[&str]) -> ExitCode {
+    let json = args.contains(&"--json");
+    let files: Vec<&str> = args.iter().copied().filter(|a| *a != "--json").collect();
     let lib = load_library(root);
     let scenes: Vec<PathBuf> = if files.is_empty() {
         scene_check::scene_files(root)
@@ -127,6 +144,31 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     }
     let report = check.report;
     let texel = texel_warnings(root, &lib, &report);
+    let code = match report.errors().next() {
+        Some(_) => ExitCode::FAILURE,
+        None => ExitCode::SUCCESS,
+    };
+    if json {
+        let under = |f: &Path| f.strip_prefix(root).unwrap_or(f).display().to_string();
+        let scenes: Vec<_> = report
+            .scenes
+            .iter()
+            .map(|(path, items)| serde_json::json!({ "path": under(path), "items": items }))
+            .collect();
+        let mut warnings: Vec<_> = report.warnings().map(|p| problem_json(root, p)).collect();
+        warnings.extend(texel.iter().map(|m| serde_json::json!({ "message": m })));
+        let errors: Vec<_> = report.errors().map(|p| problem_json(root, p)).collect();
+        let out = serde_json::json!({
+            "scenes": scenes,
+            "materials": lib.materials.len(),
+            "prefabs": lib.prefabs.len(),
+            "files": report.files.len(),
+            "errors": errors,
+            "warnings": warnings,
+        });
+        println!("{out:#}");
+        return code;
+    }
     for (path, items) in &report.scenes {
         println!("ok  {} ({items} draw items)", path.display());
     }
@@ -142,10 +184,8 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     for p in texel {
         eprintln!("warning: {p}");
     }
-    let mut code = ExitCode::SUCCESS;
     for p in report.errors() {
         eprintln!("error: {p}");
-        code = ExitCode::FAILURE;
     }
     code
 }
@@ -168,7 +208,7 @@ fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> V
     let mut out = Vec::new();
     let project = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
     let periods = std::cell::RefCell::new(Periods::default());
-    for platform in trino_asset_pipeline::Platform::ALL {
+    for platform in trino_asset_pipeline::ship::built_platforms(root) {
         if project.and_then(|t| t.get(platform)).is_none() {
             continue;
         }
@@ -588,13 +628,14 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 );
                 let s = &b.shadows;
                 let shadows = format!(
-                    "{{\"tier\":\"{}\",\"casters\":{},\"blobs\":{},\"planar\":{},\"mapped\":{},\"over_budget\":{},\"receivers\":{}}}",
+                    "{{\"tier\":\"{}\",\"casters\":{},\"blobs\":{},\"planar\":{},\"mapped\":{},\"over_budget\":{},\"undrawn\":{},\"receivers\":{}}}",
                     s.tier.key(),
                     s.casters,
                     s.blobs,
                     s.planar,
                     s.mapped,
                     s.over_budget,
+                    s.undrawn,
                     s.receivers
                 );
                 let texel = texel

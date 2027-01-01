@@ -8,8 +8,8 @@ use trino_core::physics::{
 use trino_core::{Mat34, Vec3};
 use trino_scene::kit::Kit;
 use trino_scene::{
-    DrawItem, Library, ModelBounds, Prefab, Resolved, Scene, Target, resolve, resolve_part,
-    resolve_without_into,
+    DrawItem, Library, ModelBounds, Prefab, Resolved, Scene, Target, resolve, resolve_for,
+    resolve_part, resolve_without_into,
 };
 
 const KIT: &str = r#"(
@@ -468,4 +468,30 @@ fn loosen_never_parts_two_parts_by_more_than_they_hide() {
             assert!(drift <= 0.025 + 1e-4, "{drift}");
         }
     }
+}
+
+#[test]
+fn a_platform_that_hides_a_run_or_a_loosened_part_collides_as_the_others() {
+    let lib = lib();
+    let hidden = "platforms: (n64: Some((visible: Some(false)))), ";
+    let hide = |text: String| text.replacen("(name: ", &format!("({hidden}name: "), 1);
+    let wall = hide(wall("Slope"));
+    let part = hide(loose("(seed: 3, turn: 0.2, offset: 0.004, scale: 0.001)"));
+    let scene = scene(&format!("{wall}, {SLOPE}, {part}"));
+    let solids = |r: &Resolved| -> Vec<Solid> {
+        let boxes = r.items.iter();
+        boxes
+            .filter_map(|i| i.collider?.world_solid(&i.matrix))
+            .collect()
+    };
+    let pc = resolve(&scene, &lib, 0.0);
+    let n64 = resolve_for(&scene, &lib, 0.0, Target::N64);
+    assert!(n64.warnings.is_empty(), "{:?}", n64.warnings);
+    assert!(n64.items.iter().all(|i| i.model.is_none()));
+    assert!(solids(&pc).len() > 30, "{}", solids(&pc).len());
+    assert_eq!(
+        format!("{:?}", solids(&n64)),
+        format!("{:?}", solids(&pc)),
+        "a wall is in one place on every platform"
+    );
 }

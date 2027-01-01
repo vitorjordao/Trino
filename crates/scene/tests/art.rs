@@ -396,3 +396,77 @@ fn each_problem_names_the_entity() {
     );
     assert!(said.iter().any(|w| w.contains("interior cell")), "{said:?}");
 }
+
+#[test]
+fn a_lod_list_may_follow_a_comment() {
+    let scene = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "a", model: Some((path: "m", lod: // the far one
+                /* and only it */
+                [(distance: 10.0, path: Some("models/far"))]))),
+        ])"#,
+    )
+    .unwrap();
+    assert_eq!(scene.entities[0].model.as_ref().unwrap().lod.len(), 1);
+}
+
+#[test]
+fn a_lod_error_is_at_the_files_line() {
+    let e = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "a", model: Some((path: "m",
+                lod: [(distanse: 10.0)]))),
+        ])"#,
+    )
+    .unwrap_err();
+    assert!(e.contains("3:"), "{e}");
+    assert!(!e.contains("lod: 1:"), "{e}");
+}
+
+#[test]
+fn a_runs_points_do_not_keep_it_from_being_static() {
+    let lib = library();
+    let say = |entities: &str| {
+        let s = Scene::from_ron(&format!(
+            r#"(version: 18, name: "s", entities: [{entities}])"#
+        ))
+        .unwrap_or_else(|e| panic!("{entities}: {e}"));
+        resolve_for(&s, &lib, 0.0, Target::Pc).warnings
+    };
+    let run = r#"run: Some((kit: "kits/a", name: "w")),
+        props: Some((kind: "line", fields: [(key: "points", value: Vec3s([(0.0, 0.0, 0.0)]))]))"#;
+    for entities in [
+        format!(r#"(name: "a", static: true, {run})"#),
+        format!(r#"(name: "street", static: true, children: [(name: "a", {run})])"#),
+    ] {
+        let said = say(&entities);
+        assert!(!said.iter().any(|w| w.contains("`static`")), "{said:?}");
+    }
+    // Its other blocks are still the game's.
+    let said = say(
+        r#"(name: "a", static: true, run: Some((kit: "kits/a", name: "w")), blocks: [
+            (kind: "line", fields: [(key: "points", value: Vec3s([(0.0, 0.0, 0.0)]))]),
+            (kind: "door"),
+        ])"#,
+    );
+    assert!(
+        said.iter().any(|w| w.contains("`static` with `props`")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_proxy_root_resolved_alone_keeps_its_place_in_the_scene() {
+    let mut scene = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "a"),
+            (name: "p", static: true, proxy: Auto),
+        ])"#,
+    )
+    .unwrap();
+    let lib = library();
+    let mut out = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    scene.get_mut(&[1]).unwrap().transform.pos[0] += 1.0;
+    assert!(resolve_part(&mut out, &scene, &lib, 0.0, Target::Pc, &[1]).is_some());
+    assert_eq!(out, resolve_for(&scene, &lib, 0.0, Target::Pc));
+}

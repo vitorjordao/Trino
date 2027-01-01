@@ -87,6 +87,7 @@ mod pictures;
 mod play;
 mod play_game;
 mod preview;
+mod products;
 mod profiler;
 mod project;
 mod quality;

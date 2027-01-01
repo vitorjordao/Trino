@@ -120,13 +120,15 @@ scale in `target/art/drawing.png` (the openings are red there). A person says ye
 
 ## 3. Kit
 
-A kit is a few parts that make many houses. Trino has no kit format or kit check yet (#370):
-a part is a model, a house is a prefab, and the rules are yours to hold.
+A kit is a few parts that make many houses. A part is a prefab, a house is a prefab or a
+scene, and `kits/<name>.kit.ron` says which parts join (`scene-authoring`, kits; ADR 0126).
+`cargo xtask kit check <name>` holds footprint, origin, sockets, borders, z-fights,
+foundations, texel density and trim sheets; `kit stress` draws the assemblies that break.
 
 - **One footprint.** Pick a width (3 m is usual) and a step of half of it. Every wall part is
   a multiple. Set the editor's snapping steps to it (the magnet; Ctrl while dragging, V for
   a vertex).
-- **One origin rule:** the part's corner or middle at floor height, the same in all.
+- **One origin rule:** the middle of the part's floor (what `kit check` holds).
 - **Foundation in every wall:** the wall goes on 3 to 4 m under the floor, 6 to 8 m for
   houses made for hills. Then any slope takes the house without a new model.
 - **Parts to start with:** wall, wall with a door, wall with a window, corner, gable, roof
@@ -171,9 +173,10 @@ look the same in grey will look the same with textures.
   stage 10.
 - **Pixels per metre** = the texture's width ÷ the metres one repeat covers. A 512 texture
   over 2 m is 256 px/m: one texture pixel per screen pixel at 4.5 m on a 1080-line PC.
-  Choose one number for the place and hold every surface within half and twice of it. It is
-  not measured for you yet (#363): write it beside each texture, and keep UVs **in metres**
-  so it can't drift (`Part.face` in `cottage.py` divides metres by `SPAN`).
+  Choose one number for the place and hold every surface within half and twice of it. Write
+  it as `[art] texel_density` in the manifest: `model inspect`, `texture report`, `scene budget`
+  and `kit check` then measure it, `scene shot --view density` shows it (ADR 0120). Keep UVs
+  **in metres** so it can't drift (`Part.face` in `cottage.py` divides metres by `SPAN`).
 - **Few materials:** four or five repeating textures make a village. Vary with tint and
   vertex color before adding one.
 - `mipmaps = true` on every texture that repeats into the distance (power of two; PC and Web):

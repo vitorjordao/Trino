@@ -13,9 +13,11 @@
 //!   is also what a trim or an atlas on its own submesh is;
 //! - the detail texture, at its `2^n` repeats per base repeat (reported, not
 //!   judged: it is meant to be denser);
-//! - each `SurfaceLayers` layer at its repeats per base repeat (judged). A
-//!   material can't name layers yet (they are set in game code), so a scene
-//!   file has none to measure.
+//! - each `SurfaceLayers` layer at its repeats per base repeat (judged): a
+//!   scene's are those its materials name (`layers`, ADR 0047), the whole
+//!   model's or a submesh's own, on the platforms that draw them (PC and
+//!   Web). A layer's control picture and a material's maps are data, not
+//!   surfaces.
 //!
 //! The bind pose of a skinned model, its full mesh (no LOD level), and the
 //! UVs' own tiling; scrolling moves a texture and doesn't change its size.
@@ -47,6 +49,10 @@ pub struct ArtDecl {
     /// n64 = 32 }`. The Web without its own takes the PC's.
     #[serde(default)]
     pub texel_density: Option<PerPlatform<f32>>,
+    /// The asset groups whose models `texel_density` holds. Empty: every
+    /// model. Another model is judged only by its own `texel_density`.
+    #[serde(default)]
+    pub groups: Vec<String>,
     /// How far over or under is still on target (0.25 without it).
     #[serde(default)]
     pub tolerance: Option<f32>,
@@ -179,12 +185,16 @@ impl Manifest {
     /// when the project declares no `[art] texel_density` or none for it.
     pub fn texel_target(&self, model: &str, platform: Platform) -> Option<f32> {
         let project = self.art.as_ref()?.texel_density.as_ref()?;
-        let own = model
+        let decl = model
             .strip_prefix("models/")
-            .and_then(|m| self.models.get(m))
+            .and_then(|m| self.models.get(m));
+        let own = decl
             .and_then(|d| d.texel_density.0.as_ref())
             .and_then(|v| v.get(platform));
-        own.or_else(|| project.get(platform))
+        let groups = &self.art.as_ref()?.groups;
+        let held =
+            groups.is_empty() || decl.is_some_and(|d| d.groups.iter().any(|g| groups.contains(g)));
+        own.or_else(|| project.get(platform).filter(|_| held))
     }
 
     /// Whether the project declares `[art] texel_density`: without it no
@@ -196,6 +206,13 @@ impl Manifest {
     pub(crate) fn check_art(&self) -> Result<(), String> {
         if let Some(a) = &self.art {
             a.check()?;
+            // A group no model is in holds nothing: a typo would read as
+            // "every surface is on target".
+            if let Some(g) =
+                (a.groups.iter()).find(|g| !self.models.values().any(|d| d.groups.contains(g)))
+            {
+                return Err(format!("[art] groups: no model is in `{g}`"));
+            }
         }
         for (name, decl) in &self.models {
             decl.texel_density.check(name)?;
@@ -244,12 +261,15 @@ pub struct Drawn<'a> {
 
 /// The textured surfaces of one draw of `mesh`, as a backend splits it:
 /// `params` with `materials` (one per submesh, empty for one material over
-/// the model) and `layers`. A submesh without a texture has none.
+/// the model), `layers` over the whole model and `sets`, the maps and layers
+/// of each submesh that has its own (`DrawItem::sets`). A submesh without a
+/// texture has none.
 pub fn drawn<'a>(
     mesh: Mesh<'a>,
     params: &ModelParams,
     materials: &[SubmeshSurface],
     layers: Option<&SurfaceLayers>,
+    sets: &[Option<trino_core::Surface>],
 ) -> Vec<Drawn<'a>> {
     let split = params.submesh == 0 && mesh.submesh_count() > 0;
     let count = match (split, materials.is_empty()) {
@@ -283,7 +303,12 @@ pub fn drawn<'a>(
         if let Some(d) = p.detail {
             add(Use::Detail, d.sprite, (1u32 << d.scale_log2.min(15)) as f32);
         }
-        for (n, layer) in layers
+        // A submesh's own set takes the place of the model's.
+        let own = match sets.get(i) {
+            Some(Some(set)) if split => set.layers,
+            _ => layers.copied(),
+        };
+        for (n, layer) in own
             .iter()
             .flat_map(|l| l.layers.iter().enumerate())
             .filter_map(|(n, l)| l.map(|l| (n, l)))
@@ -449,7 +474,7 @@ pub fn model(
         let blob = crate::bake_model(&source, &decl.options_for(platform, name))?;
         let mesh = Mesh::from_tmdl(&blob).map_err(|e| format!("models/{name}: {e:?}"))?;
         let textures = Textures::load(assets_root, manifest, platform);
-        for d in drawn(mesh, &ModelParams::DEFAULT, &[], None) {
+        for d in drawn(mesh, &ModelParams::DEFAULT, &[], None, &[]) {
             let Some((texture, size)) = textures.get(d.texture) else {
                 continue;
             };
@@ -803,7 +828,14 @@ fn measure<'m>(
         };
         let m = item.matrix.m;
         let linear: [u32; 9] = std::array::from_fn(|i| m[i / 3][i % 3].to_bits());
-        for d in drawn(mesh, &item.params, &item.surfaces, None) {
+        let layers = item.surface.and_then(|s| s.layers);
+        for d in drawn(
+            mesh,
+            &item.params,
+            &item.surfaces,
+            layers.as_ref(),
+            &item.sets,
+        ) {
             let Some((texture, size)) = textures.get(d.texture) else {
                 continue;
             };

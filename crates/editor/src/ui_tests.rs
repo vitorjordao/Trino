@@ -22,7 +22,7 @@ use crate::app::App;
 
 /// The app moves by value through eframe's and the tests' closures, several
 /// copies in one frame of a debug build, on a test thread's 2 MB. Its
-/// renderers (25 KB each) are on the heap.
+/// renderers (25 KB each) and its two views (10 KB each) are on the heap.
 #[test]
 fn the_app_is_small_enough_to_move() {
     let size = std::mem::size_of::<App>();

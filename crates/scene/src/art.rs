@@ -369,12 +369,14 @@ impl LodChain {
                 | Extensions::UNWRAP_NEWTYPES
                 | Extensions::UNWRAP_VARIANT_NEWTYPES,
         );
-        let text = text.trim();
+        // (`RawValue::trim` also drops the comments around it.)
         if text.starts_with('[') {
             return options
                 .from_str(text)
                 .map(LodChain::Levels)
-                .map_err(|e| format!("lod: {e}"));
+                // (The inner position is of the field's own text: the file's
+                // is the outer error's.)
+                .map_err(|e| format!("lod: {}", e.code));
         }
         if let Ok(AutoName::Auto) = options.from_str(text) {
             return Ok(LodChain::Auto(AutoLod::default()));
@@ -383,9 +385,12 @@ impl LodChain {
             pixels,
             cull,
             impostor,
-        } = options
-            .from_str(text)
-            .map_err(|e| format!("lod: expected a list of levels, `Auto` or `Auto(..)`: {e}"))?;
+        } = options.from_str(text).map_err(|e| {
+            format!(
+                "lod: expected a list of levels, `Auto` or `Auto(..)`: {}",
+                e.code
+            )
+        })?;
         Ok(LodChain::Auto(AutoLod {
             pixels,
             cull,
@@ -397,7 +402,7 @@ impl LodChain {
 impl<'de> Deserialize<'de> for LodChain {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let text = <Box<ron::value::RawValue>>::deserialize(d)?;
-        LodChain::parse(text.get_ron()).map_err(serde::de::Error::custom)
+        LodChain::parse(text.trim().get_ron()).map_err(serde::de::Error::custom)
     }
 }
 
@@ -485,6 +490,14 @@ pub fn uses(e: &Entity) -> bool {
         || e.children.iter().any(uses)
 }
 
+/// The block that holds the points of the entity's `run`: the bake reads it,
+/// not the game, so it does not keep the entity from being `static`.
+fn holds_run_points(e: &Entity, block: &crate::PropsComponent) -> bool {
+    e.run
+        .as_ref()
+        .is_some_and(|run| matches!(block.get(&run.points), Some(crate::PropValue::Vec3s(_))))
+}
+
 /// What `static` may not be said of: what of it moves or is the game's.
 pub(crate) fn moving(e: &Entity) -> Vec<&'static str> {
     let platforms_show = e.platforms.any_shown_differently();
@@ -492,7 +505,7 @@ pub(crate) fn moving(e: &Entity) -> Vec<&'static str> {
         (e.model.as_ref().is_some_and(|m| m.anim.is_some()), "`anim`"),
         (e.anim_graph.is_some(), "`anim_graph`"),
         (e.character.is_some(), "`character`"),
-        (e.blocks().next().is_some(), "`props`"),
+        (e.blocks().any(|b| !holds_run_points(e, b)), "`props`"),
         (platforms_show, "`platforms` with `visible` or `disabled`"),
     ]
     .into_iter()

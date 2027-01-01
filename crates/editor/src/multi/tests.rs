@@ -172,6 +172,31 @@ fn what_an_edit_gives_is_the_whole_edit() {
     assert!(seen > 400, "{seen} pairs");
 }
 
+/// A Web variant that says what the PC's says is still written: it keeps the
+/// Web as it is when the PC's changes (found by the street of issue #361).
+#[test]
+fn a_variant_equal_to_its_fallback_is_written_and_taken_back() {
+    let with = |platforms: &str| entity(&format!("(name: \"a\", platforms: ({platforms}))"));
+    let none = with("");
+    let pc = with("pc: Some((disabled: true))");
+    let both = with("pc: Some((disabled: true)), web: Some((disabled: true))");
+    let other = with("pc: Some((disabled: true)), web: Some((visible: Some(false)))");
+    let all = [&none, &pc, &both, &other];
+    for was in all {
+        for now in all {
+            let mut to = was.clone();
+            write(was, now, &mut to, &[]);
+            assert_eq!(&to, now, "{:?}", was.platforms);
+            let mut said = Vec::new();
+            differ(was, now, &mut |at| said.push(at));
+            assert_eq!(said.is_empty(), was == now);
+            let mut to = now.clone();
+            write(was, was, &mut to, &said);
+            assert_eq!(&to, was, "given back over {:?}", now.platforms);
+        }
+    }
+}
+
 /// An entity with a list, a block, a slot and a platform of every kind, for
 /// the edits of [`edits`].
 const RICH: &str = r#"(name: "r", transform: (pos: (1.0, 2.0, 3.0), rot: (4.0, 5.0, 6.0),

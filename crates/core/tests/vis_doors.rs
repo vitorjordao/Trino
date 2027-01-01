@@ -474,6 +474,25 @@ fn an_eye_in_a_doorway_between_two_boxes_is_not_in_the_street() {
 }
 
 #[test]
+fn a_door_that_shuts_on_an_eye_in_it_hides_neither_side() {
+    for turn in [NO_TURN, TURN_30] {
+        let mut c = thick_house(turn);
+        // The inner door, shut on an eye in the wall that looks back at the
+        // hall, and the front door shut on one that looks in.
+        c.set_open(1, 0.0);
+        let back = camera(turn, (4.05, 0.0), (0.0, 0.0));
+        let seen = c.visible(&back, SCREEN);
+        assert_eq!(seen & bits(&[HALL, ROOM]), bits(&[HALL, ROOM]), "{seen:b}");
+        c.set_open(0, 0.0);
+        let front = camera(turn, (-0.05, 0.0), (5.0, 0.0));
+        let seen = c.visible(&front, SCREEN);
+        assert_eq!(seen & bits(&[HALL]), bits(&[HALL]), "{seen:b}");
+        // And it opens no other: the room behind the inner door stays shut.
+        assert_eq!(seen & bits(&[ROOM]), 0, "{seen:b}");
+    }
+}
+
+#[test]
 fn a_doorway_nearer_than_the_near_plane_is_not_behind() {
     let mut c = house(NO_TURN, closed());
     c.set_open(0, 1.0);

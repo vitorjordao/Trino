@@ -110,6 +110,12 @@ impl Door {
         };
     }
 
+    /// Seconds it has waited for its rooms: part of what a game that moves it
+    /// by [`step`](Door::step) puts in its `state_hash`.
+    pub fn waited(&self) -> f32 {
+        self.waited
+    }
+
     pub fn state(&self) -> DoorState {
         self.state
     }
@@ -247,9 +253,6 @@ impl Door {
     ) -> DoorEvent {
         let rooms = self.rooms(cells);
         let ready = groups.ready_cells(platform, rooms) == rooms;
-        if ready {
-            self.covered = false;
-        }
         let mut event = DoorEvent::None;
         if self.state == DoorState::Waiting {
             self.waited += dt;
@@ -257,7 +260,6 @@ impl Door {
                 self.state = DoorState::Opening;
             } else if self.waited >= self.limit {
                 self.state = DoorState::Opening;
-                self.covered = true;
                 event = DoorEvent::TimedOut;
                 let mut line = TextBuf::<96>::new();
                 let _ = write!(
@@ -268,6 +270,9 @@ impl Door {
                 platform.log(line.as_str());
             }
         }
-        self.swing(dt, cells, event)
+        let event = self.swing(dt, cells, event);
+        // (An open door's rooms may unload behind a player's back.)
+        self.covered = self.amount > 0.0 && !ready;
+        event
     }
 }

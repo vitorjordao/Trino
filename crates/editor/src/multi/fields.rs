@@ -1064,42 +1064,62 @@ impl Fields for Transform {
     }
 }
 
-/// A platform's column starts from what the entity has there already (its
+/// A target's variant is compared and written as what the target shows (its
 /// own variant, or the one it follows), as the panel's does. One with nothing
 /// in it left is none: that it went is no change by itself, the field that
-/// emptied it is. (To follow another again is `multi::Edit::each`.)
+/// emptied it is. Having one of its own is a field ([`At::has`]) only where
+/// both show the same: one that says what its fallback says keeps the target
+/// as it is when the fallback changes. (To follow another again is
+/// `multi::Edit::each`.)
 impl Fields for PlatformVariants {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
         if said.contains(&at) {
             return to.clone_from(now);
         }
-        let mut any = false;
+        let shown = |v: &PlatformVariants, t| v.get(t).cloned().unwrap_or_default();
+        let before = to.clone();
         for t in Target::EVERY {
             let here = at.field(t.key());
-            let of = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
+            let own = [was, now, &before].map(|v| v.own(t).is_some());
             // (One that follows another's change is written by that one.)
-            let n = of(now);
+            let n = shown(now, t);
             let w = match was.own(t) == now.own(t) {
                 true => n.clone(),
-                false => of(was),
+                false => shown(was, t),
             };
-            let mut v = of(to);
+            let mut v = shown(&before, t);
             let had = v.clone();
             Variant::write(&w, &n, &mut v, here, said);
-            if !equal(&v, &had) {
-                *to.get_mut(t) = Some(v);
-                any = true;
-            }
+            let given = said.contains(&here.has());
+            *to.get_mut(t) = if given && !own[1] {
+                None
+            } else if given || !own[0] && own[1] {
+                Some(v)
+            } else if own[0] && !own[1] || said.contains(&here) && !own[1] {
+                // It follows its fallback again where that shows the same.
+                *to.get_mut(t) = None;
+                (!equal(&shown(to, t), &v)).then_some(v)
+            } else if own[2] || !equal(&v, &had) {
+                Some(v)
+            } else {
+                None
+            };
         }
-        if any {
+        if *to != before {
             to.prune();
         }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let mut any = false;
         for t in Target::EVERY {
-            let of = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
-            any |= Variant::differ(&of(a), &of(b), at.field(t.key()), out);
+            let shown = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
+            let here = at.field(t.key());
+            if Variant::differ(&shown(a), &shown(b), here, out) {
+                any = true;
+            } else if a.own(t).is_some() != b.own(t).is_some() {
+                out(here.has());
+                any = true;
+            }
         }
         if any {
             out(at);

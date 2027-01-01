@@ -568,22 +568,36 @@ def _ground_level(meshes, op, laid, z, pads):
             if mean - low <= _GROUND_OVERHANG:
                 continue
             x, y = sum(p[0] for p in g.flat[k]) / 3.0, sum(p[1] for p in g.flat[k]) / 3.0
-            d, piece, t = region.nearest(x, y, everywhere=True)
-            if (d <= margin + falloff and mean - target(piece, t) > _GROUND_OVERHANG
+            d, piece, t = region.nearest(x, y)       # not everywhere: that is the whole road per face
+            if (piece >= 0 and d <= margin + falloff and mean - target(piece, t) > _GROUND_OVERHANG
                     and _ground_below(meshes, x, y, mean - _GROUND_UNDER)):
                 skipped.add(k)
                 fixed.update(g.key[i] for i in g.tris[k])
         info["overhangs"] += len(skipped)
-    level_faces, flat = [], set()
+    rim, flat = {}, set()
     for g, skipped in zip(meshes, over):
         for k in g.tops:
-            if k not in skipped and region.touches(list(g.flat[k]), margin):
-                level_faces.append(list(g.flat[k]))
-                flat.update(g.key[i] for i in g.tris[k])
+            if k in skipped or not region.touches(list(g.flat[k]), margin):
+                continue
+            t = g.tris[k]
+            flat.update(g.key[i] for i in t)
+            for i, j, far in ((t[0], t[1], t[2]), (t[1], t[2], t[0]), (t[2], t[0], t[1])):
+                a, b = g.key[i], g.key[j]
+                if b < a:
+                    a, b, i, j = b, a, j, i
+                seg = [(g.world[i][0], g.world[i][1]), (g.world[j][0], g.world[j][1])]
+                side = _ground_side(seg[0], seg[1], g.world[far]) > 0
+                was = rim.get((a, b))
+                if was is None:
+                    rim[(a, b)] = (seg, side)
+                elif was[1] != side:
+                    rim[(a, b)] = (None, side)      # a face on each side: inside the level part
     # The ease starts where the level part ends, which is past the margin by up to a face:
     # measured from the footprint it would be squeezed into a steeper ramp. It is one for
-    # every object of the ground, so their borders stay together.
-    level = _GroundRegion(level_faces, max(falloff, margin)) if level_faces else None
+    # every object of the ground, so their borders stay together. From outside, the distance
+    # to the level part is the distance to its rim.
+    edges = [seg for seg, _ in rim.values() if seg]
+    level = _GroundRegion(edges, max(falloff, margin)) if edges else None
     movable = {g.key[i] for g in meshes for k in g.tops for i in g.tris[k]}
     for g, high, new in zip(meshes, z, out):
         for i, key in enumerate(g.key):

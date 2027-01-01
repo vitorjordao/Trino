@@ -353,6 +353,8 @@ fn maps_and_automatic_levels_live_in_one_blob() {
     lib.model_lods.insert("models/post".into(), vec![level]);
     lib.model_bounds
         .insert("models/post".into(), ([-1.0; 3], [1.0; 3]));
+    // (With bounds known, a list of materials is held to the submeshes.)
+    lib.model_submeshes.insert("models/house".into(), 3);
     let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(version(&alone), TSCN_SURFACE_VERSION);

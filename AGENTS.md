@@ -2685,6 +2685,8 @@ cargo test --workspace
 - **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
   `r.lod_view()` as well as `r.lod_bias()`, adds the reach after both, and never does it for a level written
   by hand (`scene::lod_start`).
+- **A test that runs xtask in a folder of its own writes a `trino.toml` there**: without one the command works on
+  the engine's own scenes and assets, whatever the working directory.
 - **A new way to draw a mesh asks `Cut`** (ADR 0132 §5, `renderer/cut.rs`): one that doesn't shows both
   levels of a change whole, for a quarter of a second, and a still test never sees it.
   `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.

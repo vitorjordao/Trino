@@ -294,6 +294,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   remember nothing: they pick by the distance alone, as before. A project without `lods` bakes the
   same bytes. For a tool that builds consoles' images: `console_models::bake` gives the models and the
   facts `console_scene` now takes, and `bake_console_scene` takes a `ModelFacts` too.
+  `manifest_model_facts` gives a `ModelFacts` (`.fill(&mut library)`) where it gave a pair, and
+  `bake_scene_with_bounds` is `bake_scene_with_facts`.
 - **Impostors are drawn with their model's texture** (same ADR), the one baked into the model
   (`texture` in the manifest), its holes cut out. `cargo xtask impostor check` calls one of a textured
   model stale once: bake it again.

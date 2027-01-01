@@ -46,12 +46,14 @@ use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
 use super::OFFSCREEN_FORMAT;
 use super::affine;
 use super::batch::TexKey;
+use super::cut::Cut;
 use super::linear;
 use super::see_through::{Other, Reach};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("shaders_tnl_lit.wgsl")
 );
@@ -60,6 +62,7 @@ pub(crate) const MESH_WGSL: &str = concat!(
 /// screen-space pass shares (`water.wgsl`) and its entry points.
 pub(crate) const MESH_WATER_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("water.wgsl"),
     include_str!("shaders_tnl_water.wgsl")
@@ -408,10 +411,13 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 }
 
 /// The copy of a cutout draw: the first alpha it keeps
-/// (`Renderer::set_alpha_cutoff`, ADR 0085), in the top byte the last
-/// palette entry leaves free.
-pub fn cutoff_instance(mut inst: GpuInstance, first: u8) -> GpuInstance {
-    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (first as u32) << 24;
+/// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
+/// entry leaves free, and its share of a change of detail (ADR 0132) in the
+/// detail scale's word, four bits over the shape flags and the sign.
+pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
+    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
+    let share = cut.share_bits();
+    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
     inst
 }
 
@@ -1894,6 +1900,19 @@ impl GpuTnl {
         (base, lin)
     }
 
+    /// Whether any draw call of `range` reads a surface's maps
+    /// (`surface.rs`), in the base tier and in the linear one.
+    pub fn any_surface(&self, range: Range<u32>) -> (bool, bool) {
+        let (mut base, mut lin) = (false, false);
+        for b in self.batches(range) {
+            if b.texture.is_some_and(|t| t.has_maps()) {
+                lin |= b.linear.is_some();
+                base |= b.linear.is_none();
+            }
+        }
+        (base, lin)
+    }
+
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
     /// pipelines). `texture` gives a draw's group 1, `lights` the lit
     /// draws' group 3, `water` the water draws', `linear` the linear tier's
@@ -1912,6 +1931,8 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
+        // A surface's, in the base tier and in the linear one.
+        maps: [Option<&super::surface::SurfacePipes>; 2],
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1961,9 +1982,22 @@ impl GpuTnl {
                     pass.set_bind_group(3, lights, &[]);
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
+            } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
+                let Some(pipes) = maps[0] else {
+                    continue;
+                };
+                // (The lights are bound below, as any lit draw's.)
+                pass.set_pipeline(pipes.mesh.get(linear_slot(b.pipe as usize)));
             } else if let Some(block) = b.linear {
                 let Some((pipes, sets)) = linear else {
                     continue;
+                };
+                let pipes = match b.texture {
+                    Some(t) if t.has_maps() => match maps[1] {
+                        Some(p) => &p.mesh,
+                        None => continue,
+                    },
+                    _ => pipes,
                 };
                 pass.set_pipeline(pipes.get(linear_slot(b.pipe as usize)));
                 pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
@@ -2023,7 +2057,7 @@ pub fn bc_alpha_class(format: super::CompressedFormat, blocks: &[u8]) -> super::
             (0..16).map(move |t| values[((bits >> (3 * t)) & 7) as usize])
         })),
         F::Bc1 | F::Bc7 => bc_alpha(format, blocks).into(),
-        F::Etc2Rgb8 => SpriteAlpha::Opaque,
+        F::Etc2Rgb8 | F::Bc4 | F::Bc5 => SpriteAlpha::Opaque,
         F::Etc2Rgba8 | F::Astc4x4 => SpriteAlpha::Blend,
     }
 }
@@ -2078,6 +2112,8 @@ pub fn bc_alpha(format: super::CompressedFormat, blocks: &[u8]) -> bool {
                 _ => true,
             }
         }),
+        // One and two channels: no alpha at all.
+        F::Bc4 | F::Bc5 => false,
         // Not read from the blocks: the caller knows (the Web's KTX2).
         F::Etc2Rgb8 => false,
         F::Etc2Rgba8 | F::Astc4x4 => true,
@@ -2284,6 +2320,32 @@ pub(super) fn linear_pipelines(
             samples,
             format,
         )
+    })
+}
+
+/// The pipelines of the draws with maps (`surface.rs`), in [`linear_slot`]
+/// order: the lit or the linear ones' with other modules. `fs`: as it is,
+/// cut, multiplied.
+pub(super) fn surface_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    (vs, fs): (&'static str, [&'static str; 3]),
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> Family<LINEAR_MESH_PIPES> {
+    let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    Family::new(move |slot| {
+        let i = LINEAR_PIPES[slot];
+        let (pass, _, _, cut) = pipe_kind(i);
+        let fs = if pass == MeshPass::Multiply {
+            fs[2]
+        } else if cut {
+            fs[1]
+        } else {
+            fs[0]
+        };
+        mesh_pipeline(&device, i, (&shader, &layout, vs, fs), samples, format)
     })
 }
 

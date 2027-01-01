@@ -4550,6 +4550,7 @@ dependencies = [
  "trino-asset-pipeline",
  "trino-core",
  "trino-render-wgpu",
+ "trino-scene",
  "trino-trace",
  "wgpu",
  "winit",

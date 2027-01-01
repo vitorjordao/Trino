@@ -2,7 +2,8 @@
 //! lighter meshes → impostor → nothing — with each level's start per
 //! platform, what each level costs, and a preview slider that makes both
 //! views draw the entity as if the camera were that far (the switch shows
-//! live). Edits the `lod` list of the scene file (`trino_scene::LodDef`).
+//! live). Edits the `lod` of the scene file: a list (`trino_scene::LodDef`) or
+//! `Auto`, the levels the bake made (issue #376).
 //! The consoles' tiers (`n64_expanded`, `n3ds_new`) get a start of their
 //! own when "Tiers" shows them (the Platforms tab's switches), else they
 //! start where their console does.
@@ -11,7 +12,10 @@
 
 use eframe::egui::{self, RichText};
 use trino_core::perf::N64_COST;
-use trino_scene::{LodAt, LodDef, Target};
+use trino_scene::art::{AutoLod, LodChain};
+use trino_scene::{LodAt, LodDef, LodDraw, LodItem, Target};
+
+use trino_asset_pipeline::lods::LevelReport;
 
 use crate::panels::platforms::ModelInfo;
 use crate::theme::{self, c, icon};
@@ -23,6 +27,22 @@ pub struct Choices<'a> {
     pub impostors: &'a [String],
     /// The entity's own model (the level before the first one).
     pub base: Option<&'a ModelInfo>,
+    /// The levels the bake made of it (the manifest's `lods`).
+    pub made: &'a [LevelReport],
+    /// The largest of the entity's axes in the world.
+    pub scale: f32,
+    /// Its levels as the view draws them (`lod: Auto` worked out).
+    pub drawn: &'a [LodItem],
+}
+
+impl Choices<'_> {
+    /// The level before the first one, in words.
+    fn full(&self) -> String {
+        match self.base {
+            Some(b) => format!("the full mesh ({} tris)", b.tris),
+            None => "the full mesh".into(),
+        }
+    }
 }
 
 const CULL: &str = "Nothing (cull)";
@@ -66,9 +86,51 @@ pub fn level_at(lod: &[LodDef], distance: f32) -> Option<usize> {
         .last()
 }
 
-/// The section body. `preview` is the preview distance while the preview
-/// is on. Returns true when a level changed.
-pub fn ui(
+/// The section body: the levels by hand, or `Auto`, and the change from one to
+/// the other. Returns true when something changed.
+pub fn chain(
+    ui: &mut egui::Ui,
+    lod: &mut LodChain,
+    choices: &Choices,
+    preview: &mut Option<f32>,
+) -> bool {
+    let drawn = choices.made.iter().any(|l| l.drawn);
+    match lod {
+        LodChain::Auto(a) => {
+            let changed = auto(ui, a, choices, preview);
+            let by_hand = ui
+                .small_button(format!("{} Levels by hand", icon::PENCIL_SIMPLE))
+                .on_hover_text("The same levels as a list, each with a distance of its own");
+            if by_hand.clicked() {
+                let pixels = a.pixels;
+                *lod = crate::panels::levels::by_hand(choices.made, choices.scale, pixels).into();
+                return true;
+            }
+            changed
+        }
+        LodChain::Levels(levels) => {
+            let changed = ui_levels(ui, levels, choices, preview);
+            // (A list with something in it is a person's work: it is taken away
+            // first, level by level.)
+            let auto = drawn
+                && levels.is_empty()
+                && ui
+                    .small_button(format!("{} Use the made levels", icon::STACK))
+                    .on_hover_text(
+                        "`lod: Auto`: the bake's levels, each from where its error is a pixel",
+                    )
+                    .clicked();
+            if auto {
+                *lod = LodChain::Auto(AutoLod::default());
+            }
+            changed || auto
+        }
+    }
+}
+
+/// The levels written by hand. `preview` is the preview distance while the
+/// preview is on. Returns true when a level changed.
+fn ui_levels(
     ui: &mut egui::Ui,
     lod: &mut Vec<LodDef>,
     choices: &Choices,
@@ -192,39 +254,128 @@ pub fn ui(
             changed = true;
         }
     });
+    let full = choices.base.map_or(0, |b| b.tris);
+    crate::panels::levels::beside(ui, choices.made, full, choices.scale, 1.0);
 
-    // Live preview: draw this entity as if the camera were `d` away.
     if !lod.is_empty() {
         let max = lod.iter().map(|l| l.distance).fold(10.0f32, f32::max) * 1.3;
-        let mut on = preview.is_some();
-        let mut d = preview.unwrap_or(0.0).min(max);
-        ui.checkbox(&mut on, "Preview LOD")
-            .on_hover_text("Both views draw this entity at the distance on the slider");
-        if on {
-            ui.horizontal(|ui| {
-                // The track plus its value box (~70 px with the suffix).
-                ui.spacing_mut().slider_width = (ui.available_width() - 80.0).clamp(30.0, 220.0);
-                ui.add(theme::view_slider(&mut d, 0.0..=max).suffix(" m"))
-                    .on_hover_text("Preview distance");
-            });
+        preview_row(ui, max, preview, |d| {
+            level_at(lod, d)
+                .map(|i| format!("LOD {} — {}", i + 1, cost(&lod[i], choices.models)))
+                .unwrap_or_else(|| choices.full())
+        });
+    }
+    changed
+}
+
+/// Live preview: draw this entity as if the camera were that far. `at` is what
+/// a distance draws, in words.
+fn preview_row(ui: &mut egui::Ui, max: f32, preview: &mut Option<f32>, at: impl Fn(f32) -> String) {
+    let mut on = preview.is_some();
+    let mut d = preview.unwrap_or(0.0).min(max);
+    ui.checkbox(&mut on, "Preview LOD")
+        .on_hover_text("Both views draw this entity at the distance on the slider");
+    if on {
+        ui.horizontal(|ui| {
+            // The track plus its value box (~70 px with the suffix).
+            ui.spacing_mut().slider_width = (ui.available_width() - 80.0).clamp(30.0, 220.0);
+            ui.add(theme::view_slider(&mut d, 0.0..=max).suffix(" m"))
+                .on_hover_text("Preview distance");
+        });
+        let text = format!("at {d:.1} m: {}", at(d));
+        let text = RichText::new(text).size(11.5).color(c::ACCENT_TEXT);
+        ui.add(egui::Label::new(text).truncate());
+    }
+    *preview = on.then_some(d);
+}
+
+/// `lod: Auto`: the error allowed on the screen, the cull and the impostor at
+/// the chain's end, over the levels the bake made. Returns true when something
+/// changed.
+fn auto(
+    ui: &mut egui::Ui,
+    lod: &mut AutoLod,
+    choices: &Choices,
+    preview: &mut Option<f32>,
+) -> bool {
+    let mut changed = false;
+    theme::prop(ui, "Error", |ui| {
+        let drag = theme::drag(&mut lod.pixels)
+            .range(0.1..=32.0)
+            .speed(0.05)
+            .max_decimals(2)
+            .suffix(" px");
+        let r = ui.add(drag).on_hover_text(
+            "How many pixels of a screen of 1080 lines a level may be off where it starts: \
+             more brings every level nearer",
+        );
+        crate::panels::audio::name_slider(&r, "LOD error in pixels");
+        changed |= r.changed();
+    });
+    theme::prop(ui, "Cull", |ui| {
+        let mut on = lod.cull.is_some();
+        let r = ui.checkbox(&mut on, "");
+        let r = r.on_hover_text("Nothing is drawn past this distance");
+        crate::panels::audio::name_slider(&r, "LOD cull");
+        if r.changed() {
+            lod.cull = on.then_some(100.0);
+            changed = true;
         }
-        *preview = on.then_some(d);
-        if let Some(d) = *preview {
-            let text = match level_at(lod, d) {
-                None => match choices.base {
-                    Some(b) => format!("at {d:.1} m: the full mesh ({} tris)", b.tris),
-                    None => format!("at {d:.1} m: the full mesh"),
-                },
-                Some(i) => format!(
-                    "at {d:.1} m: LOD {} — {}",
-                    i + 1,
-                    cost(&lod[i], choices.models)
-                ),
+        if let Some(d) = &mut lod.cull {
+            let drag = theme::drag(d).range(0.1..=100_000.0).speed(1.0);
+            changed |= ui.add(drag.suffix(" m")).changed();
+        }
+    });
+    theme::prop(ui, "Impostor", |ui| {
+        let shown = lod.impostor.clone().unwrap_or_else(|| "none".into());
+        let w = ui.available_width().min(220.0);
+        let r = theme::fixed_width(ui, w, |ui| {
+            egui::ComboBox::from_id_salt("lod-auto-impostor")
+                .selected_text(shown)
+                .width(w)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    let baked = choices.impostors.iter().cloned().map(Some);
+                    for one in std::iter::once(None).chain(baked) {
+                        let on = lod.impostor == one;
+                        let text = one.as_deref().unwrap_or("none");
+                        if ui.selectable_label(on, text).clicked() && !on {
+                            lod.impostor = one;
+                            changed = true;
+                        }
+                    }
+                })
+                .response
+        });
+        let r = r.on_hover_text("Past the last level, from where a texel of it is the error");
+        crate::panels::audio::name_slider(&r, "LOD impostor");
+    });
+    if choices.made.is_empty() {
+        let text = "The model has no levels: make some in Model asset › Levels of detail.";
+        ui.label(RichText::new(text).size(11.5).color(c::WARN));
+    }
+    let full = choices.base.map_or(0, |b| b.tris);
+    crate::panels::levels::beside(ui, choices.made, full, choices.scale, lod.pixels);
+    let starts = choices.drawn.iter().map(|l| l.start((1.0, 1.0)));
+    if !choices.drawn.is_empty() {
+        preview_row(ui, starts.fold(10.0, f32::max) * 1.3, preview, |d| {
+            let at = (choices.drawn.iter()).rposition(|l| d >= l.start((1.0, 1.0)));
+            let Some(i) = at else {
+                return choices.full();
             };
-            ui.add(
-                egui::Label::new(RichText::new(text).size(11.5).color(c::ACCENT_TEXT)).truncate(),
-            );
-        }
+            // (Said as a level written by hand is.)
+            let (path, impostor) = match &choices.drawn[i].draw {
+                LodDraw::Model(_, path) => (Some(path.clone()), None),
+                LodDraw::Impostor(name, _) => (None, Some(name.clone())),
+                LodDraw::Cull => (None, None),
+            };
+            let def = LodDef {
+                path,
+                impostor,
+                ..LodDef::default()
+            };
+            format!("LOD {} — {}", i + 1, cost(&def, choices.models))
+        });
     }
     changed
 }

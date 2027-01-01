@@ -117,8 +117,8 @@ struct LinOut {
     // rgb: the tint, encoded; w: `lin_gloss_detail`.
     @location(4) @interpolate(flat) tint: vec4<f32>,
     // rgb: the emissive times its strength, then decoded (may pass 1); w: the set |
-    // light mask << 5 | receives << 13 | metal << 14 (exact in f32 up to 24
-    // bits).
+    // light mask << 5 | receives << 13 | metal << 14 | `lin_cut_high` (exact in
+    // f32 up to 24 bits).
     @location(5) @interpolate(flat) glow: vec4<f32>,
     // What the vertex weighs the draw's surface layers with.
     @location(6) weights: vec4<f32>,
@@ -127,11 +127,22 @@ struct LinOut {
 const LIN_RECEIVES: u32 = 8192u;
 
 // The gloss (0..1, a byte), the detail layer's scale (0..=16, 0 = none) and
-// the first alpha a cutout draw keeps (a byte) in one number: what crosses to
-// the fragment fills six vectors, and a seventh cost a scene of small
-// triangles a seventh more.
-fn lin_gloss_detail(gloss: f32, detail: f32, first: u32) -> f32 {
-    return floor(gloss * 255.0 + 0.5) + detail * 256.0 + f32(first) * 8192.0;
+// what the draw leaves out (`cut_out`'s first eleven bits) in one number: what
+// crosses to the fragment fills six vectors, and a seventh cost a scene of
+// small triangles a seventh more.
+fn lin_gloss_detail(gloss: f32, detail: f32, cut: u32) -> f32 {
+    return floor(gloss * 255.0 + 0.5) + detail * 256.0 + f32(cut & 2047u) * 8192.0;
+}
+
+// Its last two bits, over the metal in `glow`.
+fn lin_cut_high(cut: u32) -> f32 {
+    return f32((cut >> 11u) & 3u) * 4194304.0;
+}
+
+// The bits of a number above. (Past 2^23 a half added would round to the
+// number beside it.)
+fn lin_bits(v: f32) -> u32 {
+    return u32(v + select(0.5, 0.0, v >= 8388608.0));
 }
 
 fn lin_decode(v: vec3<f32>) -> vec3<f32> {
@@ -347,7 +358,7 @@ fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
     // alive, in one register.
     var lamps_seen = 0xffffffffu;
     if LAMPS {
-        if (u32(in.glow.w + 0.5) & LIN_RECEIVES) != 0u && dot(in.normal, in.normal) >= 1e-8 {
+        if (lin_bits(in.glow.w) & LIN_RECEIVES) != 0u && dot(in.normal, in.normal) >= 1e-8 {
             let g = normalize(in.normal);
             var seen = vec2<f32>(lamp_visible(0u, in.world, g), 1.0);
             if lamp_maps.lamps[1].grid.x > 0.0 {
@@ -357,14 +368,14 @@ fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
         }
     }
     // Sampled unconditionally: textureSample requires uniform control flow.
-    let packed = u32(in.tint.w + 0.5);
+    let packed = lin_bits(in.tint.w);
     let detail_scale = f32((packed >> 8u) & 31u);
     let base = textureSample(t_sprite, s_sprite, in.uv);
     let detail = textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0));
     let surf = layered(in.uv, base, in.weights, in.world);
     let relief = layer_relief(in.normal, in.world, surf.w);
 
-    let bits = u32(in.glow.w + 0.5);
+    let bits = lin_bits(in.glow.w);
     let s = bits & 31u;
     let mask = (bits >> 5u) & 255u;
     let l = &lin_sets.sets[s];
@@ -538,7 +549,8 @@ fn fs_linear_mul(in: LinOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_linear_cut(in: LinOut) -> @location(0) vec4<f32> {
     let c = linear_color(in, false);
-    if c.a < cut_at(u32(in.tint.w + 0.5) >> 13u) {
+    let cut = (lin_bits(in.tint.w) >> 13u) | ((lin_bits(in.glow.w) >> 22u) << 11u);
+    if cut_out(c.a, cut, in.clip.xy) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

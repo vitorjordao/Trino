@@ -1193,6 +1193,8 @@ impl PcRenderer {
                 device,
                 &self.queue,
                 encoder,
+                // (The view's own depth has one sample: nothing to copy.)
+                &mut None,
                 &gpu.depth,
                 &gpu.values,
                 false,

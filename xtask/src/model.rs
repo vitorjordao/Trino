@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use trino_asset_pipeline::texel::ModelSurface;
 use trino_asset_pipeline::topology::{
     Profile as TopoProfile, Severity as TopoSeverity, TopologyConfig, TopologyOptions,
     TopologyReport, analyze as analyze_topology,
@@ -157,16 +158,21 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     if let Some(p) = cli_profile {
         topo_cfg.profile = Some(p);
     }
-    match inspect_with_topology(&path, &opts, &topo_cfg, show_topology, strict).map(|mut r| {
-        if anim {
-            r.add_anim_metrics(&path, &opts);
-        }
-        if compressed {
-            r.add_compression(&path, &opts);
-        }
-        r.add_trim(root, &path, &opts, flag_trim.as_deref());
-        r
-    }) {
+    match inspect_with_topology(&path, &opts, &topo_cfg, show_topology, strict)
+        .map(|mut r| {
+            if anim {
+                r.add_anim_metrics(&path, &opts);
+            }
+            if compressed {
+                r.add_compression(&path, &opts);
+            }
+            r.add_trim(root, &path, &opts, flag_trim.as_deref());
+            r
+        })
+        .and_then(|mut r| {
+            r.texel = texel_of(root, file)?;
+            Ok(r)
+        }) {
         Ok(report) => {
             if json {
                 println!("{}", report.json());
@@ -188,6 +194,76 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The texel density of `models/<name>` on each platform (issue #363), when
+/// the project declares `[art] texel_density`.
+fn texel_of(root: &Path, file: &str) -> Result<Option<Vec<ModelSurface>>, String> {
+    let Some(name) = file.strip_prefix("models/") else {
+        return Ok(None);
+    };
+    let assets = root.join("assets");
+    let manifest_path = assets.join("manifest.toml");
+    if Path::new(file).exists() || !manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = trino_asset_pipeline::Manifest::load(&manifest_path)?;
+    if !manifest.judges_texel_density() || !manifest.models.contains_key(name) {
+        return Ok(None);
+    }
+    trino_asset_pipeline::texel::model(&assets, &manifest, name).map(Some)
+}
+
+/// The text lines of [`Report::texel`].
+fn texel_text(surfaces: &[ModelSurface]) -> String {
+    let mut s = String::from("  texel density, px/m (median, 5th to 95th percentile):\n");
+    if surfaces.is_empty() {
+        s += "    no textured surface\n";
+    }
+    for m in surfaces {
+        let verdict = match (m.target, m.verdict) {
+            (Some(t), Some(v)) => format!("  target {t:.0}: {}", v.label()),
+            _ => "  not judged".into(),
+        };
+        s += &format!(
+            "    {:<4} submesh {} {:<7} {} {}x{}: {:.1} ({:.1} to {:.1}), U/V stretch {:.2}{verdict}\n",
+            m.platform.key(),
+            m.submesh,
+            m.use_.label(),
+            m.texture,
+            m.size.0,
+            m.size.1,
+            m.spread.median,
+            m.spread.p5,
+            m.spread.p95,
+            m.spread.stretch,
+        );
+    }
+    s
+}
+
+fn texel_json(surfaces: &[ModelSurface]) -> String {
+    let list: Vec<serde_json::Value> = surfaces
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "platform": m.platform.key(),
+                "submesh": m.submesh,
+                "use": m.use_.label(),
+                "texture": m.texture,
+                "width": m.size.0,
+                "height": m.size.1,
+                "px_per_m": m.spread.median,
+                "p5": m.spread.p5,
+                "p95": m.spread.p95,
+                "stretch": m.spread.stretch,
+                "area_m2": m.spread.area,
+                "target": m.target,
+                "verdict": m.verdict.map(|v| v.label()),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
 
 /// `models/<name>` → its master (PC source), manifest bake options and
@@ -256,6 +332,9 @@ pub struct Report {
     pub compression: Option<Vec<trino_asset_pipeline::anim_compress::ClipReport>>,
     /// The baked clips are `ANMC` (the manifest asks for it).
     pub anmc: bool,
+    /// Texel density per platform and submesh (issue #363); `None` without
+    /// `[art] texel_density` or for a file outside the manifest.
+    pub texel: Option<Vec<ModelSurface>>,
     /// The model's submeshes (TMDL `SUBM`, issue #177), in draw order: what
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
@@ -621,8 +700,11 @@ impl Report {
             )
         };
         let trim = self.trim_json();
+        let texel = self.texel.as_ref().map_or(String::new(), |t| {
+            format!("\"texel_density\":{},", texel_json(t))
+        });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]{trim}}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -682,6 +764,9 @@ impl Report {
             us as f32 / 1000.0,
             us as f32 / FRAME_30FPS_US as f32 * 100.0
         );
+        if let Some(t) = &self.texel {
+            s += &texel_text(t);
+        }
         s += &format!(
             "  topology: {}\n",
             self.topology.summary_line(!self.show_topology)
@@ -1034,6 +1119,7 @@ pub fn inspect_with_topology(
         compression: None,
         anmc: mesh.compressed_clips(),
         submeshes,
+        texel: None,
         topology,
         show_topology,
         strict,

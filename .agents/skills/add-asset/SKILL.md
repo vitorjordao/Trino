@@ -230,6 +230,45 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   (`target/evidence/texture_formats/`: every format of a photo-like master, and
   Azahar's frame vs the PC's).
 
+## Texel density and the texture budget (issue #363, ADR 0120)
+
+- **Declare the target in the manifest** and the tools judge against it (without
+  `[art] texel_density` nothing is said about density):
+  ```toml
+  [art]
+  texel_density = { pc = 512, web = 256, n3ds = 64, n64 = 32 }  # pixels per metre
+  tolerance = 0.25                                              # the default
+  max_texture = { pc = 1024, web = 1024 }
+  texture_budget_mb = { pc = 512, web = 192 }                   # MiB, mips included
+  ```
+  A model with a reason to differ (held in the hand, a far backdrop) sets its own:
+  `[models.sword] texel_density = { pc = 1024 }`; what it leaves out is the project's.
+- **The number:** px/m = texture pixels along a metre of surface. A 1 m face with one
+  repeat of a 512² texture is 512; the same face at scale 2 in a scene is 256; two
+  repeats on it is 1024.
+- **Read it:** `cargo xtask model inspect models/x` (per submesh and platform: median,
+  5th to 95th percentile, U/V stretch), `scene check` (warnings) and `scene budget`
+  (every entity off target, worst first by area on screen, with what size or tiling
+  would fix it), `texture report` (mip chains, `max_texture`, textures no scene camera
+  can use, and boot, each group and each scene against the budget; it fails over
+  budget), and the editor's Inspector on a selected model.
+- **Tile instead of enlarging.** A tileable surface under its target usually repeats
+  too little: raise its UVs' repeats before painting a bigger image. A texture over its
+  target at the same tiling can halve until it lands. The help only offers tiling where
+  the UVs already repeat (an unwrap or an atlas can't) and never a size past
+  `max_texture`.
+- **What a texture costs, with its mip chain** (MiB):
+
+  | Size | BC1 | BC7 / BC3 | RGBA8 |
+  |---|---|---|---|
+  | 256² | 0.04 | 0.08 | 0.33 |
+  | 512² | 0.17 | 0.33 | 1.33 |
+  | 1024² | 0.67 | 1.33 | 5.33 |
+  | 2048² | 2.67 | 5.33 | 21.33 |
+  | 4096² | 10.67 | 21.33 | 85.33 |
+
+- `mipmaps = true` counts in the report and on the GPU (PC and Web only).
+
 ## Fake objects (placeholder models)
 
 Need a crate/pillar/enemy *now*, art later? Create a `.prim.ron` and declare it as a model:

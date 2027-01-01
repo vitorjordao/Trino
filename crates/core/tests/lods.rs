@@ -109,7 +109,7 @@ fn frame(r: &mut Log, n: &[SceneNode], z: f32, s: &mut [LodState], dt: f32) -> V
     r.drawn.clear();
     let mut opts = NodeOpts {
         lod: LodStates { levels: s, dt },
-        ..NodeOpts::NONE
+        ..NodeOpts::none()
     };
     let eye = Vec3::new(0.0, 0.0, z);
     scene::draw_nodes_opts(r, n, &Mat34::IDENTITY, 0.0, eye, u64::MAX, &mut opts);

@@ -42,8 +42,10 @@ looks up it moves or hides, as a door's leaf.
 ### Clusters
 
 A static item is cut into parts, one per submesh it draws, each with its own
-state: the whole `ModelParams` but the texture, the texture it samples, the
-alpha cutoff and the shape of its levels of detail. Parts of one state join
+state: the whole `ModelParams` but the texture, the texture it samples, its
+surface maps and layers (ADR 0121; their frame comes from the screen, so a
+turned or mirrored piece needs nothing), the alpha cutoff and the shape of its
+levels of detail. Parts of one state join
 within one proxy, else one cell, else one square of the ground, in Morton order,
 up to the target's limits:
 

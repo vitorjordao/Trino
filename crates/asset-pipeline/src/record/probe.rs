@@ -61,11 +61,15 @@ pub(super) fn bytes(platform: Platform) -> Vec<u8> {
     for f in [
         crate::BcFormat::Bc1,
         crate::BcFormat::Bc3,
+        crate::BcFormat::Bc4,
+        crate::BcFormat::Bc5,
         crate::BcFormat::Bc7,
     ] {
         eat("bc", &f.encode(w, h, &rgba));
         eat("bc decoded", &f.preview(w, h, &rgba));
     }
+    let numbers = crate::BcFormat::Bc7.encode_numbers(w, h, &rgba);
+    eat("bc numbers", &numbers);
 
     if platform == Platform::Web {
         for mode in [Ktx2Mode::Etc1s, Ktx2Mode::Uastc] {
@@ -76,6 +80,12 @@ pub(super) fn bytes(platform: Platform) -> Vec<u8> {
                 }
                 Err(e) => eat(mode.name(), e.as_bytes()),
             }
+        }
+        // A data map's, which the encoder weighs another way.
+        let mean = trino_core::mip::MipAlpha::Linear;
+        match ktx2::encode_mipmapped(Ktx2Mode::Uastc, w, h, &rgba, mean) {
+            Ok(e) => eat("linear", &e.ktx2),
+            Err(e) => eat("linear", e.as_bytes()),
         }
     }
     out

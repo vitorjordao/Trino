@@ -126,10 +126,26 @@ URP Lit, Simple Lit and Unlit map to `material.ron`: base color (`tint`), base m
 (Unlit for Unlit), emission (`emissive` and `emissive_strength`: a linear project's HDR color
 is linear light, so it is encoded first), metallic (`metal`), double sidedness, smoothness
 (`gloss`), blend (opaque, alpha, additive, multiply), filter and a base map clamped on both
-axes (`wrap: Clamp`). What a material file can't hold
-(normal, metallic and occlusion maps, an alpha clip's cutoff, multiply) is reported; the last two
-exist in code ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)). **Another shader** gets a placeholder material and a report line listing the
-shader's properties, so you know what to rebuild by hand
+axes (`wrap: Clamp`). What a material file can't hold (an alpha clip's cutoff, multiply) is
+reported; both exist in code ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)).
+
+The **normal, metallic and occlusion maps** become the material's `maps`
+([ADR 0121](../adr/0121-surface-maps.md); PC and Web, a console draws the base map):
+
+- The normal map goes over as it is, with `kind = "normal"` in the manifest and its strength as
+  `normal_scale`. Unity's masters have green up, as the engine's. A map that Unity makes from a
+  gray height is left out: `cargo xtask texture normal-from-height` makes one.
+- Metalness (red of the metallic map), smoothness (its alpha) and occlusion (green of the other,
+  at its strength) become one picture, `sprites/<the two names>-orm`, `kind = "orm"`. The
+  smoothness slider multiplies the map's, as in URP. Smoothness kept in the base map's alpha is
+  reported and the slider alone is used.
+- A map whose sides are no powers of two is left out, and the report says so: a data map always
+  has its mipmaps.
+- A material with maps and no base map gets a white one: a model keeps its texture coordinates
+  only for a texture.
+
+**Another shader** gets a placeholder material and a report line listing the shader's
+properties, so you know what to rebuild by hand
 ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)).
 
 ### LOD groups

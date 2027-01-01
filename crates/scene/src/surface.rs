@@ -1,0 +1,348 @@
+//! Surfaces with maps in a material file (`maps:` and `layers:` in
+//! `assets/materials/*.material.ron`, issue #365, ADR 0121): serde mirrors of
+//! [`trino_core::SurfaceMaps`] and [`trino_core::SurfaceLayers`].
+//!
+//! ```ron
+//! (
+//!     version: 1,
+//!     texture: Some("sprites/plaster"),
+//!     maps: (normal: "sprites/plaster_n", orm: "sprites/plaster_orm"),
+//!     layers: (
+//!         mask: "sprites/wall_ctl",
+//!         mask_repeats: 16.0,
+//!         untile: true,
+//!         relief_mm: 20,
+//!         slots: [
+//!             (texture: "sprites/cracks", scale: 0.5),
+//!             (texture: "sprites/sand", turn: 0.1, blend: Height(sharpness: 0.8)),
+//!         ],
+//!     ),
+//! )
+//! ```
+//!
+//! The PC and the Web draw them. The consoles draw `texture` with the
+//! material's own `gloss` and `metal`, and load none of these pictures.
+
+use serde::{Deserialize, Serialize};
+use trino_core::layers::MAX_LAYERS;
+use trino_core::surface_set::NO_MAP;
+use trino_core::{LayerBlend, SpriteId, SurfaceLayer, SurfaceLayers, SurfaceMaps};
+
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// What is outside `range`, as a problem. (A NaN is in no range.)
+fn within(out: &mut Vec<String>, name: &str, v: f32, (lo, hi): (f32, f32)) {
+    if !(lo..=hi).contains(&v) {
+        out.push(format!("{name} {v} is outside {lo}..={hi}"));
+    }
+}
+
+fn sprite(path: &str) -> SpriteId {
+    match path.is_empty() {
+        true => NO_MAP,
+        false => SpriteId::from_path(path),
+    }
+}
+
+/// Mirror of [`trino_core::SurfaceMaps`]: each map a sprite (logical path),
+/// empty for none.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapsDef {
+    /// Directions (`kind = "normal"` in the manifest): red to the right,
+    /// green up the picture.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub normal: String,
+    /// How strong the normal map is: 1 as painted, 0 flat.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub normal_scale: f32,
+    /// Occlusion, roughness and metalness in red, green and blue
+    /// (`kind = "orm"`): they replace the material's `gloss` and `metal`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub orm: String,
+    /// What the map's shine (1 - roughness) is multiplied by.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub gloss: f32,
+    /// What the map's metalness is multiplied by.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub metal: f32,
+    /// A height (`kind = "height"`), white the highest.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub height: String,
+    /// How far white stands over black in `height`, in millimetres: it tilts
+    /// the light. Does nothing with a normal map, which holds that slope.
+    #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+    pub relief_mm: u8,
+}
+
+impl Default for MapsDef {
+    fn default() -> Self {
+        MapsDef {
+            normal: String::new(),
+            normal_scale: 1.0,
+            orm: String::new(),
+            gloss: 1.0,
+            metal: 1.0,
+            height: String::new(),
+            relief_mm: 0,
+        }
+    }
+}
+
+impl MapsDef {
+    /// The editor's slider ranges (and `scene check`'s).
+    pub const SCALE_RANGE: (f32, f32) = (0.0, 255.0 / 64.0);
+    pub const SHARE_RANGE: (f32, f32) = (0.0, 1.0);
+
+    /// The suffixes of a set's pictures (`plaster_n`, `plaster_orm`,
+    /// `plaster_h`), each with what its map is called here and the `kind` its
+    /// sprite is in the manifest.
+    pub const SUFFIXES: [(&'static str, &'static str, &'static str); 3] = [
+        ("_n", "normal", "normal"),
+        ("_orm", "orm", "orm"),
+        ("_h", "height", "height"),
+    ];
+
+    /// The map called `name` (`normal`, `orm`, `height`).
+    pub fn slot(&mut self, name: &str) -> Option<&mut String> {
+        match name {
+            "normal" => Some(&mut self.normal),
+            "orm" => Some(&mut self.orm),
+            "height" => Some(&mut self.height),
+            _ => None,
+        }
+    }
+
+    /// Its maps, each with its name here and the `kind` it must have.
+    pub fn slots(&self) -> [(&'static str, &str); 3] {
+        [
+            ("normal", &self.normal),
+            ("orm", &self.orm),
+            ("height", &self.height),
+        ]
+    }
+
+    /// There is no map in it.
+    pub fn is_empty(&self) -> bool {
+        self.slots().iter().all(|(_, path)| path.is_empty())
+    }
+
+    pub fn core(&self) -> SurfaceMaps {
+        let share = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        SurfaceMaps {
+            normal: sprite(&self.normal),
+            orm: sprite(&self.orm),
+            height: sprite(&self.height),
+            gloss: share(self.gloss),
+            metal: share(self.metal),
+            relief_mm: self.relief_mm,
+            ..SurfaceMaps::NONE.scaled(self.normal_scale)
+        }
+    }
+
+    /// What is out of range or does nothing, if anything (`scene check`).
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.is_empty() {
+            out.push("maps without a picture: give it a normal, an orm or a height".into());
+        }
+        let scale = self.normal_scale;
+        within(&mut out, "maps.normal_scale", scale, Self::SCALE_RANGE);
+        within(&mut out, "maps.gloss", self.gloss, Self::SHARE_RANGE);
+        within(&mut out, "maps.metal", self.metal, Self::SHARE_RANGE);
+        if self.relief_mm != 0 && self.height.is_empty() {
+            out.push("maps.relief_mm without maps.height: nothing stands out".into());
+        } else if self.relief_mm != 0 && !self.normal.is_empty() {
+            out.push(
+                "maps.relief_mm does nothing with maps.normal: the normal map holds that \
+                 slope already"
+                    .into(),
+            );
+        }
+        out
+    }
+}
+
+/// Mirror of [`trino_core::LayerBlend`].
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub enum LayerBlendDef {
+    /// Covers what is under it, first where the layer stands higher (its
+    /// alpha). `sharpness` 0 blends softly, 1 cuts a crisp edge.
+    Height {
+        sharpness: f32,
+    },
+    /// Brightens or darkens: dirt, wear, stains.
+    #[default]
+    Overlay,
+    Multiply,
+}
+
+impl LayerBlendDef {
+    pub const ALL: [LayerBlendDef; 3] = [
+        LayerBlendDef::Height { sharpness: 0.5 },
+        LayerBlendDef::Overlay,
+        LayerBlendDef::Multiply,
+    ];
+
+    pub fn core(self) -> LayerBlend {
+        match self {
+            LayerBlendDef::Height { sharpness } => LayerBlend::Height {
+                sharpness: (sharpness.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            },
+            LayerBlendDef::Overlay => LayerBlend::Overlay,
+            LayerBlendDef::Multiply => LayerBlend::Multiply,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LayerBlendDef::Height { .. } => "Height",
+            LayerBlendDef::Overlay => "Overlay",
+            LayerBlendDef::Multiply => "Multiply",
+        }
+    }
+}
+
+/// Mirror of [`trino_core::SurfaceLayer`]: one picture over the base.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LayerDef {
+    /// A sprite (logical path); its alpha is its height.
+    pub texture: String,
+    /// Its repeats per repeat of the base.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
+    /// How far it is turned, in full turns.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub turn: f32,
+    #[serde(default)]
+    pub blend: LayerBlendDef,
+}
+
+impl Default for LayerDef {
+    fn default() -> Self {
+        LayerDef {
+            texture: String::new(),
+            scale: 1.0,
+            turn: 0.0,
+            blend: LayerBlendDef::Overlay,
+        }
+    }
+}
+
+/// Mirror of [`trino_core::SurfaceLayers`] (ADR 0047).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LayersDef {
+    /// The control picture: its red, green and blue weigh the first, second
+    /// and third slot; its alpha says where `untile` shows. Empty: every slot
+    /// at full weight.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mask: String,
+    /// How many repeats of the base the control spans.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub mask_repeats: f32,
+    /// A second, turned sample of the base where the control's alpha is high.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub untile: bool,
+    /// The mesh's vertex colors weigh the slots and tint nothing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub vertex_weights: bool,
+    /// How far height 1 stands over height 0, in millimetres, for the light.
+    #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+    pub relief_mm: u8,
+    #[serde(default)]
+    pub slots: Vec<LayerDef>,
+}
+
+impl Default for LayersDef {
+    fn default() -> Self {
+        LayersDef {
+            mask: String::new(),
+            mask_repeats: 1.0,
+            untile: false,
+            vertex_weights: false,
+            relief_mm: 0,
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl LayersDef {
+    pub const SCALE_RANGE: (f32, f32) = (1.0 / 256.0, 255.0);
+    pub const REPEATS_RANGE: (f32, f32) = (1.0 / 255.0, 256.0);
+
+    /// The pictures it reads, each with what it is called here.
+    pub fn sprites(&self) -> Vec<(String, &str)> {
+        let slots = self.slots.iter().enumerate();
+        std::iter::once(("mask".to_string(), self.mask.as_str()))
+            .chain(slots.map(|(i, s)| (format!("slots[{i}].texture"), s.texture.as_str())))
+            .filter(|(_, path)| !path.is_empty())
+            .collect()
+    }
+
+    pub fn core(&self) -> SurfaceLayers {
+        let mut out = SurfaceLayers {
+            relief_mm: self.relief_mm,
+            untile: self.untile,
+            vertex_weights: self.vertex_weights,
+            ..SurfaceLayers::new(sprite(&self.mask), self.mask_repeats)
+        };
+        let slots = self.slots.iter().take(MAX_LAYERS).enumerate();
+        for (i, s) in slots.filter(|(_, s)| !s.texture.is_empty()) {
+            let layer = SurfaceLayer::new(SpriteId::from_path(&s.texture), s.scale, s.blend.core());
+            out = out.with(i, layer.turned(s.turn));
+        }
+        out
+    }
+
+    /// What is out of range or does nothing, if anything (`scene check`).
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.slots.len() > MAX_LAYERS {
+            out.push(format!(
+                "layers.slots has {} entries: at most {MAX_LAYERS}",
+                self.slots.len()
+            ));
+        }
+        if self.slots.is_empty() && !self.untile {
+            out.push("layers without slots or untile: nothing lies over the base".into());
+        }
+        if self.untile && self.mask.is_empty() {
+            out.push("layers.untile without layers.mask: its alpha says where it shows".into());
+        }
+        let repeats = self.mask_repeats;
+        within(
+            &mut out,
+            "layers.mask_repeats",
+            repeats,
+            Self::REPEATS_RANGE,
+        );
+        for (i, s) in self.slots.iter().enumerate() {
+            if s.texture.is_empty() {
+                out.push(format!("layers.slots[{i}] without a texture: it is empty"));
+            }
+            let name = |what: &str| format!("layers.slots[{i}].{what}");
+            within(&mut out, &name("scale"), s.scale, Self::SCALE_RANGE);
+            within(&mut out, &name("turn"), s.turn, (-1.0, 1.0));
+            if let LayerBlendDef::Height { sharpness } = s.blend {
+                within(&mut out, &name("blend sharpness"), sharpness, (0.0, 1.0));
+            }
+        }
+        out
+    }
+}

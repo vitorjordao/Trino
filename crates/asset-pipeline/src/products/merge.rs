@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use trino_core::math3d::sqrt;
 use trino_core::shadow::{ShadowCast, ShadowTier};
 use trino_core::{
-    Blend, DrawFlags, LayersId, Mat34, Mesh, ModelParams, NO_CELL, SpriteAlpha, SpriteId, Vec3,
+    Blend, LayersId, Mat34, Mesh, ModelParams, NO_CELL, SpriteAlpha, SpriteId, Surface, Vec3,
     asset_id,
 };
 use trino_scene::art::MergeDef;
@@ -209,6 +209,9 @@ struct Part {
     sub: Option<usize>,
     mesh: String,
     texture: Option<u32>,
+    /// The maps and layers of this submesh (ADR 0121), which the merged
+    /// node is drawn with.
+    surface: Option<Surface>,
     levels: Vec<Level>,
     /// The state with the texture out of it (the merged mesh carries it).
     params: ModelParams,
@@ -220,6 +223,19 @@ struct Part {
     lo: Vec3,
     hi: Vec3,
     vertices: usize,
+}
+
+/// The matrix that only moves to `p`.
+pub(super) fn translation(p: Vec3) -> Mat34 {
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    Mat34::from_rotation_scale_translation(Vec3::ZERO, one, p)
+}
+
+/// The maps and layers a submesh is drawn with: its own, else the model's.
+pub(super) fn surface_of(item: &DrawItem, sub: Option<usize>) -> Option<Surface> {
+    let own = sub.filter(|_| !item.surfaces.is_empty());
+    let set = item.sets.get(own.unwrap_or(0)).copied().flatten();
+    set.or(item.surface)
 }
 
 /// The place of the item, what LOD distances are measured from.
@@ -277,8 +293,9 @@ impl Baked {
 }
 
 /// `source`'s submesh `sub` under `matrix`, its positions relative to
-/// `pivot`. `textured` keeps UVs (a part without them in a textured cluster
-/// can't happen: its state says no texture); `slots` keeps color slots.
+/// `pivot`. `textured` keeps UVs, for a texture or for surface maps (a part
+/// without them in such a cluster can't happen: its state says neither);
+/// `slots` keeps color slots.
 pub(super) fn baked(
     source: &Source,
     sub: Option<usize>,
@@ -466,10 +483,10 @@ fn parts_of(
     let mut out = Vec::new();
     for (sub, params) in drawn {
         let mut params = params;
-        if params.blend != Blend::Alpha {
+        if params.blend != Blend::Alpha || params.flags.blend() {
             return Err("blends");
         }
-        if params.flags.contains(DrawFlags::DECAL) {
+        if params.flags.decal() {
             return Err("is a decal");
         }
         if params.layers != LayersId::NONE {
@@ -479,6 +496,18 @@ fn parts_of(
         if params.tint.a < 255 || !opaque(&source.data, sub) {
             return Err("is translucent");
         }
+        // A mesh without texture coordinates ignores its maps.
+        let maps = surface_of(item, sub).filter(|_| !source.data.uvs.is_empty());
+        if item.surfaces.is_empty()
+            && let Some(s) = maps
+        {
+            params.detail = s.detail.or(params.detail);
+        }
+        // (A baked scene keeps a node's detail layer in its set.)
+        let surface = maps.map(|s| Surface {
+            detail: params.detail,
+            ..s
+        });
         let texture = effective_texture(&source.data, sub, params.texture);
         if let Some(t) = texture
             && texture_blends(req, t, textures)
@@ -521,6 +550,9 @@ fn parts_of(
                     if !*own && sub.is_some() && lsub.is_none() {
                         return Err("has a level with other submeshes");
                     }
+                    if surface.is_some() && level.data.uvs.is_empty() {
+                        return Err("has a level without texture coordinates");
+                    }
                     if !opaque(&level.data, lsub) {
                         return Err("has a translucent level");
                     }
@@ -554,7 +586,7 @@ fn parts_of(
             .map(|l| (l.auto, l.mesh.is_some(), l.texture))
             .collect();
         let state = format!(
-            "{params:?}{texture:?}{:?}{shape:?}{always}",
+            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}",
             item.alpha_cutoff
         );
         out.push(Part {
@@ -562,6 +594,7 @@ fn parts_of(
             sub,
             mesh: model.clone(),
             texture,
+            surface,
             levels: part_levels,
             params,
             cutoff: item.alpha_cutoff,
@@ -771,7 +804,7 @@ fn build(
                 matrix,
                 pivot,
                 req.target,
-                texture.is_some(),
+                texture.is_some() || first.surface.is_some(),
                 slots,
             ));
         }
@@ -782,6 +815,8 @@ fn build(
             uvs: all.uvs,
             indices: all.indices,
             texture,
+            // (The maps need the coordinates without a texture too.)
+            keep_uvs: first.surface.is_some(),
             slots: all.slots,
             ..MeshData::default()
         };
@@ -841,7 +876,7 @@ fn build(
     };
     let node = GenNode {
         name: format!("gen/cluster-{:08x}", asset_id(&identity)),
-        matrix: Mat34::from_translation(pivot),
+        matrix: translation(pivot),
         model: Some(base),
         cell,
         material,
@@ -849,6 +884,7 @@ fn build(
         lod,
         blob: None,
         alpha_cutoff: first.cutoff,
+        surface: first.surface,
         root: match c.place {
             Place::Root(root) => Some(root),
             _ => None,

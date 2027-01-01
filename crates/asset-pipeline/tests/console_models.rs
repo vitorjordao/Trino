@@ -184,8 +184,8 @@ fn an_entity_drawing_a_level_has_its_box_on_a_console() {
     }
     let solids = |blob: Vec<u8>| -> Vec<_> {
         let scene = BakedScene::parse(Vec::leak(blob)).unwrap();
-        let of = |n: &trino_core::SceneNode| n.collider.map(|c| c.world_aabb(&n.matrix));
-        scene.nodes.iter().filter_map(of).collect()
+        let of = |n: trino_core::SceneNode| n.collider.map(|c| c.world_aabb(&n.matrix));
+        scene.nodes().filter_map(of).collect()
     };
     let want = solids(bake_scene_for(&assets, "scenes/yard.scene.ron", Platform::Pc).unwrap());
     assert_eq!(want.len(), 2);

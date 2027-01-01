@@ -48,7 +48,7 @@ pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
-pub const PRODUCTS_VERSION: u32 = 2;
+pub const PRODUCTS_VERSION: u32 = 4;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -263,6 +263,8 @@ pub struct GenNode {
     pub blob: Option<usize>,
     /// [`DrawItem::alpha_cutoff`].
     pub alpha_cutoff: Option<u8>,
+    /// [`DrawItem::surface`]: the maps and layers its members share.
+    pub surface: Option<trino_core::Surface>,
     /// The `proxy` item a cluster stands under: what the proxies stage reads
     /// (an item index of the scene before [`apply`]).
     pub root: Option<u32>,
@@ -529,7 +531,7 @@ fn finish(p: &mut Products, resolved: &Resolved) {
     for n in &mut p.nodes {
         n.model = n.model.map(|m| at(&model, m));
         n.blob = n.blob.map(|b| at(&blob, b));
-        for (_, m) in &mut n.lod {
+        for (_, _, m) in &mut n.lod {
             *m = m.map(|m| at(&model, m));
         }
     }
@@ -603,6 +605,8 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 item.surfaces.clear();
                 item.liquid = None;
                 item.toon = None;
+                item.surface = None;
+                item.sets.clear();
             }
             Edit::Model { model, lod } => {
                 if let Some(m) = products.models.get(*model) {
@@ -750,6 +754,8 @@ fn generated(node: &GenNode, model: Option<(ModelId, String)>, lod: Vec<LodItem>
         surfaces: Vec::new(),
         liquid: None,
         toon: None,
+        surface: node.surface,
+        sets: Vec::new(),
         alpha_cutoff: node.alpha_cutoff,
         art: None,
     }

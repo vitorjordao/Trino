@@ -227,7 +227,7 @@ pub enum Cmd {
     DropRipple(Vec<usize>),
     /// A new material file; `Some(path)` also gives it to that entity's
     /// model (the Inspector's "+" beside Material).
-    NewMaterial(String, MaterialDef, Option<Vec<usize>>),
+    NewMaterial(String, Box<MaterialDef>, Option<Vec<usize>>),
     CreateProxy(String, pipeline::Primitive, bool),
     SaveProxy(String, pipeline::Primitive),
     RetargetModel(String, String),
@@ -244,6 +244,8 @@ pub enum Cmd {
     SetTextureKey(String, &'static str, Option<String>),
     /// A sprite's mipmap chain (`mipmaps`, `mip_alpha`; `None`: none).
     SetSpriteMipmaps(String, Option<trino_core::mip::MipAlpha>),
+    /// What a sprite's texels are (`kind`, issue #365).
+    SetSpriteKind(String, pipeline::texture::TexKind),
     /// A sprite's color-vision icon (`cvd_icon`, issue #96).
     SetSpriteIcon(String, Option<String>),
     /// A sound's `quality`, `stream`, `loop` or `bus` (`None` removes it).
@@ -959,6 +961,8 @@ pub struct App {
     pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
+    /// The manifest and the models `lib.model_maps` was made from.
+    maps_of: (u64, u64),
     pub level: LevelEditor,
     pub animate: bool,
     /// The entities' particle effects play in the views, with the animations.
@@ -1537,6 +1541,7 @@ impl App {
             assets_folders: HashMap::new(),
             assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
+            maps_of: (0, 0),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
             effects: true,
@@ -1805,6 +1810,20 @@ impl App {
             self.census = (of, std::sync::Arc::new(Census::of(&self.doc.scene)));
         }
         self.census.1.clone()
+    }
+
+    /// The maps the manifest gives the models (`[models.x] maps`) follow its
+    /// text and the models. (A line changed there may bake no other byte.)
+    fn follow_maps(&mut self) {
+        let of = (self.groups.rev(), self.project.generation);
+        if std::mem::replace(&mut self.maps_of, of) == of {
+            return;
+        }
+        let manifest = self.groups.manifest.as_ref();
+        let maps = manifest.map(|m| self.project.model_maps(m));
+        if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
+            self.lib.model_maps = maps;
+        }
     }
 
     /// What is made from the scene depends on: the document, the library and
@@ -3374,7 +3393,7 @@ impl App {
                         file.display()
                     ));
                 }
-                self.lib.materials.insert(logical.clone(), def);
+                self.lib.materials.insert(logical.clone(), *def);
                 self.run(Cmd::SaveMaterial(logical.clone()), ctx)?;
                 // Made for an entity (the Inspector's "+"): it gets the
                 // material and stays selected. Made from the Assets panel:
@@ -3611,6 +3630,10 @@ impl App {
                     "{logical}: {}",
                     crate::panels::texture::mipmaps_text(chain)
                 ));
+            }
+            Cmd::SetSpriteKind(logical, kind) => {
+                self.project.set_sprite_kind(&logical, kind)?;
+                self.log.info(format!("{logical}: {}", kind.describe()));
             }
             Cmd::SetTextureKey(logical, key, value) => {
                 self.project
@@ -7064,6 +7087,7 @@ impl eframe::App for App {
             ctx.memory_mut(|m| m.surrender_focus(field));
         }
         self.groups.sync(&self.project.manifest_path());
+        self.follow_maps();
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
         let dropped: Vec<PathBuf> = ctx.input(|i| {

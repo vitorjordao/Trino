@@ -16,6 +16,8 @@
 //! | an enumeration, flags, a structure, a block reference or a curve in some props | v18: v16's layout |
 //! | a particle effect or a camera on some node, with or without the rest | v19: v16's layout plus two pointers |
 //! | a stylized toon surface (ramp/outline) on some node | v21: v19's layout |
+//! | a surface with maps on some node (`surface_sets.rs`) | v23: v19's layout plus two pointers |
+//! | a level of `lod: Auto` on some node, with or without the rest | v27: v23's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -26,9 +28,9 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION,
-    TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION,
-    TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
+    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MATERIAL_VERSION,
+    TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
     TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
@@ -386,8 +388,8 @@ fn each_version_loads_and_the_next_is_refused() {
         ),
     ] {
         assert_eq!(version(&blob), v);
-        // (The versions from the chunks' to the levels' are other issues' of #381.)
-        for next in [TSCN_CHUNKS_VERSION + 1, TSCN_LODS_VERSION + 1] {
+        // (The versions from the surfaces' to the levels' are other issues' of #381.)
+        for next in [TSCN_SURFACE_VERSION + 1, TSCN_LODS_VERSION + 1] {
             let mut other = blob.clone();
             other[4..6].copy_from_slice(&next.to_le_bytes());
             assert_eq!(
@@ -406,6 +408,7 @@ fn each_version_loads_and_the_next_is_refused() {
         baked.validate_surfaces().unwrap();
         baked.validate_lights().unwrap();
         baked.validate_tables().unwrap();
+        baked.validate_surface_sets().unwrap();
     }
 }
 

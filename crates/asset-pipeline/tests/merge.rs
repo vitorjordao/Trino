@@ -54,7 +54,7 @@ fn scene(entities: &str) -> Scene {
 /// A `static` model at `x`, with `extra` fields.
 fn piece(name: &str, model: &str, x: f32, extra: &str) -> String {
     format!(
-        r#"(name: "{name}", static: true, transform: (position: ({x:?}, 0.0, 0.0)),
+        r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.0, 0.0)),
             model: Some((path: "models/{model}")), {extra}),"#
     )
 }
@@ -248,7 +248,7 @@ fn the_decision_follows_the_platform() {
 fn house(proxy: &str) -> Scene {
     let part = |name: &str, model: &str, at: &str, extra: &str| {
         format!(
-            r#"(name: "{name}", transform: (position: {at}, {extra}), model: Some((path: "models/{model}"))),"#
+            r#"(name: "{name}", transform: (pos: {at}, {extra}), model: Some((path: "models/{model}"))),"#
         )
     };
     let parts = [
@@ -257,25 +257,25 @@ fn house(proxy: &str) -> Scene {
             "south",
             "b",
             "(0.0, 1.5, 2.0)",
-            "rotation: (90.0, 0.0, 0.0), scale: (4.0, 1.0, 3.0)",
+            "rot: (90.0, 0.0, 0.0), scale: (4.0, 1.0, 3.0)",
         ),
         part(
             "north",
             "b",
             "(0.0, 1.5, -2.0)",
-            "rotation: (-90.0, 0.0, 0.0), scale: (4.0, 1.0, 3.0)",
+            "rot: (-90.0, 0.0, 0.0), scale: (4.0, 1.0, 3.0)",
         ),
         part(
             "east",
             "b",
             "(2.0, 1.5, 0.0)",
-            "rotation: (0.0, 0.0, -90.0), scale: (3.0, 1.0, 4.0)",
+            "rot: (0.0, 0.0, -90.0), scale: (3.0, 1.0, 4.0)",
         ),
         part(
             "west",
             "b",
             "(-2.0, 1.5, 0.0)",
-            "rotation: (0.0, 0.0, 90.0), scale: (3.0, 1.0, 4.0)",
+            "rot: (0.0, 0.0, 90.0), scale: (3.0, 1.0, 4.0)",
         ),
         part("cellar", "a", "(0.0, -1.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
         part("table", "a", "(0.0, 1.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
@@ -284,11 +284,11 @@ fn house(proxy: &str) -> Scene {
     let ground = part("ground", "a", "(0.0, 0.0, 0.0)", "scale: (40.0, 1.0, 40.0)");
     scene(&format!(
         r#"{ground}
-        (name: "house", static: true, proxy: {proxy}, transform: (position: (6.0, 0.0, 0.0)),
+        (name: "house", static: true, proxy: {proxy}, transform: (pos: (6.0, 0.0, 0.0)),
             collider: Some((shape: Box(size: (4.0, 3.0, 4.0)))), children: [
             {parts}
-            (name: "room", transform: (position: (0.0, 1.5, 0.0)), vis: Some(Cell(size: (3.8, 2.8, 3.8)))),
-            (name: "door", static: false, transform: (position: (1.0, 1.0, 2.1)),
+            (name: "room", transform: (pos: (0.0, 1.5, 0.0)), vis: Some(Cell(size: (3.8, 2.8, 3.8)))),
+            (name: "door", static: false, transform: (pos: (1.0, 1.0, 2.1)),
                 model: Some((path: "models/a"))),
         ]),"#
     ))
@@ -373,4 +373,41 @@ fn a_proxy_replaces_a_building_without_a_jump() {
         .find(|l| l.2.is_some());
     let (distance, reach, _) = *level.expect("a proxy");
     assert!(distance > 5.0 && reach > 0.0, "{distance} {reach}");
+}
+
+#[test]
+fn a_cluster_keeps_its_surface_maps() {
+    let text = [piece("a0", "a", 0.0, ""), piece("b0", "b", 1.1, "")].concat();
+    let scene = scene(&text);
+    // (Texture coordinates, which the maps need.)
+    let uvs = |n| {
+        let mut m = MeshData::from_tmdl(&slab(n)).unwrap();
+        m.uvs = m.positions.iter().map(|p| [p[0], p[2]]).collect();
+        m.keep_uvs = true;
+        m.encode().unwrap()
+    };
+    let models = BTreeMap::from([
+        ("models/a".to_string(), uvs(2)),
+        ("models/b".to_string(), uvs(3)),
+    ]);
+    let mut resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let mut maps = trino_core::Surface::NONE;
+    maps.maps.normal = trino_core::SpriteId(7);
+    for item in &mut resolved.items {
+        item.surface = Some(maps);
+    }
+    let made = run(&resolved, Target::Pc, &models, &repo());
+    assert_eq!(made.models.len(), 1, "{:?}", made.report);
+    let cluster = MeshData::from_tmdl(&made.models[0].tmdl).unwrap();
+    assert_eq!(cluster.uvs.len(), cluster.positions.len());
+    let mut applied = resolved.clone();
+    products::apply(&mut applied, &made);
+    let drawn: Vec<_> = applied.items.iter().filter(|i| i.model.is_some()).collect();
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0].surface.map(|s| s.maps), Some(maps.maps));
+
+    // Other maps keep apart.
+    resolved.items[0].surface = None;
+    let made = run(&resolved, Target::Pc, &models, &repo());
+    assert!(made.models.is_empty(), "{:?}", made.report);
 }

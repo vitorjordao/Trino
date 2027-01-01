@@ -119,14 +119,14 @@ fn models() -> BTreeMap<String, Vec<u8>> {
             first_index: 0,
             index_count: split,
             texture: Some(asset_id(SPRITES[0])),
-            material: None,
+            material: trino_core::render3d::NO_MATERIAL,
             name: None,
         },
         SubmeshData {
             first_index: split,
             index_count: total - split,
             texture: Some(asset_id(SPRITES[1])),
-            material: None,
+            material: trino_core::render3d::NO_MATERIAL,
             name: None,
         },
     ];
@@ -139,17 +139,17 @@ fn models() -> BTreeMap<String, Vec<u8>> {
 fn scene() -> Scene {
     let mut entities = String::new();
     let poses = [
-        ("rotation: (0.0, 30.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
-        ("rotation: (20.0, 45.0, 10.0)", "scale: (1.25, 1.25, 1.25)"),
-        ("rotation: (0.0, 90.0, 0.0)", "scale: (1.0, 1.6, 0.6)"),
-        ("rotation: (15.0, 200.0, 0.0)", "scale: (1.5, 0.7, 1.0)"),
-        ("rotation: (0.0, 10.0, 0.0)", "scale: (-1.0, 1.0, 1.0)"),
-        ("rotation: (30.0, 0.0, 5.0)", "scale: (1.0, 1.0, -1.3)"),
+        ("rot: (0.0, 30.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
+        ("rot: (20.0, 45.0, 10.0)", "scale: (1.25, 1.25, 1.25)"),
+        ("rot: (0.0, 90.0, 0.0)", "scale: (1.0, 1.6, 0.6)"),
+        ("rot: (15.0, 200.0, 0.0)", "scale: (1.5, 0.7, 1.0)"),
+        ("rot: (0.0, 10.0, 0.0)", "scale: (-1.0, 1.0, 1.0)"),
+        ("rot: (30.0, 0.0, 5.0)", "scale: (1.0, 1.0, -1.3)"),
     ];
     let mut add = |name: String, model: &str, x: f32, z: f32, pose: usize, extra: &str| {
         let (rotation, scale) = poses[pose % poses.len()];
         entities.push_str(&format!(
-            r#"(name: "{name}", static: true, transform: (position: ({x:?}, 0.6, {z:?}), {rotation}, {scale}),
+            r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.6, {z:?}), {rotation}, {scale}),
                 model: Some((path: "models/{model}"{extra}))),"#
         ));
     };
@@ -356,7 +356,7 @@ fn merged_and_not_draw_the_same_picture() {
 fn house() -> Scene {
     let part = |name: &str, model: &str, at: &str, scale: &str| {
         format!(
-            r#"(name: "{name}", transform: (position: {at}, scale: {scale}), model: Some((path: "models/{model}"))),"#
+            r#"(name: "{name}", transform: (pos: {at}, scale: {scale}), model: Some((path: "models/{model}"))),"#
         )
     };
     let parts = [

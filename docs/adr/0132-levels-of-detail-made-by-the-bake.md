@@ -111,7 +111,7 @@ camera oscillating by 1 % changes level at most once. Inside that band the error
 pixels. `SceneNode::lod_from` and the other pickers that ask nothing of the past stay as they were,
 for a game that wants them. What a picker remembers is a `LodState` (four bytes: two of them say
 whose it is, so an entity born in a dead one's slot starts anew): `NodeOpts::lod` for
-`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. `LodStates::NONE` is
+`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. `LodStates::none()` is
 none at all, and not an `Option`, whose float the N64 may read before the test. It is presentation: never hashed, never
 in a snapshot's decisions. One set serves one view: a mirror drawn with the screen's would take it
 for a camera that jumps.
@@ -178,4 +178,7 @@ light their few triangles carry does not.
   the four platforms, written by the engine of 88fe6c0c), and a scene without `Auto` keeps its version.
 - A level costs its bytes on every target that loads the model: on the N64, in its group, in RAM.
   A level of a model with a skeleton repeats the skeleton and the clips.
+- The code costs the N64's image 1,392 bytes of `.text` and gives back 72 of `.rodata`, in a game that
+  asks for no level too: `Auto`, the picture's lines and the 10 % band are in every picker. (The
+  static library of the N64's app linked on the host, with #365 on both sides.)
 - Double draws last a quarter of a second for each object that changes.

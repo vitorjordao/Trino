@@ -219,6 +219,8 @@ struct Node {
     lod: Vec<(f32, f32, Option<usize>)>,
     blob: Option<usize>,
     alpha_cutoff: Option<u8>,
+    /// [`trino_core::Surface::pack`].
+    surface: Option<Vec<u8>>,
     root: Option<u32>,
     authored: Option<(f32, String)>,
 }
@@ -333,6 +335,7 @@ pub fn save(p: &Products) -> Result<String, String> {
                 lod: n.lod.clone(),
                 blob: n.blob,
                 alpha_cutoff: n.alpha_cutoff,
+                surface: n.surface.map(|s| s.pack().to_vec()),
                 root: n.root,
                 authored: n.authored.clone(),
             })
@@ -433,6 +436,15 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
                 lod: n.lod,
                 blob: n.blob,
                 alpha_cutoff: n.alpha_cutoff,
+                surface: n
+                    .surface
+                    .map(|b| {
+                        const N: usize = trino_core::surface_set::SURFACE_SET_BYTES;
+                        let b =
+                            <&[u8; N]>::try_from(b.as_slice()).map_err(|_| "a surface's bytes")?;
+                        Ok::<_, &str>(trino_core::Surface::unpack(b))
+                    })
+                    .transpose()?,
                 root: n.root,
                 authored: n.authored,
             })

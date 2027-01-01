@@ -334,11 +334,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
     // Inspector page of every asset kind.
     cmd(
         &mut h,
-        Cmd::NewMaterial(
-            "probe-mat".into(),
-            trino_scene::MaterialDef::default(),
-            None,
-        ),
+        Cmd::NewMaterial("probe-mat".into(), Box::default(), None),
     );
     assert_eq!(
         h.state().asset_sel,
@@ -3849,10 +3845,15 @@ pub(crate) fn manifest_table<'a>(text: &'a str, header: &str) -> &'a str {
 /// Step until `done` (a worker finishing, the watcher rebaking), 30 s at
 /// most.
 pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
+    wait_up_to(h, 30, what, done);
+}
+
+/// [`wait_for`] with a limit of its own, in seconds.
+fn wait_up_to(h: &mut Harness<'static, App>, limit: u64, what: &str, done: impl Fn(&App) -> bool) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(
-            start.elapsed().as_secs() < 30,
+            start.elapsed().as_secs() < limit,
             "timed out waiting for {what}"
         );
         h.run_steps(1);
@@ -4006,7 +4007,9 @@ fn texture_inspector_formats_quality_and_errors() {
     h.state_mut().cmds.push(Cmd::Select(None));
     h.state_mut().asset_sel = None;
     h.run_steps(3);
-    wait_for(&mut h, "the texture totals", |a| {
+    // (Every texture of the engine on four platforms: the Web's encoder alone
+    // takes half a minute and more on a laptop.)
+    wait_up_to(&mut h, 180, "the texture totals", |a| {
         a.textures.totals.is_some()
     });
     assert!(h.query_by_label_contains("Textures PC").is_some());

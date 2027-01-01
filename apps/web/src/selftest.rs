@@ -87,6 +87,8 @@ const PLANAR_ONCE: &str = "planar shadows, 32 bits";
 /// And a sky mirrored by table, an ambient's horizon, a cone and a pane in
 /// the shadow (ADR 0089): a golden too.
 const LINEAR_SKY: &str = "linear sky";
+/// And cards with normal and packed maps (ADR 0121): a golden too.
+const SURFACE_MAPS: &str = "surface maps";
 /// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
@@ -893,6 +895,10 @@ impl Run {
                     }
                     castle64::linear_sky::linear_sky_frame(&mut host.renderer);
                     reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
+                    if let Err(e) = castle64::surface_maps::surface_maps_frame(&mut host.renderer) {
+                        self.failed = Some(e.into());
+                    }
+                    reads.push((SURFACE_MAPS, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -942,8 +948,14 @@ impl Run {
                                 Err(e) => self.failed = Some(e.into()),
                             }
                         } else if [
-                            DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES, LEVEL_FADE,
+                            DRAW_2D,
+                            LIQUID,
+                            ANY_SCALE,
+                            DRAW_ORDER,
+                            DRAW_MODES,
+                            LEVEL_FADE,
                             LINEAR_SKY,
+                            SURFACE_MAPS,
                         ]
                         .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
@@ -970,6 +982,10 @@ impl Run {
                             } else if *name == LINEAR_SKY {
                                 js::trino_frame("linear_sky", w, h, &px);
                                 castle64::linear_sky::check_linear_sky(caps, (w, h), pixel)
+                            } else if *name == SURFACE_MAPS {
+                                js::trino_frame("surface_maps", w, h, &px);
+                                castle64::surface_maps::check_surface_maps(caps, (w, h), pixel)
+                                    .map(|worst| worst.is_some())
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);

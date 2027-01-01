@@ -10,7 +10,7 @@ use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
     BillboardParams, Color, HullOutline, Instance, LightShadow, LocalLight, LodFade, Mat34,
     Material, ModelId, ModelParams, PostSettings, Ramp, Renderer, Shading, ShadowCast,
-    ShadowSettings, SpriteId, TexFilter, ToonSurface, Vec2, Vec3,
+    ShadowSettings, SpriteId, Surface, SurfaceMaps, TexFilter, ToonSurface, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -27,6 +27,8 @@ const MASK: SpriteId = SpriteId(10);
 const SOFT: SpriteId = SpriteId(11);
 /// The models' own, under the looks without a texture.
 const WHITE: SpriteId = SpriteId(12);
+/// A normal map that leans one way and the other.
+const LEAN: SpriteId = SpriteId(13);
 
 const BACK: Color = Color::rgb(200, 150, 100);
 const W: u32 = 320;
@@ -89,6 +91,12 @@ fn renderer() -> Option<PcRenderer> {
         8,
         &texels(|k| [240, 240, 255, 60 + (k % 8) as u8 * 20]),
     );
+    r.upload_sprite(
+        LEAN,
+        8,
+        8,
+        &texels(|k| [if k % 4 < 2 { 60 } else { 196 }, 128, 230, 255]),
+    );
     Some(r)
 }
 
@@ -143,17 +151,20 @@ enum Look {
     /// A mask nobody asked a cutoff for.
     Mask,
     Toon,
+    /// Maps over its texture (issue #365): pipelines of their own.
+    Maps,
 }
 
 /// No copy, and a shadow of its mesh.
 const ALONE: (bool, ShadowCast) = (false, ShadowCast::Mesh);
 
-const LOOKS: [Look; 5] = [
+const LOOKS: [Look; 6] = [
     Look::Plain,
     Look::Textured,
     Look::Cut,
     Look::Mask,
     Look::Toon,
+    Look::Maps,
 ];
 
 fn params(r: &mut PcRenderer, look: Look) -> ModelParams {
@@ -172,6 +183,17 @@ fn params(r: &mut PcRenderer, look: Look) -> ModelParams {
         Look::Cut => textured(SOFT),
         Look::Mask => textured(MASK),
         Look::Toon => ToonSurface::with_ramp(Ramp::DEFAULT).over(r, &base),
+        Look::Maps => {
+            let maps = SurfaceMaps {
+                normal: LEAN,
+                ..SurfaceMaps::NONE
+            };
+            let surface = Surface {
+                maps,
+                ..Surface::NONE
+            };
+            surface.over(r, &textured(STRIPES))
+        }
     }
 }
 

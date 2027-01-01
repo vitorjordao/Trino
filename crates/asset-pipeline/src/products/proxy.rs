@@ -12,11 +12,13 @@ use std::collections::BTreeMap;
 use trino_core::math3d::{cos, sin, sqrt};
 use trino_core::shadow::ShadowCast;
 use trino_core::vis::VisVolume;
-use trino_core::{Blend, Color, Mat34, ModelId, ModelParams, Shading, Vec3, asset_id};
+use trino_core::{Blend, Color, ModelId, ModelParams, Shading, Vec3, asset_id};
 use trino_scene::art::ProxyDef;
 use trino_scene::{DrawItem, LodDraw};
 
-use super::merge::{Sources, baked, drawn_subs, origin, range, texture_source};
+use super::merge::{
+    Sources, baked, drawn_subs, origin, range, surface_of, texture_source, translation,
+};
 use super::{
     Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name, groups_for, key,
 };
@@ -152,8 +154,13 @@ fn gather(
             false,
             true,
         );
+        // (Where layers take the vertex colors as weights, they are no color.)
+        let weights = surface_of(item, sub)
+            .and_then(|s| s.layers)
+            .is_some_and(|l| l.vertex_weights);
         let first = soup.positions.len() as u32;
         for (i, &c) in part.colors.iter().enumerate() {
+            let c = if weights { [255; 4] } else { c };
             let slot = part.slots.get(i).copied().unwrap_or(0);
             soup.colors.push(shown(c, slot, &params, mean));
         }
@@ -349,8 +356,8 @@ fn generate_one(
         .iter()
         .fold(0.0f32, |r, p| r.max(sqrt(dot(*p, *p))));
     // One pixel of the nominal picture, at one metre of error.
-    let at = Mat34::from_translation(pivot);
-    let unit = (Vec3::ZERO, Vec3::ZERO);
+    let at = translation(pivot);
+    let unit = ([0.0; 3], [0.0; 3]);
     let per_metre = trino_scene::auto_level(&at, &unit, 1.0, 1.0).0;
     let error = match wanted {
         Some(d) => (d / per_metre).clamp(0.02, 1.0),
@@ -366,7 +373,7 @@ fn generate_one(
     );
     let (distance, reach) = match wanted {
         Some(d) => (d, 0.0),
-        None => (error * per_metre + radius, radius.max(1e-3)),
+        None => (error * per_metre, radius.max(1e-3)),
     };
     let data = made.mesh;
     let tmdl = data.encode().map_err(|e| format!("{name}: proxy: {e}"))?;
@@ -374,12 +381,13 @@ fn generate_one(
     let mut h = key::Fnv::new();
     h.bytes(&tmdl);
     let said = format!(
-        "proxy {name}: {members} entities, {} tris, {} seen, {} simplified ({:.2} m of error), {:.1} KB, from {distance:.1} m",
+        "proxy {name}: {members} entities, {} tris, {} seen, {} simplified ({:.2} m of error), {:.1} KB, from {:.1} m",
         soup.faces.len(),
         mesh.indices.len() / 3,
         made.output_tris,
         error,
-        tmdl.len() as f64 / 1024.0
+        tmdl.len() as f64 / 1024.0,
+        distance + reach
     );
     let scene = format!("scenes/{}", req.scene);
     let model = GenModel {
@@ -413,6 +421,7 @@ fn generate_one(
         lod: Vec::new(),
         blob: None,
         alpha_cutoff: None,
+        surface: None,
         root: None,
         authored: None,
     };
@@ -498,6 +507,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 lod: Vec::new(),
                 blob: None,
                 alpha_cutoff: None,
+                surface: None,
                 root: None,
                 authored: Some((*distance, path.clone())),
             });

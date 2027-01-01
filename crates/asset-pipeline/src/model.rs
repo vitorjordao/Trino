@@ -426,6 +426,8 @@ pub struct MeshData {
     /// The source's named empties -> `MRKR` (written only when there are
     /// any).
     pub markers: Vec<MarkerData>,
+    /// Write the UVs of a model without a texture: its maps are read by them.
+    pub keep_uvs: bool,
     /// Bake a box per joint (`JBND`, the manifest's `joint_bounds`): the
     /// vertices each joint owns, in its own space at the bind pose.
     pub joint_bounds: bool,
@@ -1136,7 +1138,7 @@ impl MeshData {
             self.check_submeshes()?;
         }
         let ranged_texture = split && self.submeshes.iter().any(|r| r.texture.is_some());
-        if self.texture.is_some() || ranged_texture {
+        if self.texture.is_some() || ranged_texture || self.keep_uvs {
             if self.uvs.len() != self.positions.len() {
                 return Err(format!(
                     "textured model has {} UVs for {} vertices (export TEXCOORD_0)",
@@ -1510,6 +1512,10 @@ pub struct ModelOptions {
     /// one gets), to a sprite logical path. A material left out takes the
     /// model's `texture`, if any, else its vertex colors.
     pub textures: std::collections::BTreeMap<String, String>,
+    /// Keep the UVs of a model without a texture of its own: its maps
+    /// (`[models.x] maps`, issue #365) are read by them. Not on the consoles,
+    /// which draw no maps (`ModelDecl::options_for`).
+    pub keep_uvs: bool,
     /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
     /// without it bakes byte for byte as before.
     pub joint_bounds: bool,
@@ -1561,6 +1567,7 @@ impl Default for ModelOptions {
             mirror_x: false,
             submeshes: false,
             textures: Default::default(),
+            keep_uvs: false,
             joint_bounds: false,
             write_toon: true,
             outline_normals: false,
@@ -1742,7 +1749,8 @@ fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         .or(gltf_texture);
     // UVs ride along when the model or one of its submeshes is textured.
     let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
-    if data.texture.is_none() && !ranged {
+    data.keep_uvs = opts.keep_uvs;
+    if data.texture.is_none() && !ranged && !opts.keep_uvs {
         data.uvs.clear();
     }
     Ok(data)
@@ -3302,6 +3310,9 @@ pub struct ModelFacts {
     /// The levels the bake made of each model with `lods` (issue #376),
     /// nearest first: what `lod: Auto` draws.
     pub lods: std::collections::BTreeMap<String, Vec<trino_scene::ModelLod>>,
+    /// The maps the manifest gives their glTF materials (issue #365, ADR
+    /// 0121). None on a console, which draws no surface with maps.
+    pub maps: ModelMapsMap,
     tris: std::collections::BTreeMap<String, usize>,
     /// A level to the model it is of and its error.
     levels: std::collections::BTreeMap<String, (String, f32)>,
@@ -3382,6 +3393,7 @@ impl ModelFacts {
         lib.model_bounds = self.bounds;
         lib.model_submeshes = self.submeshes;
         lib.model_lods = self.lods;
+        lib.model_maps = self.maps;
     }
 }
 
@@ -3470,6 +3482,11 @@ fn baked_facts(
     };
     let models: Vec<_> = manifest.models.iter().filter(|(_, d)| has(d)).collect();
     let sources = ModelSources::new(manifest, models.iter().map(|(n, _)| n.as_str()));
+    // (What a console is told of the PC's models has none.)
+    let draws_maps = match which {
+        Which::Whole(of) => !matches!(of, crate::Platform::N64 | crate::Platform::N3ds),
+        _ => !matches!(platform, crate::Platform::N64 | crate::Platform::N3ds),
+    };
     let baked = crate::par::map_ordered(crate::par::default_threads(), &models, |(name, decl)| {
         let source = crate::resolve_source(assets_root, platform, &decl.file).ok();
         let mut opts = decl.options_for(platform, name);
@@ -3477,19 +3494,127 @@ fn baked_facts(
             // (A box and a count ask nothing of the light.)
             opts.ao = None;
         }
-        let made = source.map(|s| sources.bake(manifest, name, &s, &opts));
+        let made = source
+            .as_ref()
+            .map(|s| sources.bake(manifest, name, s, &opts));
         sources.done(manifest, name);
         let (blob, lod_error) = made?.ok()?;
-        Some(crate::record::UnitBake::of_model(&blob, lod_error))
+        let maps = (draws_maps && !decl.maps.is_empty())
+            .then(|| source_maps(decl, &blob, &|| source.clone()))
+            .flatten();
+        Some((crate::record::UnitBake::of_model(&blob, lod_error), maps))
     });
     let mut facts = ModelFacts::default();
     for ((name, decl), made) in models.into_iter().zip(baked) {
-        if let Some(made) = made {
-            facts.add(&format!("models/{name}"), decl, &made);
+        if let Some((made, maps)) = made {
+            let logical = format!("models/{name}");
+            facts.add(&logical, decl, &made);
+            facts.maps.extend(maps.map(|m| (logical, m)));
         }
     }
     facts.settle();
     facts
+}
+
+/// `models/<name>` to the surface of each of its submeshes (one entry for a
+/// model without them): what an entity draws it with when no material says
+/// otherwise (`Library::model_maps`).
+pub type ModelMapsMap = std::collections::BTreeMap<String, Vec<Option<trino_core::Surface>>>;
+
+/// The maps the manifest gives its models' glTF materials (`[models.x]
+/// maps`, issue #365, ADR 0121), by submesh, a level's like its model's.
+/// `tmdl` gives the bake of a manifest's entry.
+pub fn model_maps(
+    assets_root: &Path,
+    platform: crate::Platform,
+    manifest: &crate::Manifest,
+    tmdl: &dyn Fn(&str, &crate::manifest::ModelDecl) -> Option<Vec<u8>>,
+) -> ModelMapsMap {
+    let models = manifest.models.iter();
+    models
+        .filter(|(_, decl)| !decl.maps.is_empty())
+        .filter_map(|(name, decl)| {
+            let source = || crate::resolve_source(assets_root, platform, &decl.file).ok();
+            let maps = source_maps(decl, &tmdl(name, decl)?, &source)?;
+            Some((format!("models/{name}"), maps))
+        })
+        .collect()
+}
+
+/// [`maps_by_submesh`] of a model baked from `source`, whose materials' names
+/// are read only when it has submeshes.
+fn source_maps(
+    decl: &crate::manifest::ModelDecl,
+    blob: &[u8],
+    source: &dyn Fn() -> Option<std::path::PathBuf>,
+) -> Option<Vec<Option<trino_core::Surface>>> {
+    let names = std::cell::OnceCell::new();
+    let read = || source().map(|s| material_names(&s)).unwrap_or_default();
+    let named = |_: usize, at: usize| names.get_or_init(read).get(at).cloned();
+    maps_by_submesh(decl, blob, &named)
+}
+
+/// What each submesh of the baked `tmdl` is shaded by: `name` gives the name
+/// of submesh `i`'s glTF material, whose place in the file comes with it.
+pub fn maps_by_submesh(
+    decl: &crate::manifest::ModelDecl,
+    tmdl: &[u8],
+    name: &dyn Fn(usize, usize) -> Option<String>,
+) -> Option<Vec<Option<trino_core::Surface>>> {
+    let mesh = trino_core::Mesh::from_tmdl(tmdl).ok()?;
+    let of = |i: usize| {
+        let maps = match mesh.submesh(i)?.material {
+            trino_core::NO_MATERIAL => decl.maps.get("#default"),
+            at => name(i, at as usize)
+                .and_then(|n| decl.maps.get(&n))
+                .or_else(|| decl.maps.get(&format!("#{at}"))),
+        };
+        Some(maps?.surface())
+    };
+    Some(match mesh.submesh_count() {
+        // One surface: the one entry there is.
+        0 => vec![decl.maps.values().next().map(|m| m.surface())],
+        n => (0..n).map(of).collect(),
+    })
+}
+
+/// The data maps a glTF's own materials name: what to put in `[models.x]
+/// maps` once they are sprites. By material, then `normalTexture`,
+/// `metallicRoughnessTexture` and `occlusionTexture`, each by its file, its
+/// name or its place in the file.
+pub fn gltf_map_names(path: &Path) -> Vec<(String, Vec<(&'static str, String)>)> {
+    let Ok(gltf) = gltf::Gltf::open(path) else {
+        return Vec::new();
+    };
+    let name = |t: gltf::Texture| {
+        let image = t.source();
+        match image.source() {
+            gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => uri.to_string(),
+            _ => match image.name() {
+                Some(n) => n.to_string(),
+                None => format!("image #{}", image.index()),
+            },
+        }
+    };
+    gltf.materials()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            let rough = m.pbr_metallic_roughness().metallic_roughness_texture();
+            let maps: Vec<_> = [
+                ("normalTexture", m.normal_texture().map(|t| t.texture())),
+                ("metallicRoughnessTexture", rough.map(|t| t.texture())),
+                (
+                    "occlusionTexture",
+                    m.occlusion_texture().map(|t| t.texture()),
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(field, t)| Some((field, name(t?))))
+            .collect();
+            let called = m.name().map_or_else(|| format!("#{i}"), String::from);
+            (!maps.is_empty()).then_some((called, maps))
+        })
+        .collect()
 }
 
 #[cfg(test)]

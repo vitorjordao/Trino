@@ -324,6 +324,13 @@ fn resizing_help_names_a_size_and_a_tiling() {
     // 1.3 of the target: halving would land further off.
     assert_eq!(texel::smaller_size((1024, 1024), 666.0, 512.0), None);
 
+    // A sixteenth of the target (the core's square root is approximate, so
+    // not exactly): sixteen times the side, not thirty-two.
+    let scene = scene_text(&[entity("cube", "models/cube", 0.0, 16.0, "")]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    let line = &s.report_lines(&|_| (1, 1))[0];
+    assert!(line.ends_with("or paint it 8192x8192"), "{line}");
+
     // A picture whose left half is its right half, and one whose isn't.
     let mut two = Vec::new();
     for _y in 0..2 {

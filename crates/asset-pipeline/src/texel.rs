@@ -827,8 +827,11 @@ impl Surface {
             Verdict::Under if px <= 0.0 => "its UVs are collapsed: unwrap it".into(),
             Verdict::Under => {
                 let times = target / px;
-                let bigger = times.ceil().max(1.0) as u32;
-                let bigger = bigger.next_power_of_two();
+                // The smallest power of two that lands within the tolerance.
+                let mut bigger = 2u32;
+                while px * (bigger as f32) < target * (1.0 - tolerance) && bigger < 1 << 16 {
+                    bigger *= 2;
+                }
                 format!(
                     "tile it {times:.1} times more often (no new memory), or paint it {}x{}",
                     w.saturating_mul(bigger),
@@ -1044,6 +1047,10 @@ pub fn art_report(
             let mut closest = BTreeMap::<String, ((u32, u32), f32)>::new();
             for (_, scene) in &scenes {
                 for s in project.scene(scene, &lib, manifest).surfaces {
+                    // A detail layer is denser than the view on purpose.
+                    if !s.use_.judged() {
+                        continue;
+                    }
                     let c = closest.entry(s.texture).or_insert((s.size, 0.0));
                     c.1 = c.1.max(s.px_per_texel);
                 }

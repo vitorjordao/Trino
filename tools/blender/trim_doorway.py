@@ -464,7 +464,7 @@ def main():
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o, do_unlink=True)
     obj = doorway()
-    seen = NS["report"](obj, LAYOUT)
+    seen = NS["trim_report"](obj, LAYOUT)
     bad = seen["across"] or seen["padding"] or seen["outside"]
     out = os.path.join(REPO, "assets", "shared", "models", "trim_doorway.glb")
     NS["export_glb"](["trim_doorway"], out, animations=False)

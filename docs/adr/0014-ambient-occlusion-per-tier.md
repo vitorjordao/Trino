@@ -2,6 +2,8 @@
 
 Status: accepted (October 2026, GitHub #42)
 
+Under MSAA its passes read a copy of the depth: [ADR 0137](0137-ambient-occlusion-under-msaa.md).
+
 ## Context
 
 Trino lights a draw with one directional light, an ambient term, fog and local lights.

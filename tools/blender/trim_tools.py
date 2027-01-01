@@ -6,7 +6,7 @@
 #   exec(open(r"<repo>/tools/blender/trim_tools.py", encoding="utf-8").read(), ns)
 #   layout = ns["load_layout"]("street")                  # a name (needs ns["REPO"]) or a path
 #   ns["map_faces"](obj, [0, 1, 2], "cornice", along="x", layout=layout)
-#   ns["report"](obj, layout)
+#   ns["trim_report"](obj, layout)
 #
 # The gate stays `cargo xtask model inspect models/<name>`.
 import math
@@ -170,7 +170,7 @@ def _layout_of(layout):
 
 # ---- unfolding an island of faces into a strip ----
 
-def _islands(mesh, faces):
+def _trim_islands(mesh, faces):
     by_edge = {}
     for f in faces:
         for key in mesh.polygons[f].edge_keys:
@@ -433,7 +433,7 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     # The inverse transpose keeps a normal pointing out, mirrored objects too.
     normals = {f: (turn @ mesh.polygons[f].normal).normalized() for f in faces}
     direction = _axis(along)
-    islands, near = _islands(mesh, faces)
+    islands, near = _trim_islands(mesh, faces)
     room = (bottom - top) / density
 
     def flatten(island):
@@ -484,7 +484,7 @@ def map_faces(obj, faces, strip, along="x", layout=None, fit="auto", align="cent
     return done
 
 
-def report(obj, layout=None):
+def trim_report(obj, layout=None):
     """The faces of `obj` by the strip their UVs are on, and those across two,
     in padding or on none. The same rules as `model inspect`."""
     layout = _layout_of(layout)

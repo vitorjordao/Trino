@@ -77,7 +77,7 @@ strip, or under 4 of 255, passes, and a sheet under 8 pixels wide is not judged.
 none is an error naming the face and the strip; stretch over 1.25 and a density outside
 3/4 .. 4/3 of the layout's are warnings. Bevel strips are exempt from the last two. A face
 is a triangle, numbered in the loaded mesh's order (the glTF's, grouped by material when the
-model has `submeshes`), with its centroid. Blender's `report` counts polygons.
+model has `submeshes`), with its centroid. Blender's `trim_report` counts polygons.
 
 ### 4. A sheet swap is a material swap
 

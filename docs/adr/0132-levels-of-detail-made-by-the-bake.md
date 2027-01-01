@@ -66,6 +66,8 @@ A per-vertex `_LOD` (0..1) locks a point at 1 and makes it cost more below.
 A wall with thickness has no open edge. Two of them at different levels meet without a gap where
 each has a `snap.*` marker on the face they share, or under `lock = "all"`, or with `_LOD` at 1
 there. A capped part with none of the three may part from its neighbor by the error, about a pixel.
+A socket holds what is within 1 mm of its plane. `model inspect` warns of one that holds nothing and
+says how far off the mesh ends.
 
 A level that is no lighter than the one before it is never drawn (`useful_levels`). `model inspect`
 warns of it, and a console's image leaves it out (`console_models`); a scene that names it by hand
@@ -91,7 +93,7 @@ the camera's angle (`trino_core::scene::lod_view`): an N64's 240 lines draw a le
 of the distance, and a narrow lens from farther. The distance in the file is the same for every
 platform that bakes the same mesh; the renderer that draws moves it. Where a console has a master of
 its own, its levels and their errors are that mesh's (`platform_model_facts`), while the boxes that
-colliders take stay the PC's, the same on every platform. No level starts before the one it follows:
+colliders take stay the PC's, the same on every platform, a level's too when an entity names one. No level starts before the one it follows:
 an impostor's reach is not its mesh's, and in a small picture it came first.
 
 In a scene, `lod: Auto` (or `Auto(pixels: 2.0, cull: 300.0, impostor: "impostors/x")`) asks for it.
@@ -109,7 +111,8 @@ camera oscillating by 1 % changes level at most once. Inside that band the error
 pixels. `SceneNode::lod_from` and the other pickers that ask nothing of the past stay as they were,
 for a game that wants them. What a picker remembers is a `LodState` (four bytes: two of them say
 whose it is, so an entity born in a dead one's slot starts anew): `NodeOpts::lod` for
-`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. It is presentation: never hashed, never
+`draw_nodes_opts`, and a slot of `LodStates` for `EntityStore::draw_in_opts`. `LodStates::NONE` is
+none at all, and not an `Option`, whose float the N64 may read before the test. It is presentation: never hashed, never
 in a snapshot's decisions. One set serves one view: a mirror drawn with the screen's would take it
 for a camera that jumps.
 
@@ -128,12 +131,12 @@ and of the marked lamps are cut the same way.
 - A level reached while two others change waits for them: a fast camera crosses one pair at a time.
 - Nothing is fading in most frames, and then nothing is different: the same draws, the same pipelines.
 
-The consoles change at once, with the same 10 %.
+The consoles change at once, with the same 10 %: their code has no fade in it (`LEVELS_FADE`).
 
 ### 6. What is told
 
 `model inspect` lists each level's triangles, bytes, error and start per platform (also `--json`),
-`scene budget` the triangles drawn against the full meshes', `assets report` counts the levels' RAM
+`scene budget` the triangles drawn against the full meshes' by each platform's own levels, `assets report` counts the levels' RAM
 as it counts any model's. In the editor: Model › Levels of detail writes the manifest, and an
 entity's LOD section shows the made levels beside the ones written by hand.
 
@@ -171,7 +174,8 @@ light their few triangles carry does not.
 
 ## Consequences
 
-- A project without `lods` bakes the same bytes, and a scene without `Auto` keeps its version.
+- A project without `lods` bakes the bytes it baked to before (`no_lods_golden.rs` holds their hash on
+  the four platforms, written by the engine of 88fe6c0c), and a scene without `Auto` keeps its version.
 - A level costs its bytes on every target that loads the model: on the N64, in its group, in RAM.
   A level of a model with a skeleton repeats the skeleton and the clips.
 - Double draws last a quarter of a second for each object that changes.

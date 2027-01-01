@@ -85,10 +85,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 ### Changed
 
 - **An entity's level of detail holds on for 10 % of its distance** (every target,
-  [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)). `EntityStore::draw` remembers the
-  level it drew, which starts 10 % nearer until the object leaves it, so a camera that breathes at a
-  start no longer flips the mesh. `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and
-  pick as before; `draw_nodes_opts` with `lod` states is the one that holds on.
+  [ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md)) where the game keeps what was drawn:
+  `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
+  until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
+  `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
 
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A

@@ -78,7 +78,7 @@ pub fn bake(
     let mut out = ConsoleModels {
         models: Vec::new(),
         blobs,
-        facts: platform_boxes(assets_root, manifest).with_levels(&own),
+        facts: platform_boxes(assets_root, manifest, platform).with_levels(&own),
         left_out: Vec::new(),
     };
     // A model of another platform has its levels too: `lod: Auto` on it says

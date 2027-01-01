@@ -108,7 +108,7 @@ impl Renderer for Log {
 fn frame(r: &mut Log, n: &[SceneNode], z: f32, s: &mut [LodState], dt: f32) -> Vec<(ModelId, u8)> {
     r.drawn.clear();
     let mut opts = NodeOpts {
-        lod: Some(LodStates { levels: s, dt }),
+        lod: LodStates { levels: s, dt },
         ..NodeOpts::NONE
     };
     let eye = Vec3::new(0.0, 0.0, z);
@@ -335,7 +335,7 @@ fn entities_keep_their_level_by_slot() {
             dt,
         };
         let eye = Vec3::new(0.0, 0.0, z);
-        store.draw_in_opts(&mut r, &Mat34::IDENTITY, 0.0, eye, u64::MAX, Some(lod));
+        store.draw_in_opts(&mut r, &Mat34::IDENTITY, 0.0, eye, u64::MAX, lod);
         r.drawn.iter().map(|d| d.0).collect::<Vec<_>>()
     };
     assert_eq!(draw(&store, 11.0, 0.1), [FULL]);

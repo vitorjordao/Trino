@@ -423,3 +423,27 @@ fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
         assert!(e.contains("has 2 submeshes"), "{e}");
     }
 }
+
+/// A level of detail has its model's submeshes, and an entity that draws the
+/// level a material for each, on a console too.
+#[test]
+fn a_level_named_by_an_entity_takes_a_material_per_submesh() {
+    let dir = tempfile::tempdir().unwrap();
+    project_with_surfaces(dir.path(), 0, 2);
+    let edit = |file: &str, from: &str, to: &str| {
+        let at = dir.path().join(file);
+        let text = std::fs::read_to_string(&at).unwrap();
+        assert!(text.contains(from));
+        std::fs::write(at, text.replace(from, to)).unwrap();
+    };
+    let submeshes = "submeshes = true\n";
+    let with = "submeshes = true\nlods = { error = [0.01] }\n";
+    edit("assets/manifest.toml", submeshes, with);
+    edit("scenes/s.scene.ron", "models/house", "models/house.lod1");
+    let assets = dir.path().join("assets");
+    for p in [Platform::Pc, Platform::Web, Platform::N64, Platform::N3ds] {
+        let facts = trino_asset_pipeline::platform_model_facts(&assets, p);
+        assert_eq!(facts.submeshes.get("models/house.lod1"), Some(&2), "{p:?}");
+        trino_asset_pipeline::bake_scene_for(&assets, "scenes/s.scene.ron", p).unwrap();
+    }
+}

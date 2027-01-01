@@ -87,10 +87,15 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
 }
 
 /// Materials + prefabs from disk, plus baked model bounds (`Auto`
-/// colliders resolve against them).
+/// colliders resolve against them) and the PC's levels of detail.
 pub fn load_library(root: &Path) -> Library {
+    library_for(root, trino_asset_pipeline::Platform::Pc)
+}
+
+/// [`load_library`] with the levels `platform` makes of its own masters.
+fn library_for(root: &Path, platform: trino_asset_pipeline::Platform) -> Library {
     let mut lib = Library::load(root);
-    trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
+    trino_asset_pipeline::platform_model_facts(&root.join("assets"), platform).fill(&mut lib);
     lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
     lib
 }
@@ -410,7 +415,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let lib = load_library(root);
+    let pc = load_library(root);
     let assets = root.join("assets");
     let manifest = match trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")) {
         Ok(m) => m,
@@ -431,13 +436,18 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     let mut texel = Vec::new();
     let periods = std::cell::RefCell::new(Periods::default());
     for target in targets {
-        // Each platform's own models.
+        // Each platform's own models, and its levels of them.
         let models = platform_models(&assets, &manifest, target);
+        let platform = trino_asset_pipeline::Platform::of(target);
+        let levels = manifest.models.values().any(|d| d.lods.is_some());
+        let own = (levels && platform != trino_asset_pipeline::Platform::Pc)
+            .then(|| library_for(root, platform));
+        let lib = own.as_ref().unwrap_or(&pc);
         let mut meshes: std::collections::HashMap<u32, Vec<u8>> = models
             .iter()
             .map(|(name, blob)| (trino_core::asset_id(name), blob.clone()))
             .collect();
-        let mut resolved = resolve_for(&scene, &lib, 0.0, target);
+        let mut resolved = resolve_for(&scene, lib, 0.0, target);
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
         let row = |resolved: &Resolved, meshes: &std::collections::HashMap<u32, Vec<u8>>| {
             let mut b = trino_scene::budget::estimate(
@@ -457,17 +467,16 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b
         };
         rows.push(row(&resolved, &meshes));
-        let platform = trino_asset_pipeline::Platform::of(target);
         let goal = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
         let density = goal.and_then(|t| t.get(platform)).map(|_| {
             let textures = Textures::load(&assets, &manifest, platform);
-            texel::scene_surfaces(&scene, &lib, &manifest, target, &textures, &|id| {
+            texel::scene_surfaces(&scene, lib, &manifest, target, &textures, &|id| {
                 meshes.get(&id.0).map(Vec::as_slice)
             })
         });
         texel.push((target, density));
         if !no_products && products::wanted(&resolved) {
-            let made = scene_products(root, &manifest, file, &lib, &resolved, target, &models);
+            let made = scene_products(root, &manifest, file, lib, &resolved, target, &models);
             if let Some(p) = made.problems.first() {
                 eprintln!("error: {}", p.message);
                 return ExitCode::FAILURE;

@@ -3345,8 +3345,18 @@ impl ModelFacts {
         }
     }
 
-    /// These, with the levels of detail of `of`.
+    /// These, with the levels of detail of `of`. A level's box and its
+    /// submeshes are `of`'s where these have none ([`platform_boxes`]): an
+    /// entity may name a level for itself, with an `Auto` collider.
     pub(crate) fn with_levels(mut self, of: &ModelFacts) -> ModelFacts {
+        for level in of.levels.keys().filter(|l| !self.levels.contains_key(*l)) {
+            if let Some(b) = of.bounds.get(level) {
+                self.bounds.insert(level.clone(), *b);
+            }
+            if let Some(n) = of.submeshes.get(level) {
+                self.submeshes.insert(level.clone(), *n);
+            }
+        }
         self.lods = of.lods.clone();
         self.levels = of.levels.clone();
         self
@@ -3419,20 +3429,27 @@ pub fn platform_model_facts(assets_root: &Path, platform: crate::Platform) -> Mo
     if platform == pc {
         return made(pc, Which::All);
     }
-    platform_boxes(assets_root, &manifest).with_levels(&made(platform, Which::Levels))
+    platform_boxes(assets_root, &manifest, platform).with_levels(&made(platform, Which::Levels))
 }
 
 /// What every platform is told alike: the boxes and submeshes of the PC's
-/// models, without their levels.
-pub(crate) fn platform_boxes(assets_root: &Path, manifest: &crate::Manifest) -> ModelFacts {
-    baked_facts(assets_root, manifest, crate::Platform::Pc, Which::Whole)
+/// models. Of their levels only those `platform` makes from a master of its
+/// own: from the same master a level is the same mesh, and the platform's bake
+/// of it says as much.
+pub(crate) fn platform_boxes(
+    assets_root: &Path,
+    manifest: &crate::Manifest,
+    platform: crate::Platform,
+) -> ModelFacts {
+    let pc = crate::Platform::Pc;
+    baked_facts(assets_root, manifest, pc, Which::Whole(platform))
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Which {
     All,
-    /// No generated level.
-    Whole,
+    /// No generated level, but for this platform's own ([`platform_boxes`]).
+    Whole(crate::Platform),
     /// The levels and the models they are of.
     Levels,
 }
@@ -3445,7 +3462,10 @@ fn baked_facts(
 ) -> ModelFacts {
     let has = |d: &crate::manifest::ModelDecl| match which {
         Which::All => true,
-        Which::Whole => d.generated.is_none(),
+        Which::Whole(of) => {
+            let master = |p| crate::resolve_source(assets_root, p, &d.file).ok();
+            d.generated.is_none() || master(of) != master(platform)
+        }
         Which::Levels => d.generated.is_some() || d.lods.is_some(),
     };
     let models: Vec<_> = manifest.models.iter().filter(|(_, d)| has(d)).collect();
@@ -3453,7 +3473,7 @@ fn baked_facts(
     let baked = crate::par::map_ordered(crate::par::default_threads(), &models, |(name, decl)| {
         let source = crate::resolve_source(assets_root, platform, &decl.file).ok();
         let mut opts = decl.options_for(platform, name);
-        if which == Which::Whole {
+        if matches!(which, Which::Whole(_)) {
             // (A box and a count ask nothing of the light.)
             opts.ao = None;
         }

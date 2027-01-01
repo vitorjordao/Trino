@@ -317,15 +317,15 @@ impl Lods {
         base: Option<ModelId>,
         away: Vec3,
         (bias, view): (f32, f32),
-        state: Option<(&mut LodState, f32)>,
-        fades: bool,
+        state: Option<&mut LodState>,
+        (fades, dt): (bool, f32),
     ) -> (LodPick, u8, Option<LodFrom>) {
         if self.is_empty() {
             return (base.map_or(LodPick::None, LodPick::Model), 0, None);
         }
         let d = away.dot(away);
         match state {
-            Some((s, dt)) => s.step(self, base, d, (bias, view), dt, fades),
+            Some(s) => s.step(self, base, d, (bias, view), dt, fades),
             None => {
                 let (pick, level) = self.pick_from(base, d, bias, view, None);
                 (pick, level, None)
@@ -429,7 +429,7 @@ impl LodState {
     /// end: two are drawn at a time, and dropping one is the jump a fade is
     /// there to hide.
     pub fn advance(&mut self, level: u8, dt: f32, fades: bool) -> (u8, Option<(u8, u8)>) {
-        let Some(last) = self.level().filter(|_| fades) else {
+        let Some(last) = self.level().filter(|_| LEVELS_FADE && fades) else {
             self.set(level, level, 0);
             return (level, None);
         };
@@ -455,6 +455,10 @@ impl LodState {
     }
 }
 
+/// Whether any renderer of this target fades a change of level: a console's
+/// code has none of it.
+pub(crate) const LEVELS_FADE: bool = cfg!(not(any(target_os = "none", target_os = "horizon")));
+
 /// What the nodes of a scene drew last, kept by the game beside them (one
 /// [`LodState`] per node or per slot of an [`crate::EntityStore`]): with it a
 /// level that is drawn is left a tenth nearer than it came
@@ -465,18 +469,38 @@ impl LodState {
 /// One set per view: a mirror, a second player's half of the screen or an
 /// inset camera stands elsewhere and keeps its own. Two that share one set
 /// undo each other's level every frame, and each fade runs twice as fast.
+///
+/// ([`LodStates::NONE`] and not an `Option`: a float in an `Option` traps on
+/// the N64 once the compiler reads it ahead of the test.)
 pub struct LodStates<'a> {
+    /// A node past the end has none, and picks each frame on its own.
     pub levels: &'a mut [LodState],
     /// Seconds since the last draw.
     pub dt: f32,
+}
+
+impl LodStates<'_> {
+    /// Nothing is remembered: the distance alone decides.
+    pub const NONE: LodStates<'static> = LodStates {
+        levels: &mut [],
+        dt: 0.0,
+    };
+
+    /// Whether `renderer` fades them (asked once per call, where one could).
+    pub(crate) fn fade(&self, renderer: &mut dyn Renderer) -> (bool, f32) {
+        match LEVELS_FADE && !self.levels.is_empty() {
+            true => (renderer.set_lod_fade(None), self.dt),
+            false => (false, 0.0),
+        }
+    }
 }
 
 /// What [`draw_nodes_opts`] may be told beside the nodes.
 pub struct NodeOpts<'a> {
     /// The player's accessibility settings ([`draw_nodes_with`]).
     pub access: &'a NodeAccess<'a>,
-    /// What each node drew last; `None` picks each frame on its own.
-    pub lod: Option<LodStates<'a>>,
+    /// What each node drew last.
+    pub lod: LodStates<'a>,
     /// Painted masks: (node, its blob), ascending by node. Reserved for the
     /// painted instances of issue #372; nothing reads it yet.
     pub masks: &'a [(u32, u32)],
@@ -486,7 +510,7 @@ impl NodeOpts<'static> {
     /// What [`draw_nodes_in`] draws.
     pub const NONE: NodeOpts<'static> = NodeOpts {
         access: &NodeAccess::NONE,
-        lod: None,
+        lod: LodStates::NONE,
         masks: &[],
     };
 }
@@ -2442,21 +2466,18 @@ pub fn draw_nodes_opts(
     let access = opts.access;
     // The quality's LOD bias (1 on the consoles), read once per call.
     let scales = (renderer.lod_bias(), renderer.lod_view());
-    let fades = opts.lod.is_some() && renderer.set_lod_fade(None);
+    let fade = opts.lod.fade(renderer);
     for (i, node) in nodes.iter().enumerate() {
-        let state = match &mut opts.lod {
-            Some(s) => s.levels.get_mut(i).map(|l| (l, s.dt)),
-            None => None,
-        };
+        let state = opts.lod.levels.get_mut(i);
         if !crate::vis::in_view(node.cell, visible) {
-            if let Some((state, _)) = state {
+            if let Some(state) = state {
                 *state = LodState::NEW;
             }
             continue;
         }
         let (pick, level, from) =
             node.lod
-                .step_at(node.model, node.position() - eye, scales, state, fades);
+                .step_at(node.model, node.position() - eye, scales, state, fade);
         // Culled by distance; a marker without a model may still glow.
         if pick == LodPick::None && from.is_none() && (node.model.is_some() || node.glow.is_none())
         {

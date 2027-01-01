@@ -426,6 +426,18 @@ impl Report {
             Ok(levels) => self.levels = levels,
             Err(e) => self.errors.push(format!("lods: {e}")),
         }
+        let loose = trino_asset_pipeline::lods::loose_sockets(&root.join("assets"), name);
+        for (socket, off) in loose.unwrap_or_default() {
+            let why = match off.is_finite() {
+                true => format!("the mesh ends {:.1} mm from it", off * 1000.0),
+                false => "it faces nowhere".to_string(),
+            };
+            self.warnings.push(format!(
+                "socket `{socket}` holds nothing of the mesh: {why}, and only what is within \
+                 1 mm of its plane stays in every level (two parts with different levels will \
+                 show a gap)"
+            ));
+        }
         for l in self.levels.iter().filter(|l| !l.drawn) {
             self.warnings.push(format!(
                 "{} is never drawn: another level has no more triangles and is no farther \

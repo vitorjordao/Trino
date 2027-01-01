@@ -623,6 +623,10 @@ pub fn tscn(data: &[u8]) {
                 keep(node.semantic());
                 keep(node.outline());
             }
+            // v22's chunks (issue #377): each by its tag.
+            for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
+                keep(scene.chunk(tag));
+            }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.
             physics_section(&scene.view());

@@ -201,6 +201,12 @@ pub struct Resolved {
     pub items: Vec<DrawItem>,
     /// Missing prefabs/materials, cycles, stale overrides — never fatal.
     pub warnings: Vec<String>,
+    /// Said and refusing nothing: the file does something, maybe not what was
+    /// meant (a portal's cell name that fits two cells). `scene check` and the
+    /// editor show them as warnings; no bake stops at one.
+    pub notes: Vec<String>,
+    /// Whose each of [`notes`](Self::notes) is, as [`Resolved::noted`] gives it.
+    noted: Vec<Vec<usize>>,
     /// Whose each of [`warnings`](Self::warnings) is, in the same order: the
     /// entity's index path (a prefab part's is its instance's), empty for
     /// one that is the scene's. Ask with [`Resolved::warned`].
@@ -247,6 +253,14 @@ impl Resolved {
             .filter(|p| !p.is_empty())
     }
 
+    /// The entity note `i` is about: its index path.
+    pub fn noted(&self, i: usize) -> Option<&[usize]> {
+        self.noted
+            .get(i)
+            .map(Vec::as_slice)
+            .filter(|p| !p.is_empty())
+    }
+
     /// The warnings nobody has yet are `path`'s.
     fn warn_of(&mut self, path: &[usize]) {
         if self.warned.len() < self.warnings.len() {
@@ -262,6 +276,8 @@ impl Resolved {
             items: Vec::new(),
             warnings: self.warnings.clone(),
             warned: self.warned.clone(),
+            notes: self.notes.clone(),
+            noted: self.noted.clone(),
             stages: self.stages,
             cell_groups: self.cell_groups.clone(),
             shadows: self.shadows,
@@ -281,6 +297,8 @@ impl Resolved {
             items: _,
             warnings: _,
             warned: _,
+            notes: _,
+            noted: _,
             stages: _,
             cell_groups: _,
             shadows,
@@ -364,6 +382,24 @@ impl Resolved {
     }
 }
 
+/// A cell met on the way through the scene.
+struct CellAt {
+    /// Its name path.
+    name: String,
+    /// The prefab instances it is in ([`Ctx::within`]).
+    within: Vec<u32>,
+}
+
+/// A portal waiting for its cells.
+struct PortalAt {
+    /// Its item.
+    item: usize,
+    /// The names of the cells it joins.
+    ends: [String; 2],
+    /// The prefab instances it is in ([`Ctx::within`]).
+    within: Vec<u32>,
+}
+
 struct Ctx<'a> {
     lib: &'a Library,
     target: Target,
@@ -377,10 +413,15 @@ struct Ctx<'a> {
     art: Inherited,
     /// Where `out.items` begins in the scene's list ([`resolve_part`]).
     base: usize,
-    /// Name paths of the cells so far, in index order.
-    cells: Vec<String>,
-    /// Portals waiting for cell names: (item index, a, b).
-    portals: Vec<(usize, String, String)>,
+    /// The cells so far, in index order.
+    cells: Vec<CellAt>,
+    /// Portals waiting for cell names.
+    portals: Vec<PortalAt>,
+    /// The prefab instances the entities being visited are in, outermost
+    /// first: one number for each instance of the scene, whatever its name.
+    within: Vec<u32>,
+    /// How many instances were entered.
+    instances: u32,
     /// Name path of the prefab instance's root the entities being visited
     /// belong to (what `./x` in a prop reference is relative to).
     scope: Option<String>,
@@ -417,6 +458,8 @@ impl<'a> Ctx<'a> {
             base: 0,
             cells: Vec::new(),
             portals: Vec::new(),
+            within: Vec::new(),
+            instances: 0,
             scope: None,
             away: Vec::new(),
             said: HashSet::new(),
@@ -791,32 +834,87 @@ pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
 }
 
+/// The cells that `name` fits for a portal in the prefab instances `within`:
+/// those of the innermost of its instances that has one, or else of the whole
+/// scene, in the order of the tree (issue #360, ADR 0133). A portal takes the
+/// first.
+fn cells_named(cells: &[CellAt], within: &[u32], name: &str) -> Vec<usize> {
+    let fits = |depth: usize| {
+        let inside = &within[..depth];
+        let all = cells.iter().enumerate();
+        all.filter(|(_, c)| c.within.starts_with(inside) && name_matches(&c.name, name))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>()
+    };
+    let levels = (0..=within.len()).rev().map(fits);
+    levels
+        .into_iter()
+        .find(|f| !f.is_empty())
+        .unwrap_or_default()
+}
+
 /// Resolve portal cell names to indices (cells may come after portals).
 fn link_portals(ctx: &mut Ctx) {
     let portals = std::mem::take(&mut ctx.portals);
-    for (at, a, b) in portals {
-        let find = |n: &str| ctx.cells.iter().position(|c| name_matches(c, n));
-        let item = &mut ctx.out.items[at];
-        match (find(&a), find(&b)) {
-            (Some(ia), Some(ib)) => {
-                if let Some(VisVolume::Portal { a, b, .. }) = &mut item.vis {
-                    (*a, *b) = (ia as u8, ib as u8);
-                }
+    for portal in portals {
+        let found = portal
+            .ends
+            .each_ref()
+            .map(|n| cells_named(&ctx.cells, &portal.within, n));
+        let item = &mut ctx.out.items[portal.item];
+        let [Some(&ia), Some(&ib)] = found.each_ref().map(|f| f.first()) else {
+            let missing = &portal.ends[usize::from(!found[0].is_empty())];
+            item.vis = None;
+            // (It may be in what is away.)
+            if !ctx.away.is_empty() {
+                continue;
             }
-            (fa, _) => {
-                let missing = if fa.is_none() { a } else { b };
-                item.vis = None;
-                // (It may be in what is away.)
-                if !ctx.away.is_empty() {
-                    continue;
-                }
-                ctx.out.warnings.push(format!(
-                    "{}: portal names unknown cell `{missing}` — portal ignored",
-                    item.name
-                ));
-                let owner = item.owner.clone();
-                ctx.out.warn_of(&owner);
+            ctx.out.warnings.push(format!(
+                "{}: portal names unknown cell `{missing}` — portal ignored",
+                item.name
+            ));
+            let owner = item.owner.clone();
+            ctx.out.warn_of(&owner);
+            continue;
+        };
+        if let Some(VisVolume::Portal { a, b, .. } | VisVolume::Opening { a, b, .. }) =
+            &mut item.vis
+        {
+            (*a, *b) = (ia as u8, ib as u8);
+        }
+        for (name, found) in portal.ends.iter().zip(&found) {
+            let joined = &ctx.cells[found[0]];
+            // The whole path was written: there is no longer end of it.
+            if joined.name == *name {
+                continue;
             }
+            let note = if found.len() > 1 {
+                let all: Vec<String> = found
+                    .iter()
+                    .map(|&i| format!("`{}`", ctx.cells[i].name))
+                    .collect();
+                format!(
+                    "{}: portal name `{name}` fits the cells {} — it joins `{}`; name one by a \
+                     longer end of its path",
+                    item.name,
+                    all.join(", "),
+                    joined.name
+                )
+            } else if !name.contains('/')
+                && !portal.within.is_empty()
+                && joined.within.iter().any(|w| !portal.within.contains(w))
+            {
+                // (Its own may have been taken out of this instance.)
+                format!(
+                    "{}: portal name `{name}` fits no cell of its own prefab instance — it \
+                     joins `{}`, inside another one; name it by its path if that is meant",
+                    item.name, joined.name
+                )
+            } else {
+                continue;
+            };
+            ctx.out.notes.push(note);
+            ctx.out.noted.push(item.owner.clone());
         }
     }
 }
@@ -1361,7 +1459,10 @@ fn visit(
         Some(crate::VisComponent::Cell { size, groups }) => {
             if ctx.cells.len() < MAX_CELLS {
                 ctx.cell = ctx.cells.len() as u8;
-                ctx.cells.push(name.clone());
+                ctx.cells.push(CellAt {
+                    name: name.clone(),
+                    within: ctx.within.clone(),
+                });
                 ctx.out.cell_groups.push(groups.clone());
                 Some(VisVolume::Cell {
                     half: world_half(&base_matrix, *size),
@@ -1374,8 +1475,11 @@ fn visit(
             }
         }
         Some(crate::VisComponent::Portal { size, a, b }) => {
-            ctx.portals
-                .push((ctx.out.items.len(), a.clone(), b.clone()));
+            ctx.portals.push(PortalAt {
+                item: ctx.out.items.len(),
+                ends: [a.clone(), b.clone()],
+                within: ctx.within.clone(),
+            });
             Some(VisVolume::Portal {
                 half: world_half(&base_matrix, *size),
                 a: 0,
@@ -1503,7 +1607,10 @@ fn visit(
                     // The instanced prefab is the object itself: it takes the
                     // variant's scale like a model would.
                     ctx.out.warn_of(owner);
+                    ctx.within.push(ctx.instances);
+                    ctx.instances += 1;
                     visit(ctx, &root, owner, &matrix, own, &name, true);
+                    ctx.within.pop();
                     ctx.scope = outer_scope;
                     ctx.around.leave(added);
                 }

@@ -9,7 +9,6 @@ use trino_core::{
     Blend, Color, DetailTexture, DrawFlags, EmissiveStrength, LayersId, Mat34, ModelParams,
     Shading, ShadowCast, SpriteId, TexFilter, UvScroll, Vec2,
 };
-use trino_scene::bake::Chunks;
 use trino_scene::{LodDraw, LodItem, Resolved};
 
 use super::{Edit, GenNode, Problem, Products, Report};
@@ -324,7 +323,7 @@ pub fn save(p: &Products) -> Result<String, String> {
                 blob: n.blob,
             })
             .collect(),
-        chunks: p.chunks.0.clone(),
+        chunks: p.chunks.iter().map(|(tag, b)| (tag, b.to_vec())).collect(),
         report: p.report.clone(),
         problems: p
             .problems
@@ -427,7 +426,7 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
         blobs,
         edits,
         nodes,
-        chunks: Chunks(saved.chunks),
+        chunks: saved.chunks.into_iter().collect(),
         report: saved.report,
         problems: saved
             .problems

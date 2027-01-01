@@ -192,6 +192,10 @@ struct SavedEntry {
     ktx2: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graded: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follows: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<String>,
 }
 
 impl SavedEntry {
@@ -207,6 +211,8 @@ impl SavedEntry {
             compressed: e.compressed.clone(),
             ktx2: e.ktx2.clone(),
             graded: e.graded.clone(),
+            follows: e.follows.clone(),
+            of: e.of.clone(),
         }
     }
 
@@ -228,6 +234,8 @@ impl SavedEntry {
             graded: self.graded.clone(),
             changed: false,
             groups: Vec::new(),
+            follows: self.follows.clone(),
+            of: self.of.clone(),
         })
     }
 }
@@ -346,6 +354,9 @@ pub(crate) struct UnitBake {
     pub entries: Vec<BakedEntry>,
     pub bounds: Option<Bounds>,
     pub submeshes: usize,
+    /// Files it wrote that are no entry's (a scene's `.products`): kept and
+    /// swept with it.
+    pub extra: Vec<String>,
 }
 
 pub(crate) type Bounds = ([f32; 3], [f32; 3]);
@@ -530,6 +541,7 @@ impl<'a> Session<'a> {
                     ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
                 }),
                 submeshes: unit.submeshes.unwrap_or(0),
+                extra: Vec::new(),
             });
         }
         self.ran.lock().unwrap().insert(key.to_string());
@@ -547,6 +559,7 @@ impl<'a> Session<'a> {
                 .into_iter()
                 .flatten()
             });
+            let files = files.chain(&made.extra);
             let known = self.outputs.lock().unwrap();
             let outputs: Option<Vec<_>> = files
                 .map(|f| Some((f.clone(), known.get(f)?.clone())))
@@ -997,6 +1010,8 @@ mod tests {
                         graded: None,
                         changed: true,
                         groups: Vec::new(),
+                        follows: None,
+                        of: None,
                     }],
                     ..UnitBake::default()
                 })

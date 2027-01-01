@@ -1102,6 +1102,8 @@ pub struct App {
     /// it is for.
     pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
     budget_job: crate::later::Later<crate::budget::Budgets>,
+    /// The scene's products as the Scene and Game views draw them (#381).
+    products: [crate::products::Shown; 2],
     /// Ripples dropped on water surfaces from the material inspector
     /// ("Drop a ripple"), aged by the real clock: the views ring them out.
     pub ripples: trino_core::RippleBuffer<{ trino_core::MAX_RIPPLES }>,
@@ -1630,6 +1632,7 @@ impl App {
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
             budget_job: Default::default(),
+            products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
@@ -1702,6 +1705,7 @@ impl App {
         ViewInput {
             scene: &self.doc.scene,
             resolved: &self.resolved,
+            products: self.products[0].overlay(),
             project: &self.project,
             selected: self.doc.sel.active().map(Vec::as_slice),
             extra: self.doc.sel.others(),
@@ -1876,6 +1880,44 @@ impl App {
     pub fn all_made(&self, unasked: bool) -> bool {
         let of = self.budgets.as_ref().map(|b| b.0);
         of == Some(self.content()) && self.budget_job.idle() && (unasked || self.groups.idle())
+    }
+
+    /// The products (issue #381) `kind`'s view draws, made for what it shows.
+    pub(crate) fn keep_products(&mut self, ctx: &egui::Context, kind: ViewKind) {
+        let (i, target, content, resolved) = match kind {
+            ViewKind::Scene => (
+                0,
+                trino_scene::Target::Pc,
+                self.kept.content(),
+                &self.resolved,
+            ),
+            ViewKind::Game => {
+                let kept = match self.game_is_pc {
+                    true => &self.kept,
+                    false => &self.kept_game,
+                };
+                let target = self.game_view.target();
+                (1, target, kept.content(), &self.resolved_game)
+            }
+        };
+        let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
+        let consoles = &self.console_models.1;
+        self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
+            let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
+            let models = project.models.values();
+            let models = models.filter_map(|m| match consoles.get(&(target, m.id)) {
+                Some(own) => own.clone().map(|b| (m.logical.clone(), b)),
+                None => Some((m.logical.clone(), m.tmdl.to_vec())),
+            });
+            crate::products::Work {
+                resolved: resolved.clone(),
+                lib: trino_scene::Library::clone(lib),
+                models: models.collect(),
+                root: project.root.clone(),
+                file: file.to_string_lossy().into_owned(),
+                target,
+            }
+        });
     }
 
     /// `budgets` for the scene as it is, or on their way for a large one.
@@ -7488,6 +7530,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation);
         app.census();
     }
+    app.keep_products(ui.ctx(), kind);
     let open = app.open_instances();
     let open_at = app.opened_at();
     let (resolved, index) = match kind {
@@ -7508,6 +7551,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     let input = ViewInput {
         scene: &app.doc.scene,
         resolved,
+        products: app.products[(kind == ViewKind::Game) as usize].overlay(),
         project: &app.project,
         selected: app.doc.sel.active().map(Vec::as_slice),
         extra: app.doc.sel.others(),

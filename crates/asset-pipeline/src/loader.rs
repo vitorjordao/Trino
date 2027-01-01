@@ -220,6 +220,16 @@ fn read_index(out_dir: &Path) -> Result<IndexFile, String> {
     Ok(index)
 }
 
+/// Every baked model of a bake's index: logical path and file name.
+pub(crate) fn model_files(out_dir: &Path) -> Result<Vec<(String, String)>, String> {
+    Ok(read_index(out_dir)?
+        .assets
+        .into_iter()
+        .filter(|e| e.kind == "model")
+        .map(|e| (e.logical, e.file))
+        .collect())
+}
+
 /// Every sprite's N64 format in a PC bake's index (grouped ones too), as
 /// the core's [`trino_core::TexelFormat`]: what a PC host hands
 /// `PcRenderer::set_texture_format`, so strict mode on the N64 profile

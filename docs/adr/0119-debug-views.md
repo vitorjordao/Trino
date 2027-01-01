@@ -112,6 +112,11 @@ metal. A GPU that can't draw into a float target has none (`PcRenderer::offers_v
 `EntityStore`, `Impostor::draw`, `DrawItem::draw_with`. A game that picks levels by itself says it
 where it picks. A field in `ModelParams` would have been paid by every draw on every target.
 
+Each draw says the level it is: its place in the chain, which the picker gives, so a mesh that comes
+twice in one is told apart. While a change of level dissolves (ADR 0132) both levels are drawn and each
+says its own; a view leaves out the pixels that the other level has, as the frame does (`cut_out`, whose
+13 bits ride over the draw call's 19 in the tag), and in `lod` the two colors share the surface.
+
 ### 5. Three ways in
 
 - `TRINO_VIEW=<view>[:near,far]` in a game's window on the PC, `?view=` in a page. A name that is no
@@ -137,6 +142,27 @@ so that water, liquids, cutoffs, toon bands and outlines are in it. The thumbnai
 
 - A frame with a view costs the lit frame and about as much geometry again. It is for looking, not
   for measuring: frame times with a view on say nothing about the game.
+  Measured at 1080p with 4x MSAA on a Renoir integrated GPU (RADV, 2027-01-01), the test's scene and
+  2,000 small boxes, frames with and without the view in
+  turn and in both orders, its clock warmed first; median of the clock's samples in every row 2,000 MHz,
+  the top (single samples between two frames go down to 400):
+
+  | View | GPU T&L: lit ms | added ms | CPU T&L: lit ms | added ms |
+  |---|---|---|---|---|
+  | `base` | 7.20 | 1.96 | 13.03 | 4.99 |
+  | `normals` | 7.40 | 1.89 | 12.89 | 5.34 |
+  | `depth` | 7.27 | 2.23 | 13.21 | 5.26 |
+  | `gloss` | 7.40 | 0.92 | 12.58 | 4.27 |
+  | `metal` | 7.39 | 0.96 | 13.09 | 3.76 |
+  | `occlusion` | 7.36 | 1.48 | 14.07 | 4.53 |
+  | `masks` | 7.40 | 1.62 | 13.56 | 4.60 |
+  | `lod` | 7.38 | 0.76 | 13.39 | 3.54 |
+  | `batches` | 7.39 | 1.07 | 13.14 | 3.76 |
+  | `overdraw` | 7.27 | 1.76 | not measured | |
+  | `wire` | 7.19 | 1.36 | not measured | |
+
+  (`what_a_view_costs_at_1080p`, run before the levels of detail were merged; the run was cut off before
+  its last two rows.)
 - A new kind of `Segment` or `MeshPass` must be drawn by `draw_view` too, or it is missing from every
   view. `crates/platform-pc/tests/debug_view.rs` holds each view to a ray cast against the scene on
   both T&L paths.

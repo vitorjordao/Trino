@@ -57,8 +57,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     ui.data_mut(|d| d.insert_temp(egui::Id::new(SHOWN), shown));
     let model_names: Vec<(String, bool)> = app
         .project
-        .models
-        .values()
+        .own_models()
         .map(|m| (m.logical.clone(), m.is_proxy()))
         .collect();
     let model_infos: Vec<crate::panels::platforms::ModelInfo> = app
@@ -169,8 +168,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let shown = crate::tools::knobs::items_of(&app.resolved.items, path);
     let place = shown.iter().find(|i| i.name == draw_name);
     // (It has nothing of a hidden one.)
+    let drawn = place.map_or(Vec::new(), |i| i.lod.clone());
     let place = place.map(|i| i.matrix);
     let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
+    // The levels the bake made of its model, and how large it is there.
+    let base = app.doc.scene.get(path).and_then(|e| e.model.as_ref());
+    let made = base.map(|m| crate::panels::levels::made(&app.project, &m.path));
+    let made = made.unwrap_or_default();
+    let scale = place.map_or(1.0, |m| m.max_scale());
     let prop_choices = props::Choices {
         place,
         scene: &app.resolved,
@@ -611,27 +616,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .as_ref()
                     .filter(|(p, _)| p.as_slice() == path)
                     .map(|(_, d)| *d);
-                match &mut m.lod {
-                    trino_scene::art::LodChain::Levels(levels) => {
-                        crate::panels::lod::ui(
-                            ui,
-                            levels,
-                            &crate::panels::lod::Choices {
-                                models: &model_infos,
-                                impostors: &impostor_names,
-                                base,
-                            },
-                            &mut preview,
-                        );
-                    }
-                    // (Looking at it must not turn it into an empty list.)
-                    trino_scene::art::LodChain::Auto(_) => {
-                        ui.label("Levels from the model's bake.");
-                        if ui.button("Set levels by hand").clicked() {
-                            m.lod = Default::default();
-                        }
-                    }
-                }
+                let choices = crate::panels::lod::Choices {
+                    models: &model_infos,
+                    impostors: &impostor_names,
+                    base,
+                    made: &made,
+                    scale,
+                    drawn: &drawn,
+                };
+                crate::panels::lod::chain(ui, &mut m.lod, &choices, &mut preview);
                 *lod_preview = preview.map(|d| (path.to_vec(), d));
             });
             if focus.as_deref() == Some("lod") {
@@ -2509,6 +2502,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     ];
     let mut proxy = m.proxy.clone();
     let baked_ao = m.ao.clone();
+    let level = m.lod.clone();
     let grading = m.grading.clone();
 
     card().show(ui, |ui| {
@@ -2570,7 +2564,23 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         }
     });
     ui.add_space(8.0);
+    // A level the bake made has no entry of its own to edit.
+    if let Some((of, error)) = level {
+        card().show(ui, |ui| {
+            let says = format!(
+                "A level of detail the bake made of `{of}`, {} from it",
+                crate::panels::levels::metres(error)
+            );
+            ui.label(RichText::new(says).color(c::TEXT_WEAK));
+            if ui.button(format!("{}  Show {of}", icon::CUBE)).clicked() {
+                app.asset_sel = Some(AssetSel::Model(of));
+                app.inspect_focus = Some("lods".into());
+            }
+        });
+        return;
+    }
     crate::panels::impostor::section(app, ui, logical, tris, verts);
+    crate::panels::levels::section(app, ui, &name);
     baked_ao_section(app, ui, &name, baked_ao.as_ref());
 
     if let Some(p) = &mut proxy {
@@ -3267,9 +3277,9 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     asset_groups(app, ui);
-    if !app.resolved.warnings.is_empty() {
+    if !app.resolved.warnings.is_empty() || !app.resolved.notes.is_empty() {
         theme::component(ui, "env-warn", icon::WARNING, c::WARN, "Issues", |ui| {
-            for w in &app.resolved.warnings {
+            for w in app.resolved.warnings.iter().chain(&app.resolved.notes) {
                 ui.label(RichText::new(w).color(c::WARN).size(12.0));
             }
         });

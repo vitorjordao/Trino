@@ -35,6 +35,12 @@ struct IndexEntry {
     /// A sprite's N64 format (PC bakes, GitHub #125).
     #[serde(default)]
     n64_format: Option<String>,
+    /// A generated level of detail (issue #376): of which model, and how far
+    /// from it in metres.
+    #[serde(default)]
+    lod_of: Option<String>,
+    #[serde(default)]
+    lod_error: Option<f32>,
 }
 
 /// A sprite's PC blocks (`<id>.bc`, `crate::texture::BcFormat`): level 0,
@@ -249,6 +255,15 @@ pub fn texture_formats(out_dir: &Path) -> Result<Vec<(u32, trino_core::TexelForm
             Some((e.id, f.texel_format()))
         })
         .collect())
+}
+
+/// The levels of detail a bake made (the manifest's `lods`, issue #376): each
+/// one's logical path, the model it is of, and how far it is from that
+/// model's mesh in metres.
+pub fn generated_lods(out_dir: &Path) -> Result<Vec<(String, String, f32)>, String> {
+    let index = read_index(out_dir)?;
+    let level = |e: IndexEntry| Some((e.logical, e.lod_of?, e.lod_error?));
+    Ok(index.assets.into_iter().filter_map(level).collect())
 }
 
 fn load_where(out_dir: &Path, keep: impl Fn(&IndexEntry) -> bool) -> Result<LoadedAssets, String> {

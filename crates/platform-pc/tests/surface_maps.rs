@@ -39,7 +39,9 @@ const WIDE: f32 = 2.0;
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
     static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    let held = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    surface_ref::exact_filters();
+    held
 }
 
 fn renderer() -> Option<PcRenderer> {
@@ -769,8 +771,13 @@ fn a_draw_without_a_light_state_is_plain_and_counted() {
         let (with, none) = draw(STATES - 1, false);
         let (plain, _) = draw(STATES - 1, true);
         assert_eq!(none, 0, "gpu {hw}");
-        assert!(with != plain, "gpu {hw}: the maps show when there is room");
-        assert!(crowded == plain, "gpu {hw}: {:?}", diff(&crowded, &plain));
+        // (One texel in a frame rounds another way among 40 draws than alone
+        // on a software adapter, so not `==`: the maps themselves are far past
+        // it.)
+        let shown = diff(&with, &plain);
+        assert!(shown.0 > 1.0 && shown.1 > 16, "gpu {hw}: {shown:?}");
+        let off = diff(&crowded, &plain);
+        assert!(off.0 < 0.001 && off.1 <= 1, "gpu {hw}: {off:?}");
     }
 }
 

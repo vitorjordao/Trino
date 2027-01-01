@@ -46,6 +46,7 @@ use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
 use super::OFFSCREEN_FORMAT;
 use super::affine;
 use super::batch::TexKey;
+use super::cut::Cut;
 use super::debug_view::{self, ViewNote};
 use super::linear;
 use super::see_through::{Other, Reach};
@@ -53,6 +54,7 @@ use super::see_through::{Other, Reach};
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("shaders_tnl_lit.wgsl")
 );
@@ -61,6 +63,7 @@ pub(crate) const MESH_WGSL: &str = concat!(
 /// screen-space pass shares (`water.wgsl`) and its entry points.
 pub(crate) const MESH_WATER_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("water.wgsl"),
     include_str!("shaders_tnl_water.wgsl")
@@ -392,10 +395,13 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 }
 
 /// The copy of a cutout draw: the first alpha it keeps
-/// (`Renderer::set_alpha_cutoff`, ADR 0085), in the top byte the last
-/// palette entry leaves free.
-pub fn cutoff_instance(mut inst: GpuInstance, first: u8) -> GpuInstance {
-    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (first as u32) << 24;
+/// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
+/// entry leaves free, and its share of a change of detail (ADR 0132) in the
+/// detail scale's word, four bits over the shape flags and the sign.
+pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
+    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
+    let share = cut.share_bits();
+    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
     inst
 }
 
@@ -2062,7 +2068,7 @@ impl GpuTnl {
         let (pass, faces, _, cutout) = pipe_kind(b.pipe as usize);
         for i in b.instances.clone() {
             if let Some(tag) = self.tags.get_mut(i as usize) {
-                tag[1] = tag[1] & 0xFF00_0000 | *number & 0xFF_FFFF;
+                tag[1] = tag[1] & !debug_view::CALL | *number & debug_view::CALL;
             }
         }
         *number += (faces != Faces::Back) as u32;
@@ -2094,6 +2100,12 @@ impl GpuTnl {
     }
 }
 
+/// What [`cutoff_instance`] wrote.
+fn cut_of_instance(inst: &GpuInstance) -> Cut {
+    let (first, w) = (inst.palette[3] >> 24, inst.misc[3]);
+    Cut::of_bits((first | (w >> 19 & 15) << 8 | (w >> 31) << 12) as u16)
+}
+
 /// The `misc` that `vs_view` reads of a copy of `key`'s draw in its
 /// instance's place: the same but for what no view shows, where the draw's
 /// tag goes ([`debug_view::tag`], [`debug_view::cut_tag`]; `debug_view_mesh.wgsl`
@@ -2104,7 +2116,7 @@ impl GpuTnl {
 fn view_misc(key: &DrawKey<'_>, inst: &GpuInstance, note: ViewNote) -> [u32; 4] {
     let [x, _, z, w] = inst.misc;
     let water = (key.pass == MeshPass::Water).then_some(z >> 16 & 7);
-    let cut = key.cutout.then_some(inst.palette[3] >> 24);
+    let cut = key.cutout.then(|| cut_of_instance(inst));
     let tag = debug_view::tag(key.params, note, false, water);
     let held = (tag & 255) << 8
         | (tag >> 21 & 7) << 16

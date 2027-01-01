@@ -2255,6 +2255,27 @@ since #122.
   - Editor: `viewport/surface_view.rs`, and a material at its real size in `material_preview.rs`.
   - Tests: `crates/platform-pc/tests/debug_view.rs` (each view against a ray cast, goldens `view_*`),
     `xtask/tests/view_cli.rs`, `crates/editor/src/ui_tests_surface.rs`.
+- **Levels of detail made by the bake (2027-01-01, ADR 0132, GitHub #376):** `lods = { levels = 3, error =
+  [0.004, 0.012, 0.04], lock = "borders" }` on a `[models.*]` entry.
+  - `asset-pipeline/src/simplify.rs` is our own quadric collapse (no libm, no hash order: the same bytes on
+    the three systems): points only move onto neighbors, the error is measured in metres, shading
+    included, and `_LOD` (0..1) is the artist's mask. `Manifest::parse` adds the levels as ordinary models
+    `models/x.lodN` (`ModelDecl::generated`), so groups, memory and live reload need nothing more.
+  - `Lods::Auto(&[(LodLevel, reach)])` (TSCN v27: a negative distance, the reach in the record's word 4)
+    starts where the error is a pixel of 1080 lines at 60°; `Renderer::lod_view` moves it with the picture's
+    lines and the camera's angle. `scene::lod_start` is the one rule; a level once drawn starts 10 %
+    nearer (`LodState`, in `NodeOpts::lod` or for `EntityStore::draw_in_opts`, one set a view: presentation, never
+    hashed).
+  - A model and its levels read their master once (`model::ModelSources`); a console's image bakes each model
+    once and gives its scenes the facts (`console_models::bake`): never ask `platform_model_facts` in a
+    loop over scenes, it bakes every model. Levels nothing would draw are not in the image.
+  - `Renderer::set_lod_fade(Some(LodFade))` answers true on the PC native profile and the Web: both levels
+    are drawn 0.25 s, each pixel of one of them (`renderer/cut.rs`, `cut.wgsl`), the maps of the sun and
+    of the lamps too; what blends fades by its opacity. Consoles change at once.
+  - `model inspect` lists the levels; the editor: `panels/levels.rs`. Impostors are drawn with their
+    model's baked texture.
+  - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
+    `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
 - **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
   roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
   their profiles draw the base texture.
@@ -2685,6 +2706,18 @@ cargo test --workspace
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
   after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
   per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
+  under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
+- **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
+  `r.lod_view()` as well as `r.lod_bias()`, adds the reach after both, and never does it for a level written
+  by hand (`scene::lod_start`).
+- **A test that runs xtask in a folder of its own writes a `trino.toml` there**: without one the command works on
+  the engine's own scenes and assets, whatever the working directory.
+- **A new way to draw a mesh asks `Cut`** (ADR 0132 §5, `renderer/cut.rs`): one that doesn't shows both
+  levels of a change whole, for a quarter of a second, and a still test never sees it.
+  `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.
+- **What a model's record keeps of its settings leaves `lods` out** (`bake.rs`): it changes other models'
+  bytes, not its own. A new manifest field that makes *another* asset does the same.
 - **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
   (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
   per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone

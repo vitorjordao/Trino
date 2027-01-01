@@ -232,7 +232,7 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelDecl {
     /// Source `.gltf`/`.glb` (or a `.prim.ron` placeholder), relative to
@@ -390,6 +390,16 @@ pub struct ModelDecl {
     /// triangles (rigid joints kept); ignored on PC and Web.
     #[serde(default)]
     pub outline_hull: Option<crate::model::OutlineHullDecl>,
+    /// Levels of detail the bake makes (issue #376, ADR 0132): `lods = {
+    /// levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }`, the
+    /// most each may differ from this mesh, in metres. They bake as
+    /// `models/<name>.lod1` and on; a scene's `lod: Auto` draws them.
+    #[serde(default)]
+    pub lods: Option<crate::simplify::LodGenDecl>,
+    /// This entry is one of those levels ([`crate::simplify::expand`]); never
+    /// in a file.
+    #[serde(skip)]
+    pub generated: Option<crate::simplify::GeneratedLod>,
     /// Its own texel density target in px/m (issue #363): a number or a
     /// table by platform; what it doesn't name takes `[art] texel_density`.
     /// Read by tools only.
@@ -484,6 +494,7 @@ impl ModelDecl {
         }
         opts.once = self.once.clone();
         opts.texture = self.texture.clone();
+        opts.simplify = self.generated.as_ref().map(|g| g.options());
         opts.smooth = matches!(self.skinning.as_deref(), Some("smooth" | "smooth4"));
         opts.weights = if self.skinning.as_deref() == Some("smooth4") {
             4
@@ -764,6 +775,7 @@ impl Manifest {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::simplify::expand(&mut manifest).map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {
             return Err(format!(
                 "{}: unsupported manifest version {} (expected 1)",
@@ -1423,6 +1435,13 @@ pub mod edit {
     /// ambient occlusion (`crate::ao`). Keeps every other line.
     pub fn set_model_ao(text: &str, name: &str, value: Option<&str>) -> Result<String, String> {
         set_key(text, "models", name, "ao", value)
+    }
+
+    /// Set (`Some(value)`, [`LodGenDecl::to_toml`](crate::simplify::LodGenDecl::to_toml))
+    /// or remove (`None`) the `lods` key of `[models.<name>]`: the levels of
+    /// detail the bake makes (`crate::simplify`). Keeps every other line.
+    pub fn set_model_lods(text: &str, name: &str, value: Option<&str>) -> Result<String, String> {
+        set_key(text, "models", name, "lods", value)
     }
 
     /// Set the timeline events of one clip of `[models.<name>]` (issue #65):
@@ -2285,6 +2304,39 @@ pub mod edit {
             assert_eq!(removed, text);
             assert_eq!(set_model_ao(text, "rock", None).unwrap(), text);
             assert!(set_model_ao(text, "ghost", None).is_err());
+        }
+
+        #[test]
+        fn set_model_lods_writes_a_line_that_loads_and_takes_it_away() {
+            use crate::simplify::{LockMode, LodGenDecl};
+            let text = "version = 1\n\n[models.rock]\nfile = \"models/rock.glb\"\n\n[models.hut]\nfile = \"models/hut.glb\"\n";
+            let path = Path::new("assets/manifest.toml");
+            let asked = [("models", "rock")];
+            for (decl, line) in [
+                (
+                    LodGenDecl::default(),
+                    "lods = { error = [0.004, 0.012, 0.04] }",
+                ),
+                (
+                    LodGenDecl {
+                        levels: Some(2),
+                        error: vec![0.01, 1.0],
+                        lock: LockMode::All,
+                    },
+                    "lods = { levels = 2, error = [0.01, 1.0], lock = \"all\" }",
+                ),
+            ] {
+                let new = set_model_lods(text, "rock", Some(&decl.to_toml())).unwrap();
+                assert!(new.contains(line), "{new}");
+                let m = check(path, text, &new, &asked).unwrap().unwrap();
+                assert_eq!(m.models["rock"].lods.as_ref(), Some(&decl));
+                assert_eq!(m.models["rock.lod1"].generated.as_ref().unwrap().of, "rock");
+                assert_eq!(set_model_lods(&new, "rock", None).unwrap(), text);
+            }
+            // One the bake would refuse is refused before the file is written.
+            let bad = set_model_lods(text, "rock", Some("{ error = [0.02, 0.01] }")).unwrap();
+            let e = check(path, text, &bad, &asked).unwrap_err();
+            assert!(e.contains("level 2"), "{e}");
         }
 
         #[test]

@@ -59,6 +59,7 @@ pub(crate) fn toon_vertices(mesh: &Mesh) -> Vec<ToonVertex> {
 /// Base-tier GPU T&L toon ramp shader module.
 pub(crate) const MESH_BASE_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("cut.wgsl"),
     include_str!("layers.wgsl"),
     include_str!("toon_ramp.wgsl"),
     include_str!("shaders_tnl_toon.wgsl"),
@@ -95,6 +96,7 @@ fn linear_toon_shading(group: u32, lamps: bool) -> String {
 pub(crate) fn mesh_linear_wgsl(lamps: bool) -> String {
     [
         include_str!("shaders_tnl.wgsl"),
+        include_str!("cut.wgsl"),
         include_str!("layers.wgsl"),
         &linear_toon_shading(3, lamps),
         include_str!("linear_mesh_toon.wgsl"),

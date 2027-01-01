@@ -22,7 +22,6 @@
 //! game = "256K"
 //! ```
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -384,27 +383,37 @@ pub fn plan_of_the_rest(
             add(&logical, kind, MemoryCategory::Audio, bytes);
         }
     }
-    let mut bounds = BTreeMap::new();
-    let mut submeshes = BTreeMap::new();
-    for (name, decl) in &manifest.models {
+    let mut facts = crate::model::ModelFacts::default();
+    // (A blob is not kept: a scene that makes products bakes what it reads.)
+    let mut sizes = Vec::new();
+    // Not in this build, or only on the other tier.
+    let here = |d: &crate::manifest::ModelDecl| {
+        crate::tier::model_tier(d, platform).is_some_and(|t| t.is_none_or(|t| t == tier))
+    };
+    let models: Vec<_> = manifest.models.iter().filter(|(_, d)| here(d)).collect();
+    let sources = crate::model::ModelSources::new(&manifest, models.iter().map(|(n, _)| &***n));
+    for (name, decl) in models {
         let logical = format!("models/{name}");
-        // Not in this build, or only on the other tier.
-        match crate::tier::model_tier(decl, platform) {
-            None => continue,
-            Some(Some(t)) if t != tier => continue,
-            Some(_) => {}
-        }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let blob = crate::bake_model(&source, &decl.options_for(platform, name))
+        let opts = decl.options_for(platform, name);
+        let (blob, lod_error) = sources
+            .bake(&manifest, name, &source, &opts)
             .map_err(|e| format!("`{logical}`: {e}"))?;
-        if let Some(b) = crate::model::tmdl_bounds(&blob) {
-            bounds.insert(logical.clone(), b);
-        }
-        let ranges = crate::model::tmdl_submeshes(&blob);
-        if ranges > 0 {
-            submeshes.insert(logical.clone(), ranges);
-        }
-        add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
+        sources.done(&manifest, name);
+        facts.add(
+            &logical,
+            decl,
+            &crate::record::UnitBake::of_model(&blob, lod_error),
+        );
+        sizes.push((logical, blob.len() as u64));
+    }
+    facts.settle();
+    // (A console's image leaves out the levels nothing draws.)
+    if matches!(platform, Platform::N64 | Platform::N3ds) {
+        sizes.retain(|(logical, _)| !facts.is_idle_level(logical));
+    }
+    for (logical, bytes) in &sizes {
+        add(logical, "model", MemoryCategory::Meshes, *bytes);
     }
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
@@ -433,7 +442,7 @@ pub fn plan_of_the_rest(
     // again, and held, only when a scene that makes some asks for it.
     let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
     // (No console draws a surface with maps.)
-    let maps = match platform {
+    facts.maps = match platform {
         Platform::Pc | Platform::Web => {
             use crate::products::MeshSource;
             crate::model::model_maps(assets_root, platform, &manifest, &|name, _| {
@@ -444,25 +453,19 @@ pub fn plan_of_the_rest(
     };
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
-        let made = crate::model::scene_library(
-            assets_root,
-            &decl.file,
-            bounds.clone(),
-            submeshes.clone(),
-            maps.clone(),
-        )
-        .and_then(|lib| {
-            let req = crate::products::Request {
-                scene: name,
-                target,
-                lib: &lib,
-                manifest: &manifest,
-                meshes: &meshes,
-                stages: crate::products::Stages::ALL,
-                cancel: None,
-            };
-            crate::products::bake_scene(project, &decl.file, &req, None)
-        });
+        let made =
+            crate::model::scene_library(assets_root, &decl.file, facts.clone()).and_then(|lib| {
+                let req = crate::products::Request {
+                    scene: name,
+                    target,
+                    lib: &lib,
+                    manifest: &manifest,
+                    meshes: &meshes,
+                    stages: crate::products::Stages::ALL,
+                    cancel: None,
+                };
+                crate::products::bake_scene(project, &decl.file, &req, None)
+            });
         match made {
             Ok((blob, products)) => {
                 if decl.blob {

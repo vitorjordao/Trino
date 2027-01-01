@@ -25,7 +25,7 @@ struct ViewVary {
     // The vertex color as baked: a painted draw's layer weights.
     @location(5) raw: vec4<f32>,
     // x: gloss | metal << 8 | LOD slot << 16 | painted << 19 | water << 20
-    // | water set << 21 | linear light << 24; y: draw call | first alpha kept << 24.
+    // | water set << 21 | linear light << 24; y: draw call | its cut (cut.wgsl) << 19.
     @location(6) @interpolate(flat) tag: vec2<u32>,
     // x: the detail layer's UV scale, y: the texture's mode bits.
     @location(7) @interpolate(flat) tex: vec2<f32>,
@@ -124,7 +124,7 @@ fn view_surface(in: ViewVary) -> ViewSurface {
     s.metal = r.metal;
     s.occlusion = r.occlusion;
     s.lod = f32((in.tag.x >> 16u) & 7u);
-    s.draw_call = in.tag.y & 0xFFFFFFu;
+    s.draw_call = in.tag.y & 0x7FFFFu;
     s.edge = 1.0 - clamp(min(off.x, min(off.y, off.z)) - 0.25, 0.0, 1.0);
     if water {
         let si = (in.tag.x >> 21u) & 7u;
@@ -216,11 +216,11 @@ fn view_value(s: ViewSurface) -> vec3<f32> {
     }
 }
 
-// What the draw's pipeline cuts: its first alpha kept is 0 for an opaque
-// draw, and a tenth for one that blends (what hardly shows is not there).
+// What the draw's pipeline cuts, the other level's pixels in a change of
+// detail too: nothing of an opaque draw, and under a tenth of one that blends
+// (what hardly shows is not there).
 fn view_cuts(in: ViewVary, s: ViewSurface) -> bool {
-    let first = in.tag.y >> 24u;
-    return first > 0u && s.alpha < cut_at(first);
+    return cut_out(s.alpha, in.tag.y >> 19u, in.clip.xy);
 }
 
 @fragment

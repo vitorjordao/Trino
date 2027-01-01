@@ -954,6 +954,27 @@ pub fn preload_model(r: &mut dyn Renderer, model: ModelId) {
     let _ = (r, model);
 }
 
+/// One of the two draws of a change of detail ([`Renderer::set_lod_fade`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LodFade {
+    /// How much of the level that comes is there, 0..=255.
+    pub amount: u8,
+    /// This draw is the level that goes: it has the pixels the other has not.
+    pub out: bool,
+}
+
+impl LodFade {
+    /// Does the draw have the pixel at `x`, `y`? The reference the shaders
+    /// follow: a 4x4 ordered pattern, so that at every amount the two levels
+    /// share the pixels out with none twice and none left.
+    pub fn has(self, x: u32, y: u32) -> bool {
+        // The Bayer matrix by its bits: x^y and y, interleaved.
+        let (a, b) = ((x ^ y) & 3, y & 3);
+        let rank = (a & 1) << 3 | (b & 1) << 2 | (a & 2) | (b & 2) >> 1;
+        (rank * 16 + 8 < self.amount as u32) != self.out
+    }
+}
+
 /// What every platform backend implements.
 ///
 /// Call order per frame: `begin_frame` → any number of draws → `end_frame`.
@@ -1448,6 +1469,24 @@ pub trait Renderer {
     /// PC's console profiles: content is authored per console).
     fn lod_bias(&self) -> f32 {
         1.0
+    }
+
+    /// The picture this renderer draws beside the nominal one the distances of
+    /// `lod: Auto` are worked out for ([`crate::scene::lod_view`] of its 3D
+    /// lines and its camera's field of view): a level that is a pixel off there
+    /// is a pixel off here. Read it after `set_camera`. 1.0 by default.
+    fn lod_view(&self) -> f32 {
+        1.0
+    }
+
+    /// The next 3D draws are one of the two levels a change of detail dissolves
+    /// between (ADR 0132): part of their pixels, the other level's the rest,
+    /// also in the shadow maps. `None`, the default (**cleared at
+    /// [`begin_frame`](Self::begin_frame)**), draws whole. Returns whether this
+    /// target fades at all: the PC's native profile and the Web. The consoles
+    /// and the PC's console profiles switch hard.
+    fn set_lod_fade(&mut self, _fade: Option<LodFade>) -> bool {
+        false
     }
 
     /// What [`TexFilter::Default`] means for the next 3D draws (persists,

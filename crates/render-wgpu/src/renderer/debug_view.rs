@@ -21,6 +21,7 @@ use trino_core::render3d::{
 use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 
 use super::batch::{Segment, TexKey, TriKind};
+use super::cut::{self, Cut};
 use super::gpu_tnl::{self, Faces};
 use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface};
 
@@ -57,13 +58,17 @@ pub fn tag(params: &ModelParams, note: ViewNote, painted: bool, water: Option<u3
         | water.map_or(0, |set| 1 << 20 | (set & 7) << 21)
 }
 
-/// `ViewVary::tag.y` of a draw that keeps `first` and up of its alpha.
-pub fn cut_tag(opaque: bool, cut: Option<u32>) -> u32 {
+/// The draw call's bits of `ViewVary::tag.y`; over them the 13 of a [`Cut`].
+pub const CALL: u32 = (1 << 19) - 1;
+
+/// `ViewVary::tag.y` of a draw that leaves `cut` out: some of its texels, and
+/// the pixels the other level has while its detail changes (ADR 0132).
+pub fn cut_tag(opaque: bool, cut: Option<Cut>) -> u32 {
     (match (opaque, cut) {
         (true, None) => 0,
-        (true, Some(first)) => first.max(1),
+        (true, Some(cut)) => cut.bits() as u32,
         (false, _) => SHOWS,
-    }) << 24
+    }) << 19
 }
 
 /// What a view reads of a CPU triangle past its [`ScreenTri`].
@@ -402,7 +407,7 @@ impl Views {
         index: usize,
         (texture, [mode, detail]): (Option<TexKey>, [u16; 2]),
         kind: TriKind,
-        cut: u16,
+        cut: Cut,
     ) {
         if !self.on() {
             return;
@@ -420,9 +425,11 @@ impl Views {
         let card = texture.is_some_and(|t| t.wrap == TexWrap::Cutout);
         let (opaque, holes) = (kind_is_opaque(kind), kind_is_cut(kind));
         let cut = if card {
-            Some(128)
+            // (Its own half, and its share of a change of detail.)
+            let own = Cut::at(cut::HALF);
+            Some(if cut.share_bits() == 0 { own } else { cut })
         } else {
-            holes.then_some(cut as u32)
+            holes.then_some(cut)
         };
         let tex = [mode | (card as u16) << 2, detail];
         // A card is cut whether it blends or not.
@@ -1041,10 +1048,10 @@ impl PcRenderer {
                     kind,
                 } => {
                     let range = *first..first + count;
-                    let id = number & 0xFF_FFFF;
+                    let id = number & CALL;
                     number += 1;
                     for v in &mut self.view.verts[range.start as usize..range.end as usize] {
-                        v.tag[1] = v.tag[1] & 0xFF00_0000 | id;
+                        v.tag[1] = v.tag[1] & !CALL | id;
                     }
                     if kind_is_shadow(*kind) && view != DebugView::Overdraw {
                         continue;

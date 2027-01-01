@@ -18,9 +18,9 @@ use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Light};
 use trino_core::water::{Ripple, WaveSet};
 use trino_core::{
     AmbientOcclusion, BillboardParams, Blend, Color, DetailTexture, DrawFlags, DynVertex,
-    DynamicMesh, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams, Rect, RenderTarget,
-    Renderer, Shading, ShadowCast, ShadowPlane, ShadowSettings, SpriteId, StereoSettings,
-    SurfaceLayer, SurfaceLayers, TexFilter, Vec2, Vec3, Water,
+    DynamicMesh, LayerBlend, LocalLight, LodFade, Mat34, Material, ModelId, ModelParams, Rect,
+    RenderTarget, Renderer, Shading, ShadowCast, ShadowPlane, ShadowSettings, SpriteId,
+    StereoSettings, SurfaceLayer, SurfaceLayers, TexFilter, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -1155,6 +1155,81 @@ fn every_kind_of_draw_says_what_it_is() {
                     assert!(off <= 2.0 / 255.0, "{what}: {got:?}, not {want:?}");
                 }
             }
+        }
+    }
+}
+
+/// While one level of detail takes another's place (ADR 0132) a view shows
+/// both as the frame does: each pixel of the one that has it.
+#[test]
+fn a_change_of_level_shows_both_levels() {
+    let _one = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let fade = LodFade {
+        amount: 100,
+        out: false,
+    };
+    let textured = |texture| ModelParams {
+        texture: Some(texture),
+        double_sided: true,
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    let things = [
+        (BOX, [-1.7, 0.0, 0.6], ModelParams::DEFAULT),
+        (BOX, [0.4, 0.0, 1.6], textured(CHECKS)),
+        (LEAF, [2.2, 0.0, 1.0], textured(HOLES)),
+    ];
+    for (gpu_path, tier) in [
+        (true, Tier::Base),
+        (true, Tier::Linear),
+        (false, Tier::Base),
+        (false, Tier::Linear),
+    ] {
+        r.set_hw_tnl(gpu_path);
+        for view in [DebugView::Lod, DebugView::Base] {
+            assert!(r.set_debug_view(view));
+            // The level that goes is 1, the one that comes 2, of another tint.
+            let mut shot = |levels: &[(u8, Option<LodFade>)]| {
+                begin(&mut r, tier);
+                for &(level, fade) in levels {
+                    let tint = [Color::rgb(230, 60, 40), Color::rgb(40, 90, 220)];
+                    let tint = tint[level as usize - 1];
+                    r.set_lod_fade(fade);
+                    r.set_draw_lod(LodTag::level(level));
+                    for &(model, at, params) in &things {
+                        let i = item(model, at, 0.4, [1.0; 3], ModelParams { tint, ..params });
+                        r.draw_model_matrix(model, &i.matrix, Material::VertexLit, &i.params);
+                    }
+                    r.set_draw_lod(LodTag::impostor(level));
+                    let card = BillboardParams {
+                        size: Vec2::new(1.2, 1.2),
+                        tint,
+                        ..BillboardParams::DEFAULT
+                    };
+                    r.draw_billboard(HOLES, Vec3::new(-3.4, 0.7, 2.0), &card);
+                }
+                r.set_lod_fade(None);
+                r.set_draw_lod(LodTag::BASE);
+                r.end_frame();
+                r.read_offscreen()
+            };
+            let (old, new) = (shot(&[(1, None)]), shot(&[(2, None)]));
+            let both = shot(&[(1, Some(LodFade { out: true, ..fade })), (2, Some(fade))]);
+            let (mut of_old, mut of_new) = (0, 0);
+            for (i, p) in both.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i as u32 % W, i as u32 / W);
+                let (a, b) = (&old[i * 4..i * 4 + 4], &new[i * 4..i * 4 + 4]);
+                let has = fade.has(x, y);
+                let what = format!("{view:?}, GPU {gpu_path}, {tier:?}, at {x}, {y}");
+                assert_eq!(p, if has { b } else { a }, "{what}");
+                if a != b {
+                    *(if has { &mut of_new } else { &mut of_old }) += 1;
+                }
+            }
+            assert!(of_old > 900 && of_new > 600, "{view:?}: {of_old}, {of_new}");
         }
     }
 }

@@ -34,6 +34,7 @@ pub mod curve;
 pub mod debug_view;
 pub mod density;
 pub mod determinism;
+pub mod door;
 pub mod dynamic_mesh;
 pub mod entity;
 pub mod fixed_step;
@@ -133,6 +134,7 @@ pub use collide::{MoveResult, move_and_collide};
 pub use cursor::{CursorAction, CursorMode, HostedCursor, LockAction};
 pub use curve::{Curve, CurveError, CurveKey, Wrap};
 pub use debug_view::{DebugProbe, DebugView, LodTag};
+pub use door::{Door, DoorDef, DoorEvent, DoorState};
 pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, KeptMesh, smooth_normals};
 pub use entity::{Entity, EntityId, EntityStore};
 pub use fixed_step::{FixedStep, Steps};
@@ -186,9 +188,9 @@ pub use quality::{
 };
 pub use render::{
     AnimBlend, AnimRef, BillboardParams, Blend, ClipId, DetailTexture, FontId, FrameStats,
-    GlyphPose, Instance, Material, MaterialId, ModelId, ModelParams, Palette, Renderer, Screen,
-    Shading, SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextFx, TextOutline,
-    TextParams, Transform3, Vertex2d, preload_model,
+    GlyphPose, Instance, LodFade, Material, MaterialId, ModelId, ModelParams, Palette, Renderer,
+    Screen, Shading, SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextFx,
+    TextOutline, TextParams, Transform3, Vertex2d, preload_model,
 };
 pub use render3d::{
     Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_CONSOLE_WEIGHTS, MAX_JOINTS, MAX_JOINTS_WIDE,
@@ -205,8 +207,8 @@ pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
 pub use runtime_texture::{TextureImage, TextureRefused, TextureWrite};
 pub use scene::{
-    BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOutline, NodeView,
-    SceneNode, SubmeshSurfaces, Tags, node_access, node_surfaces,
+    BakedScene, LodLevel, LodPick, LodState, LodStates, Lods, NODE_SURFACES_BYTES, NodeAccess,
+    NodeOpts, NodeOutline, NodeView, SceneNode, SubmeshSurfaces, Tags, node_access, node_surfaces,
 };
 pub use scene_light::{
     LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
@@ -241,6 +243,6 @@ pub use touch::{
 pub use ui::{Insets, Slots, Ui, UiCore, UiEnv, UiEvent, UiEvents, UiScreen, UiStats};
 pub use url::OpenUrlError;
 pub use version::BuildInfo;
-pub use vis::{CellGroups, Cells, MAX_CELLS, NO_CELL, Portal, VisVolume};
+pub use vis::{CellEnv, CellGroups, Cells, MAX_CELLS, NO_CELL, Portal, VisFlags, VisVolume};
 pub use voices::{Doppler, PoolStats, PoolVoice, SoundEmitter, VoicePool};
 pub use water::{MAX_RIPPLES, Ripple, RippleBuffer, Water, WaterState, WaterTier};

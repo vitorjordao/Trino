@@ -11,7 +11,7 @@ use trino_asset_pipeline::products::{
     StageReport, Stages, World,
 };
 use trino_core::physics::Aabb;
-use trino_core::{HwTier, Mat34, ModelId, ModelParams, Vec3, asset_id};
+use trino_core::{HwTier, Mat34, ModelId, ModelParams, Vec3, asset_id, scene};
 use trino_scene::bake::{Chunks, to_tscn_for, to_tscn_of};
 use trino_scene::{
     Library, LodDraw, LodItem, NodeProps, PropField, PropValue, Resolved, Scene, Target, codegen,
@@ -287,6 +287,32 @@ fn the_key_follows_what_an_item_is_drawn_as() {
     assert_ne!(changed(&|i| i.outline = Some(outline)), base);
 }
 
+/// A generated node's levels are as `lod: Auto`'s of a model: nearer on a
+/// screen with fewer lines, and never inside the object.
+#[test]
+fn a_generated_nodes_levels_follow_the_picture() {
+    let scene = Scene::from_ron(SCENE).unwrap();
+    let mut resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let mut matrix = Mat34::IDENTITY;
+    matrix.m[0][3] = 4.0;
+    let bounds = ([-3.0, 0.0, -4.0], [3.0, 0.0, 4.0]);
+    let mut p = made(0);
+    p.nodes[0].matrix = matrix;
+    p.nodes[0].lod = vec![
+        GenNode::level(&matrix, &bounds, 0.02, 1.0, 0),
+        (200.0, 0.0, None),
+    ];
+    products::apply(&mut resolved, &p);
+    let lod = &resolved.items.last().unwrap().lod;
+    // (A metre at one metre covers 1080 / (2 tan 30°) pixels.)
+    assert!((lod[0].distance - 0.02 * 935.307).abs() < 1e-3, "{lod:?}");
+    assert!((lod[0].reach - 5.0).abs() < 1e-4, "{lod:?}");
+    assert_eq!((lod[1].distance, lod[1].reach), (200.0, 0.0));
+    let start = |view| scene::lod_start(lod[0].distance, lod[0].reach, (1.0, view), false);
+    let n64 = scene::lod_view(240.0, 60f32.to_radians());
+    assert!((start(1.0) - 23.706).abs() < 0.01 && (start(n64) - 9.157).abs() < 0.01);
+}
+
 /// Every kind of edit, a node, a blob, a chunk and an impostor level.
 #[test]
 fn a_side_file_gives_back_every_part() {
@@ -301,10 +327,7 @@ fn a_side_file_gives_back_every_part() {
         size: 2.0,
         center: trino_core::Vec3::ZERO,
     };
-    let far = LodItem {
-        distance: 9.0,
-        draw: LodDraw::Impostor("impostors/c".into(), impostor),
-    };
+    let far = LodItem::at(9.0, LodDraw::Impostor("impostors/c".into(), impostor));
     resolved.items[2].lod = vec![far.clone()];
     let mut p = made(0);
     p.key = 7;
@@ -317,12 +340,10 @@ fn a_side_file_gives_back_every_part() {
     }];
     let near = LodItem {
         distance: 4.0,
+        reach: 1.5,
         draw: LodDraw::Model(ModelId(3), "models/near".into()),
     };
-    let gone = LodItem {
-        distance: 20.0,
-        draw: LodDraw::Cull,
-    };
+    let gone = LodItem::at(20.0, LodDraw::Cull);
     p.edits = vec![
         (0, Edit::Drop),
         (1, Edit::NoModel),
@@ -336,8 +357,8 @@ fn a_side_file_gives_back_every_part() {
         (3, Edit::Mask { blob: 0 }),
     ];
     p.nodes[0].blob = Some(0);
-    p.nodes[0].lod = vec![(5.0, Some(0)), (30.0, None)];
-    p.chunks = Chunks(vec![(*b"PNTM", vec![1, 2, 3])]);
+    p.nodes[0].lod = vec![(5.0, 1.5, Some(0)), (30.0, 0.0, None)];
+    p.chunks.insert(*b"PNTM", vec![1, 2, 3]);
     p.report.stages = vec![StageReport {
         stage: "merge".into(),
         inputs: 2,
@@ -458,11 +479,11 @@ fn a_bake_without_a_record_writes_no_side_file() {
 
 #[test]
 fn a_console_scene_has_one_blob_a_tier_only_where_they_differ() {
-    use trino_asset_pipeline::Platform;
+    use trino_asset_pipeline::{Platform, console_models};
     let dir = project();
     let assets = dir.path().join("assets");
     let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
-    let models = BTreeMap::new();
+    let models = console_models::bake(&assets, &manifest, Platform::N64).unwrap();
     let bake = || {
         let decl = &manifest.scenes["yard"];
         products::console_scene(&assets, &manifest, decl, Platform::N64, &models).unwrap()

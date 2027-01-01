@@ -741,8 +741,8 @@ pub fn shot_scenes(
             r.take_lut_blob(b.id, &b.bytes);
         }
         let mut lib = trino_scene::Library::load(root);
-        lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
-        lib.model_maps = trino_asset_pipeline::manifest_model_maps(&root.join("assets"));
+        trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
+        lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
         let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
         (lib, defs)
     } else {
@@ -835,17 +835,12 @@ pub fn shot_scenes(
                 if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
                     continue;
                 }
-                let pick = item.lod_from(cam.eye);
-                if let LodPick::Impostor(card) = pick {
-                    r.set_draw_lod(item.lod_tag(pick));
-                    card.draw(&mut r, &item.matrix, cam.eye, item.params.tint);
-                    r.set_draw_lod(LodTag::BASE);
-                }
-                if let Some(id) = pick.model() {
-                    // As a scene draws it: a material per part, maps, layers, its liquid.
-                    let access = trino_core::NodeAccess::NONE;
-                    item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
-                }
+                // (The level, a material per part, maps, layers and its liquid, as
+                // a scene draws them.)
+                let scales = (r.lod_bias(), r.lod_view());
+                let now = item.lod_step(None, cam.eye, scales, false);
+                let access = trino_core::NodeAccess::NONE;
+                item.draw_lod(&mut r, &now, &item.matrix, cam.eye, &item.params, &access);
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
                     stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;

@@ -866,7 +866,7 @@ fn what_an_entity_carries_is_checked_wherever_it_is() {
 /// `scene check` warns, once, in the file that says it.
 #[test]
 fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
-    use trino_asset_pipeline::model::bake_scene_with_bounds;
+    use trino_asset_pipeline::model::bake_scene_with_facts;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     std::fs::create_dir_all(root.join("assets")).unwrap();
@@ -881,9 +881,7 @@ fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
     let baked = || {
         let at = root.join("assets");
         let file = "scenes/s.scene.ron";
-        let (bounds, submeshes, maps) = Default::default();
-        let pc = trino_scene::Target::Pc;
-        bake_scene_with_bounds(&at, file, bounds, submeshes, maps, pc).unwrap()
+        bake_scene_with_facts(&at, file, Default::default(), trino_scene::Target::Pc).unwrap()
     };
     write(root, "scenes/s.scene.ron", &scene("post", ""));
     let plain = baked();
@@ -918,11 +916,9 @@ fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
     let new = scene("post", over).replace("version: 9", "version: 16");
     write(root, "scenes/s.scene.ron", &new);
     let at = root.join("assets");
-    let e = bake_scene_with_bounds(
+    let e = bake_scene_with_facts(
         &at,
         "scenes/s.scene.ron",
-        Default::default(),
-        Default::default(),
         Default::default(),
         trino_scene::Target::Pc,
     );
@@ -1805,4 +1801,46 @@ fn a_link_to_a_level_is_that_level_only_with_the_same_parts() {
     let tag: Vec<_> = tag.collect();
     assert_eq!(tag.len(), 1, "{:#?}", r.problems);
     assert_eq!(tag[0].levels.len(), 2, "{:#?}", tag[0]);
+}
+
+/// A portal name that fits two cells is said, with the portal's name, and
+/// refuses nothing (issue #360).
+#[test]
+fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let room = |name: &str, x: f32| {
+        format!(
+            "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), \
+             rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+             vis: Some(Cell(size: (4.0, 4.0, 4.0))))"
+        )
+    };
+    let scene = format!(
+        "(version: 13, name: \"s\", entities: [
+            (name: \"east\", children: [{}]),
+            (name: \"west\", children: [{}]),
+            {},
+            (name: \"door\", vis: Some(Portal(size: (0.2, 2.0, 1.0), a: \"hall\", b: \"yard\"))),
+        ])",
+        room("hall", 0.0),
+        room("hall", 8.0),
+        room("yard", 4.0),
+    );
+    write(root, "scenes/s.scene.ron", &scene);
+    let r = check(root);
+    let [p] = &r.problems[..] else {
+        panic!("{:?}", r.problems);
+    };
+    assert_eq!(
+        (p.level, p.entity.as_deref(), p.resolved),
+        (Level::Warning, Some(&[3][..]), true)
+    );
+    assert!(
+        p.message.starts_with(
+            "door: portal name `hall` fits the cells `east/hall`, `west/hall` — it joins"
+        ),
+        "{}",
+        p.message
+    );
 }

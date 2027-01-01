@@ -62,7 +62,8 @@ fn around(
 }
 
 /// Why `camera` on a `screen`-sized view draws the cell the entity at `path`
-/// is, or does not; `None` when it is no cell.
+/// is, or does not, and whether a level streamed from there loads its groups;
+/// `None` when it is no cell.
 pub(crate) fn why_cell(
     resolved: &Resolved,
     path: &[usize],
@@ -77,8 +78,20 @@ pub(crate) fn why_cell(
     let index = cells.iter().position(|i| i.owner == path)?;
     let level = resolved.cells();
     let visible = level.visible(camera, screen);
+    // Only a cell that names groups has something to load.
+    let has_groups = resolved
+        .cell_groups
+        .get(index)
+        .is_some_and(|g| !g.is_empty());
+    let loads = if !has_groups {
+        ""
+    } else if index >= 64 || level.load_mask(visible, camera.eye) & (1u64 << index) != 0 {
+        " Its groups load from there."
+    } else {
+        " Its groups do not load from there."
+    };
     if level.cell_of(camera.eye) == Some(index as u8) {
-        return Some("Drawn: the scene camera is in it.".into());
+        return Some(format!("Drawn: the scene camera is in it.{loads}"));
     }
     let seen = index >= 64 || visible & (1u64 << index) != 0;
     // Its doorways, each with its state and the cell on the other side.
@@ -102,7 +115,7 @@ pub(crate) fn why_cell(
         .filter(|(_, other, open)| *open && *other < 64 && visible & (1u64 << other) != 0)
         .map(|(name, ..)| format!("`{name}`"))
         .collect();
-    Some(if doors.is_empty() {
+    let why = if doors.is_empty() {
         let state = if seen { "Drawn" } else { "Not drawn" };
         format!("{state}: no portal joins it to another cell.")
     } else if seen && !through.is_empty() {
@@ -113,7 +126,8 @@ pub(crate) fn why_cell(
         "Not drawn: every doorway to it is shut.".into()
     } else {
         "Not drawn: no open doorway to it is on the screen.".into()
-    })
+    };
+    Some(why + loads)
 }
 
 impl App {
@@ -177,7 +191,7 @@ mod tests {
     const HOUSE: &str = r#"(version: 18, name: "t", entities: [
         (name: "street", transform: (pos: (0, 0, 50), rot: (0, 0, 0), scale: (1, 1, 1)),
          vis: Some(Cell(size: (1, 1, 1), exterior: true))),
-        (name: "room", vis: Some(Cell(size: (4, 3, 4)))),
+        (name: "room", vis: Some(Cell(size: (4, 3, 4), groups: ["house"]))),
         (name: "door", transform: (pos: (0, 0, 2), rot: (0, 0, 0), scale: (1, 1, 1)),
          vis: Some(Portal(size: (1, 2, 0.2), a: "room", b: "street", open: false))),
     ])"#;
@@ -194,16 +208,27 @@ mod tests {
         };
         assert_eq!(why_cell(&resolved, &[2], &from(8.0), screen), None);
         let why = |r: &Resolved, z: f32| why_cell(r, &[1], &from(z), screen).unwrap();
+        // The door starts shut and preloads from 8 m (it stands at z 2).
         assert_eq!(
             why(&resolved, 8.0),
-            "Not drawn: every doorway to it is shut."
+            "Not drawn: every doorway to it is shut. Its groups load from there."
         );
-        assert_eq!(why(&resolved, 0.0), "Drawn: the scene camera is in it.");
+        assert_eq!(
+            why(&resolved, 40.0),
+            "Not drawn: every doorway to it is shut. Its groups do not load from there."
+        );
+        assert_eq!(
+            why(&resolved, 0.0),
+            "Drawn: the scene camera is in it. Its groups load from there."
+        );
         for item in &mut resolved.items {
             if let Some(trino_core::VisVolume::Opening { flags, .. }) = &mut item.vis {
                 flags.0 &= !trino_core::VisFlags::CLOSED;
             }
         }
-        assert_eq!(why(&resolved, 8.0), "Drawn: seen through `door`.");
+        assert_eq!(
+            why(&resolved, 8.0),
+            "Drawn: seen through `door`. Its groups load from there."
+        );
     }
 }

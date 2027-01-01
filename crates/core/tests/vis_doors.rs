@@ -646,8 +646,12 @@ fn a_volume_stays_as_small_as_it_was() {
     assert_eq!(std::mem::size_of::<Option<VisVolume>>(), 16);
     // What a game pays to hold the cells (ADR 0133): on the base N64 it is
     // stack or heap of the game that builds them.
-    println!("Cells<4> {} bytes", std::mem::size_of::<Cells<4>>());
-    println!("Cells<16> {} bytes", std::mem::size_of::<Cells<16>>());
+    // 64 cells of 32 bytes, 38 a portal, and two counts: a change of these
+    // is a change of what every game with cells pays.
+    let word = std::mem::size_of::<usize>();
+    let pinned = |portals: usize| (64 * 32 + portals * 38 + 1 + 2 * word).next_multiple_of(word);
+    assert_eq!(std::mem::size_of::<Cells<4>>(), pinned(4));
+    assert_eq!(std::mem::size_of::<Cells<16>>(), pinned(16));
 }
 
 /// A room turned by 30 degrees with a wide, thin doorway to the street, and

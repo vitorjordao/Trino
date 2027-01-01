@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use trino_core::math3d::Quat;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
 use trino_core::{
@@ -490,4 +491,53 @@ fn shadows_bend_with_their_casters() {
     let (dw, dh, side) = diff.side_by_side();
     save("shadows_gpu_cpu.png", dw, dh, &side);
     diff.assert_within("shadows");
+}
+
+/// A stretched or mirrored plant is placed in the world before the CPU path
+/// bends it; it still sways from its own root, not from the world's origin.
+#[test]
+fn a_stretched_or_mirrored_plant_sways_from_its_own_root() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    for (name, [x, y, z]) in [
+        ("sway_stretched", [1.0, 1.7, 1.0]),
+        ("sway_mirrored", [-1.0, 1.0, 1.0]),
+    ] {
+        // Rooted well above the origin: a root taken there bends them more.
+        let copies: Vec<Instance> = places()
+            .iter()
+            .map(|m| {
+                let at = |t, s| Mat34::from_trs(t, Quat::IDENTITY, s);
+                let up = at(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 1.0, 1.0));
+                let scale = at(Vec3::ZERO, Vec3::new(x, y, z));
+                Instance::new(up.mul(m).mul(&scale))
+            })
+            .collect();
+        let shot = |r: &mut PcRenderer, wind: Option<&Wind>| {
+            r.begin_frame(Color::rgb(30, 40, 60));
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 2.4, -3.8),
+                target: Vec3::new(0.0, 1.0, 0.4),
+                fov_y: 55f32.to_radians(),
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&Light::DEFAULT);
+            r.set_wind(1.5, wind);
+            r.set_sway(1.0);
+            let params = ModelParams {
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            };
+            for i in &copies {
+                r.draw_model_matrix(BLADE, &i.matrix, Material::VertexLit, &params);
+            }
+            r.end_frame();
+            r.read_offscreen()
+        };
+        oracle(&mut r, name, |r| shot(r, Some(&WIND)));
+        let moved = changed(&shot(&mut r, Some(&WIND)), &shot(&mut r, None));
+        assert!(moved > 0.01, "{name}: the wind moved only {moved}");
+    }
 }

@@ -48,13 +48,20 @@ impl Sway {
 
     /// `mesh` with its vertices where the wind takes them, in its own space:
     /// the positions in `out`. Normals stay the rest pose's, as on the GPU.
-    pub fn mesh<'a>(&self, mesh: Mesh<'a>, matrix: &Mat34, out: &'a mut Vec<[u8; 12]>) -> Mesh<'a> {
+    /// `root`: [`root_of`] the draw's matrix, which `matrix` may not be (a
+    /// stretched or mirrored mesh is in the world by now).
+    pub fn mesh<'a>(
+        &self,
+        mesh: Mesh<'a>,
+        matrix: &Mat34,
+        root: Vec3,
+        out: &'a mut Vec<[u8; 12]>,
+    ) -> Mesh<'a> {
         let axis = |i: usize| Vec3::new(matrix.m[0][i], matrix.m[1][i], matrix.m[2][i]);
         if axis(0).dot(axis(1).cross(axis(2))) == 0.0 {
             return mesh;
         }
         let back = matrix.inverse();
-        let root = root_of(matrix);
         out.clear();
         let mut reach = 0.0f32;
         out.extend((0..mesh.vertex_count).map(|i| {

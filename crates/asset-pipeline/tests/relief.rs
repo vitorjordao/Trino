@@ -445,3 +445,25 @@ fn a_strip_bakes_the_pinned_bytes() {
     });
     assert_eq!(hash, 0x1880_3562_2491_18e5, "{hash:#018x}");
 }
+
+#[test]
+fn levels_of_detail_get_no_console_twin() {
+    let dir = project(
+        "relief_edges = { material = \"materials/stone\", divisions = { pc = 4, n64 = 2 } }\n\
+         lods = { error = [0.01] }",
+    );
+    let out = tempfile::tempdir().unwrap();
+    bake_all(&dir.path().join("assets"), Platform::Pc, out.path()).unwrap();
+    let all = load_dir(out.path(), None).unwrap();
+    let model = |logical: &str| all.models.iter().find(|m| m.logical == logical).unwrap();
+    assert!(model("models/block").graded.is_some(), "the model's twin");
+    let levels = trino_asset_pipeline::generated_lods(out.path()).unwrap();
+    assert!(!levels.is_empty());
+    for (logical, _, _) in &levels {
+        let level = model(logical);
+        assert!(
+            level.graded.is_none() && level.graded_3ds.is_none(),
+            "{logical}"
+        );
+    }
+}

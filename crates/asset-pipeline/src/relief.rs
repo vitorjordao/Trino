@@ -642,17 +642,30 @@ impl<'a> Strip<'a> {
         Ok(strip)
     }
 
-    /// `mesh` welded by position, its faces sharing their edges.
+    /// `mesh` welded by distance (corners within [`ON`] of each other are one
+    /// point), its faces sharing their edges.
     fn joined(mesh: &'a mut MeshData, bake: &ReliefBake) -> Strip<'a> {
-        let mut seen: BTreeMap<[i64; 3], u32> = BTreeMap::new();
-        let mut points = Vec::new();
+        // The points by the cell of `ON` they are in: a corner within `ON` of
+        // one is in its cell or a neighbor's.
+        let mut cells: BTreeMap<[i64; 3], Vec<u32>> = BTreeMap::new();
+        let mut points: Vec<V3> = Vec::new();
         let mut of = Vec::with_capacity(mesh.positions.len());
         for p in &mesh.positions {
             let p = p.map(f64::from);
-            let key = p.map(|c| (c * 10_000.0).round() as i64);
-            of.push(*seen.entry(key).or_insert_with(|| {
+            let key = p.map(|c| (c / ON).round() as i64);
+            let near = (0..27).find_map(|k| {
+                let by = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
+                let users = cells.get(&[key[0] + by[0], key[1] + by[1], key[2] + by[2]])?;
+                users.iter().copied().find(|&q| {
+                    let d = sub(points[q as usize], p);
+                    dot(d, d) < ON * ON
+                })
+            });
+            of.push(near.unwrap_or_else(|| {
                 points.push(p);
-                points.len() as u32 - 1
+                let point = points.len() as u32 - 1;
+                cells.entry(key).or_default().push(point);
+                point
             }));
         }
         let ranges: Vec<(usize, usize)> = if mesh.submeshes.is_empty() {
@@ -730,13 +743,6 @@ impl<'a> Strip<'a> {
             let mut on: Vec<(f64, u32)> = ends
                 .iter()
                 .filter(|&&p| p != a && p != b)
-                // (Right beside an end it would cut a sliver that may face
-                // backwards before anything moves.)
-                .filter(|&&p| {
-                    let q = self.points[p as usize];
-                    let (f, t) = (sub(q, from), sub(q, to));
-                    dot(f, f) >= ON * ON && dot(t, t) >= ON * ON
-                })
                 .filter(|&&p| to_segment(self.points[p as usize], from, to) < ON * ON)
                 .map(|&p| (along_segment(self.points[p as usize], from, to), p))
                 .filter(|&(t, _)| t > 0.0 && t < 1.0)
@@ -744,11 +750,6 @@ impl<'a> Strip<'a> {
             on.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
             let (mut start, mut done) = (a, 0.0);
             for (t, p) in on {
-                // (Nor right beside the corner cut just before.)
-                let d = sub(self.points[p as usize], self.points[start as usize]);
-                if dot(d, d) < ON * ON {
-                    continue;
-                }
                 // The share of what is left of the side.
                 let t_left = (t - done) / (1.0 - done);
                 self.split(edge(start, b), (p, start, t_left), &mut queue);
@@ -1585,6 +1586,25 @@ mod tests {
             let up = cross(sub(b, a), sub(c, a))[2];
             assert!(up > 0.0, "{a:?} {b:?} {c:?} faces backwards");
         }
+    }
+
+    #[test]
+    fn corners_one_float_step_apart_weld_across_a_cell_border() {
+        // The corners at +x are 12345.4999 tenths of a millimetre out; the
+        // front face's two are one f32 step further, past the rounding of a
+        // grid, and the strip must still read all twelve edges of the box.
+        let mut m = closed(2.4691, 1.0, 0.4);
+        let far = 2.4691f32 / 2.0;
+        let mut nudged = 0;
+        for (p, n) in m.positions.iter_mut().zip(&m.normals) {
+            if n[2] > 0.5 && p[0] == far {
+                p[0] = f32::from_bits(far.to_bits() + 1);
+                nudged += 1;
+            }
+        }
+        assert_eq!(nudged, 2);
+        let strip = Strip::new(&mut m, &strip(ReliefLock::Borders)).unwrap();
+        assert_eq!(strip.sharp.len(), 12);
     }
 
     #[test]

@@ -651,9 +651,8 @@ mod tests {
     #[test]
     fn lod_levels_bake_sorted_and_select_by_distance() {
         let mut scene = Scene::new("t");
-        scene
-            .entities
-            .push(Entity::new("tree").with_model(ModelComponent {
+        scene.entities.push(
+            Entity::new("tree").with_model(ModelComponent {
                 lod: vec![
                     crate::LodDef {
                         distance: 40.0,
@@ -665,9 +664,11 @@ mod tests {
                         path: Some("models/tree-far".into()),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
                 ..ModelComponent::new("models/tree")
-            }));
+            }),
+        );
         let (blob, _) = to_tscn(&scene, &Library::default());
         let blob: &'static [u8] = Box::leak(blob.into_boxed_slice());
         let n = BakedScene::parse(blob).unwrap().find("tree").unwrap();

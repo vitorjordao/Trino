@@ -45,6 +45,11 @@ shipping a 3D game first**, then by cost:
 
 ### P1 — the next quality and reach jump
 
+- **Surface palettes, the rest (#367, ADR 0123)** (L). The asset side is done. Left: the
+  PC and Web shading (the `SURF` vertex stream, both T&L paths, the CPU reference), tint
+  sets per entity and in materials, `scene check` and the editor, and asset groups for a
+  palette's layers (they are in `boot` only until a scene can require them).
+
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's
     ISViewer/USB print cost per line (#123; ares: ~310 µs a line).

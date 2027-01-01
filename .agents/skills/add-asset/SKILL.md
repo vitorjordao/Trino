@@ -448,6 +448,32 @@ intensity or less where they cross bright surfaces, and check in ares. Billboard
 Scenes/prefabs reference materials by logical path; games use the equivalent
 `ModelParams` (or export the scene to code — `scene-authoring` skill).
 
+## Surface palettes (issue #367, ADR 0123)
+
+One material for many surfaces: a palette holds up to 16 of them and the vertex names one.
+The PC and Web shading is not in the engine yet (they draw vertex colors and the base
+texture); the consoles' mean colors are.
+
+- `assets/surfaces/<name>.palette.ron`, declared `[palettes.<name>]
+  file = "surfaces/<name>.palette.ron"`, logical `surfaces/<name>`:
+
+      (version: 1, span_m: 2.0, entries: [
+          (name: "plaster", color: "sprites/plaster", tint: "walls",
+           normal: "sprites/plaster_n", orm: "sprites/plaster_orm", height: "sprites/plaster_h"),
+          (name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh"),
+      ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt")
+
+- Every texture has the first color's size (a power of two); the dirt may have its own.
+  Declare the palette's sprites with `palette_only = true`, or they are also baked as
+  sprites (and staged on consoles).
+- A model names it: `[models.house] palette = "surfaces/town"`. Per vertex, from the scalar
+  attributes `_ENTRY` (0..15), `_DIRT`, `_OCCL`, `_WET`, a four-component `_SURF`, or
+  `COLOR_1` with `surf = "color1"` (red occlusion, green entry × 16, blue dirt).
+- Consoles: the vertex color takes the entry's mean, dirt and occlusion, and the color
+  slot its tint group, so `ModelParams::palette` recolors it. Pass the palette's tint
+  colors there: they are not baked in.
+- `cargo xtask model inspect models/house` lists the entries used, dirt and occlusion.
+
 ## Asset groups and memory (issue #56, ADR 0022)
 
 ```toml

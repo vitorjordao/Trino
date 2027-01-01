@@ -202,6 +202,16 @@ per draw (`ModelParams::palette`).
   the full draw setup (~0.1 ms of CPU, `micro-palette`). Draw a crowd's recolored characters one after
   another (an overlay switch per change of overlay) and budget it with `model inspect`.
 
+### Surface palettes: many surfaces, one material (issue #367)
+
+A model with `palette = "surfaces/<name>"` in the manifest picks a surface per vertex
+(add-asset skill › Surface palettes). Paint it as float attributes on the mesh's points,
+`_ENTRY` (the entry number), `_DIRT`, `_OCCL` (1 = lit) and `_WET`, and export with
+`export_attributes=True` (`export_glb` does). A model that already follows the Witcher 3
+layout keeps its second color set and says `surf = "color1"`: red occlusion, green the
+entry in steps of 16, blue dirt. An entry changes where a vertex changes, so split the
+mesh's edges where two surfaces must meet hard. Check with `model inspect models/<name>`.
+
 ### Character textures (`paint_tools.py`, issue #401)
 
 For PC and Web characters that carry a painted texture (while the N64 and 3DS tiers bake

@@ -2298,6 +2298,13 @@ since #122.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
 
+- **Surface palettes, the asset side (2027-01, ADR 0123, #367):** `assets/surfaces/
+  <name>.palette.ron` (`[palettes.<name>]`) bakes a `TPAL` table and two arrays of layers on
+  the PC and the Web; `[models.x] palette` bakes TMDL `SURF` (entry, dirt, occlusion) there
+  and, on the consoles and the PC's console profiles, mean vertex colors with the entry's
+  tint group as the color slot. The PC and Web shading is not written yet: a palette model
+  draws its vertex colors and base texture there.
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,
@@ -2612,6 +2619,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A manifest option a console bake reads from another file must be in that unit's inputs**
+  (ADR 0123): a palette's means are baked into the model's vertex colors, so the model's
+  bake record lists the palette's RON and textures, or a changed texture leaves the console
+  colors old. And set `ModelOptions.palette` wherever `console_grading` is set (xtask's N64
+  and 3DS stagers, `model inspect`, `face`): a miss bakes a console model with no colors.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

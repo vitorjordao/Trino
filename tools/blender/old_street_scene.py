@@ -47,13 +47,14 @@ def pose_on_slope(x, y, z, deg, s, size=1.0):
 
 
 def materials(part, swap):
-    """`materials` of a part whose plaster is another one: a file for each range."""
+    """`materials` of a part whose plaster is another one: a file for that range, and an
+    empty place for each range that keeps the model's own surface and its maps."""
     if part not in _used:
         have = {f[1] for f in PARTS[part]().faces}
         _used[part] = [k for k in MATERIALS if k in {MATERIALS_OF(x) for x in have}]
     if not any(k in swap for k in _used[part]):
         return ""
-    return ", materials: [" + ", ".join(f'"{swap.get(k, "materials/old-street/as-painted")}"' for k in _used[part]) + "]"
+    return ", materials: [" + ", ".join(f'"{swap.get(k, "")}"' for k in _used[part]) + "]"
 
 
 def MATERIALS_OF(x):
@@ -94,6 +95,8 @@ def prefab(name, children, note):
 
 
 LEAF, GLOW = "materials/old-street/leaf", "materials/old-street/glow"
+# A range with a material of its own takes its maps from it (issue #365), not from the model.
+PLASTER_MAPS = 'maps: (normal: "sprites/street_plaster_n", orm: "sprites/street_plaster_orm")'
 
 
 def house(h):
@@ -343,7 +346,6 @@ def scene():
 
 
 MATERIAL_FILES = {
-    "as-painted": "(version: 1)",
     "glow": "(version: 1, tint: (255, 176, 84, 255), shading: Unlit, emissive: (60, 26, 4))",
     "leaf": "(version: 1, double_sided: true, alpha_cutoff: 0.4)",
     "sky": "(version: 1, shading: Unlit)",
@@ -365,7 +367,7 @@ def files():
         out[f"prefabs/old-street/{name}.prefab.ron"] = prefab(name, make(), note)
     for name, tint in plan.PLASTER.items():
         rgb = ", ".join(str(round(v * 255)) for v in tint)
-        out[f"assets/materials/old-street/plaster-{name}.material.ron"] = f"(version: 1, tint: ({rgb}, 255))\n"
+        out[f"assets/materials/old-street/plaster-{name}.material.ron"] = f"(version: 1, tint: ({rgb}, 255), {PLASTER_MAPS})\n"
     for name, text in MATERIAL_FILES.items():
         out[f"assets/materials/old-street/{name}.material.ron"] = text + "\n"
     return out

@@ -1,1 +1,1 @@
-(version: 1, tint: (255, 245, 224, 255))
+(version: 1, tint: (255, 245, 224, 255), maps: (normal: "sprites/street_plaster_n", orm: "sprites/street_plaster_orm"))

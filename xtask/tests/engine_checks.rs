@@ -322,12 +322,12 @@ fn the_linear_blend_step_probes_the_native_profile_only() {
 }
 
 /// The `any scale`, `draw order`, `draw modes` and `runtime textures` steps
-/// (issue #222) and `kept meshes` (ADR 0095): their pixels are read on the native profile, on both T&L paths. The console
+/// (issue #222), `kept meshes` (ADR 0095) and `level fade` (ADR 0132): their pixels are read on the native profile, on both T&L paths. The console
 /// profiles, which `engine_checks` runs on, ignore what they draw with.
 #[test]
 fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
     use castle64::selftest::{
-        any_scale, draw_modes, draw_order, kept_meshes, runtime_textures, toon,
+        any_scale, draw_modes, draw_order, kept_meshes, level_fade, runtime_textures, toon,
     };
     let save_dir = tempfile::tempdir().unwrap();
     for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
@@ -341,6 +341,7 @@ fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
             assert_eq!(any_scale(&mut renderer), want, "any scale, {what}");
             assert_eq!(draw_order(&mut renderer), want, "draw order, {what}");
             assert_eq!(draw_modes(&mut renderer), want, "draw modes, {what}");
+            assert_eq!(level_fade(&mut renderer), want, "level fade, {what}");
             assert_eq!(runtime_textures(&mut renderer), want, "textures, {what}");
             assert_eq!(kept_meshes(&mut renderer), want, "kept meshes, {what}");
             assert_eq!(toon(&mut renderer), want, "toon, {what}");

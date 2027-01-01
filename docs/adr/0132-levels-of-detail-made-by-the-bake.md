@@ -125,9 +125,11 @@ of a model without any keeps its bytes.
   count says nothing of what is lost.
 - **Levels per submesh** (ADR 0059): a level keeps the submeshes of its model and its materials.
 - **A share per sample under MSAA.** The issue asks for the coverage mask where it exists. Each pixel
-  goes whole to one of the two levels instead, all its samples with it, so no pixel is counted twice or
-  left empty, and the change has fifteen steps rather than sixty. A mask needs a fragment output that
-  WebGL2 lacks, so every family of cut pipelines would have a second module for a quarter of a second.
+  goes whole to one of the two levels instead, all its samples with it, so none is counted twice or
+  left empty, and the change has fifteen steps rather than sixty. WebGL2 has no mask as a fragment's
+  output. Elsewhere the change shares its pipelines with every texture that has holes, and those would
+  write a mask in every frame for the sake of a quarter of a second; pipelines of its own would be
+  compiled at the first change of level, which is a hitch.
 - **A material's own texture on an impostor**: the texture baked into the model is the one drawn.
 
 ## Consequences

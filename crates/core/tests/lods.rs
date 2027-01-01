@@ -304,7 +304,8 @@ fn a_level_made_from_the_model_keeps_its_materials() {
         SubmeshSurface::of(&ModelParams::DEFAULT),
         SubmeshSurface::of(&ModelParams::DEFAULT),
     ])));
-    let hand = Lods::List(&[LodLevel::model(10.0, Some(NEAR))]);
+    const HAND: &[LodLevel] = &[LodLevel::model(10.0, Some(NEAR))];
+    let hand = Lods::List(HAND);
     let mut r = Log::new(false);
     for (lods, own) in [(Lods::Auto(AUTO), true), (hand, false)] {
         let n = [SceneNode {

@@ -39,7 +39,7 @@
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
 //!    browser; so are the `liquid` frame, against the core, the `any
-//!    scale`, `draw order`, `draw modes` and `runtime textures` frames' and
+//!    scale`, `draw order`, `draw modes`, `level fade` and `runtime textures` frames' and
 //!    the `linear blend` frame's, without a post stack and under one, and the
 //!    three `lamp shadow` frames, against the core. The `linear sky` frame is
 //!    both: probed against the core and a golden.
@@ -64,6 +64,8 @@ const ANY_SCALE: &str = "any scale";
 const DRAW_ORDER: &str = "draw order";
 /// And the cutoff, the back faces and the multiply blend (ADR 0085).
 const DRAW_MODES: &str = "draw modes";
+/// And two levels of detail sharing the pixels out (ADR 0132).
+const LEVEL_FADE: &str = "level fade";
 /// The `kept meshes` probes: a mesh at rest, then its new version.
 const KEPT_MESHES: [&str; 2] = ["kept mesh at rest", "kept mesh changed"];
 /// And three pictures of one texture, a frame each (ADR 0086).
@@ -840,6 +842,10 @@ impl Run {
                     reads.push((DRAW_ORDER, Some(host.renderer.start_read_offscreen())));
                     castle64::selftest::draw_modes_frame(&mut host.renderer);
                     reads.push((DRAW_MODES, Some(host.renderer.start_read_offscreen())));
+                    if !castle64::selftest::level_fade_frame(&mut host.renderer) {
+                        self.failed = Some("level fade: a change of level is at once".into());
+                    }
+                    reads.push((LEVEL_FADE, Some(host.renderer.start_read_offscreen())));
                     for (version, name) in (0..).zip(RUNTIME_TEXTURES) {
                         let frame = castle64::selftest::runtime_textures_frame;
                         if let Err(e) = frame(&mut host.renderer, version) {
@@ -936,7 +942,8 @@ impl Run {
                                 Err(e) => self.failed = Some(e.into()),
                             }
                         } else if [
-                            DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES, LINEAR_SKY,
+                            DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES, LEVEL_FADE,
+                            LINEAR_SKY,
                         ]
                         .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
@@ -951,6 +958,8 @@ impl Run {
                                 castle64::selftest::check_draw_order(caps, (w, h), pixel)
                             } else if *name == DRAW_MODES {
                                 castle64::selftest::check_draw_modes(caps, (w, h), pixel)
+                            } else if *name == LEVEL_FADE {
+                                castle64::selftest::check_level_fade((w, h), pixel)
                             } else if let Some(v) = RUNTIME_TEXTURES.iter().position(|n| n == name)
                             {
                                 let check = castle64::selftest::check_runtime_textures;

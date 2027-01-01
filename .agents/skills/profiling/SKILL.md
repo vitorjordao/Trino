@@ -84,7 +84,10 @@ offline.
 **Parallax** (ADR 0122) runs in the scene pass, so `gpu_us` and the dynamic resolution see
 it. A test counts its samples with `PcRenderer::set_surface_view(SurfaceView::Steps)`: red is
 the samples over 64, green the rest, black a pixel that takes none (past the fade, or no
-parallax). A wall that stays red far away wants a shorter `fade` or fewer `steps`. A steps
+parallax). It counts the march's samples only: the eight samples of the relief's own shadow
+(High) and the three height reads of a surface without a normal map are not in it, so a pixel
+costs more than its color says. A wall that stays red far away wants a shorter `fade` or fewer
+`steps`. A steps
 view for people comes with the debug views (#362).
 
 **See it on the picture.** Two surface views (ADR 0119) show what the report counts:

@@ -495,7 +495,26 @@ impl RefScene {
             };
             let here = height(uv);
             let along = |d: Vec2| (height(Vec2::new(uv.x + d.x, uv.y + d.y)) - here) * span;
-            set::height_gradient(dpx, dpy, along(dx), along(dy), n)
+            let (mut x, mut y) = (along(dx), along(dy));
+            // The differences over the block, of the heights where each of
+            // its pixels is read, take over as the march fades out.
+            let t = set::fade_of(q, dist);
+            if t > 0.0 {
+                let shown = |h: &Hit| {
+                    let to = self.camera.eye - h.world;
+                    let (v, dist) = (to.normalized(), math3d::sqrt(to.dot(to)));
+                    let field = self.height_field(p, h.uv);
+                    let uv = march(&field, h.uv, &frame, v, q, dist).uv;
+                    match &p.surface.layers {
+                        Some(_) => self.layered(p, uv).1,
+                        None => field(uv) * span,
+                    }
+                };
+                let flat = (shown(&x1) - shown(&x0), shown(&y1) - shown(&y0));
+                x += (flat.0 - x) * t;
+                y += (flat.1 - y) * t;
+            }
+            set::height_gradient(dpx, dpy, x, y, n)
         } else {
             let height = |h: &Hit| self.layered(p, h.uv).1;
             let (x, y) = (height(&x1) - height(&x0), height(&y1) - height(&y0));

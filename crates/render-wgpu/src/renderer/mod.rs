@@ -4167,9 +4167,21 @@ impl PcRenderer {
         for w in &mut self.warm_waiting {
             w.request.surfaces = true;
         }
+        for a in &mut self.asked {
+            a.surfaces = true;
+        }
+        self.replay_asked();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
+    }
+
+    /// Queue again everything that was asked, for what could not be planned
+    /// when it was: only what is not built yet becomes a job.
+    fn replay_asked(&mut self) {
         let float = self.asked.iter().rev().find_map(|a| self.named_float(a));
         for i in 0..self.asked.len() {
-            self.asked[i].surfaces = true;
             let asked = precompile::Asked {
                 request: self.asked[i],
                 float,
@@ -4180,10 +4192,6 @@ impl PcRenderer {
             }
         }
         self.warm_next();
-        let blocking = trino_core::PrecompileMode::Blocking;
-        if self.asked.iter().any(|a| a.mode == blocking) {
-            self.warm_finish();
-        }
     }
 
     /// The float scene's format `request` names, if it names one.
@@ -11880,6 +11888,12 @@ impl Renderer for PcRenderer {
                     layers: layers.0,
                 });
                 self.surface_slots.insert(set, i as u16);
+                // The first surface that writes depth: its pipelines were in
+                // no warm-up asked before it was seen.
+                let deep = |j| writes_depth(&self.surfaces, LayersId::of_surface(j).0);
+                if deep(i) && !(0..i).any(deep) {
+                    self.replay_asked();
+                }
                 i
             }
         };

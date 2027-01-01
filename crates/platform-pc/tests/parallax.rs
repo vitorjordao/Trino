@@ -21,9 +21,9 @@ use trino_core::lit::{Ambient, LinearLight};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
-    Color, DEFAULT_LIGHT, LayerBlend, Mat34, Material, ModelParams, Parallax, PrecompileRequest,
-    QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId, Surface, SurfaceLayer,
-    SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
+    Color, DEFAULT_LIGHT, LayerBlend, Mat34, Material, ModelParams, Parallax, PrecompileMode,
+    PrecompileRequest, QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId, Surface,
+    SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::SurfaceView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -764,6 +764,42 @@ fn only_write_depth_plans_depth_pipelines() {
     eprintln!("warm-up jobs: {none} with no surface, {flat} without write_depth, {deep} with");
     assert_eq!(none, flat);
     assert!(deep > flat);
+}
+
+/// A game warms up before it draws: the depth pipelines of a surface first
+/// seen afterwards are warmed too, and its first frame builds none of them.
+#[test]
+fn a_depth_surface_seen_after_the_warm_up_is_warmed() {
+    let _g = gpu();
+    let built = |flags: u8| {
+        let mut r = renderer()?;
+        level(&mut r, SurfaceSetting::High);
+        let p = Parallax {
+            flags,
+            ..parallax(60, 24)
+        };
+        let s = wall(with(Surface::of(height_only(SMOOTH)), p));
+        s.upload(&mut r);
+        let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
+        request.mode = PrecompileMode::Blocking;
+        r.precompile(&request);
+        // What a level's load does: the set is seen before it is drawn.
+        s.panels[0].surface.over(&mut r, &ModelParams::DEFAULT);
+        let t0 = std::time::Instant::now();
+        while !r.precompile_status().is_done() {
+            assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+            r.begin_frame(Color::rgb(0, 0, 0));
+            r.end_frame();
+        }
+        let before = r.pipeline_counts().render_thread;
+        s.draw(&mut r);
+        Some(r.pipeline_counts().render_thread - before)
+    };
+    let (Some(flat), Some(deep)) = (built(0), built(Parallax::WRITE_DEPTH)) else {
+        return;
+    };
+    eprintln!("the first frame builds {flat} pipelines without write_depth, {deep} with");
+    assert_eq!(flat, deep);
 }
 
 // --- the cost ------------------------------------------------------------

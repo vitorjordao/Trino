@@ -447,11 +447,16 @@ fn surf_self_shadow(h: SurfHeights, hit: SurfHit, dx: vec2<f32>, dy: vec2<f32>, 
 }
 
 // Read the surface where the view ray meets it: `p.uv` and `p.world` move.
+// `fade_of`.
+fn surf_fade(dist: f32) -> f32 {
+    return clamp((dist - surf_params.relief.z) * surf_params.relief.w, 0.0, 1.0);
+}
+
 fn surf_parallax(p: ptr<function, SurfPixel>, h: SurfHeights, dx: vec2<f32>, dy: vec2<f32>, f: SurfFrame, eye: vec3<f32>, to_sun: vec3<f32>) {
     let world = (*p).world;
     let to_eye = eye - world;
     let dist = length(to_eye);
-    let t = clamp((dist - surf_params.relief.z) * surf_params.relief.w, 0.0, 1.0);
+    let t = surf_fade(dist);
     // Past the fade nothing of the march runs.
     if !(f.ok && t < 1.0 && dist > 1e-6) {
         return;
@@ -516,11 +521,16 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
     p.uv = uv;
     p.world = world;
     p.self_shadow = 1.0;
-    let marched = (maps & SURF_PARALLAX) != 0u;
+    // How far the fade has taken the march: 1 past its end (or with none),
+    // where nothing of it runs and the surface is a flat one.
+    var faded = 1.0;
     var heights: SurfHeights;
-    if marched {
-        heights = surf_heights(uv, dx, dy, weights);
-        surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
+    if (maps & SURF_PARALLAX) != 0u {
+        faded = surf_fade(length(eye - world));
+        if faded < 1.0 {
+            heights = surf_heights(uv, dx, dy, weights);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
+        }
     }
 
     p.base = textureSampleGrad(t_sprite, s_sprite, p.uv, dx, dy);
@@ -531,15 +541,14 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
         p.surf.w = textureSampleGrad(t_surf_height, s_surf, p.uv, dx, dy).r;
     }
     // A marched surface's tilt is not read off the screen's differences: they
-    // cross the edges the march uncovers. Two samples of the height itself.
-    var dh = vec2<f32>(0.0);
-    if marched {
-        if surf_params.relief.x > 0.0 {
-            let at = surf_height_at(heights, p.uv, dx, dy);
-            dh = (vec2<f32>(surf_height_at(heights, p.uv + dx, dx, dy), surf_height_at(heights, p.uv + dy, dx, dy)) - at) * surf_params.relief.x;
-        }
-    } else {
-        dh = vec2<f32>(dpdx(p.surf.w), dpdy(p.surf.w)) * surf_params.relief.x;
+    // cross the edges the march uncovers. Two samples of the height itself,
+    // which give way to the differences as the march fades out. (Taken for
+    // every pixel: a derivative needs its block.)
+    var dh = vec2<f32>(dpdx(p.surf.w), dpdy(p.surf.w)) * surf_params.relief.x;
+    if faded < 1.0 && surf_params.relief.x > 0.0 {
+        let at = surf_height_at(heights, p.uv, dx, dy);
+        let own = (vec2<f32>(surf_height_at(heights, p.uv + dx, dx, dy), surf_height_at(heights, p.uv + dy, dx, dy)) - at) * surf_params.relief.x;
+        dh = mix(own, dh, faded);
     }
 
     // Slopes add up before the direction is unit again: a fine one rides a

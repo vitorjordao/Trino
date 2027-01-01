@@ -4095,6 +4095,10 @@ cargo test --workspace
 - **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
   any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
   measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
+- **A palette draw is a variant of the surface pipeline family, not of layer sets.** What
+  ensures or warms that family asks for `palettes` too: `ensure_surface` once ran only with
+  layer sets, and a game with a palette and none drew nothing, with no wgpu error
+  (`platform-pc/tests/palette.rs` draws without one).
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.

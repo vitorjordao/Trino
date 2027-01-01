@@ -78,7 +78,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(RichText::new(e).color(c::ERROR).size(12.0));
             }
             if let Some(p) = &view.preview
-                && view.loaded.is_some()
+                && view.pictured()
             {
                 let (w, h) = (p.size.0 as f32, p.size.1 as f32);
                 let [bw, bh] = p.bottom.as_ref().map_or([0, 0], |b| b.size());
@@ -162,7 +162,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             if view.checking(generation) {
                 ui.add(egui::Spinner::new().size(12.0));
             }
-            if let Some(checked) = &view.checked {
+            if let Some(checked) = view.report() {
                 if checked.issues.is_empty() {
                     ui.label(RichText::new("No issues.").color(c::TEXT_WEAK));
                 }

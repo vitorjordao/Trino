@@ -6933,6 +6933,35 @@ fn story_tab_previews_panels_and_reloads() {
     leave_temp_project(&repo);
 }
 
+/// A project's first story, made while the editor is open: what its check
+/// reads is watched from then on, as at a start with stories.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn story_tab_watches_the_check_sources_after_the_first_story() {
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, _| {}) else {
+        return;
+    };
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    h.state_mut().watch_folder = Box::new(move |dir, deep| {
+        log.borrow_mut().push((dir.to_path_buf(), deep));
+        true
+    });
+    h.run_steps(2);
+    assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+    std::fs::create_dir_all("stories").unwrap();
+    h.run_steps(2);
+    let watched: Vec<_> = asked.borrow().clone();
+    for (dir, deep) in [("stories", false), ("assets/n64", true)] {
+        assert!(
+            watched.contains(&(std::path::PathBuf::from(dir), deep)),
+            "{dir}: {watched:?}"
+        );
+    }
+    leave_temp_project(&repo);
+}
+
 /// Click the Story tab's platform button: the Game view has buttons of the
 /// same names, so the one on the row of the Captions check.
 fn click_platform(h: &mut Harness<'static, App>, label: &str) {

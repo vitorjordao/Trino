@@ -847,6 +847,14 @@ pub struct Tally {
 /// watches.
 const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
 
+/// What the Story tab's check reads besides `stories/`, and whether with
+/// its subfolders.
+const STORY_SOURCES: [(&str, bool); 3] = [
+    ("assets", false),
+    ("assets/n64", true),
+    ("assets/3ds", true),
+];
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -1013,8 +1021,9 @@ pub struct App {
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
-    /// opened from outside `scenes/`). It owns the watcher.
-    watch_folder: Box<dyn FnMut(&Path) -> bool>,
+    /// opened from outside `scenes/`), with its subfolders when `true`. It
+    /// owns the watcher.
+    pub(crate) watch_folder: Box<dyn FnMut(&Path, bool) -> bool>,
     /// What the file watcher follows: what `App::new` registered, and the
     /// folders [`App::watch_folder`] added since.
     watched: crate::scenes::Watched,
@@ -1453,12 +1462,13 @@ impl App {
         // The Story tab's check reads the manifest and the consoles' own
         // masters, whose edits change no PC byte (so no rebake tells).
         if Path::new("stories").is_dir() {
-            for (dir, mode) in [
-                ("assets", RecursiveMode::NonRecursive),
-                ("assets/n64", RecursiveMode::Recursive),
-                ("assets/3ds", RecursiveMode::Recursive),
-            ] {
+            for (dir, deep) in STORY_SOURCES {
                 let dir = Path::new(dir);
+                let mode = if deep {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
                 if dir.is_dir()
                     && let Err(e) = file_watcher.watch(dir, mode)
                 {
@@ -1586,14 +1596,19 @@ impl App {
             asset_events,
             _asset_watcher: Box::new(watcher),
             file_events,
-            watch_folder: Box::new(move |dir: &Path| {
+            watch_folder: Box::new(move |dir: &Path, deep: bool| {
                 // (The project's root is the working directory.)
                 let dir = if dir.as_os_str().is_empty() {
                     Path::new(".")
                 } else {
                     dir
                 };
-                file_watcher.watch(dir, RecursiveMode::NonRecursive).is_ok()
+                let mode = if deep {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                file_watcher.watch(dir, mode).is_ok()
             }),
             watched,
             written: Default::default(),
@@ -2427,7 +2442,7 @@ impl App {
             if self.watched.folders.contains(&folder) {
                 continue;
             }
-            if !(self.watch_folder)(&folder) {
+            if !(self.watch_folder)(&folder, false) {
                 self.log.warn(format!("cannot watch {}", folder.display()));
             }
             self.watched.folders.push(folder);
@@ -2439,8 +2454,14 @@ impl App {
             && !self.watched.folders.iter().any(|f| f == stories)
             && stories.is_dir()
         {
-            if !(self.watch_folder)(stories) {
+            if !(self.watch_folder)(stories, false) {
                 self.log.warn("cannot watch stories".to_string());
+            }
+            for (dir, deep) in STORY_SOURCES {
+                let dir = Path::new(dir);
+                if dir.is_dir() && !(self.watch_folder)(dir, deep) {
+                    self.log.warn(format!("cannot watch {}", dir.display()));
+                }
             }
             self.watched.folders.push(stories.to_path_buf());
             let root = self.project.root.clone();

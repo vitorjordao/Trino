@@ -192,9 +192,13 @@ impl StoryView {
     pub fn files_changed(&mut self, root: &Path) {
         let open = self.files.get(self.file).cloned();
         self.files = story_files(root);
-        self.file = open
-            .and_then(|o| self.files.iter().position(|f| *f == o))
-            .unwrap_or(0);
+        let found = open.and_then(|o| self.files.iter().position(|f| *f == o));
+        if found.is_none() {
+            // The open story is gone: its picture and check go with it.
+            self.loaded = None;
+            self.checked = None;
+        }
+        self.file = found.unwrap_or(0);
         self.rev += 1;
     }
 
@@ -209,6 +213,17 @@ impl StoryView {
     fn chosen(&self) -> Option<&Loaded> {
         let shown = (self.file as u64) << 8 | self.platform as u64;
         self.loaded.as_ref().filter(|l| l.key.1 == shown)
+    }
+
+    /// Whether the preview's picture is of the story and platform chosen.
+    pub fn pictured(&self) -> bool {
+        self.chosen().is_some()
+    }
+
+    /// The check of the open story: after a switch, not the one before.
+    pub fn report(&self) -> Option<&Checked> {
+        let open = self.checked_for.is_some_and(|k| k.1 == self.file as u64);
+        self.checked.as_ref().filter(|_| open)
     }
 
     pub fn story(&self) -> Option<Story<'_>> {
@@ -388,5 +403,27 @@ impl StoryView {
             ctx.load_texture("story-preview-bottom", image, egui::TextureOptions::LINEAR)
         });
         p.drawn = Some(drawn);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_story_switched_to_shows_nothing_of_the_one_before() {
+        let mut view = StoryView::load(Path::new("no-such-project"));
+        view.loaded = Some(Loaded {
+            key: (0, 0, 0),
+            def: StoryDef::from_ron("(panels: [])").unwrap(),
+            bytes: Vec::new(),
+            langs: Default::default(),
+            pictures: Vec::new(),
+        });
+        view.checked = Some(Checked::default());
+        view.checked_for = Some((0, 0, 0));
+        assert!(view.pictured() && view.report().is_some());
+        view.file = 1;
+        assert!(!view.pictured() && view.report().is_none());
     }
 }

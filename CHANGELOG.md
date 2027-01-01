@@ -84,6 +84,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
+  measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
+  `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A

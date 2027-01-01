@@ -164,10 +164,11 @@ look the same in grey will look the same with textures.
 
 ## 5. Surfaces
 
-- **Fix the formats while you work.** Every `scene shot` bakes **all** the assets again, and a format left
-  to `auto` is measured each time: with five textures of 256 to 1024 pixels one picture took 136 s on a
-  busy machine, and 22 to 28 s with `formats = { pc = "BC1", 3ds = "RGB565", n64 = "CI8" }`. Go back to
-  `auto` at stage 10.
+- **The first `scene shot` after a change bakes what changed**, and a format left to `auto` is
+  measured when its texture bakes. With nothing changed nothing bakes (`"bake": "up to date"` in
+  `--json`). While you repaint a large texture, a fixed format
+  (`formats = { pc = "BC1", 3ds = "RGB565", n64 = "CI8" }`) bakes faster; go back to `auto` at
+  stage 10.
 - **Pixels per metre** = the texture's width ÷ the metres one repeat covers. A 512 texture
   over 2 m is 256 px/m: one texture pixel per screen pixel at 4.5 m on a 1080-line PC.
   Choose one number for the place and hold every surface within half and twice of it. It is

@@ -56,6 +56,17 @@ pub fn bake_if_stale(
     platform: Platform,
     out_dir: &Path,
 ) -> Result<Baked, BakeError> {
+    let threads = crate::par::default_threads();
+    bake_if_stale_on(assets_root, platform, out_dir, threads)
+}
+
+/// [`bake_if_stale`] on `threads` workers (a command's `--threads`).
+pub fn bake_if_stale_on(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    threads: u32,
+) -> Result<Baked, BakeError> {
     let before = inputs(assets_root);
     if let Some(inputs) = &before
         && let Some(outputs) = Listing::of_dir(out_dir)
@@ -67,7 +78,15 @@ pub fn bake_if_stale(
             files: outputs.count,
         });
     }
-    stamped(assets_root, platform, out_dir, before, BakeMode::Changed).map(Baked::Rebuilt)
+    stamped(
+        assets_root,
+        platform,
+        out_dir,
+        before,
+        BakeMode::Changed,
+        threads,
+    )
+    .map(Baked::Rebuilt)
 }
 
 /// A full bake, recording the stamp when it succeeds.
@@ -77,7 +96,15 @@ pub fn bake_and_stamp(
     out_dir: &Path,
 ) -> Result<BakeReport, BakeError> {
     let before = inputs(assets_root);
-    stamped(assets_root, platform, out_dir, before, BakeMode::Full)
+    let threads = crate::par::default_threads();
+    stamped(
+        assets_root,
+        platform,
+        out_dir,
+        before,
+        BakeMode::Full,
+        threads,
+    )
 }
 
 /// [`bake_and_stamp`] for what changed only (the watcher's rebakes): the
@@ -88,7 +115,15 @@ pub fn bake_changed_and_stamp(
     out_dir: &Path,
 ) -> Result<BakeReport, BakeError> {
     let before = inputs(assets_root);
-    stamped(assets_root, platform, out_dir, before, BakeMode::Changed)
+    let threads = crate::par::default_threads();
+    stamped(
+        assets_root,
+        platform,
+        out_dir,
+        before,
+        BakeMode::Changed,
+        threads,
+    )
 }
 
 /// The bake, between an input listing taken before it and an output listing
@@ -100,11 +135,11 @@ fn stamped(
     out_dir: &Path,
     before: Option<Listing>,
     mode: BakeMode,
+    threads: u32,
 ) -> Result<BakeReport, BakeError> {
     let stamp = stamp_path(out_dir);
     // A failed or interrupted bake leaves no stamp behind.
     let _ = std::fs::remove_file(&stamp);
-    let threads = crate::par::default_threads();
     let report = bake_recorded(assets_root, platform, out_dir, threads, mode)?;
     if let Some(inputs) = before
         && let Some(outputs) = Listing::of_dir(out_dir)

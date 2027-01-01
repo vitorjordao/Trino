@@ -281,3 +281,56 @@ fn the_reference_scene_grades_alike_on_the_pc_and_the_consoles() {
     let bg = probe(&read_png(&off), -140, -100);
     assert!(bg[2] > bg[0] + 40, "authored blue background: {bg:?}");
 }
+
+/// Issue #381: a shot bakes what changed since the last one and nothing
+/// when nothing did (every texture format was measured again on each call).
+#[test]
+fn a_second_shot_leaves_the_bake_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::write(dir.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    std::fs::write(
+        dir.join("trino.toml"),
+        "[project]\nname = \"p\"\ntitle = \"P\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("scenes/yard.scene.ron"),
+        "(version: 2, name: \"yard\", entities: [(name: \"marker\")])",
+    )
+    .unwrap();
+    let shot = |full: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        c.args(["scene", "shot", "scenes/yard.scene.ron", "--size", "64x64"])
+            .args(["--json", "--project", dir.to_str().unwrap()])
+            .current_dir(root())
+            .env_remove("TRINO_PROJECT")
+            .env_remove("TRINO_BAKE");
+        if full {
+            c.env("TRINO_BAKE", "full");
+        }
+        c.output().expect("spawn xtask")
+    };
+    let baked = |full: bool| {
+        let o = shot(full);
+        assert!(
+            o.status.success(),
+            "{}\n{}",
+            text(&o.stdout),
+            text(&o.stderr)
+        );
+        json(&o)["bake"].as_str().unwrap_or_default().to_string()
+    };
+    let first = shot(false);
+    if gpu_missing(&first) {
+        return;
+    }
+    assert_eq!(json(&first)["bake"], "baked");
+    assert_eq!(baked(false), "up to date");
+    std::fs::write(dir.join("assets/manifest.toml"), "version = 1\n# edited\n").unwrap();
+    assert_eq!(baked(false), "baked", "a master changed");
+    assert_eq!(baked(false), "up to date");
+    assert_eq!(baked(true), "baked", "TRINO_BAKE=full bakes it all");
+}

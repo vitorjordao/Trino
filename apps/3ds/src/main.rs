@@ -758,6 +758,25 @@ mod n3ds {
                             if let Err(e) = anim {
                                 fail(format!("{e}"));
                             }
+                            // The demo story (issue #380), its groups in and
+                            // out; its golden is the top screen and the
+                            // captions' touch screen.
+                            runtime::log("TRINO_STEP:story\n");
+                            let mut host = GroupHost {
+                                renderer: &mut *renderer,
+                                audio: &mut *audio,
+                                platform: &mut *platform,
+                            };
+                            let story = castle64::story_check::run(&mut host)
+                                .and_then(|_| castle64::story_check::golden(&mut host));
+                            match story {
+                                Ok(()) => {
+                                    renderer.dump_framebuffer();
+                                    renderer.dump_framebuffer_bottom();
+                                    castle64::story_check::release(platform);
+                                }
+                                Err(e) => fail(format!("{e}")),
+                            }
                             // The whole run's streaming: castle64's music
                             // played through every step above.
                             let s = trino_core::Audio::audio_stats(audio);
@@ -771,7 +790,7 @@ mod n3ds {
                                 s.streamed_frames,
                                 runtime::now_us() / 1000
                             ));
-                            if anim.is_ok() {
+                            if anim.is_ok() && story.is_ok() {
                                 runtime::log("TRINO_TEST_PASS\n");
                             }
                         }

@@ -684,6 +684,7 @@ impl Project {
                 "examples",
                 "assets",
                 "ui",
+                "stories",
                 "apps",
                 "crates/platform-n64",
                 "crates/platform-3ds",
@@ -794,7 +795,7 @@ impl Project {
         let web_files = inside("files", web.files)?;
         let web_title = web.page_title.unwrap_or_else(|| f.project.title.clone());
         let watch = f.test.watch.clone().unwrap_or_else(|| {
-            ["game", "n64", "n3ds", "3ds", "assets", "ui"]
+            ["game", "n64", "n3ds", "3ds", "assets", "ui", "stories"]
                 .iter()
                 .filter(|d| root.join(d).is_dir())
                 .map(|d| d.to_string())

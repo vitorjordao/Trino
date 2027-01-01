@@ -58,6 +58,8 @@ pub struct GroupLoader {
     /// Group handle → name (bundle file, messages).
     names: HashMap<GroupId, String>,
     current: Option<(GroupId, BundleLoad)>,
+    /// Loads set aside for one asked first, as far as they got.
+    parked: Vec<(GroupId, BundleLoad)>,
     /// Workers that decode a bundle's entries (the renderer's precompile
     /// budget: `TRINO_THREADS`, else all CPUs but one).
     threads: u32,
@@ -99,6 +101,7 @@ impl GroupLoader {
             target: crate::sprite_platform(renderer),
             names,
             current: None,
+            parked: Vec::new(),
             threads: renderer.precompile_threads(),
             held_by: HashMap::new(),
             held: HashMap::new(),
@@ -162,14 +165,23 @@ impl GroupLoader {
             if self.current.as_ref().is_some_and(|(c, _)| *c == g) {
                 self.current = None;
             }
+            self.parked.retain(|(c, _)| *c != g);
             self.release(g, renderer, audio, platform);
         }
         let start = Instant::now();
         loop {
+            let next = platform.groups_mut().current_load();
+            if let Some(c) = self.current.take_if(|(c, _)| Some(*c) != next) {
+                self.parked.push(c);
+            }
             if self.current.is_none() {
-                let Some(g) = platform.groups_mut().current_load() else {
+                let Some(g) = next else {
                     break;
                 };
+                if let Some(i) = self.parked.iter().position(|(c, _)| *c == g) {
+                    self.current = Some(self.parked.swap_remove(i));
+                    continue;
+                }
                 match self.open(g, platform) {
                     Ok(b) => self.current = Some((g, b)),
                     Err(e) => {

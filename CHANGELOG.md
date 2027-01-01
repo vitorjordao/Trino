@@ -332,6 +332,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
+  `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
+  `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
+  check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
+- **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
+  was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
 - **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
   `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
   shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold.

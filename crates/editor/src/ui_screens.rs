@@ -1038,7 +1038,7 @@ impl std::ops::Drop for UiPreview {
 }
 
 /// The renderer's picture as egui textures: sampled whole-pixel, smoothed.
-fn register(rs: &RenderState, renderer: &PcRenderer) -> [egui::TextureId; 2] {
+pub(crate) fn register(rs: &RenderState, renderer: &PcRenderer) -> [egui::TextureId; 2] {
     let mut r = rs.renderer.write();
     [wgpu::FilterMode::Nearest, wgpu::FilterMode::Linear]
         .map(|f| r.register_native_texture(&rs.device, renderer.offscreen_view(), f))

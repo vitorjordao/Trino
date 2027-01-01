@@ -866,7 +866,7 @@ fn what_an_entity_carries_is_checked_wherever_it_is() {
 /// `scene check` warns, once, in the file that says it.
 #[test]
 fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
-    use trino_asset_pipeline::model::bake_scene_with_bounds;
+    use trino_asset_pipeline::model::bake_scene_with_facts;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     std::fs::create_dir_all(root.join("assets")).unwrap();
@@ -881,8 +881,7 @@ fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
     let baked = || {
         let at = root.join("assets");
         let file = "scenes/s.scene.ron";
-        let (bounds, submeshes) = Default::default();
-        bake_scene_with_bounds(&at, file, bounds, submeshes, trino_scene::Target::Pc).unwrap()
+        bake_scene_with_facts(&at, file, Default::default(), trino_scene::Target::Pc).unwrap()
     };
     write(root, "scenes/s.scene.ron", &scene("post", ""));
     let plain = baked();
@@ -917,10 +916,9 @@ fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
     let new = scene("post", over).replace("version: 9", "version: 16");
     write(root, "scenes/s.scene.ron", &new);
     let at = root.join("assets");
-    let e = bake_scene_with_bounds(
+    let e = bake_scene_with_facts(
         &at,
         "scenes/s.scene.ron",
-        Default::default(),
         Default::default(),
         trino_scene::Target::Pc,
     );

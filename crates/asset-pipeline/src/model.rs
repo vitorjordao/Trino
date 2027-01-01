@@ -433,6 +433,11 @@ pub struct MeshData {
     /// Per-vertex welded smooth normals (`[nx, ny, nz]` snorm `i8`) -> `TOON`
     /// with `TOON_FLAG_NORMALS` (PC and Web only, opt-in `outline_normals`).
     pub toon_normals: Vec<[i8; 3]>,
+    /// What a generated level of detail may take away at each vertex (glTF
+    /// `_LOD`, issue #376): 0 as the rest, up to 1 protected (1: it stays),
+    /// less than 0 first of all. Empty = no attribute. The bake's alone,
+    /// never in the TMDL.
+    pub lod_priority: Vec<f32>,
 }
 
 /// One submesh of a [`MeshData`]: the triangles of one material.
@@ -591,6 +596,7 @@ impl MeshData {
         permute(&mut self.slots, &order);
         permute(&mut self.toon_attrs, &order);
         permute(&mut self.toon_normals, &order);
+        permute(&mut self.lod_priority, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
@@ -1466,6 +1472,9 @@ pub struct ModelOptions {
     /// Optional baked inverted-hull outline shell appended as ordinary
     /// triangles on console bakes (N64 / 3DS, issue #400).
     pub outline_hull: Option<OutlineHullDecl>,
+    /// Bake a level of detail instead of the mesh itself (`lods`, issue
+    /// #376): the mesh simplified within an error in metres.
+    pub simplify: Option<crate::simplify::SimplifyOptions>,
 }
 
 /// Console baked inverted-hull outline (`[models.*] outline_hull`, issue #400).
@@ -1506,6 +1515,7 @@ impl Default for ModelOptions {
             write_toon: true,
             outline_normals: false,
             outline_hull: None,
+            simplify: None,
         }
     }
 }
@@ -1636,6 +1646,16 @@ pub fn bake_model_tmdl(path: &Path) -> Result<Vec<u8>, String> {
 /// Convert a model master (`.gltf`/`.glb`, or a `.prim.ron` placeholder)
 /// into a TMDL blob.
 pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
+    bake_model_measured(path, opts).map(|(blob, _)| blob)
+}
+
+/// [`bake_model`], and for a generated level of detail
+/// ([`ModelOptions::simplify`]) how far it is from the full mesh, in metres
+/// ([`crate::simplify`]).
+pub fn bake_model_measured(
+    path: &Path,
+    opts: &ModelOptions,
+) -> Result<(Vec<u8>, Option<f32>), String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let name = path
         .file_name()
@@ -1658,10 +1678,6 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
     if let Some(ao) = &opts.ao {
         crate::ao::bake_vertex_ao(&mut data, ao);
     }
-    if let Some(blob) = &opts.grading {
-        let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
-        crate::lut::grade_mesh(&mut data, &lut);
-    }
     data.texture = opts
         .texture
         .as_deref()
@@ -1671,6 +1687,18 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
     let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
     if data.texture.is_none() && !ranged {
         data.uvs.clear();
+    }
+    // A level is cut from the full mesh with its occlusion, and before what
+    // is made of the vertices that are left (a graded color, an outline).
+    let mut error = None;
+    if let Some(level) = &opts.simplify {
+        let made = crate::simplify::simplify(&data, level);
+        data = made.mesh;
+        error = Some(made.error);
+    }
+    if let Some(blob) = &opts.grading {
+        let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
+        crate::lut::grade_mesh(&mut data, &lut);
     }
     data.anim_compression = opts.anim_compression;
     data.joint_bounds = opts.joint_bounds;
@@ -1684,7 +1712,7 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         data.toon_attrs.clear();
         data.toon_normals.clear();
     }
-    data.encode().map_err(|e| err(&e))
+    Ok((data.encode().map_err(|e| err(&e))?, error))
 }
 
 /// A master's triangles as the bake reads them (glTF node transforms
@@ -2279,6 +2307,76 @@ fn read_toon_scalar<'s>(
     out.ok_or_else(|| format!("`_{extra}` accessor has no readable data"))
 }
 
+/// Read an optional per-vertex float scalar custom attribute (`_LOD`,
+/// issue #376) for bake-time LOD simplification priority. Returns `None`
+/// when absent.
+fn read_lod_priority<'s>(
+    primitive: &gltf::Primitive,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+) -> Result<Option<Vec<f32>>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras("LOD".into())) else {
+        return Ok(None);
+    };
+    if acc.dimensions() != Dimensions::Scalar {
+        return Err("`_LOD` must be a SCALAR attribute".into());
+    }
+    if acc.count() != count {
+        return Err(format!(
+            "`_LOD` has {} values for {count} vertices",
+            acc.count()
+        ));
+    }
+    let normalized = acc.normalized();
+    let out: Option<Vec<f32>> = match acc.data_type() {
+        DataType::F32 => Iter::<f32>::new(acc, buf).map(|it| it.collect()),
+        DataType::U8 => Iter::<u8>::new(acc, buf).map(|it| {
+            it.map(|v| {
+                if normalized {
+                    v as f32 / 255.0
+                } else {
+                    v as f32
+                }
+            })
+            .collect()
+        }),
+        DataType::U16 => Iter::<u16>::new(acc, buf).map(|it| {
+            it.map(|v| {
+                if normalized {
+                    v as f32 / 65535.0
+                } else {
+                    v as f32
+                }
+            })
+            .collect()
+        }),
+        DataType::I8 => Iter::<i8>::new(acc, buf).map(|it| {
+            it.map(|v| {
+                if normalized {
+                    (v as f32 / 127.0).max(-1.0)
+                } else {
+                    v as f32
+                }
+            })
+            .collect()
+        }),
+        DataType::I16 => Iter::<i16>::new(acc, buf).map(|it| {
+            it.map(|v| {
+                if normalized {
+                    (v as f32 / 32767.0).max(-1.0)
+                } else {
+                    v as f32
+                }
+            })
+            .collect()
+        }),
+        DataType::U32 => Iter::<u32>::new(acc, buf).map(|it| it.map(|v| v as f32).collect()),
+    };
+    out.ok_or_else(|| "`_LOD` accessor has no readable data".to_string())
+        .map(Some)
+}
+
 fn node_trs(node: &gltf::Node) -> Trs {
     let (t, r, s) = node.transform().decomposed();
     Trs { t, r, s }
@@ -2536,6 +2634,8 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .map_err(|e| err(&e))?;
             let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
                 .map_err(|e| err(&e))?;
+            let prim_lod =
+                read_lod_priority(&primitive, buf, prim_pos.len()).map_err(|e| err(&e))?;
 
             // Joint per vertex.
             if rigged {
@@ -2620,6 +2720,15 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
             data.slots.extend(prim_slots);
             data.toon_attrs
                 .extend(prim_ramp.into_iter().zip(prim_line).map(|(r, l)| [r, l]));
+            if let Some(lod_p) = prim_lod {
+                if data.lod_priority.len() < base as usize {
+                    data.lod_priority.resize(base as usize, 0.0);
+                }
+                data.lod_priority.extend(lod_p);
+            } else if !data.lod_priority.is_empty() {
+                data.lod_priority
+                    .extend(std::iter::repeat_n(0.0, prim_pos.len()));
+            }
             if prim_uv.len() == prim_pos.len() {
                 data.uvs.extend(prim_uv);
             } else {
@@ -2892,17 +3001,15 @@ pub fn bake_scene_for(
     file: &str,
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
-    let (bounds, submeshes) = manifest_model_facts(assets_root);
-    bake_scene_with_bounds(assets_root, file, bounds, submeshes, target)
+    bake_scene_with_facts(assets_root, file, manifest_model_facts(assets_root), target)
 }
 
-/// [`bake_scene`] with model bounds and submesh counts the caller already has
-/// (the bake loop collects them while baking models — no second model bake).
-pub fn bake_scene_with_bounds(
+/// [`bake_scene`] with what the caller already knows of the models (the bake
+/// loop collects it while baking them — no second model bake).
+pub fn bake_scene_with_facts(
     assets_root: &Path,
     file: &str,
-    bounds: ModelBoundsMap,
-    submeshes: SubmeshCounts,
+    facts: ModelFacts,
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
@@ -2911,8 +3018,7 @@ pub fn bake_scene_with_bounds(
     if let Some(e) = lib.errors.first() {
         return Err(format!("scene `{file}`: library error: {e}"));
     }
-    lib.model_bounds = bounds;
-    lib.model_submeshes = submeshes;
+    facts.fill(&mut lib);
     lib.impostors = crate::impostor::baked(assets_root);
     let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
     if let Some(w) = warnings.first() {
@@ -2942,7 +3048,7 @@ pub fn bake_console_scene(
     if let Some(e) = lib.errors.first() {
         return Err(format!("scene `{}`: library error: {e}", decl.file));
     }
-    (lib.model_bounds, lib.model_submeshes) = manifest_model_facts(assets_root);
+    manifest_model_facts(assets_root).fill(&mut lib);
     lib.impostors = crate::impostor::baked(assets_root);
     let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
     let file = &decl.file;
@@ -2996,7 +3102,12 @@ pub fn tmdl_bounds(blob: &[u8]) -> Option<([f32; 3], [f32; 3])> {
 /// — what `Auto` scene colliders use. Models that fail to bake are skipped
 /// (the bake itself reports them).
 pub fn manifest_model_bounds(assets_root: &Path) -> ModelBoundsMap {
-    manifest_model_facts(assets_root).0
+    manifest_model_facts(assets_root).bounds
+}
+
+/// The triangles of a baked TMDL blob.
+pub fn tmdl_tris(blob: &[u8]) -> usize {
+    trino_core::render3d::Mesh::from_tmdl(blob).map_or(0, |mesh| mesh.index_count / 3)
 }
 
 /// `models/<name>` to the bind-pose box `(min, max)`.
@@ -3004,32 +3115,116 @@ pub type ModelBoundsMap = std::collections::BTreeMap<String, ([f32; 3], [f32; 3]
 /// `models/<name>` to its submesh count (models with ranges only).
 pub type SubmeshCounts = std::collections::BTreeMap<String, usize>;
 
-/// [`manifest_model_bounds`] and, for each model with submeshes (TMDL
-/// `SUBM`, issue #177), how many it has (`models/<name>` to the count; a
-/// model drawn as one batch is not listed): what `scene check` and the scene
-/// bakers compare a scene's `materials` against.
-pub fn manifest_model_facts(assets_root: &Path) -> (ModelBoundsMap, SubmeshCounts) {
-    let mut bounds = std::collections::BTreeMap::new();
-    let mut submeshes = std::collections::BTreeMap::new();
-    let Ok(manifest) = crate::Manifest::load(&assets_root.join("manifest.toml")) else {
-        return (bounds, submeshes);
-    };
-    for (name, decl) in &manifest.models {
-        let Ok(source) = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file) else {
-            continue;
-        };
-        let Ok(blob) = bake_model(&source, &decl.options()) else {
-            continue;
-        };
-        if let Some(b) = tmdl_bounds(&blob) {
-            bounds.insert(format!("models/{name}"), b);
+/// What the baked models tell a scene (`trino_scene::Library`): what `scene
+/// check` and the scene bakers compare a scene with.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelFacts {
+    /// The boxes of `Auto` colliders.
+    pub bounds: ModelBoundsMap,
+    /// For each model with submeshes (TMDL `SUBM`, issue #177), how many.
+    pub submeshes: SubmeshCounts,
+    /// The levels the bake made of each model with `lods` (issue #376),
+    /// nearest first: what `lod: Auto` draws.
+    pub lods: std::collections::BTreeMap<String, Vec<trino_scene::ModelLod>>,
+    tris: std::collections::BTreeMap<String, usize>,
+    /// A level to the model it is of and its error.
+    levels: std::collections::BTreeMap<String, (String, f32)>,
+}
+
+impl ModelFacts {
+    /// Note what the bake of `logical` made.
+    pub(crate) fn add(
+        &mut self,
+        logical: &str,
+        decl: &crate::manifest::ModelDecl,
+        made: &crate::record::UnitBake,
+    ) {
+        if let Some(b) = made.bounds {
+            self.bounds.insert(logical.into(), b);
         }
-        let count = tmdl_submeshes(&blob);
-        if count > 0 {
-            submeshes.insert(format!("models/{name}"), count);
+        if made.submeshes > 0 {
+            self.submeshes.insert(logical.into(), made.submeshes);
+        }
+        self.tris.insert(logical.into(), made.tris);
+        if let (Some(g), Some(error)) = (&decl.generated, made.lod_error) {
+            let of = format!("models/{}", g.of);
+            self.lods
+                .entry(of.clone())
+                .or_default()
+                .push(trino_scene::ModelLod {
+                    path: logical.into(),
+                    error,
+                    tris: made.tris,
+                });
+            self.levels.insert(logical.into(), (of, error));
         }
     }
-    (bounds, submeshes)
+
+    /// Once every model is in: the levels in their order, without those not
+    /// worth drawing ([`useful_levels`]).
+    pub(crate) fn settle(&mut self) {
+        for (of, levels) in &mut self.lods {
+            let full = self.tris.get(of).copied().unwrap_or(usize::MAX);
+            *levels = useful_levels(full, std::mem::take(levels));
+        }
+    }
+
+    /// The model `logical` is a generated level of, and its error in metres.
+    pub(crate) fn level(&self, logical: &str) -> Option<(&str, f32)> {
+        self.levels.get(logical).map(|(of, e)| (of.as_str(), *e))
+    }
+
+    /// Hand it to a scene's library.
+    pub fn fill(self, lib: &mut trino_scene::Library) {
+        lib.model_bounds = self.bounds;
+        lib.model_submeshes = self.submeshes;
+        lib.model_lods = self.lods;
+    }
+}
+
+/// The generated levels a scene draws: each with fewer triangles than what
+/// is drawn before it (`full` for the first), and farther than it. A level
+/// another reaches with as small an error is left out.
+pub fn useful_levels(
+    full: usize,
+    mut levels: Vec<trino_scene::ModelLod>,
+) -> Vec<trino_scene::ModelLod> {
+    levels.sort_by(|a, b| a.error.total_cmp(&b.error).then(b.tris.cmp(&a.tris)));
+    let mut out: Vec<trino_scene::ModelLod> = Vec::new();
+    for l in levels {
+        if l.tris >= out.last().map_or(full, |p| p.tris) {
+            continue;
+        }
+        // No farther than the one before, and lighter.
+        if out.last().is_some_and(|p| p.error >= l.error) {
+            out.pop();
+        }
+        out.push(l);
+    }
+    out
+}
+
+/// [`ModelFacts`] of every model in `<assets_root>/manifest.toml`, baked as
+/// the PC's. Models that fail to bake are skipped (the bake itself reports
+/// them).
+pub fn manifest_model_facts(assets_root: &Path) -> ModelFacts {
+    let mut facts = ModelFacts::default();
+    let Ok(manifest) = crate::Manifest::load(&assets_root.join("manifest.toml")) else {
+        return facts;
+    };
+    let models: Vec<_> = manifest.models.iter().collect();
+    let baked = crate::par::map_ordered(crate::par::default_threads(), &models, |(_, decl)| {
+        let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file).ok()?;
+        let (blob, lod_error) = bake_model_measured(&source, &decl.options()).ok()?;
+        Some(crate::record::UnitBake::of_model(&blob, lod_error))
+    });
+    for ((name, decl), made) in models.into_iter().zip(baked) {
+        if let Some(made) = made {
+            facts.add(&format!("models/{name}"), decl, &made);
+        }
+    }
+    facts.settle();
+    facts
 }
 
 #[cfg(test)]

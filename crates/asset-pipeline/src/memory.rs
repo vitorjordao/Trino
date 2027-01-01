@@ -22,7 +22,6 @@
 //! game = "256K"
 //! ```
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -381,8 +380,7 @@ pub fn plan_of_the_rest(
             add(&logical, kind, MemoryCategory::Audio, bytes);
         }
     }
-    let mut bounds = BTreeMap::new();
-    let mut submeshes = BTreeMap::new();
+    let mut facts = crate::model::ModelFacts::default();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
         // Not in this build, or only on the other tier.
@@ -392,17 +390,17 @@ pub fn plan_of_the_rest(
             Some(_) => {}
         }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let blob = crate::bake_model(&source, &decl.options_for(platform, name))
+        let opts = decl.options_for(platform, name);
+        let (blob, lod_error) = crate::model::bake_model_measured(&source, &opts)
             .map_err(|e| format!("`{logical}`: {e}"))?;
-        if let Some(b) = crate::model::tmdl_bounds(&blob) {
-            bounds.insert(logical.clone(), b);
-        }
-        let ranges = crate::model::tmdl_submeshes(&blob);
-        if ranges > 0 {
-            submeshes.insert(logical.clone(), ranges);
-        }
+        facts.add(
+            &logical,
+            decl,
+            &crate::record::UnitBake::of_model(&blob, lod_error),
+        );
         add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
     }
+    facts.settle();
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
@@ -427,13 +425,7 @@ pub fn plan_of_the_rest(
     }
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
-        match crate::model::bake_scene_with_bounds(
-            assets_root,
-            &decl.file,
-            bounds.clone(),
-            submeshes.clone(),
-            target,
-        ) {
+        match crate::model::bake_scene_with_facts(assets_root, &decl.file, facts.clone(), target) {
             Ok(blob) => add(&logical, "blob", MemoryCategory::Data, blob.len() as u64),
             Err(why) => unbaked.push((decl.file.clone(), why)),
         }

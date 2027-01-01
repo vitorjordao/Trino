@@ -1,0 +1,93 @@
+//! What the bake made of a model's `lods` (issue #376, ADR 0132), for `cargo
+//! xtask model inspect` and the editor: each level's triangles, how far it is
+//! from the full mesh, and from where each platform draws it.
+
+use std::path::Path;
+
+use trino_scene::{ModelLod, Target};
+
+use crate::model::{bake_model_measured, tmdl_bounds, tmdl_tris, useful_levels};
+
+/// The platforms a level's start is told for.
+pub const PLATFORMS: [Target; 4] = [Target::Pc, Target::Web, Target::N3ds, Target::N64];
+
+/// One level the manifest asks for, as it came out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelReport {
+    /// `models/<name>.lod1`.
+    pub path: String,
+    /// The most the manifest lets it differ, metres.
+    pub allowed: f32,
+    /// How much it does, metres.
+    pub error: f32,
+    pub tris: usize,
+    pub verts: usize,
+    /// Of its TMDL.
+    pub bytes: usize,
+    /// Whether `lod: Auto` draws it: a level no lighter than the one before
+    /// it is baked and never drawn.
+    pub drawn: bool,
+    /// From where, for an object at its own size ([`starts`]).
+    pub starts: [(Target, f32); 4],
+}
+
+/// From how far each platform draws a level `error` metres from its model,
+/// whose box is `bounds`: at the model's own size, 60 degrees of view and one
+/// pixel of error, in the lines its screen has (1080 on the PC and the Web).
+pub fn starts(error: f32, bounds: &trino_scene::ModelBounds) -> [(Target, f32); 4] {
+    let pc = trino_core::Vec2::new(1920.0, trino_core::scene::LOD_LINES);
+    PLATFORMS.map(|t| {
+        let lines = trino_scene::budget::screen_of(t, pc).y;
+        (t, trino_scene::auto_start(error, bounds, lines))
+    })
+}
+
+/// The levels of `models/<name>` as the manifest at `assets_root` declares
+/// them, baked for the PC. Empty for a model without `lods`.
+pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String> {
+    let manifest = crate::Manifest::load(&assets_root.join("manifest.toml"))?;
+    let Some(decl) = manifest.models.get(name) else {
+        return Ok(Vec::new());
+    };
+    let of_it: Vec<_> = manifest
+        .models
+        .iter()
+        .filter_map(|(n, d)| Some((n, d, d.generated.as_ref().filter(|g| g.of == name)?)))
+        .collect();
+    if of_it.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file)?;
+    let (full, _) = bake_model_measured(&source, &decl.options())?;
+    let bounds = tmdl_bounds(&full).ok_or_else(|| format!("models/{name} has no box"))?;
+    let threads = crate::par::default_threads();
+    let baked = crate::par::map_ordered(threads, &of_it, |(_, d, _)| {
+        bake_model_measured(&source, &d.options())
+    });
+    let mut out = Vec::with_capacity(of_it.len());
+    for ((level, _, asked), blob) in of_it.iter().zip(baked) {
+        let (blob, error) = blob?;
+        let error = error.unwrap_or(asked.error);
+        out.push(LevelReport {
+            path: format!("models/{level}"),
+            allowed: asked.error,
+            error,
+            tris: tmdl_tris(&blob),
+            verts: trino_core::render3d::Mesh::from_tmdl(&blob).map_or(0, |m| m.vertex_count),
+            bytes: blob.len(),
+            drawn: false,
+            starts: starts(error, &bounds),
+        });
+    }
+    let all = out.iter().map(|l| ModelLod {
+        path: l.path.clone(),
+        error: l.error,
+        tris: l.tris,
+    });
+    let used = useful_levels(tmdl_tris(&full), all.collect());
+    for l in &mut out {
+        l.drawn = used.iter().any(|u| u.path == l.path);
+    }
+    out.sort_by(|a, b| a.allowed.total_cmp(&b.allowed));
+    Ok(out)
+}

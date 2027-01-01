@@ -39,6 +39,7 @@ pub mod i18n;
 pub mod impostor;
 pub mod intake;
 pub mod loader;
+pub mod lods;
 pub mod lut;
 pub mod lz4;
 pub mod manifest;
@@ -58,6 +59,7 @@ pub mod saves;
 pub mod scene_check;
 pub mod services;
 pub mod ship;
+pub mod simplify;
 pub mod springs;
 pub mod stamp;
 pub mod texture;
@@ -78,8 +80,8 @@ pub use font::{BakedFont, FontDecl, bake_font};
 pub use groups::{BundleBuilder, Compression, GroupDecl};
 pub use loader::{
     AssetError, BundleLoad, CompressedSprite, LoadedAssets, LoadedBlob, LoadedFont, LoadedModel,
-    LoadedSound, LoadedSprite, load_boot, load_boot_report, load_dir, load_dir_report, parse_baked,
-    texture_formats,
+    LoadedSound, LoadedSprite, generated_lods, load_boot, load_boot_report, load_dir,
+    load_dir_report, parse_baked, texture_formats,
 };
 pub use manifest::{Manifest, Platform};
 pub use model::{

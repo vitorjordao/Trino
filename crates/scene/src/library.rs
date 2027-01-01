@@ -18,6 +18,17 @@ pub const PREFAB_EXT: &str = ".prefab.ron";
 /// [`Library::load`] leaves it empty.
 pub type ModelBounds = ([f32; 3], [f32; 3]);
 
+/// A level of detail the bake made of a model (the manifest's `lods`, issue
+/// #376): what `lod: Auto` draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelLod {
+    /// `models/<name>.lod1`.
+    pub path: String,
+    /// How far it is from the full mesh, in the model's metres.
+    pub error: f32,
+    pub tris: usize,
+}
+
 /// What is known of a prefab that is another one plus overrides (issue #334),
 /// besides its tree.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,6 +56,10 @@ pub struct Library {
     /// models; with no bounds known the check that an entity's `materials` has one
     /// entry per submesh is skipped.
     pub model_submeshes: BTreeMap<String, usize>,
+    /// `models/<name>` -> the levels of detail the bake made of it, nearest
+    /// first (issue #376). Filled with `model_bounds`; with no bounds known an
+    /// `Auto` chain is not checked and has no level.
+    pub model_lods: BTreeMap<String, Vec<ModelLod>>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the

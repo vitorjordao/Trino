@@ -8,6 +8,9 @@
 //!
 //! Evidence: `target/evidence/liquid/`. GPU-gated like the goldens.
 
+#[path = "common/surface_ref.rs"]
+mod surface_ref;
+
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -39,7 +42,9 @@ const CLEAR: Color = Color::rgb(10, 20, 30);
 
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
     static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GPU.lock().unwrap_or_else(|e| e.into_inner())
+    let held = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    surface_ref::exact_filters();
+    held
 }
 
 /// Whether the last renderer drew on Mesa's software rasterizer

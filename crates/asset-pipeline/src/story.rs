@@ -5,7 +5,7 @@
 //! images carry it. A game reads it with
 //! [`StoryBlob`](trino_core::story::StoryBlob).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use trino_core::story::{
     CAPTION_MAX_HEIGHT, StoryCamera, StoryLayer, caption_box, caption_line_height, caption_lines,
@@ -260,6 +260,10 @@ pub fn check(root: &Path, manifest: &Manifest, file: &Path, platforms: &[Platfor
     out.name = def.name.clone();
     out.panels = def.panels.len();
     let mut issues = Issues(Vec::new());
+    if let Some(other) = namesake(root, file, &def.name) {
+        let other = other.file_name().unwrap_or_default().to_string_lossy();
+        issues.error(format!("{STORY_DIR}/{other} is also named {}", def.name));
+    }
     for m in validate(&def) {
         issues.error(m);
     }
@@ -320,6 +324,21 @@ pub fn check(root: &Path, manifest: &Manifest, file: &Path, platforms: &[Platfor
     }
     out.issues = issues.0;
     out
+}
+
+/// Another of the project's stories called `name`, when `file` is one of
+/// them (the bake takes one story a name).
+fn namesake(root: &Path, file: &Path, name: &str) -> Option<PathBuf> {
+    let this = file.canonicalize().ok()?;
+    let (own, others): (Vec<_>, Vec<_>) = story_files(root)
+        .into_iter()
+        .partition(|p| p.canonicalize().is_ok_and(|c| c == this));
+    if own.is_empty() {
+        return None;
+    }
+    others
+        .into_iter()
+        .find(|p| StoryDef::load(p).is_ok_and(|d| d.name == name))
 }
 
 struct Issues(Vec<Issue>);

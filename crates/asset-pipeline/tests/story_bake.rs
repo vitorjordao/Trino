@@ -34,6 +34,14 @@ fn two_stories_of_one_name_are_refused_and_one_bakes_past_a_broken_one() {
     let manifest = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
     let error = story::bake(&root, &manifest, Platform::Pc).unwrap_err();
     assert!(error.contains("already named same"), "{error}");
+    let a = root.join("stories/a.story.ron");
+    let checked = story::check(&root, &manifest, &a, &[Platform::Pc]);
+    let said: Vec<_> = checked.issues.iter().map(|i| &i.message).collect();
+    assert!(
+        said.iter()
+            .any(|m| *m == "stories/b.story.ron is also named same"),
+        "{said:?}"
+    );
 
     std::fs::write(root.join("stories/b.story.ron"), "(panels: 3)").unwrap();
     assert!(story::bake(&root, &manifest, Platform::Pc).is_err());

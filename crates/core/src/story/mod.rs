@@ -54,6 +54,9 @@ pub use tsto::{
 
 use crate::platform::{BlobId, Platform};
 
+/// The longest name a story has, in bytes: what [`StoryBlob::new`] takes.
+pub const MAX_NAME: usize = 56;
+
 /// A story baked into a blob (`stories/<name>`), parsed once and again when
 /// the platform hands out new bytes (the PC's live reload).
 pub struct StoryBlob {
@@ -78,7 +81,7 @@ impl StoryBlob {
     /// The blob of `stories/<name>`.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn new(name: &str) -> StoryBlob {
-        let mut path = crate::text::TextBuf::<64>::new();
+        let mut path = crate::text::TextBuf::<{ "stories/".len() + MAX_NAME }>::new();
         let _ = core::fmt::Write::write_fmt(&mut path, format_args!("stories/{name}"));
         StoryBlob::from_id(BlobId::from_path(path.as_str()))
     }

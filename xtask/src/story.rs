@@ -465,7 +465,21 @@ fn play(project: &Project, name: &str, opts: &Opts, json: bool) -> Result<bool, 
         if let Some(l) = &opts.lang {
             cmd.env("TRINO_LANG", l);
         }
+        if json {
+            // Cargo's and the game's lines go with the other messages.
+            cmd.stdout(std::io::stderr());
+        }
         let status = cmd.status().map_err(|e| format!("cargo run: {e}"))?;
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "story": def.name,
+                    "played": status.success(),
+                }))
+                .unwrap()
+            );
+        }
         return Ok(status.success());
     }
     let family = opts.platform.unwrap_or(Family::Pc);

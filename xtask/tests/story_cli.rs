@@ -232,6 +232,28 @@ fn a_panel_that_waits_for_a_without_a_camera_is_not_previewed_black() {
     assert!(lit * 2 > all, "{lit} of {all} pixels show the picture");
 }
 
+// A script stands in for cargo, which would open the game's window.
+#[cfg(unix)]
+#[test]
+fn play_in_a_window_with_json_prints_only_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = root().join("target/story-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cargo = dir.join("noisy-cargo.sh");
+    std::fs::write(&cargo, "#!/bin/sh\necho the game says hello\n").unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["story", "play", "lamplighter", "--json"])
+        .current_dir(root())
+        .env_remove("TRINO_PROJECT")
+        .env("CARGO", &cargo)
+        .output()
+        .expect("spawn xtask");
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(json(&o)["played"], true);
+    assert!(text(&o.stderr).contains("the game says hello"));
+}
+
 #[test]
 fn reduced_motion_draws_one_picture_all_panel_long() {
     let shot = |at: &str, reduce: bool, name: &str| {

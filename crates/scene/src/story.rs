@@ -318,6 +318,13 @@ pub fn validate(def: &StoryDef) -> Vec<String> {
             def.panels.len()
         ));
     }
+    if def.name.len() > trino_core::story::MAX_NAME {
+        out.push(format!(
+            "name `{}` is over {} bytes",
+            def.name,
+            trino_core::story::MAX_NAME
+        ));
+    }
     if !def.font.starts_with("fonts/") {
         out.push(format!("font `{}` is not `fonts/<name>`", def.font));
     }

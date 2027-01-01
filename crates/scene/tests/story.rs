@@ -581,3 +581,31 @@ fn a_voice_in_another_language_always_shows_the_caption() {
     let story = Story::parse(&bytes).unwrap();
     assert!(!shows(0, "es-ES", &story) && shows(0, "en-US", &story));
 }
+
+struct OneBlob(trino_core::BlobId, &'static [u8]);
+
+impl Platform for OneBlob {
+    fn now_micros(&self) -> u64 {
+        0
+    }
+    fn log(&self, _: &str) {}
+    fn blob(&self, id: trino_core::BlobId) -> Option<&'static [u8]> {
+        (id == self.0).then_some(self.1)
+    }
+}
+
+#[test]
+fn a_name_a_game_cannot_ask_for_is_refused() {
+    let mut def = StoryDef::from_ron(STORY).unwrap();
+    def.name = "n".repeat(trino_core::story::MAX_NAME);
+    assert_eq!(validate(&def), Vec::<String>::new());
+    let bytes: &'static [u8] = Box::leak(bake(&def, Family::Pc).into_boxed_slice());
+    let platform = OneBlob(
+        trino_core::BlobId::from_path(&format!("stories/{}", def.name)),
+        bytes,
+    );
+    let mut blob = trino_core::story::StoryBlob::new(&def.name);
+    assert!(blob.get(&platform).is_some());
+    def.name.push('n');
+    assert!(validate(&def).iter().any(|m| m.contains("over 56 bytes")));
+}

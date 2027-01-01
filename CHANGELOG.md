@@ -271,6 +271,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
+  `TRINO_VIEW=normals` in any game on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
+  with no display, and View › Surface view in the editor with the value under the pointer. A game that
+  picks LOD levels by itself says each draw's with `Renderer::set_draw_lod` to have them in the `lod` view;
+  scenes, `EntityStore` and impostors do. Nothing changes while none is on.
+- **A material at its real size in the editor** (ADR 0119 §6): on a plane, a cylinder, a sphere and an
+  outside corner, beside a figure of 1.8 m and a rule, in the scene's light and in the consoles' looks.
+- **`scene shot` draws impostors** at the distances where a scene shows them; it left them out before.
+
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the
   cells of portals, in one undo step, with the count in the log. An edit that would change what a

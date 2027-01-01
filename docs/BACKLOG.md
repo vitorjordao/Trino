@@ -346,6 +346,17 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — debug views and a material's preview at its real size (2027-01-01, GitHub #362, ADR 0119)
+
+| What | Where it is checked |
+|---|---|
+| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before |
+| `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
+| The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
+
+Left for the issues that bring them: `density` (#363), a surface's own occlusion (#365), `steps` (#366), the
+dirt and index channels of `masks` (#367).
+
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 
 | What | Where it is checked |

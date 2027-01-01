@@ -626,6 +626,12 @@ A file given by path is baked with default options, a `models/<name>` with the m
 that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
 `scene shot --time <seconds>` draws a scene's clips at the same moment.
 
+**What a surface is made of:** `cargo xtask scene shot <scene.ron> --view <view> [--range near,far] [--probe x,y].. [--json]`
+draws the scene under a debug view (`base`, `normals`, `depth`, `gloss`, `metal`, `occlusion`, `masks`,
+`lod`, `batches`, `overdraw`, `wire`; [ADR 0119](adr/0119-debug-views.md)). `--range` is the depth's, in
+meters. `--json` has the legend and, for each `--probe` pixel, `value` (the view's numbers) and `text`.
+On the N64 and the 3DS there are `base`, `masks`, `lod` and `wire`.
+
 **Intake for outside models (issue #403):** `cargo xtask model intake <file.glb> [--as prop|character] [--height <metres>] [--json]`
 measures a downloaded or generated model without touching the file or the repository: size, axis,
 scale, triangles, islands, open borders, inner faces, doubled faces, slivers (after welding),

@@ -180,6 +180,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0115](adr/0115-toon-ramp-and-hull-outline.md) | Toon look: bands of light and hull outlines along smooth normals on PC and Web (TMDL `TOON`, TSCN v21), a baked shell on the consoles |
 | [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 | [0117](adr/0117-faces.md) | Faces: joints on PC and Web, eye and mouth cells on the consoles, one `Face` API (`TFAC`) |
+| [0119](adr/0119-debug-views.md) | Debug views: what a surface is made of, drawn in a second pass of values and read at a pixel; a material's preview at its real size |
 
 ## Plans and history
 

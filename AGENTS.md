@@ -2224,6 +2224,22 @@ since #122.
   - **Not done:** the importer (#173), incremental export, a run on a Unity version other
     than 6000.3.24f1.
 
+- **Debug views (2027-01-01, ADR 0119, GitHub #362):** what a surface is made of, in the lit frame's place.
+  - `trino_core::DebugView` (`base`, `normals`, `depth`, `gloss`, `metal`, `occlusion`, `masks`, `lod`,
+    `batches`, `overdraw`, `wire`) and its table `VIEW_INFO`; `sample_value`, `view_color`, `read_value` and
+    `legend` are the reference.
+  - `PcRenderer::{set_debug_view, set_debug_view_range, read_view, offers_view}`, `TRINO_VIEW=<view>[:near,far]`
+    (the Web: `?view=`), `cargo xtask scene shot --view <view> [--range] [--probe x,y].. [--json]`, `TRINO_EDITOR_VIEW`. A console's
+    look has `base`, `masks`, `lod`, `wire`.
+  - A second pass over the frame's own draw calls (`renderer/debug_view.rs`, `debug_view*.wgsl`), single
+    sampled, each pixel a value and not a color. Nothing of it exists before the first frame with a view.
+  - **Another view:** an entry and a row in the core, a case of `sample_value`, a function and a case in
+    `debug_view.wgsl`. Nothing else names them.
+  - `Renderer::set_draw_lod(LodTag)` says a draw's level (not compiled for the consoles).
+  - Editor: `viewport/surface_view.rs`, and a material at its real size in `material_preview.rs`.
+  - Tests: `crates/platform-pc/tests/debug_view.rs` (each view against a ray cast, goldens `view_*`),
+    `xtask/tests/view_cli.rs`, `crates/editor/src/ui_tests_surface.rs`.
+
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
   - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and
@@ -2493,6 +2509,7 @@ TRINO_PRECOMPILE=blocking cargo run -p trino-app-pc   # warm every pipeline befo
 cargo xtask lut neutral [--size 32] [--out x.png] | inspect <file|luts/x> [--json]   # grading LUTs (issue #64)
 cargo xtask post check [--json]                     # LUTs bake, scenes name declared LUTs, graded scenes draw graded models
 cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom] [--size WxH] [--out x.png] [--json]
+cargo xtask scene shot <scene.ron> --view depth [--range 0,20] [--probe x,y].. [--json]   # a debug view and its values at pixels
 cargo xtask scene export --platform n64 --bake-grading <scene.ron> <out.rs>   # the scene's colors graded for a console
 env -u DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc   # no window, no display (ADR 0050)
 TRINO_HEADLESS=1 TRINO_REPLAY=x.trec TRINO_CAPTURE_VIDEO=x.gif TRINO_CAPTURE_AUDIO=x.wav cargo run -p trino-app-pc   # frames + mix on disk
@@ -2537,7 +2554,8 @@ Run modes: `TRINO_SCENE=scenes/x.scene.ron cargo run -p trino-app-pc` plays a sc
 (reloads when the scene, prefabs or materials change; model edits need a restart);
 `TRINO_GAME=showcase cargo run -p trino-app-pc` runs the exported-scene game;
 `TRINO_AO=off|on|mask` forces the PC's screen-space AO off, on (defaults when the game
-sets none) or to the occlusion alone; editor hooks (`TRINO_EDITOR_SCREENSHOT`, `_SELECT`, `_TAB`, `_ECHO_LOG`,
+sets none) or to the occlusion alone; `TRINO_VIEW=normals` (any debug view, ADR 0119) shows what the
+surfaces are made of; editor hooks (`TRINO_EDITOR_SCREENSHOT`, `_SELECT`, `_TAB`, `_ECHO_LOG`,
 `_SCENE`) are listed in the `editor` skill.
 
 **When a task is done, delete the `target/` folder of the tree you built in** (`rm -rf
@@ -2612,6 +2630,10 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
+  `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
+  shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
+  after the tessellation must do the same to its `ViewTri`s.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

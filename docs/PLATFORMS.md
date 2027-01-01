@@ -52,6 +52,7 @@ Run modes and switches for `trino-app-pc`:
 | `TRINO_QUALITY=low\|medium\|high\|ultra\|auto` | The quality preset for this run (`cargo xtask run pc --quality low`), never saved; `auto` runs the calibration. Native profile only (below) |
 | `TRINO_QUALITY_BENCH=1` | Run the calibration, print its `TRINO_QUALITY: bench` line and exit (`cargo xtask quality bench`) |
 | `TRINO_MSAA=0` | No MSAA, whatever the preset says |
+| `TRINO_VIEW=<view>[:near,far]` | What the surfaces are made of in the lit frame's place: `base`, `normals`, `depth` (the two meters are its range), `gloss`, `metal`, `occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`; a console's look has `base`, `masks`, `lod` and `wire`; [ADR 0119](adr/0119-debug-views.md) |
 | `TRINO_SHADOWS=off\|debug` | No shadows, or every shadow in magenta at full strength (where each caster's lands); [ADR 0025](adr/0025-shadows-per-tier.md) |
 
 Keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter, Select = Right Shift,
@@ -424,6 +425,7 @@ The page picks the game and the look by its URL:
 | `?size=WxH` | A fixed canvas in CSS pixels (tests, screenshots); otherwise it fills the page |
 | `?msaa=0` | No 4× MSAA (WebGL2 never has it: it can't sample a multisampled depth) |
 | `?quality=low\|medium\|high\|ultra\|auto` | The quality preset for this visit, never stored ([ADR 0023](adr/0023-quality-presets.md)) |
+| `?view=<view>[:near,far]` | What the surfaces are made of in the lit frame's place, as the PC's `TRINO_VIEW` ([ADR 0119](adr/0119-debug-views.md)) |
 | `?frames=N` | Stop after N frames and print a `TRINO_FRAME:` line (smoke runs) |
 | `?selftest` | The browser self-test (below) |
 | `?log` | A log panel under the canvas |

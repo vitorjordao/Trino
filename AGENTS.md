@@ -4103,9 +4103,11 @@ cargo test --workspace
   - The editor measures memory plans on a worker keyed on the manifest's text and the
     bake generation (`groups::Groups::plans`); a UI test waits on `measured()` after the
     Memory tab drew once.
-- **A group the self-test loads inside one call goes in `DOWNLOADED_GROUPS`**
+- **A group the self-test loads inside one call goes in `STEP_GROUPS`**
   (`castle64::selftest`): a browser answers no request in the middle of one, and the step
-  fails with "a group never got ready" there alone (#373).
+  fails with "a group never got ready" there alone (#373). After the asset-group soak
+  (`keep_bundles(false)`) a bundle is asked for again, so a later step, such as a golden's
+  frame, loads its group in a stage before and waits for it over frames (`StoryWarm`).
 - **A TSCN node keeps the `DrawFlags` the encoder names and no other** (bits 10, 11 and
   20 to 25): a mark added there without its bit works in the editor and from exported code
   and is lost in every baked game (#373).

@@ -137,6 +137,16 @@ impl Entity {
         self.lod.pick_biased(self.model, d.dot(d), bias)
     }
 
+    /// Which level `pick` is of this entity ([`crate::Lods::tag_of`]; its
+    /// own model is the base).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn lod_tag(&self, pick: LodPick) -> crate::LodTag {
+        if pick.model().is_some() && pick.model() == self.model {
+            return crate::LodTag::BASE;
+        }
+        self.lod.tag_of(pick)
+    }
+
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.contains(tag)
     }
@@ -469,7 +479,11 @@ impl<const N: usize> EntityStore<N> {
             }
             let matrix = root.mul(&e.matrix);
             if pick != LodPick::None {
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                renderer.set_draw_lod(e.lod_tag(pick));
                 pick.draw(renderer, &matrix, &params, eye);
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                renderer.set_draw_lod(crate::LodTag::BASE);
             }
             if let Some(glow) = &e.glow {
                 let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);

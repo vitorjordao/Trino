@@ -217,6 +217,23 @@ impl Lods {
         pick
     }
 
+    /// Which level of the chain `pick` is, for [`crate::DebugView::Lod`]:
+    /// told by what was picked and not by how, so it holds under any rule of
+    /// picking. A mesh that two levels share is the nearer one.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn tag_of(&self, pick: LodPick) -> crate::LodTag {
+        let is = |l: &LodLevel| match pick {
+            LodPick::Impostor(imp) => l.impostor == Some(imp),
+            LodPick::Model(m) => l.impostor.is_none() && l.model == Some(m),
+            LodPick::None => false,
+        };
+        let level = self.iter().position(|l| is(&l)).map_or(0, |i| i as u8 + 1);
+        crate::LodTag {
+            level,
+            impostor: matches!(pick, LodPick::Impostor(_)),
+        }
+    }
+
     /// The mesh [`pick`](Self::pick) chose (`None` for an impostor or a
     /// cull).
     pub fn select(&self, base: Option<ModelId>, dist_sq: f32) -> Option<ModelId> {
@@ -783,6 +800,16 @@ impl SceneNode {
         }
         let d = self.position() - eye;
         self.lod.pick_biased(self.model, d.dot(d), bias)
+    }
+
+    /// Which level `pick` is of this node ([`Lods::tag_of`]; its own model
+    /// is the base).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn lod_tag(&self, pick: LodPick) -> crate::LodTag {
+        if pick.model().is_some() && pick.model() == self.model {
+            return crate::LodTag::BASE;
+        }
+        self.lod.tag_of(pick)
     }
 }
 
@@ -2105,6 +2132,8 @@ pub fn draw_nodes_with(
         if let Some(c) = cutoff {
             renderer.set_alpha_cutoff(Some(c));
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(node.lod_tag(pick));
         match (pick, node.submesh_surfaces()) {
             // The node's own model, drawn under one material per submesh
             // (a LOD level is another model: it draws with `params`).
@@ -2120,6 +2149,8 @@ pub fn draw_nodes_with(
             (LodPick::None, _) => {}
             _ => pick.draw(renderer, &matrix, &params, eye),
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        renderer.set_draw_lod(crate::LodTag::BASE);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         if cutoff.is_some() {
             renderer.set_alpha_cutoff(None);

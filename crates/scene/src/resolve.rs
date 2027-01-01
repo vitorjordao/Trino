@@ -147,6 +147,7 @@ impl DrawItem {
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
+        r.set_draw_lod(self.lod_tag(LodPick::Model(model)));
         match &self.model {
             Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
                 model,
@@ -159,6 +160,21 @@ impl DrawItem {
         }
         if self.alpha_cutoff.is_some() {
             r.set_alpha_cutoff(None);
+        }
+        r.set_draw_lod(trino_core::LodTag::BASE);
+    }
+
+    /// Which level `pick` is of this item, for the `lod` view: what
+    /// `SceneNode::lod_tag` says of the exported node.
+    pub fn lod_tag(&self, pick: LodPick) -> trino_core::LodTag {
+        let own = self.model.as_ref().map(|(id, _)| *id);
+        if pick.model().is_some() && pick.model() == own {
+            return trino_core::LodTag::BASE;
+        }
+        let level = self.lod.iter().position(|l| l.draw.pick() == pick);
+        trino_core::LodTag {
+            level: level.map_or(0, |i| i as u8 + 1),
+            impostor: matches!(pick, LodPick::Impostor(_)),
         }
     }
 

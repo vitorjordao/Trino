@@ -108,6 +108,20 @@ impl Drop for Running {
     }
 }
 
+/// What one message holds, for the log: its first asset.
+fn what(a: &LoadedAssets) -> String {
+    let first = (a.models.first().map(|m| ("model", &m.logical)))
+        .or_else(|| a.sprites.first().map(|s| ("sprite", &s.logical)))
+        .or_else(|| a.sounds.first().map(|s| ("sound", &s.logical)))
+        .or_else(|| a.music.first().map(|s| ("music", &s.logical)))
+        .or_else(|| a.fonts.first().map(|f| ("font", &f.logical)))
+        .or_else(|| a.blobs.first().map(|b| ("blob", &b.logical)));
+    first.map_or_else(
+        || "the mix".into(),
+        |(kind, name)| format!("{kind} `{name}`"),
+    )
+}
+
 /// Start reading the bundle at `path` on a thread of its own.
 fn stream(path: PathBuf, tier: HwTier, threads: u32, running: &Arc<AtomicUsize>) -> Stream {
     let (tx, rx) = mpsc::channel();
@@ -356,12 +370,13 @@ impl GroupLoader {
                     progress: (done, total),
                 }) => {
                     load.flight.release(bytes);
+                    let what = what(&assets);
                     let from = Instant::now();
                     let installed = self.install(g, *assets, renderer, audio, platform);
                     let took = from.elapsed();
                     if !wait && took > self.budget {
                         eprintln!(
-                            "[trino] asset group `{}`: one asset of {bytes} bytes took {:.1} ms \
+                            "[trino] asset group `{}`: {what} of {bytes} bytes took {:.1} ms \
                              to upload, past the {:.1} ms a frame loads for",
                             self.name(g),
                             took.as_secs_f64() * 1e3,

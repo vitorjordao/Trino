@@ -1421,13 +1421,12 @@ mod tests {
         let mut platform = PcPlatform::new(&Caps::PC);
         trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
         // No pipeline is built in a measured frame.
-        r.precompile(&PrecompileRequest::EVERYTHING);
-        while !r.precompile_status().is_done() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        r.precompile(&PrecompileRequest::EVERYTHING.blocking());
         let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
         let mut p =
             ScenePlayer::load_in(&repo(), repo().join("scenes/old-street.scene.ron")).unwrap();
+        // The PC's own picture: this test starts no console's look.
+        p.platform = Target::Pc;
         let mut blob = StoryBlob::new("lamplighter");
         let mut player = StoryPlayer::new();
         let street = GroupId::from_name("old_street");
@@ -1453,7 +1452,7 @@ mod tests {
             p.stream_groups(&mut platform);
             groups.pump(&mut r, &mut audio, &mut platform);
             if recap && !player.is_done() {
-                let story = blob.get(&mut platform).expect("the demo story");
+                let story = blob.get(&platform).expect("the demo story");
                 let env = StoryEnv::new(&NoText, LangId::new("en-US"), AccessSettings::default());
                 let buttons = StoryButtons::default();
                 player.update(story, &mut platform, &mut audio, buttons, &env, DT);

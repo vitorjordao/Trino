@@ -12,6 +12,8 @@ use crate::{Manifest, Platform};
 
 /// A baked model's bytes and their hash; `None` for one that does not bake.
 type Baked = Option<(Vec<u8>, u64)>;
+/// Per model of a manifest, what was baked of it.
+pub(crate) type Bakes = BTreeMap<String, OnceLock<Baked>>;
 
 pub struct SourceMeshes<'a> {
     assets: PathBuf,
@@ -36,6 +38,16 @@ impl<'a> SourceMeshes<'a> {
             manifest,
             models,
         }
+    }
+
+    /// With what another one of this manifest and platform baked before.
+    pub(crate) fn with(mut self, bakes: Bakes) -> SourceMeshes<'a> {
+        self.models.extend(bakes);
+        self
+    }
+
+    pub(crate) fn into_bakes(self) -> Bakes {
+        self.models
     }
 
     /// As the bake of the platform makes it; `None` when it does not bake.

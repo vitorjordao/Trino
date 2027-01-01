@@ -11,8 +11,9 @@ use std::path::PathBuf;
 use trino_asset_pipeline::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    AmbientOcclusion, AoQuality, AoTier, Color, Fog, Material, ModelId, ModelParams, Renderer,
-    SpriteId, SpriteParams, Transform3, Vec2, Vec3,
+    AmbientOcclusion, AoQuality, AoTier, Color, DynRes, Fog, Material, ModelId, ModelParams,
+    PostSettings, QualityPreset, QualitySettings, Renderer, ShadowCast, ShadowSettings, SpriteId,
+    SpriteParams, Tonemap, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{AoView, PcRenderer, SimProfile};
 
@@ -550,4 +551,291 @@ fn tall_pictures_compute_it_at_half_resolution_with_the_same_result() {
         .filter(|(a, b)| a[..3] == bg && a != b)
         .count();
     assert_eq!(changed_sky, 0, "occlusion bled onto the background");
+}
+
+/// A run-time MSAA switch (a quality preset) leaves no pass reading the depth
+/// of before it (issue #310): the post stack's own occlusion and shadow-map
+/// composite over a multisampled depth held the depth target of the last
+/// time MSAA was on.
+#[test]
+fn an_msaa_switch_leaves_no_stale_depth() {
+    let _gpu = gpu();
+    let (Some(mut switched), Some(mut fresh)) =
+        (headless(SimProfile::Native), headless(SimProfile::Native))
+    else {
+        return;
+    };
+    let post = PostSettings {
+        tonemap: Tonemap::Neutral,
+        ..PostSettings::DEFAULT
+    };
+    let other = Camera3 {
+        eye: Vec3::new(-2.5, 3.4, -1.2),
+        ..CAMERA
+    };
+    let draw = |r: &mut PcRenderer, camera: &Camera3, ao: bool| {
+        r.begin_frame(Color::rgb(40, 60, 90));
+        r.set_camera(camera);
+        r.set_light(&SUN);
+        r.set_post(Some(&post));
+        r.set_ambient_occlusion(ao.then_some(&AO));
+        r.set_shadows(Some(&ShadowSettings::default()));
+        for (m, p) in [
+            (FLOOR, Vec3::new(0.0, -0.2, 0.0)),
+            (CRATE, Vec3::new(0.0, 0.0, 2.0)),
+            (CRATE, Vec3::new(1.05, 0.0, 2.0)),
+            (BALL, Vec3::new(-1.3, 0.0, 1.4)),
+        ] {
+            r.draw_model(
+                m,
+                &Transform3 {
+                    position: p,
+                    ..Default::default()
+                },
+                Material::VertexLit,
+                &ModelParams {
+                    shadow: ShadowCast::Mesh,
+                    ..ModelParams::DEFAULT
+                },
+            );
+        }
+        r.end_frame();
+        assert_eq!(r.frame_times().ao_passes, u32::from(ao));
+        r.read_offscreen()
+    };
+    for r in [&mut switched, &mut fresh] {
+        setup(r);
+        r.set_msaa(true);
+        assert!(r.msaa() > 1);
+    }
+    let want = draw(&mut fresh, &other, true);
+    // Straight to 1x and back, then with a frame without occlusion before
+    // the switch (its depth is not stored: a pass left on it finds nothing).
+    for bare_between in [false, true] {
+        draw(&mut switched, &CAMERA, true);
+        if bare_between {
+            draw(&mut switched, &CAMERA, false);
+        }
+        switched.set_msaa(false);
+        draw(&mut switched, &CAMERA, true);
+        switched.set_msaa(true);
+        let got = draw(&mut switched, &other, true);
+        shots(&switched, "ao_msaa_switched", &got);
+        shots(&fresh, "ao_msaa_fresh", &want);
+        let far = got
+            .iter()
+            .zip(&want)
+            .filter(|(a, b)| a.abs_diff(**b) > 2)
+            .count();
+        assert_eq!(
+            far, 0,
+            "bare frame between: {bare_between}: {far} channel values read the depth of before"
+        );
+    }
+}
+
+/// Above 540 lines (the occlusion at half size) with MSAA, every pass reads
+/// a copy of the depth of the picture's size (ADR 0137): the contacts
+/// darken, the sky and the open floor don't, the picture stays near the
+/// single-sampled one, and the copy is counted while MSAA is on.
+#[test]
+fn msaa_at_half_resolution_reads_the_copy() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    r.set_internal_size(1280, 960);
+    r.set_msaa(true);
+    assert!(r.msaa() > 1);
+    let off = frame(&mut r, None, false);
+    let on = frame(&mut r, Some(Some(AO)), false);
+    assert_eq!(r.scene_memory().ao_depth, 1280 * 960 * 4);
+    shots(&r, "ao_msaa_half_res", &on);
+    for (name, p, min) in [("contact", CONTACT, 18), ("crease", CREASE, 25)] {
+        let (a, b) = (px(&r, &off, p), px(&r, &on, p));
+        assert!(
+            luma(a) - luma(b) >= min,
+            "{name}: {a:?} -> {b:?} (at least {min} darker expected)"
+        );
+    }
+    for p in [OPEN, TOP] {
+        let (a, b) = (px(&r, &off, p), px(&r, &on, p));
+        assert!(luma(a) - luma(b) <= 3, "{p:?}: {a:?} -> {b:?}");
+    }
+    // The sky: no occlusion bleeds onto it but on the edges themselves,
+    // which MSAA mixes.
+    let bg = at(&r, &off, 4, 4);
+    let changed_sky = off
+        .chunks(4)
+        .zip(on.chunks(4))
+        .filter(|(a, b)| a[..3] == bg && a != b)
+        .count();
+    assert_eq!(changed_sky, 0, "occlusion bled onto the background");
+    r.set_msaa(false);
+    assert_eq!(r.scene_memory().ao_depth, 0);
+    let single = frame(&mut r, Some(Some(AO)), false);
+    let (w, h) = r.internal_size();
+    let mut far = 0;
+    for y in 0..h {
+        for x in 0..w {
+            if (luma(at(&r, &on, x, y)) - luma(at(&r, &single, x, y))).abs() > 24 {
+                far += 1;
+            }
+        }
+    }
+    assert!(
+        far * 100 < (w * h) as usize,
+        "{far} pixels differ by more than 24 from the single-sampled AO frame"
+    );
+    // A smaller picture and back: the copy follows, nothing stale.
+    r.set_msaa(true);
+    assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
+    r.set_internal_size(800, 600);
+    let _ = frame(&mut r, Some(Some(AO)), false);
+    assert_eq!(r.scene_memory().ao_depth, 800 * 600 * 4);
+    r.set_internal_size(1280, 960);
+    assert_eq!(on, frame(&mut r, Some(Some(AO)), false));
+}
+
+/// The copy is of each pixel's first sample (ADR 0137), the one the passes
+/// read before. A near slab's top edge lies a quarter of the way down a row:
+/// it covers that row's other three samples and not the first, which sees the
+/// wall behind, in the corner the slab occludes. Another sample, or the
+/// nearest of the four, would make the row the slab's open face.
+#[test]
+fn the_depth_copy_takes_the_first_sample() {
+    const WALL: ModelId = ModelId(0x2010);
+    const SLAB: ModelId = ModelId(0x2011);
+    /// The row the slab's edge crosses, above the middle: its top is unseen.
+    const ROW: u32 = 100;
+    const NEAR_FACE: f32 = 2.5;
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let slab = |size, color| prim(Shape::Box { size }, color, Pivot::Center, 1);
+    r.upload_mesh(WALL, slab([20.0, 20.0, 0.2], [170, 170, 170, 255]));
+    r.upload_mesh(SLAB, slab([20.0, 4.0, 0.2], [220, 40, 40, 255]));
+    r.set_internal_size(320, 240);
+    r.set_msaa(true);
+    assert_eq!(r.msaa(), 4);
+    let camera = Camera3 {
+        eye: Vec3::ZERO,
+        target: Vec3::new(0.0, 0.0, 1.0),
+        fov_y: core::f32::consts::FRAC_PI_3,
+        ..Camera3::DEFAULT
+    };
+    let focal = 120.0 / (camera.fov_y * 0.5).tan();
+    let edge = (120.0 - (ROW as f32 + 0.25)) * NEAR_FACE / focal;
+    let ao = AmbientOcclusion { radius: 1.0, ..AO };
+    let mut draw = |view| {
+        r.set_ao_view(view);
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera);
+        r.set_light(&SUN);
+        r.set_ambient_occlusion(Some(&ao));
+        for (mesh, y, z) in [(WALL, 0.0, 3.1), (SLAB, edge - 2.0, NEAR_FACE + 0.1)] {
+            r.draw_model(
+                mesh,
+                &Transform3 {
+                    position: Vec3::new(0.0, y, z),
+                    ..Transform3::default()
+                },
+                Material::VertexLit,
+                &ModelParams::DEFAULT,
+            );
+        }
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let (color, mask) = (draw(AoView::Off), draw(AoView::Mask));
+    shots(&r, "ao_msaa_first_sample", &mask);
+    // A row's mean over the middle columns, past the sample rotation.
+    let row = |img: &[u8], y: u32, channel: usize| {
+        (144..176)
+            .map(|x| at(&r, img, x, y)[channel] as i32)
+            .sum::<i32>()
+            / 32
+    };
+    // The geometry is as meant: one sample of the row is the wall.
+    let [wall, mixed, near] = [ROW - 3, ROW, ROW + 3].map(|y| row(&color, y, 1));
+    assert!(wall - near > 40, "{wall} {near}");
+    assert!(
+        (mixed - (wall + 3 * near) / 4).abs() <= 6,
+        "not one sample in four: {wall} {mixed} {near}"
+    );
+    let [above, edge_row, face] = [ROW - 1, ROW, ROW + 3].map(|y| row(&mask, y, 0));
+    println!("mask: {above} above, {edge_row} on the edge, {face} on the face");
+    assert!(face - above > 40, "the corner: {above} against {face}");
+    assert!(
+        (edge_row - above).abs() * 2 < face - edge_row,
+        "the edge row is not the wall's: {above} {edge_row} {face}"
+    );
+}
+
+/// Dynamic resolution's steps allocate nothing: the occlusion's targets and
+/// the depth's copy serve the range's top from the first frame, its steps at
+/// half and at full resolution alike.
+#[test]
+fn dynamic_resolution_steps_allocate_no_occlusion_targets() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    r.set_internal_size(1280, 960);
+    r.apply_quality(&QualitySettings {
+        msaa: 4,
+        dynamic_resolution: Some(DynRes {
+            target_us: 10_000_000,
+            min_scale: 0.5,
+            max_scale: 1.0,
+        }),
+        ..QualitySettings::preset(QualityPreset::High)
+    });
+    assert_eq!(r.msaa(), 4);
+    let mut held = None;
+    // The smallest first: targets sized by a frame would have to grow.
+    for scale in [0.5, 1.0, 0.56, 0.75, 0.5] {
+        r.set_render_scale(scale);
+        let _ = frame(&mut r, Some(Some(AO)), false);
+        assert_eq!(r.scene_memory().ao_depth, 1280 * 960 * 4, "{scale}");
+        let now = r.video_memory().targets;
+        assert_eq!(*held.get_or_insert(now), now, "a step to {scale} allocated");
+    }
+}
+
+/// A post stack builds its occlusion pass with or without occlusion, and the
+/// depth's copy is not part of it (ADR 0137): a multisampled game without
+/// occlusion compiles what it did, and the first occlusion adds one pipeline.
+#[test]
+fn the_copys_pipeline_waits_for_the_occlusion() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    r.set_msaa(true);
+    let mut built = |ao: Option<&AmbientOcclusion>| {
+        r.begin_frame(Color::rgb(40, 60, 90));
+        r.set_camera(&CAMERA);
+        r.set_light(&SUN);
+        r.set_post(Some(&PostSettings {
+            tonemap: Tonemap::Aces,
+            ..PostSettings::DEFAULT
+        }));
+        r.set_ambient_occlusion(ao);
+        r.draw_model(
+            FLOOR,
+            &Transform3::default(),
+            Material::VertexLit,
+            &ModelParams::DEFAULT,
+        );
+        r.end_frame();
+        r.pipeline_counts().render_thread
+    };
+    let without = built(None);
+    assert_eq!(built(Some(&AO)) - without, 1, "the copy's pipeline");
+    assert_eq!(built(Some(&AO)) - without, 1, "built once");
 }

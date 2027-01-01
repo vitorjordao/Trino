@@ -358,6 +358,54 @@ fn plain(r: &str, name: &str) -> String {
 /// A bit for each target ([`Target::EVERY`]).
 pub(crate) const EVERY_TARGET: u8 = (1 << Target::EVERY.len()) - 1;
 
+/// Where an entity and what is above it are: the targets they are seen on, and
+/// those none of them is taken out of ([`Variant::removes`]). Cells and
+/// portals are on the first alone; an entity with a collision is on both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct On {
+    pub seen: u8,
+    pub kept: u8,
+}
+
+impl On {
+    pub const EVERY: On = On {
+        seen: EVERY_TARGET,
+        kept: EVERY_TARGET,
+    };
+    pub const NOWHERE: On = On { seen: 0, kept: 0 };
+
+    /// `e` itself, what is above it apart.
+    pub fn of(e: &Entity) -> On {
+        let bits = Target::EVERY.iter().enumerate();
+        let kept = bits.fold(0, |all, (i, target)| {
+            let removed = Variant::removes(e.platforms.get(*target), e.visible);
+            all | u8::from(!removed) << i
+        });
+        On {
+            seen: shown_on(e),
+            kept,
+        }
+    }
+
+    /// `own`, under what `self` is.
+    pub fn and(self, own: On) -> On {
+        On {
+            seen: self.seen & own.seen,
+            kept: self.kept & own.kept,
+        }
+    }
+
+    /// The targets `e`, whose place this is, is an entity on: what a reference
+    /// may name.
+    pub fn named(self, e: &Entity) -> u8 {
+        if crate::resolve::is_solid(e) {
+            self.kept
+        } else {
+            self.seen
+        }
+    }
+}
+
 /// The targets `e` itself is shown on, what is above it apart.
 pub(crate) fn shown_on(e: &Entity) -> u8 {
     if e.platforms.is_empty() {

@@ -312,6 +312,16 @@ fn scene_shot(
     };
     let resolved = trino_scene::resolve_for(&scene, &lib, 0.0, target);
     let camera = env.core_camera();
+    // The player's settings, as the scene player hands them over.
+    let blob = trino_core::asset_id(trino_core::access::data::LOGICAL);
+    let blob = assets.blobs.iter().find(|b| b.id == blob);
+    let colors = blob.and_then(|b| trino_core::access::AccessData::parse(&b.bytes).ok());
+    let access = trino_core::NodeAccess {
+        data: colors.as_ref(),
+        cvd: opts.cvd.unwrap_or(CvdMode::Off),
+        high_contrast: opts.contrast,
+        camera: Some(&camera),
+    };
     for _ in 0..3 {
         let c = env.clear;
         r.begin_frame(Color::rgb(c[0], c[1], c[2]));
@@ -320,8 +330,8 @@ fn scene_shot(
         for item in &resolved.items {
             let scales = (r.lod_bias(), r.lod_view());
             if let Some(id) = item.lod_in(camera.eye, scales).model() {
-                let access = trino_core::scene::NodeAccess::NONE;
-                item.draw_with(&mut r, id, &item.matrix, &item.params, &access);
+                let params = item.params_for(&access);
+                item.draw_with(&mut r, id, &item.matrix, &params, &access);
             }
         }
         r.end_frame();

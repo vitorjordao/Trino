@@ -26,10 +26,9 @@ materials as text), `add-asset` (textures, manifest), `n64-performance` and `pro
 
 1. **Which targets, which cameras.** `trino.toml` `[project] platforms` names the targets;
    the N64 is the ceiling of the design. Write down where the player stands and how near.
-   (`scene check` asks for a model on every console all the same. A model with
-   `platforms = ["pc"]` needs `platforms: (n64: Some((disabled: true)), n3ds: Some((disabled:
-   true)))` on its entity, which takes its collider away there too:
-   a floor's collider goes on an entity of its own.)
+   (`scene check` asks for the models of those platforms only. A model with `platforms = ["pc"]`
+   in a project that builds the N64 needs `platforms: (n64: Some((visible: Some(false))))` on
+   its entity: it keeps its collider there. `disabled` takes the collider away too.)
 2. **What Trino cannot do yet** (table below). Do not plan a wall on a normal map.
 3. **Measure what is there:** `cargo xtask scene budget <scene>` and
    `cargo xtask texture report`. The same numbers at the end say what you spent.
@@ -107,7 +106,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | No. Prefabs, snapping and your own measures | #370 |
 | Pixels per metre, measured | No. Compute it (`references/stages.md`, stage 5) | #363 |
-| Views of depth, normals, density in the game | No. Blender's `view_mode`; `TRINO_SHADOWS=debug` with `scene shot`; `TRINO_AO=mask` in the scene player | #362 |
+| Views of depth, normals, masks, overdraw in the game | Yes: `scene shot --view normals` (`--probe x,y --json` for the values), `TRINO_VIEW` in a window on the PC, the editor's Surface view | ADR 0119 |
 | Grass, ivy, scattered plants, wind | No. Place models by hand | #374 |
 | Terrain | No. A ground mesh from Blender in tiles, `collision = "visual"` (stage 7) | #375 |
 | Lighter copies for distance | `lod`: meshes **you** make, a hard switch; an impostor (`cargo xtask impostor`, no textures) | #376 |
@@ -163,10 +162,6 @@ One scene, reduced by `platforms` on its entities; never a second scene.
 - **No shadow on the N64, and the budget counted one.** The ground was a slope (stage 9).
 - **The silhouette sheet showed a tower.** The foundation was in the picture. Judge the
   outline from the floor up.
-- **`scene shot` ignored the colors of `materials: [..]`** (2027-01-01): it draws an entity's
-  parts with the manifest's `textures` and the vertex colors, without each part's material.
-  The editor and the scene player do apply them. Put color in the texture or the vertices,
-  or look in the editor, before you judge color on a shot.
 - **A leak on a crooked wall vanished.** A flat quad was inside the wall, which bends by more
   than the 2 cm a decal covers on the PC. Cut the mark from the wall's own faces (stage 8).
   The N64's light version is another wall: it needs its own marks, or none.

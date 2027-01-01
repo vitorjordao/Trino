@@ -1,0 +1,6 @@
+// The bank the old town's garden wall climbs; the scene scales it.
+(
+    shape: Ramp(size: (2.0, 1.0, 3.0)),
+    color: (134, 118, 80, 255),
+    pivot: Bottom,
+)

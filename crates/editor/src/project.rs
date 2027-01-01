@@ -56,6 +56,33 @@ impl SpriteAsset {
             r.upload_sprite(id, self.width, self.height, &self.rgba);
         }
     }
+
+    /// Upload what `target` samples of it in its own format, where that
+    /// shows: the PC's blocks decoded, the 3DS's preview.
+    fn upload_look(&self, r: &mut PcRenderer, target: trino_scene::Target) {
+        let id = trino_core::SpriteId(self.id);
+        let (w, h) = (self.width, self.height);
+        match target {
+            trino_scene::Target::Pc => {
+                let Some(c) = &self.compressed else { return };
+                let levels = c.format.levels(w, h, &c.data);
+                let Some(px) = levels.and_then(|l| c.format.decode(w, h, l[0])) else {
+                    return;
+                };
+                if self.mipmaps {
+                    r.upload_sprite_mipmapped_with(id, w, h, &px, self.mip_alpha);
+                } else {
+                    r.upload_sprite(id, w, h, &px);
+                }
+            }
+            trino_scene::Target::N3ds => {
+                if let Some(p) = &self.preview_3ds {
+                    r.upload_sprite(id, w, h, p);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct ModelAsset {
@@ -103,6 +130,9 @@ pub struct ModelAsset {
     pub graded: Option<Vec<u8>>,
     /// The 3DS profile's, where its relief strip is not the N64's.
     pub graded_3ds: Option<Vec<u8>>,
+    /// The sprite each submesh samples unless a material says otherwise (one
+    /// entry for a model without submeshes): what the bake stored.
+    pub slot_textures: Vec<Option<String>>,
     /// Clips whose root motion the bake extracts and each clip's timeline
     /// events (the manifest's `root_motion` and `events.<clip>`, issue #65).
     pub root_motion: Vec<String>,
@@ -166,6 +196,11 @@ pub struct Project {
     /// Baked collision meshes (`TCOL`, issue #66) by blob id
     /// (`collision/<name>`; `Shape::Mesh::mesh`).
     pub collision: BTreeMap<u32, Vec<u8>>,
+    /// The trim layouts (`assets/trims/*.trim.ron`, issue #369) by name, and
+    /// what is wrong with those that did not load.
+    /// Shared, so a panel can hold them while it changes the project.
+    pub trims: std::sync::Arc<Vec<(String, trino_scene::trim::TrimLayout)>>,
+    pub trim_errors: Vec<String>,
     /// Bumped whenever asset content changes (viewports re-upload, caches
     /// invalidate).
     pub generation: u64,
@@ -186,9 +221,17 @@ impl Project {
             luts: BTreeMap::new(),
             bake_grading: Vec::new(),
             collision: BTreeMap::new(),
+            trims: Default::default(),
+            trim_errors: Vec::new(),
             generation: 0,
             load_errors: Vec::new(),
         }
+    }
+
+    /// Read the trim layouts again (a layout is no baked asset).
+    pub fn reload_trims(&mut self) {
+        let (trims, errors) = trino_scene::trim::load_layouts(&self.root);
+        (self.trims, self.trim_errors) = (std::sync::Arc::new(trims), errors);
     }
 
     /// The models whose collision mesh is baked (`Mesh` colliders).
@@ -336,6 +379,9 @@ impl Project {
             }
         }
         let manifest = Manifest::load(&self.manifest_path()).ok();
+        if ids.is_none() {
+            self.reload_trims();
+        }
         if let Ok(formats) = pipeline::texture_formats(&self.baked_dir()) {
             self.n64_formats = formats.into_iter().collect();
         }
@@ -430,6 +476,23 @@ impl Project {
                     }),
                 _ => 0,
             };
+            let sprite = |id: trino_core::SpriteId| {
+                let mut all = self.sprites.values();
+                all.find(|s| s.id == id.0).map(|s| s.logical.clone())
+            };
+            let default = mesh
+                .default_texture()
+                .and_then(sprite)
+                .or_else(|| decl.and_then(|d| d.texture.clone()));
+            let slot_textures = match mesh.submesh_count() {
+                0 => vec![default],
+                n => (0..n)
+                    .map(|i| {
+                        let own = mesh.submesh(i).and_then(|s| s.texture);
+                        own.and_then(sprite).or_else(|| default.clone())
+                    })
+                    .collect(),
+            };
             let asset = ModelAsset {
                 submeshes,
                 verts: mesh.vertex_count,
@@ -453,6 +516,7 @@ impl Project {
                 relief,
                 relief_triangles,
                 grading,
+                slot_textures,
                 graded: m.graded,
                 graded_3ds: m.graded_3ds,
                 root_motion: opts.root_motion,
@@ -531,32 +595,8 @@ impl Project {
     /// each sprite's 3DS format (ETC1 blocks, 4-bit banding); on the PC,
     /// the BCn blocks decoded. Every other sprite keeps the master.
     pub fn upload_platform_sprites(&self, r: &mut PcRenderer, target: trino_scene::Target) {
-        if target == trino_scene::Target::Pc {
-            for s in self.sprites.values() {
-                let level0 = s
-                    .compressed
-                    .as_ref()
-                    .and_then(|c| Some((c, c.format.levels(s.width, s.height, &c.data)?[0])));
-                if let Some((c, l0)) = level0
-                    && let Some(px) = c.format.decode(s.width, s.height, l0)
-                {
-                    let id = trino_core::SpriteId(s.id);
-                    if s.mipmaps {
-                        r.upload_sprite_mipmapped_with(id, s.width, s.height, &px, s.mip_alpha);
-                    } else {
-                        r.upload_sprite(id, s.width, s.height, &px);
-                    }
-                }
-            }
-            return;
-        }
-        if target == trino_scene::Target::N3ds {
-            for s in self.sprites.values() {
-                if let Some(p) = &s.preview_3ds {
-                    r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, p);
-                }
-            }
-            return;
+        for s in self.sprites.values() {
+            s.upload_look(r, target);
         }
         if target != trino_scene::Target::N64 {
             return;
@@ -573,6 +613,19 @@ impl Project {
                     trino_core::SpriteId::from_path(&pipeline::impostor::sprite_logical(&name));
                 r.upload_sprite(id, w, h, &rgba);
             }
+        }
+    }
+
+    /// [`upload_platform_sprites`](Self::upload_platform_sprites) for the
+    /// sprites `logicals` alone.
+    pub fn upload_platform_some(
+        &self,
+        r: &mut PcRenderer,
+        target: trino_scene::Target,
+        logicals: &[String],
+    ) {
+        for s in logicals.iter().filter_map(|l| self.sprites.get(l)) {
+            s.upload_look(r, target);
         }
     }
 

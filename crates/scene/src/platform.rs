@@ -329,8 +329,8 @@ pub struct Variant {
     /// Replaces the transform's scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<[f32; 3]>,
-    /// Overrides `visible` (false hides the entity and its subtree, like
-    /// the hierarchy's eye).
+    /// Overrides `visible` (false hides the entity and its subtree; their
+    /// colliders and characters stay, which `disabled` removes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
     /// Not on this platform at all: the entity and everything under it are
@@ -381,6 +381,13 @@ impl Variant {
             Some(v) => v.visible.unwrap_or(visible),
             None => visible,
         }
+    }
+
+    /// Is nothing of the entity, nor of what it holds, left on this platform:
+    /// `disabled`, or hidden by the hierarchy's eye? One that a variant only
+    /// hides keeps its collision (ADR 0009 §1, issue #381).
+    pub fn removes(variant: Option<&Variant>, visible: bool) -> bool {
+        !Self::shows(variant, visible) && (!visible || variant.is_some_and(|v| v.disabled))
     }
 }
 

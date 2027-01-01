@@ -1,0 +1,5 @@
+// The yard of scenes/old_town_kit.scene.ron.
+(
+    shape: Plane(size: (40.0, 40.0)),
+    color: (112, 132, 78, 255),
+)

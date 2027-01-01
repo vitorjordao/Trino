@@ -56,6 +56,17 @@ pub fn bake_if_stale(
     platform: Platform,
     out_dir: &Path,
 ) -> Result<Baked, BakeError> {
+    let threads = crate::par::default_threads();
+    bake_if_stale_on(assets_root, platform, out_dir, threads)
+}
+
+/// [`bake_if_stale`] on `threads` workers (a command's `--threads`).
+pub fn bake_if_stale_on(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    threads: u32,
+) -> Result<Baked, BakeError> {
     let before = inputs(assets_root);
     if let Some(inputs) = &before
         && let Some(outputs) = Listing::of_dir(out_dir)
@@ -67,7 +78,15 @@ pub fn bake_if_stale(
             files: outputs.count,
         });
     }
-    stamped(assets_root, platform, out_dir, before, BakeMode::Changed).map(Baked::Rebuilt)
+    stamped(
+        assets_root,
+        platform,
+        out_dir,
+        before,
+        BakeMode::Changed,
+        threads,
+    )
+    .map(Baked::Rebuilt)
 }
 
 /// A full bake, recording the stamp when it succeeds.
@@ -77,7 +96,15 @@ pub fn bake_and_stamp(
     out_dir: &Path,
 ) -> Result<BakeReport, BakeError> {
     let before = inputs(assets_root);
-    stamped(assets_root, platform, out_dir, before, BakeMode::Full)
+    let threads = crate::par::default_threads();
+    stamped(
+        assets_root,
+        platform,
+        out_dir,
+        before,
+        BakeMode::Full,
+        threads,
+    )
 }
 
 /// [`bake_and_stamp`] for what changed only (the watcher's rebakes): the
@@ -88,7 +115,15 @@ pub fn bake_changed_and_stamp(
     out_dir: &Path,
 ) -> Result<BakeReport, BakeError> {
     let before = inputs(assets_root);
-    stamped(assets_root, platform, out_dir, before, BakeMode::Changed)
+    let threads = crate::par::default_threads();
+    stamped(
+        assets_root,
+        platform,
+        out_dir,
+        before,
+        BakeMode::Changed,
+        threads,
+    )
 }
 
 /// The bake, between an input listing taken before it and an output listing
@@ -100,11 +135,11 @@ fn stamped(
     out_dir: &Path,
     before: Option<Listing>,
     mode: BakeMode,
+    threads: u32,
 ) -> Result<BakeReport, BakeError> {
     let stamp = stamp_path(out_dir);
     // A failed or interrupted bake leaves no stamp behind.
     let _ = std::fs::remove_file(&stamp);
-    let threads = crate::par::default_threads();
     let report = bake_recorded(assets_root, platform, out_dir, threads, mode)?;
     if let Some(inputs) = before
         && let Some(outputs) = Listing::of_dir(out_dir)
@@ -185,6 +220,9 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
     if scenes {
         list.walk(&project.join("scenes"), "scenes", &|_| true)?;
         list.walk(&project.join("prefabs"), "prefabs", &|_| true)?;
+        // A scene's runs are expanded from their kits (issue #370).
+        let kits = trino_scene::kit::KITS_DIR;
+        list.walk(&project.join(kits), kits, &|_| true)?;
         for (name, decl) in &manifest.scenes {
             let file = project.join(&decl.file);
             list.file(&file, &format!("scene:{name}"));
@@ -385,5 +423,24 @@ mod tests {
         assert_ne!(both, first);
         std::fs::write(&second, "(version: 11, name: \"south 2\")").unwrap();
         assert_ne!(hash(), both);
+    }
+
+    /// Issue #370: a run's pieces come from its kit, so a kit is an input of
+    /// a baked scene.
+    #[test]
+    fn a_kit_is_listed_for_a_project_that_bakes_scenes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(root.join("kits")).unwrap();
+        let manifest = "version = 1\n[scenes.bay]\nfile = \"scenes/bay.scene.ron\"\n";
+        std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
+        let hash = || inputs(&root.join("assets")).unwrap().hash;
+        let without = hash();
+        std::fs::write(root.join("kits/town.kit.ron"), "(a)").unwrap();
+        let with = hash();
+        assert_ne!(with, without);
+        std::fs::write(root.join("kits/town.kit.ron"), "(ab)").unwrap();
+        assert_ne!(hash(), with);
     }
 }

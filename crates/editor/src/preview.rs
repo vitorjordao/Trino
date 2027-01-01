@@ -20,6 +20,8 @@ pub struct Preview {
     pub profile: SimProfile,
     size: (u32, u32),
     pub cam: OrbitCam,
+    /// Behind everything.
+    pub clear: Color,
     /// What was uploaded (a key the owner picks) at which project generation.
     pub uploaded: Option<(String, u64)>,
 }
@@ -43,6 +45,7 @@ impl Preview {
             profile,
             size: (0, 0),
             cam: OrbitCam::default(),
+            clear: Color::rgb(20, 22, 30),
             uploaded: None,
         }
     }
@@ -107,7 +110,7 @@ impl Preview {
         }
         let camera = self.cam.camera();
         let r = &mut *self.renderer;
-        r.begin_frame(Color::rgb(20, 22, 30));
+        r.begin_frame(self.clear);
         r.set_camera(&camera);
         r.set_light(&trino_core::DEFAULT_LIGHT);
         if grid {

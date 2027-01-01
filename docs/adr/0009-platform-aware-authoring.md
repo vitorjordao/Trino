@@ -21,6 +21,8 @@ same thing by writing text, and both see each other's changes.
 - **Variants are a look, not gameplay.** A collider keeps the PC model's bounds and the
   base scale, so a deterministic game simulates the same thing everywhere. Children and
   cells/portals hang off the base transform. Only `disabled` removes gameplay data.
+  (#381: a variant's `visible: false` keeps the collider and the character; cells, portals
+  and props leave with the entity on that platform, as references to them are told.)
 - **Version bump although the field is optional.** The versioning contract allows adding
   a defaulted field without a bump, but an older engine ignoring `platforms` would ship
   the PC model to a console without a word. Scenes go to v3 and prefabs to v2, so such an

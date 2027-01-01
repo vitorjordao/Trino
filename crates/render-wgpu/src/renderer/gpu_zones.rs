@@ -19,11 +19,12 @@ pub(super) const MAX_MARKS: u32 = 24;
 
 /// Every zone, in the order of a frame. The sun's and the lamps' maps come
 /// before the scene under the linear tier; the base tier's sun map after it.
-pub(super) const ZONES: [&str; 17] = [
+pub(super) const ZONES: [&str; 18] = [
     "sun map",
     "lamp maps",
     "scene",
     "shadow apply",
+    "ao depth",
     "ao raw",
     "ao blur",
     "ao apply",

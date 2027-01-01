@@ -805,3 +805,37 @@ fn dynamic_resolution_steps_allocate_no_occlusion_targets() {
         assert_eq!(*held.get_or_insert(now), now, "a step to {scale} allocated");
     }
 }
+
+/// A post stack builds its occlusion pass with or without occlusion, and the
+/// depth's copy is not part of it (ADR 0137): a multisampled game without
+/// occlusion compiles what it did, and the first occlusion adds one pipeline.
+#[test]
+fn the_copys_pipeline_waits_for_the_occlusion() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    r.set_msaa(true);
+    let mut built = |ao: Option<&AmbientOcclusion>| {
+        r.begin_frame(Color::rgb(40, 60, 90));
+        r.set_camera(&CAMERA);
+        r.set_light(&SUN);
+        r.set_post(Some(&PostSettings {
+            tonemap: Tonemap::Aces,
+            ..PostSettings::DEFAULT
+        }));
+        r.set_ambient_occlusion(ao);
+        r.draw_model(
+            FLOOR,
+            &Transform3::default(),
+            Material::VertexLit,
+            &ModelParams::DEFAULT,
+        );
+        r.end_frame();
+        r.pipeline_counts().render_thread
+    };
+    let without = built(None);
+    assert_eq!(built(Some(&AO)) - without, 1, "the copy's pipeline");
+    assert_eq!(built(Some(&AO)) - without, 1, "built once");
+}

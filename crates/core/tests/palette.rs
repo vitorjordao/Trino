@@ -235,6 +235,23 @@ fn shade_at(entries: [u8; 3], bary: [f32; 3], heights: [f32; 3]) -> PaletteShade
     )
 }
 
+#[test]
+fn a_gloss_multiplier_stops_at_a_mirrors() {
+    let mut bytes = shading_palette();
+    // Surface 0's multiplier: past the header's 56 bytes, its mean color and
+    // its scale.
+    bytes[64..68].copy_from_slice(&4.0f32.to_le_bytes());
+    let palette = SurfacePalette::parse(&bytes).unwrap();
+    // Roughness 0.25 times 4 would be a gloss of 3.
+    let s = palette.shade(
+        &point([0, 0, 0], [1.0, 0.0, 0.0]),
+        [Color::WHITE; 4],
+        |_, _| solid([1.0; 3], 0.5),
+        |_| unreachable!("no dirt"),
+    );
+    assert_eq!(s.gloss, 1.0);
+}
+
 /// An untiled surface reads a second, turned copy of itself: the slopes it
 /// finds there lie in the turned texture, and are turned back with it.
 #[test]

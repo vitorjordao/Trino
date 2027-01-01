@@ -97,6 +97,8 @@ detail layer, alpha cutoff or emissive. A mesh past 21 845 triangles is refused.
 
 The blend is by height: a surface's score is its share plus its height times `blend`,
 faded out where the share is small, so a surface that has no share never shows.
+An entry's `gloss` multiplies what its roughness map gives, and the product stops at a
+mirror's (1): a gloss past it is no lobe the light terms know.
 
 Tints are `ModelParams::palette`, interned into 32 sets a frame; set 0 is the file's own.
 A 33rd set draws as set 0, is counted (`PcFrameTimes::palette_tints_refused`) and panics in

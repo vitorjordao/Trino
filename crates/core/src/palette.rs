@@ -571,7 +571,9 @@ impl SurfacePalette<'_> {
             out.normal[1] += w * t.maps[1];
             out.roughness += w * t.maps[2];
             out.height += w * t.maps[3];
-            out.gloss += w * (1.0 - t.maps[2]) * e.gloss;
+            // A multiplier past 1 sharpens a rough surface, never past a
+            // mirror.
+            out.gloss += w * ((1.0 - t.maps[2]) * e.gloss).min(1.0);
         }
         let bright = 1.0 + vary.brightness * 0.5 * (noise[0] + noise[1]);
         out.color = turn_hue(out.color, vary.hue * 0.5 * (noise[0] - noise[1])).map(|v| v * bright);

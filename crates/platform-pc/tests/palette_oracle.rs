@@ -428,7 +428,7 @@ impl Oracle {
         let (y0, y1) = (block(x, top)?, block(x, top + 1)?);
         block(left + 1, top + 1).and(block(left, top))?;
         // A center on an edge is either side's by the rasterizer's rounding.
-        for (dx, dy) in [(0.45, 0.45), (0.45, 0.55), (0.55, 0.45), (0.55, 0.55)] {
+        for (dx, dy) in [(0.3, 0.3), (0.3, 0.7), (0.7, 0.3), (0.7, 0.7)] {
             self.ray(x as f32 + dx, y as f32 + dy)
                 .filter(|h| h.triangle == at.triangle)?;
         }
@@ -438,6 +438,12 @@ impl Oracle {
 
         // The directions of the surface that counts for most.
         let w = got.weights;
+        // Two that count the same to a rounding take turns.
+        let mut by_weight = w;
+        by_weight.sort_by(f32::total_cmp);
+        if by_weight[2] - by_weight[1] < 1e-3 {
+            return None;
+        }
         let most = if w[1] > w[0] && w[1] >= w[2] {
             1
         } else if w[2] > w[0] && w[2] > w[1] {

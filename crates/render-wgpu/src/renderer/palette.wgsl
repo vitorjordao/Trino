@@ -194,8 +194,10 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
     var color = k.x * t0.color * pal_tint(tint_set, t0.slot) + k.y * t1.color * pal_tint(tint_set, t1.slot)
         + k.z * t2.color * pal_tint(tint_set, t2.slot);
     let maps = k.x * t0.maps + k.y * t1.maps + k.z * t2.maps;
-    let gloss = k.x * (1.0 - t0.maps.z) * t0.gloss + k.y * (1.0 - t1.maps.z) * t1.gloss
-        + k.z * (1.0 - t2.maps.z) * t2.gloss;
+    // (Each surface's gloss stops at a mirror's: past 1 the lobe is no lobe.)
+    let shine = min((vec3<f32>(1.0) - vec3<f32>(t0.maps.z, t1.maps.z, t2.maps.z))
+        * vec3<f32>(t0.gloss, t1.gloss, t2.gloss), vec3<f32>(1.0));
+    let gloss = dot(k, shine);
 
     color = pal_turn_hue(color, pal.vary.z * 0.5 * (noise.x - noise.y))
         * (1.0 + pal.vary.y * 0.5 * (noise.x + noise.y));

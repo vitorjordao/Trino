@@ -81,16 +81,24 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 && view.loaded.is_some()
             {
                 let (w, h) = (p.size.0 as f32, p.size.1 as f32);
-                let fit = (ui.available_width() / w).min(420.0 / h).min(2.0);
-                let size = egui::vec2(w * fit, h * fit);
-                ui.add(egui::Image::new((p.texture(fit < 1.0), size)));
-                if let Some(b) = &p.bottom {
-                    let [bw, bh] = b.size();
-                    ui.add(egui::Image::new((
-                        b.id(),
-                        egui::vec2(bw as f32 * fit, bh as f32 * fit),
-                    )));
-                }
+                let [bw, bh] = p.bottom.as_ref().map_or([0, 0], |b| b.size());
+                // The two screens side by side and whole: the dock this tab
+                // opens in is wider than tall.
+                let room = (ui.available_height() - 40.0).clamp(220.0, 420.0);
+                let wide = ui.available_width() - ui.spacing().item_spacing.x;
+                let fit = (wide / (w + bw as f32))
+                    .min(room / h.max(bh as f32))
+                    .min(2.0);
+                ui.horizontal_top(|ui| {
+                    let size = egui::vec2(w * fit, h * fit);
+                    ui.add(egui::Image::new((p.texture(fit < 1.0), size)));
+                    if let Some(b) = &p.bottom {
+                        ui.add(egui::Image::new((
+                            b.id(),
+                            egui::vec2(bw as f32 * fit, bh as f32 * fit),
+                        )));
+                    }
+                });
             }
             let panels = view.story().map_or(0, |s| s.panels as usize);
             if panels == 0 {

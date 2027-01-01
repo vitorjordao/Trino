@@ -446,11 +446,7 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
     castle64::selftest::log_replay(&host.platform, &r);
     // The demo story (issue #380) on its downloaded bundles.
     host.platform.log("TRINO_STEP:story\n");
-    let story_at = host.platform.now_micros();
     castle64::story_check::run(&mut GroupHost(host))?;
-    let took = (host.platform.now_micros() - story_at) / 1000;
-    host.platform
-        .log(&format!("TRINO_STEP:story took {took}ms\n"));
     js::log(&format!(
         "TRINO_STEP:asset groups took {}ms",
         (host.platform.now_micros() - t0) / 1000
@@ -872,7 +868,6 @@ impl Run {
                     reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
                     // The demo story's second panel (issue #380), its
                     // groups loaded from the bundles already downloaded.
-                    let story_at = host.platform.now_micros();
                     match castle64::story_check::golden(&mut GroupHost(host)) {
                         Ok(()) => {
                             reads.push(("story", Some(host.renderer.start_read_offscreen())));
@@ -880,9 +875,6 @@ impl Run {
                         }
                         Err(e) => self.failed = Some(e.into()),
                     }
-                    let took = (host.platform.now_micros() - story_at) / 1000;
-                    host.platform
-                        .log(&format!("TRINO_STEP:golden frames story took {took}ms\n"));
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {

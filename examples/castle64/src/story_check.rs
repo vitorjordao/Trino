@@ -27,15 +27,6 @@ const FRAMES: u32 = 60 * 60;
 /// draws) must fit a 30 fps frame.
 const FRAME_BUDGET_US: u32 = 33_333;
 
-/// A PC or a browser draws one of the story's frames in this many: nothing
-/// there is gated, and the browsers' self-test runs close to its time limit.
-/// A console draws them all, the ones its budget is held on.
-const DRAW_EVERY: u32 = if cfg!(any(target_os = "none", target_os = "horizon")) {
-    1
-} else {
-    10
-};
-
 /// The settings the step plays with: captions on, so they are drawn (and
 /// timed, and in the golden frame).
 const ACCESS: AccessSettings = AccessSettings {
@@ -73,8 +64,6 @@ struct Show {
     player: StoryPlayer,
     lang: Localizer<'static, 8>,
     current: LangId,
-    /// Frames run.
-    ran: u32,
 }
 
 impl Show {
@@ -88,7 +77,6 @@ impl Show {
             player: StoryPlayer::new(),
             lang,
             current: LangId::new("en-US"),
-            ran: 0,
         }
     }
 
@@ -109,11 +97,6 @@ impl Show {
         let event = self
             .player
             .update(story, platform, &mut Mute, buttons, &env, DT);
-        let draw = self.ran.is_multiple_of(DRAW_EVERY) || event != StoryEvent::None;
-        self.ran += 1;
-        if !draw {
-            return Ok((event, platform.now_micros().saturating_sub(t0) as u32));
-        }
         let before = platform.now_micros();
         let (renderer, _) = host.parts();
         renderer.begin_frame(Color::BLACK);

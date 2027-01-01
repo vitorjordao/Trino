@@ -290,11 +290,19 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     let still = frame(&mut r, None, true);
     let all = frame(&mut r, Some(&Wind::BREEZE), false);
     let seen = frame(&mut r, Some(&Wind::BREEZE), true);
-    // Dropping the patches out of view changes nothing in the picture.
+    // A run is written once: with the same wind, the next frame writes none.
+    frame(&mut r, Some(&Wind::BREEZE), true);
+    assert_eq!(r.frame_times().plant_upload_bytes, 0, "written again");
+    // Dropping the patches out of view changes nothing in the picture, and
+    // neither does the renderer keeping them (`draw_plant_run`) but for the
+    // odd pixel of an edge: its view positions round another way.
     let moved = all.iter().zip(&seen).map(|(a, b)| a.abs_diff(*b));
-    let (most, sum) = moved.fold((0u8, 0u64), |(m, s), d| (m.max(d), s + u64::from(d)));
+    let (edges, sum) = moved.fold((0u64, 0u64), |(n, s), d| {
+        (n + u64::from(d > 1), s + u64::from(d))
+    });
     let mean = sum as f64 / all.len() as f64;
-    assert!(mean < 0.001 && most <= 1, "culled: mean {mean}, max {most}");
+    eprintln!("culled and kept: mean {mean:.5}, {edges} channels off");
+    assert!(mean < 0.001 && edges < all.len() as u64 / 20_000, "culled");
     let diff =
         tnl_oracle::compare(&mut r, |r| frame(r, Some(&Wind::BREEZE), true)).expect("the GPU path");
     let stats = r.stats();

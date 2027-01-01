@@ -149,7 +149,7 @@ impl Plant {
 }
 
 /// Side of the band of ranks over which a plant shrinks away, out of 256.
-const RANK_BAND: f32 = 16.0;
+pub const RANK_BAND: f32 = 16.0;
 /// Most a thinned plant widens.
 pub const MAX_WIDEN: f32 = 2.0;
 /// Plants sent in one instanced draw.
@@ -227,6 +227,8 @@ impl FoliageView {
     }
 
     /// The least rank no plant at least `d` metres away is drawn with.
+    /// (A renderer that keeps plants thins them as [`plant`](Self::plant)
+    /// does: [`RANK_BAND`] and [`MAX_WIDEN`] are its constants too.)
     fn rank_limit(&self, d: f32) -> f32 {
         (self.density * self.falloff(d)).clamp(0.0, 1.0) * (256.0 + RANK_BAND)
     }
@@ -319,22 +321,49 @@ impl Foliage<'_> {
             if !seen && !patch.runs().any(|r| casts(r.species)) {
                 continue;
             }
-            visit_patch(&patch, view, &mut |species, mut instance| {
-                if !seen && !casts(species) {
-                    return;
+            let Some(limit) = patch_limit(&patch, view) else {
+                continue;
+            };
+            for run in patch.runs() {
+                if !seen && !casts(run.species) {
+                    continue;
                 }
-                if let Some(world) = world {
-                    instance.matrix = world.mul(&instance.matrix);
+                // Where the renderer keeps plants, the run is one draw.
+                if world.is_none()
+                    && !casts(run.species)
+                    && let Some(species) = self.species(run.species.into())
+                {
+                    let count = run.shown(limit);
+                    if count == 0 {
+                        continue;
+                    }
+                    renderer.set_sway(f32::from(species.wind) / 255.0);
+                    let kept = renderer.draw_plant_run(&PlantRun {
+                        model: species.model,
+                        run,
+                        count,
+                        centre: (patch.min + patch.max) * 0.5,
+                        view: *view,
+                    });
+                    if kept {
+                        drawn += count;
+                        continue;
+                    }
                 }
-                if current != Some(species) || len == BATCH {
-                    flush(renderer, current, &batch[..len]);
-                    len = 0;
-                    current = Some(species);
-                }
-                batch[len] = instance;
-                len += 1;
-                drawn += 1;
-            });
+                visit_run(&run, limit, view, &mut |species, mut instance| {
+                    if let Some(world) = world {
+                        instance.matrix = world.mul(&instance.matrix);
+                    }
+                    if current != Some(species) || len == BATCH {
+                        flush(renderer, current, &batch[..len]);
+                        len = 0;
+                        current = Some(species);
+                    }
+                    batch[len] = instance;
+                    len += 1;
+                    drawn += 1;
+                });
+            }
         }
         flush(renderer, current, &batch[..len]);
         renderer.set_sway(0.0);
@@ -344,26 +373,50 @@ impl Foliage<'_> {
 
 /// Each plant of `patch` that `view` draws, as an instance.
 fn visit_patch(patch: &Patch<'_>, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
-    let nearest = distance_to_box(view.eye, patch.min, patch.max);
-    if nearest >= view.far {
+    let Some(limit) = patch_limit(patch, view) else {
         return;
-    }
-    let limit = view.rank_limit(nearest);
+    };
     for run in patch.runs() {
-        for plant in run.plants() {
-            // (A run is by rank: nothing after this one shows.)
-            if plant.rank as f32 >= limit {
-                break;
-            }
-            let to = plant.pos - view.eye;
-            let d = math3d::sqrt(to.dot(to));
-            if let Some((wide, tall)) = view.plant(d, plant.rank) {
-                let mut instance = Instance::new(plant.matrix_sized(wide, tall));
-                instance.tint = plant.tint;
-                f(run.species, instance);
-            }
+        visit_run(&run, limit, view, f);
+    }
+}
+
+/// The least rank none of `patch`'s plants is drawn with; `None` when the
+/// whole patch is past `view`'s end.
+fn patch_limit(patch: &Patch<'_>, view: &FoliageView) -> Option<f32> {
+    let nearest = distance_to_box(view.eye, patch.min, patch.max);
+    (nearest < view.far).then(|| view.rank_limit(nearest))
+}
+
+/// Each plant of `run` below `limit` that `view` draws, as an instance.
+fn visit_run(run: &Run<'_>, limit: f32, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
+    for plant in run.plants() {
+        // (A run is by rank: nothing after this one shows.)
+        if plant.rank as f32 >= limit {
+            break;
+        }
+        let to = plant.pos - view.eye;
+        let d = math3d::sqrt(to.dot(to));
+        if let Some((wide, tall)) = view.plant(d, plant.rank) {
+            let mut instance = Instance::new(plant.matrix_sized(wide, tall));
+            instance.tint = plant.tint;
+            f(run.species, instance);
         }
     }
+}
+
+/// One species' plants of one patch, for a renderer that keeps them
+/// ([`Renderer::draw_plant_run`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PlantRun<'a> {
+    pub model: ModelId,
+    pub run: Run<'a>,
+    /// The first `count` plants are all that `view` may show (each is still
+    /// thinned by its own distance).
+    pub count: u32,
+    /// The middle of the patch's box, for the draw's place in the order.
+    pub centre: Vec3,
+    pub view: FoliageView,
 }
 
 /// The box around `min..max` placed by `world`.
@@ -673,6 +726,18 @@ impl<'a> Run<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.plants.is_empty()
+    }
+
+    /// How many plants, from the first, have a rank below `limit` (a run is
+    /// by rank).
+    pub fn shown(&self, limit: f32) -> u32 {
+        let (records, _) = self.plants.as_chunks::<PLANT_BYTES>();
+        records.partition_point(|b| f32::from(b[PLANT_BYTES - 1]) < limit) as u32
+    }
+
+    /// What the run is made of, for a renderer to key what it keeps of it.
+    pub fn content(&self) -> (&'a [u8], Vec3, Vec3) {
+        (self.plants, self.min, self.max)
     }
 
     pub fn plant(&self, i: usize) -> Option<Plant> {

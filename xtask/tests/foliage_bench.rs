@@ -130,10 +130,12 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         msaa: 1,
         ..QualitySettings::HIGH
     };
+    // (The last: whether the renderer keeps the runs on the GPU.)
     let settings = [
-        ("High", QualitySettings::HIGH),
-        ("High, half the plants", half),
-        ("High, no MSAA", one_sample),
+        ("High", QualitySettings::HIGH, true),
+        ("High, sent plant by plant", QualitySettings::HIGH, false),
+        ("High, half the plants", half, true),
+        ("High, no MSAA", one_sample, true),
     ];
     // Every cell once a round, every other round backwards (a clock that
     // drifts reaches both sides of each difference).
@@ -144,6 +146,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
     let frame = |r: &mut PcRenderer, (s, v, plants): (usize, usize, bool), t: f32| {
         let (_, eye, target) = views[v];
         let quality = settings[s].1;
+        r.set_kept_plants(settings[s].2);
         let from = Instant::now();
         r.begin_frame(Color::rgb(150, 185, 220));
         r.set_camera(&Camera3 {

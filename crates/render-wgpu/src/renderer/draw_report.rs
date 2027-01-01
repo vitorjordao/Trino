@@ -90,6 +90,17 @@ impl DrawReport {
     }
 
     /// A draw call of `copies` copies on the GPU path.
+    /// Copies added to a draw already counted.
+    pub fn copies(&mut self, model: u32, copies: u32, tris: u32) {
+        if !self.on {
+            return;
+        }
+        let e = self.entry(model);
+        e.copies += copies as u64;
+        e.gpu_copies += copies as u64;
+        e.gpu_tris += copies as u64 * tris as u64;
+    }
+
     pub fn gpu(&mut self, model: u32, copies: u32, tris: u32) {
         if !self.on {
             return;

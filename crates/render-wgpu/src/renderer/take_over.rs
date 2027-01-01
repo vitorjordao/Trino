@@ -137,6 +137,8 @@ impl PcRenderer {
             alpha_cutoff: _,
             fading: _,
             back_faces: _,
+            probing: _,
+            kept_plants: _,
             translucent_shadows: _,
             layer_phases: _,
             dyn_used: _,

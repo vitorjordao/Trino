@@ -132,6 +132,11 @@ struct MeshCtx {
     view_z: [f32; 4],
     /// The wind ([`trino_core::wind::WindFrame::rows`]), zero without one.
     wind: [[f32; 4]; 3],
+    /// `view · (0, 0, 0)`; w: 1 for kept plants ([`GpuTnl::adopt`]), whose
+    /// instances hold no model-view matrix.
+    origin: [f32; 4],
+    /// Kept plants' thinning (`FoliageView`): near, far, thin, density.
+    thin: [f32; 4],
 }
 
 /// Joint matrices of one draw: up to 128 joints × 3 rows (`Joints`, issue
@@ -530,8 +535,22 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
         view_z: [view.m[0][2], view.m[1][2], view.m[2][2], 0.0],
         // (The frame's, set by `draw`.)
         wind: [[0.0; 4]; 3],
+        origin: [view.m[0][3], view.m[1][3], view.m[2][3], 0.0],
+        thin: [0.0; 4],
     }
 }
+
+/// One patch's plants of one species, written once and drawn from.
+struct PlantBuf {
+    buf: wgpu::Buffer,
+    /// What every instance says alike: `misc[2]`, `misc[3]`, the palette.
+    words: (u32, u32, [u32; 4]),
+    /// The last frame that drew it.
+    used: u64,
+}
+
+/// Frames a patch's buffer stays once nothing draws it.
+const KEPT_FRAMES: u64 = 240;
 
 /// A resident mesh: its vertex stream on the GPU.
 struct GpuMesh {
@@ -702,6 +721,8 @@ struct GpuDraw {
     count: u32,
     /// The CPU path draws it (`see_through::Both`).
     dropped: bool,
+    /// `count` instances of these kept plants instead of the frame's.
+    kept: Option<u64>,
 }
 
 impl GpuDraw {
@@ -720,6 +741,8 @@ impl GpuDraw {
             && self.cutout == o.cutout
             && self.mirrored == o.mirrored
             && self.pass == o.pass
+            && self.kept.is_none()
+            && o.kept.is_none()
     }
 }
 
@@ -747,6 +770,8 @@ pub struct GpuBatch {
     mirrored: bool,
     pub pass: MeshPass,
     pub instances: Range<u32>,
+    /// Its instances are these kept plants', not the frame's.
+    kept: Option<u64>,
 }
 
 /// What a draw needs besides its instance: the mesh, the joints of its pose
@@ -829,6 +854,10 @@ pub struct GpuTnl {
     joint_last: u32,
     instances: Vec<GpuInstance>,
     batches: Vec<GpuBatch>,
+    /// The plants kept on the GPU, by what they are made of.
+    plants: HashMap<u64, PlantBuf>,
+    /// Frames begun.
+    frame: u64,
     /// The current batch (between two flushes of the renderer's batch).
     pending: Vec<GpuDraw>,
     pending_inst: Vec<GpuInstance>,
@@ -1070,6 +1099,8 @@ impl GpuTnl {
             joint_rows: identity_rows(),
             joint_last: 0,
             instances: Vec::new(),
+            plants: HashMap::new(),
+            frame: 0,
             batches: Vec::new(),
             pending: Vec::new(),
             pending_inst: Vec::new(),
@@ -1512,6 +1543,9 @@ impl GpuTnl {
         self.joint_last = 0;
         self.instances.clear();
         self.batches.clear();
+        self.frame += 1;
+        let frame = self.frame;
+        self.plants.retain(|_, k| frame - k.used <= KEPT_FRAMES);
         self.tags.clear();
         self.end_batch();
     }
@@ -1574,6 +1608,7 @@ impl GpuTnl {
             first: self.pending_inst.len() as u32,
             count: 0,
             dropped: false,
+            kept: None,
         };
         // A run of opaque copies wound the same way is one item, so is every
         // copy of a sorted draw. The back faces alone are the front ones of
@@ -1658,6 +1693,87 @@ impl GpuTnl {
                 let adds = d.pass == MeshPass::Add;
                 (i, Other { reach, adds })
             })
+    }
+
+    /// How many draws wait: [`GpuTnl::adopt`]'s mark.
+    pub fn waiting(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Point the draw added since `mark` (one plant drawn to learn how) at
+    /// `run`'s plants, kept under `key` and written here when they are new or
+    /// what they all say changed. `false`, that draw undone, when what was
+    /// added is not one plain opaque draw.
+    pub fn adopt(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        mark: usize,
+        key: u64,
+        run: &trino_core::foliage::PlantRun<'_>,
+        depth: f32,
+    ) -> bool {
+        if self.pending.len() <= mark {
+            return false;
+        }
+        let d = self.pending[mark];
+        let words = self.pending_inst.get(d.first as usize).copied();
+        let one = self.pending.len() == mark + 1
+            && d.count == 1
+            && d.pass == MeshPass::Opaque
+            && !(d.toon || d.outline || d.mirrored)
+            && self.view.is_none();
+        self.pending.truncate(mark);
+        self.pending_inst.truncate(d.first as usize);
+        let Some(probe) = words.filter(|_| one) else {
+            return false;
+        };
+        let words = (probe.misc[2], probe.misc[3], probe.palette);
+        if self.plants.get(&key).is_none_or(|k| k.words != words) {
+            let plants: Vec<GpuInstance> = run
+                .run
+                .plants()
+                .map(|p| GpuInstance {
+                    model: p.matrix().m,
+                    model_view: [[0.0; 4]; 3],
+                    misc: [pack(p.tint), u32::from(p.rank), words.0, words.1],
+                    palette: words.2,
+                })
+                .collect();
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-plants"),
+                size: core::mem::size_of_val(&plants[..]) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buf, 0, bytemuck::cast_slice(&plants));
+            let used = self.frame;
+            self.plants.insert(key, PlantBuf { buf, words, used });
+        }
+        if let Some(k) = self.plants.get_mut(&key) {
+            k.used = self.frame;
+        }
+        // Its own context: the view's, with how the plants thin.
+        let v = run.view;
+        let mut c = self.ctxs[d.ctx as usize];
+        c.origin[3] = 1.0;
+        c.thin = [v.near, v.far, v.thin, v.density];
+        if self.last_ctx != Some(c) {
+            self.ctxs.push(c);
+            self.last_ctx = Some(c);
+        }
+        self.pending.push(GpuDraw {
+            ctx: self.ctxs.len() as u32 - 1,
+            count: run.count,
+            depth,
+            kept: Some(key),
+            ..d
+        });
+        true
+    }
+
+    /// Whether the run under `key` is on the GPU already.
+    pub fn keeps_plants(&self, key: u64) -> bool {
+        self.plants.contains_key(&key)
     }
 
     /// Any draw since the last [`GpuTnl::end_batch`]?
@@ -1784,6 +1900,9 @@ impl GpuTnl {
             let first = self.instances.len() as u32;
             for &i in &ids[at..end] {
                 let d = self.pending[i as usize];
+                if d.kept.is_some() {
+                    continue;
+                }
                 let src = &self.pending_inst[d.first as usize..(d.first + d.count) as usize];
                 self.instances.extend_from_slice(src);
                 if self.view.is_some() {
@@ -1791,7 +1910,10 @@ impl GpuTnl {
                     self.tags.extend_from_slice(&self.pending_tags[tags]);
                 }
             }
-            let instances = first..self.instances.len() as u32;
+            let instances = match head.kept {
+                Some(_) => 0..head.count,
+                None => first..self.instances.len() as u32,
+            };
             let faces: &[Faces] = match (head.pass, head.double_sided) {
                 (MeshPass::Blend, true) => &[Faces::Back, Faces::Front],
                 (_, true) => &[Faces::Both],
@@ -1812,6 +1934,7 @@ impl GpuTnl {
                     mirrored: head.mirrored,
                     pass: head.pass,
                     instances: instances.clone(),
+                    kept: head.kept,
                 });
             }
             at = end;
@@ -2091,6 +2214,9 @@ impl GpuTnl {
         mesh: &GpuMesh,
         texture: &wgpu::BindGroup,
     ) {
+        let kept = b.kept.and_then(|k| self.plants.get(&k));
+        let instances = kept.map_or(&self.inst_buf, |k| &k.buf);
+        pass.set_vertex_buffer(1, instances.slice(..));
         pass.set_bind_group(1, texture, &[]);
         pass.set_bind_group(
             2,
@@ -2974,7 +3100,7 @@ mod tests {
         // InstIn: two 3x4 matrices and two uvec4.
         assert_eq!(INSTANCE_STRIDE, 128);
         // Ten vec4f: #181 added the ground, the rim and the eye.
-        assert_eq!(core::mem::size_of::<MeshCtx>(), 240);
+        assert_eq!(core::mem::size_of::<MeshCtx>(), 272);
         assert_eq!(core::mem::size_of::<JointBlock>(), 6144);
         assert_eq!(identity_rows()[..], Mat34::IDENTITY.m[..]);
     }

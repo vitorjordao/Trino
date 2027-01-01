@@ -2167,6 +2167,15 @@ impl Viewport {
             self.collider_marks.show(to, shown, items, key, draw);
             vis_volumes(&painter, &proj, input);
         }
+        if editing
+            && self.choice.clusters
+            && let Some(o) = input.products
+        {
+            let stroke = Stroke::new(1.0, c::CLUSTER.gamma_multiply(0.8));
+            for b in &o.clusters {
+                wire_box(&painter, &proj, b, stroke);
+            }
+        }
         if self.kind == ViewKind::Scene && !playing {
             cameras(
                 &painter,

@@ -657,6 +657,21 @@ pub fn estimate<'m>(
     screen: Vec2,
     target: Target,
 ) -> FrameBudget {
+    estimate_painted(resolved, &[], meshes, camera, light, screen, target)
+}
+
+/// [`estimate`] of a scene whose items draw painted masks (issue #372), by
+/// item (`trino_asset_pipeline::products::apply_with_masks`): the PC and the
+/// Web draw a painted item's own model on the CPU T&L.
+pub fn estimate_painted<'m>(
+    resolved: &Resolved,
+    masks: &[Option<u32>],
+    meshes: &dyn Fn(ModelId) -> Option<&'m [u8]>,
+    camera: &Camera3,
+    light: &Light,
+    screen: Vec2,
+    target: Target,
+) -> FrameBudget {
     let visible = resolved.visible_cells(camera, screen);
     // The lights the platform picks from this camera. The per-vertex tier
     // reads them in the T&L, and they decide each draw's path there.
@@ -696,7 +711,7 @@ pub fn estimate<'m>(
             web_groups.push((pipe, model, texture));
         }
     };
-    for item in &resolved.items {
+    for (index, item) in resolved.items.iter().enumerate() {
         if !trino_core::vis::in_view(item.cell, visible) {
             continue;
         }
@@ -849,9 +864,16 @@ pub fn estimate<'m>(
                 // wetness, the other reason).
                 let per_pixel =
                     lit || params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
-                match pc_gpu_mesh_check(&mesh)
-                    .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, params))
-                {
+                // A mask recolors the model it was made for, which the GPU
+                // path can't read (`PcGpuReject::Painted`).
+                let painted = masks.get(index).copied().flatten().is_some()
+                    && item.model.as_ref().is_some_and(|m| m.0 == id);
+                let decided = match painted {
+                    true => Err(PcGpuReject::Painted),
+                    false => pc_gpu_mesh_check(&mesh)
+                        .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, params)),
+                };
+                match decided {
                     Ok(()) => {
                         let texture = mesh.texture_for(params).map_or(0, |t| t.0);
                         // Water takes its own pipelines and bind group (the

@@ -96,6 +96,17 @@ fn fill_info_and_transfer_follow_a_changed_model() {
     assert_eq!(info["painted"][0]["channels"][0]["channel"], "dirt");
     assert_eq!(info["painted"][0]["channels"][0]["vertices"], painted);
 
+    // The budget says what the paint costs: the wall is a draw of its own on
+    // the PC's CPU T&L.
+    let o = xtask(
+        &dir,
+        &["scene", "budget", scene, "--platform", "pc", "--json"],
+    );
+    let budget = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(o.status.success(), "{budget}");
+    serde_json::from_str::<Value>(&budget).expect("budget JSON");
+    assert!(budget.contains("\"reason\":\"painted\""), "{budget}");
+
     // A wrong condition names the thing that is wrong.
     let o = xtask(
         &dir,

@@ -72,6 +72,8 @@ own T&L, and a stereo frame records the mask) and leaves instancing: **each pain
 draw of its own**. That shader's hook is `PcRenderer::mask_colors`: replace the recolor by
 the bound stream and drop the reject.
 
+`cargo xtask scene budget` counts those draws off the PC GPU path as `painted`.
+
 `Entry` paint changes no color without a palette. The bake says so.
 
 ### 6. Consoles: a copy of the model per distinct mask

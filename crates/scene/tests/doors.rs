@@ -346,3 +346,13 @@ fn a_turned_room_alone_bakes_flagged_and_reads_back() {
         assert_eq!(cells, None);
     }
 }
+
+#[test]
+fn a_change_of_the_scenes_light_reaches_the_cells_that_take_from_it() {
+    let (mut scene, lib) = level();
+    let mut out = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    // The hall sets its ambient and exposure and takes the color from the
+    // scene: updating the settings alone would leave the old color in it.
+    scene.environment.light.ambient_color = [1, 2, 3];
+    assert!(!trino_scene::resolve_environment(&mut out, &scene));
+}

@@ -798,11 +798,12 @@ fn settings(scene: &Scene) -> Resolved {
 /// Bring `out`, what [`resolve_for`] gave, up to date after a change of the
 /// scene's own fields (its environment, its groups) and of no entity (issue
 /// #329). False, with `out` untouched, when it reaches the entities: whether
-/// the light is linear, which a warning about one hangs on. Then resolve it
-/// all.
+/// the light is linear, which a warning about one hangs on, or a cell with an
+/// environment of its own, which takes what it leaves out from the scene's.
+/// Then resolve it all.
 pub fn resolve_environment(out: &mut Resolved, scene: &Scene) -> bool {
     let new = settings(scene);
-    if new.linear_light != out.linear_light {
+    if new.linear_light != out.linear_light || out.cell_envs.iter().any(Option::is_some) {
         return false;
     }
     out.take_settings(&new);

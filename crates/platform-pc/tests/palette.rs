@@ -13,7 +13,7 @@ use trino_core::palette::{
 };
 use trino_core::render3d::Camera3;
 use trino_core::{
-    Color, Instance, LodFade, Mat34, Material, ModelParams, Renderer, Shading, Vec2, Vec3,
+    Color, Instance, Light, LodFade, Mat34, Material, ModelParams, Renderer, Shading, Vec2, Vec3,
 };
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
@@ -332,6 +332,60 @@ fn tinted_copies_are_one_draw_and_a_33rd_set_is_counted() {
     assert_eq!(r.frame_times().palette_tints_refused, 0);
     draw(&mut r, 33);
     assert_eq!(r.frame_times().palette_tints_refused, 2);
+}
+
+/// A palette draw the frame has no light set for takes its surfaces' mean
+/// color, in its own tints.
+#[test]
+fn a_refused_draw_takes_the_surfaces_mean_color() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let tri = model("models/tri");
+    r.upload_mesh(tri, mesh([1, 1, 1]));
+    let tints = [Color::rgb(255, 128, 64); 4];
+    let table = table(SIDE);
+    let entry = SurfacePalette::parse(&table)
+        .expect("a whole table")
+        .entry(1)
+        .expect("entry 1");
+    let group = match entry.tint {
+        0 => Color::WHITE,
+        t => tints[usize::from(t - 1)],
+    };
+    let mean = [entry.mean.r, entry.mean.g, entry.mean.b];
+    let want: [u8; 3] = core::array::from_fn(|k| {
+        let by = [group.r, group.g, group.b][k];
+        ((u32::from(mean[k]) * u32::from(by) + 127) / 255) as u8
+    });
+    assert!(want.iter().any(|&v| v < 200), "no white: {want:?}");
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let f = frame(&mut r, |r| {
+            // Each light its own set, until none is left.
+            for i in 0..600 {
+                r.set_light(&Light {
+                    ambient: i as f32 / 600.0,
+                    ..Light::DEFAULT
+                });
+                let mut behind = Mat34::IDENTITY;
+                behind.m[2][3] = 0.2;
+                r.draw_model_matrix(tri, &behind, Material::VertexLit, &params());
+            }
+            let p = ModelParams {
+                palette: Some(tints),
+                ..params()
+            };
+            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+        });
+        assert!(r.frame_times().light_refused > 0, "no set ran out");
+        for (x, y, _) in inside() {
+            let got = px(&f, SIZE.0, x, y);
+            let off = (0..3).map(|k| got[k].abs_diff(want[k])).max().unwrap_or(0);
+            assert!(off <= 2, "hw {hw} at {x},{y}: {got:?} vs {want:?}");
+        }
+    }
 }
 
 #[test]

@@ -249,10 +249,18 @@ ns["map_faces"](obj, [0, 1, 2], "cornice", along="x", layout=layout)
 ns["report"](obj, layout)                    # faces by strip; across, padding, none
 ```
 
-- `along` is the world axis that runs along the strip. A row of quads is
-  straightened (a curved cornice, an arch); other islands are unfolded flat.
-- A face taller than its strip shrinks, keeping its shape (`fit="auto"`); a
-  `Bevel` strip takes a chamfer of any width.
+- `along` is the world axis that runs along the strip. A row of quads that runs
+  that way is straightened (a curved cornice, an arch, a door surround). A row
+  across it (two courses stacked up a wall, a pillar's sides with `along="z"`)
+  is unfolded flat, or face by face when it bends and is too tall for the strip.
+- A face taller than its strip shrinks, keeping its shape (`fit="auto"`), and
+  one more than 4/3 taller is then off the layout's density: pick a taller strip
+  or cut the face. A `Bevel` strip takes a chamfer of any width.
+- A curve that is straightened stretches its faces when its steps are coarse for
+  its radius: a band 0.44 m wide around 0.6 m cut every 15° is past the 1.25
+  limit. Cut it finer or make the band narrower.
+- `map_faces` returns both as `warnings` (and prints them), the ones `model
+  inspect` will give. Its `report` counts polygons, `model inspect` triangles.
 - Model a rounded edge as one 45° chamfer on the `bevel` strip: two triangles that
   catch the light as a rounding.
 - Export a plain material; the sheet is the manifest's `texture`, so the `.glb`

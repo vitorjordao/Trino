@@ -115,9 +115,15 @@ pub fn check(root: &Path, platform: Platform, view: View) -> Report {
     };
     // The models the manifest draws with a sheet, so a strip moved after
     // they were mapped is seen here.
+    let sheet = |t: &String| layouts.iter().any(|(_, l)| l.sheet_of(t).is_some());
     for (name, decl) in &manifest.models {
+        let opts = decl.options();
+        // (Loading a model costs: only those that draw a sheet.)
+        if !opts.texture.iter().chain(opts.textures.values()).any(sheet) {
+            continue;
+        }
         let found = crate::resolve_source(&assets, platform, &decl.file)
-            .and_then(|path| check_model(&path, &decl.options(), &layouts, None));
+            .and_then(|path| check_model(&path, &opts, &layouts, None));
         match found {
             Ok(found) => {
                 for model in found {

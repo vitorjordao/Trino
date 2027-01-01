@@ -926,7 +926,7 @@ fn a_pane_of_a_model_hides_nothing() {
                 m.submeshes.push(SubmeshData {
                     first_index: first / 4 * 6,
                     index_count: 6,
-                    slot_textures: Vec::new(),
+                    texture: None,
                     material: k as u32,
                     name: None,
                 });

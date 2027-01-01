@@ -385,7 +385,11 @@ fn trim_check_judges_the_manifests_models() {
     }
 
     std::fs::write(&layout, "(size: (512, 512)").unwrap();
-    std::fs::write(dir.join("trino.toml"), "[project]\nname = \"kit\"\n").unwrap();
+    std::fs::write(
+        dir.join("trino.toml"),
+        "[project]\nname = \"kit\"\ntitle = \"Kit\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
     let path = dir.join("one.glb");
     write_quads(&path, &[face(0.0, 8.0, 120.0)]);
     let o = xtask(&[

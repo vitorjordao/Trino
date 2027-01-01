@@ -56,8 +56,10 @@ by `Caps::wind_sway` (PC native and Web).
 - **Draw state, not a `ModelParams` field.** `ModelParams` is at its pinned size, and a state
   costs scene codegen, the N64's memo and its RSP rules nothing.
 - **No new pipeline.** The GPU T&L reads the wind from its context uniform and the draw's
-  response from four free bits of the instance (ADR 0016 §13's detail word). Without wind or
-  sway the picture is byte for byte what it was.
+  response from four bits (27..30) of the instance's `misc.w`, which also holds the detail
+  layer's scale and a level change's share (the layout is in `gpu_tnl.rs` and
+  `shaders_tnl.wgsl`, beside each other's bits). Without wind or sway the picture is byte for
+  byte what it was.
 - **The CPU paths** (the fallback tessellator and the shadow casters) move the positions by
   the same function, so shadows bend with their plants.
 - **What stands still:** skinned meshes (their pose is their movement), water and liquids (they

@@ -163,16 +163,24 @@ const FLAG_WHOLE: u32 = 1 << 30;
 /// The draw rides its liquid's swell ([`swelling_instance`]).
 const FLAG_SWELL: u32 = 1 << 31;
 
-/// In the detail scale's word, below the exponent (a power of two has no
-/// mantissa): the normals go along the inverse transpose, the copy's
-/// triangles are wound the other way (a mirroring matrix, or the back faces
-/// alone; `affine.rs`), and a multiply draw fades to white in the fog.
+// `GpuInstance::misc[3]`, the word of what else a copy does. Its layout is
+// here and in `shaders_tnl.wgsl`, and nobody else takes a bit of it:
+//   0..15   the texture scroll's u ([`scrolled_instance`])
+//   16..18  the three flags below
+//   19..22  and 31: the share of a change of level ([`cutoff_instance`])
+//   23..26  the detail layer's UV scale ([`detail_bits`])
+//   27..30  the sway ([`swaying_instance`])
+
+/// The normals go along the inverse transpose, the copy's triangles are
+/// wound the other way (a mirroring matrix, or the back faces alone;
+/// `affine.rs`), and a multiply draw fades to white in the fog.
 const FLAG_SKEWED: u32 = 1 << 16;
 const FLAG_REWOUND: u32 = 1 << 17;
 const FLAG_MULTIPLY: u32 = 1 << 18;
-/// Beside them, in 4 bits: how much the copy moves with the wind
-/// ([`swaying_instance`]), 0 not at all.
-const SWAY_SHIFT: u32 = 19;
+const SHARE_SHIFT: u32 = 19;
+const SHARE_HIGH_SHIFT: u32 = 31;
+const DETAIL_SHIFT: u32 = 23;
+const SWAY_SHIFT: u32 = 27;
 const SWAY_MASK: u32 = 15 << SWAY_SHIFT;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
@@ -380,10 +388,21 @@ pub fn instance(
                 ..params.emissive
             }),
             flags,
-            detail_scale.to_bits(),
+            detail_bits(detail_scale),
         ],
         palette,
     }
+}
+
+/// The detail layer's UV scale ([`trino_core::DetailTexture::scale`]: a power
+/// of two, 0 none) in its four bits: 0, or `k` for 2^(k-1).
+fn detail_bits(scale: f32) -> u32 {
+    let whole = scale as u32;
+    debug_assert!(
+        scale == 0.0 || (whole.is_power_of_two() && whole as f32 == scale && whole <= 1 << 14),
+        "a detail scale of {scale}"
+    );
+    whole.checked_ilog2().map_or(0, |k| (k + 1) << DETAIL_SHIFT)
 }
 
 /// The copy of a draw whose texture has scrolled by `offset`
@@ -412,12 +431,12 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 
 /// The copy of a cutout draw: the first alpha it keeps
 /// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
-/// entry leaves free, and its share of a change of detail (ADR 0132) in the
-/// detail scale's word, four bits over the shape flags and the sign.
+/// entry leaves free, and its share of a change of detail (ADR 0132) in
+/// `misc[3]`, four bits and the sign.
 pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
     inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
     let share = cut.share_bits();
-    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
+    inst.misc[3] |= (share & 15) << SHARE_SHIFT | (share >> 4) << SHARE_HIGH_SHIFT;
     inst
 }
 

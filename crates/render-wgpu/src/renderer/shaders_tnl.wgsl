@@ -131,15 +131,19 @@ const FLAG_WHOLE: u32 = 1073741824u;
 const FLAG_SWELL: u32 = 2147483648u;
 // The draw lies on another surface: `surface::decal_z` for this target.
 const FLAG_DECAL: u32 = 128u;
-// Of `GpuInstance::misc.w`: the matrix scales unevenly or shears
-// (`xform_normal`), the triangles are wound the other way, and the fog
-// takes the draw's alpha (`Blend::Multiply`).
+// `GpuInstance::misc.w`, laid out as `gpu_tnl.rs` says: 0..15 the scroll's
+// u; the matrix scales unevenly or shears (`xform_normal`), the triangles are
+// wound the other way, the fog takes the draw's alpha (`Blend::Multiply`);
+// the share of a change of level in four bits and the sign; the detail
+// layer's UV scale; how much the copy moves with the wind.
 const FLAG_SKEWED: u32 = 65536u;
 const FLAG_REWOUND: u32 = 131072u;
 const FLAG_MULTIPLY: u32 = 262144u;
-// Also of `misc.w`: how much the copy moves with the wind, 0..15.
-const SWAY_SHIFT: u32 = 19u;
-const SWAY_MASK: u32 = 15u;
+const SHARE_SHIFT: u32 = 19u;
+const SHARE_HIGH_SHIFT: u32 = 31u;
+const DETAIL_SHIFT: u32 = 23u;
+const SWAY_SHIFT: u32 = 27u;
+const FOUR_BITS: u32 = 15u;
 // `Caps::depth_step` of the PC and the Web.
 const DEPTH_STEP: f32 = 1.0 / 4194304.0;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
@@ -169,7 +173,8 @@ fn unpack(c: u32) -> vec4<u32> {
 
 // What `cut_out` takes of a copy.
 fn mesh_cut(inst: InstIn) -> u32 {
-    let share = ((inst.misc.w >> 19u) & 15u) | ((inst.misc.w >> 31u) << 4u);
+    let share = ((inst.misc.w >> SHARE_SHIFT) & FOUR_BITS)
+        | ((inst.misc.w >> SHARE_HIGH_SHIFT) << 4u);
     return (inst.palette.w >> 24u) | (share << 8u);
 }
 
@@ -353,10 +358,10 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
             world.y += h;
             p += h * ctx.view_up.xyz;
         }
-        let sway = (inst.misc.w >> SWAY_SHIFT) & SWAY_MASK;
+        let sway = (inst.misc.w >> SWAY_SHIFT) & FOUR_BITS;
         if sway != 0u {
             let root = vec3<f32>(inst.m0.w, inst.m1.w, inst.m2.w);
-            let d = sway_offset(root, world, f32(sway) / f32(SWAY_MASK));
+            let d = sway_offset(root, world, f32(sway) / f32(FOUR_BITS));
             world += d;
             p += d.x * ctx.view_x.xyz + d.y * ctx.view_up.xyz + d.z * ctx.view_z.xyz;
         }
@@ -487,7 +492,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     out.view_z = p.z;
     out.params = vec3<f32>(
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
-        bitcast<f32>(inst.misc.w & 0x7F800000u),
+        f32((1u << ((inst.misc.w >> DETAIL_SHIFT) & FOUR_BITS)) >> 1u),
         f32(mesh_cut(inst)),
     );
     out.weights = weights;

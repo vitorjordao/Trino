@@ -9,13 +9,20 @@ use std::path::PathBuf;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
 use trino_core::{
-    Color, DynVertex, DynamicMesh, Instance, Mat34, Material, ModelId, ModelParams, Renderer,
-    Screen, Shading, ShadowCast, ShadowSettings, Vec2, Vec3,
+    Color, DetailTexture, DynVertex, DynamicMesh, Instance, LodFade, Mat34, Material, ModelId,
+    ModelParams, Renderer, Screen, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
 const FLOOR: ModelId = ModelId(71);
 const BLADE: ModelId = ModelId(72);
+/// The blade's shape with UVs over it.
+const CARD: ModelId = ModelId(73);
+/// A mask: stripes of holes.
+const MASK: SpriteId = SpriteId(74);
+/// Opaque stripes, and a detail layer over them.
+const STRIPES: SpriteId = SpriteId(75);
+const GRAIN: SpriteId = SpriteId(76);
 const W: u32 = 320;
 const H: u32 = 240;
 const WIND: Wind = Wind {
@@ -40,6 +47,30 @@ fn headless() -> Option<PcRenderer> {
             r.set_hw_tnl(true);
             r.upload_mesh(FLOOR, floor());
             r.upload_mesh(BLADE, blade());
+            r.upload_mesh(CARD, card());
+            let texels =
+                |f: fn(u32) -> [u8; 4]| (0..64).flat_map(f).collect::<Vec<u8>>();
+            r.upload_sprite(
+                MASK,
+                8,
+                8,
+                &texels(|k| [255, 255, 255, if k % 8 % 4 < 2 { 255 } else { 0 }]),
+            );
+            r.upload_sprite(
+                STRIPES,
+                8,
+                8,
+                &texels(|k| [if k % 4 < 2 { 250 } else { 160 }, 220, 200, 255]),
+            );
+            r.upload_sprite(
+                GRAIN,
+                8,
+                8,
+                &texels(|k| {
+                    let g = if (k % 8 + k / 8) % 2 == 0 { 255 } else { 90 };
+                    [g, g, g, 255]
+                }),
+            );
             Some(r)
         }
         Err(e) => {
@@ -90,20 +121,35 @@ fn floor() -> Vec<u8> {
 
 /// A 1 m blade of six segments, its root at the origin.
 fn blade() -> Vec<u8> {
+    upright(false)
+}
+
+fn card() -> Vec<u8> {
+    upright(true)
+}
+
+fn upright(uvs: bool) -> Vec<u8> {
     let n = Vec3::new(0.0, 0.3, -1.0).normalized();
     let (mut v, mut i) = (Vec::new(), Vec::new());
     for k in 0..=6u16 {
         let t = k as f32 / 6.0;
         let half = 0.09 * (1.0 - t * 0.8);
         let c = Color::rgb(40 + (t * 90.0) as u8, 110 + (t * 100.0) as u8, 40);
-        v.push(DynVertex::new(Vec3::new(-half, t, 0.0), n, c));
-        v.push(DynVertex::new(Vec3::new(half, t, 0.0), n, c));
+        for (x, u) in [(-half, 0.0), (half, 1.0)] {
+            let mut p = DynVertex::new(Vec3::new(x, t, 0.0), n, c);
+            p.uv = Vec2 { x: u, y: t };
+            v.push(p);
+        }
     }
     for k in 0..6u16 {
         let a = k * 2;
         i.extend_from_slice(&[a, a + 2, a + 1, a + 1, a + 2, a + 3]);
     }
-    blob(&v, &i)
+    let mut mesh = DynamicMesh::new(&v, &i);
+    mesh.uvs = uvs;
+    let mut b = vec![0; mesh.tmdl_len().unwrap()];
+    assert_eq!(mesh.write_tmdl(&mut b), Ok(b.len()));
+    b
 }
 
 fn places() -> Vec<Mat34> {
@@ -195,6 +241,128 @@ fn draw(r: &mut PcRenderer, shot: Shot) -> Vec<u8> {
     }
     r.end_frame();
     r.read_offscreen()
+}
+
+/// The cards of [`places`] in the wind, each with its own sway and its own
+/// share of a change of level.
+#[allow(clippy::too_many_arguments)]
+fn cards(
+    r: &mut PcRenderer,
+    wind: Option<Wind>,
+    params: ModelParams,
+    cutoff: Option<f32>,
+    sway: fn(usize) -> f32,
+    fade: fn(usize) -> Option<LodFade>,
+) -> Vec<u8> {
+    r.begin_frame(Color::rgb(30, 40, 60));
+    r.set_camera(&Camera3 {
+        eye: Vec3::new(0.0, 2.2, -3.6),
+        target: Vec3::new(0.0, 0.4, 0.4),
+        fov_y: 55f32.to_radians(),
+        ..Camera3::DEFAULT
+    });
+    r.set_light(&Light::DEFAULT);
+    r.set_wind(1.5, wind.as_ref());
+    let params = ModelParams {
+        double_sided: true,
+        ..params
+    };
+    for (k, m) in places().into_iter().enumerate() {
+        r.set_sway(sway(k));
+        assert!(r.set_lod_fade(fade(k)));
+        r.set_alpha_cutoff(cutoff);
+        if k % 2 == 0 {
+            r.draw_model_matrix(CARD, &m, Material::VertexLit, &params);
+        } else {
+            r.draw_model_instances(CARD, &[Instance::new(m)], &params);
+        }
+    }
+    r.set_lod_fade(None);
+    r.set_alpha_cutoff(None);
+    r.end_frame();
+    r.read_offscreen()
+}
+
+fn textured(texture: SpriteId) -> ModelParams {
+    ModelParams {
+        texture: Some(texture),
+        ..ModelParams::DEFAULT
+    }
+}
+
+fn no_fade(_: usize) -> Option<LodFade> {
+    None
+}
+
+fn fading(k: usize) -> Option<LodFade> {
+    Some(LodFade {
+        amount: 60 + (k % 4) as u8 * 45,
+        out: k % 3 == 0,
+    })
+}
+
+/// The GPU's frame is the CPU's, and evidence of both is kept.
+fn oracle(r: &mut PcRenderer, name: &str, draw: impl FnMut(&mut PcRenderer) -> Vec<u8>) {
+    let diff = tnl_oracle::compare(r, draw).expect("the GPU path");
+    let (dw, dh, side) = diff.side_by_side();
+    save(&format!("{name}_gpu_cpu.png"), dw, dh, &side);
+    assert!(diff.gpu_draws > 20, "{name}: {}", diff.gpu_draws);
+    diff.assert_within(name);
+}
+
+#[test]
+fn a_swaying_cutout_card_keeps_its_pixels() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let shot = |r: &mut PcRenderer, wind| {
+        cards(r, wind, textured(MASK), Some(0.5), |_| 0.4, no_fade)
+    };
+    let still = shot(&mut r, None);
+    oracle(&mut r, "cutout", |r| shot(r, Some(WIND)));
+    let moved = changed(&shot(&mut r, Some(WIND)), &still);
+    assert!(moved > 0.01, "the wind moved only {moved}");
+}
+
+#[test]
+fn a_change_of_level_does_not_read_as_sway() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    // Still cards in a change of level: the wind is not theirs.
+    let still = |r: &mut PcRenderer, wind| {
+        cards(r, wind, ModelParams::DEFAULT, None, |_| 0.0, fading)
+    };
+    let calm = still(&mut r, None);
+    let blown = still(&mut r, Some(WIND));
+    assert!(changed(&blown, &calm) == 0.0, "a still card moved");
+    oracle(&mut r, "fading", |r| still(r, Some(WIND)));
+    // Swaying ones in a change of level: both at once.
+    oracle(&mut r, "fading_sway", |r| {
+        let sway = |k: usize| (k % 5) as f32 * 0.25;
+        cards(r, Some(WIND), ModelParams::DEFAULT, None, sway, fading)
+    });
+}
+
+#[test]
+fn a_detail_layer_sways_as_the_cpu_draws_it() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    for scale_log2 in 0..=DetailTexture::MAX_SCALE_LOG2 {
+        let params = ModelParams {
+            detail: Some(DetailTexture::new(GRAIN, scale_log2)),
+            ..textured(STRIPES)
+        };
+        let shot = |r: &mut PcRenderer, p| cards(r, Some(WIND), p, None, |_| 1.0, no_fade);
+        oracle(&mut r, &format!("detail{scale_log2}"), |r| shot(r, params));
+        let without = shot(&mut r, textured(STRIPES));
+        let share = changed(&shot(&mut r, params), &without);
+        assert!(share > 0.01, "the detail shows in only {share}");
+    }
 }
 
 /// Share of pixels that differ by more than 8 of 255.

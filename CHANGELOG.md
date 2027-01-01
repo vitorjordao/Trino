@@ -87,6 +87,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
   drew the change at its next input. The file watchers ask for the frame; an idle editor still
   draws none.
+- **The scene player (`TRINO_SCENE`) loads the scene's asset groups** (GitHub #381): what it
+  `requires`, and its cells' as they come into view. A grouped model drew nothing there.
 - **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
   `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
   the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no

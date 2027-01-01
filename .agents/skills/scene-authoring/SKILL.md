@@ -81,7 +81,8 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
   (`Resolved::cell_streamer`) keep the cells in view, and a doorway further, loaded.
   `cargo xtask assets check` fails when a scene draws an asset none of its groups load
   (`cargo xtask assets group <asset> <group>` moves it), and checks each tier's RAM.
-  Versions 1–5 migrate to 6 on save.
+  Versions 1–5 migrate to 6 on save. The `TRINO_SCENE` player loads them too, and its
+  cells' as its camera sees them.
 
 ### A level in several files: `parts` (scene v17, issue #337, ADR 0105)
 

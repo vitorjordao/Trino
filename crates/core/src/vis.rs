@@ -253,6 +253,7 @@ impl<const P: usize> Cells<P> {
 
     /// Build from (world center, turn, volume), in cell order. The turn
     /// ([`turn_of`]) is read for volumes with [`VisFlags::TURNED`].
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn from_placed(volumes: impl IntoIterator<Item = (Vec3, [f32; 2], VisVolume)>) -> Self {
         let mut c = Self::new();
         for (center, turn, v) in volumes {
@@ -327,6 +328,7 @@ impl<const P: usize> Cells<P> {
 
     /// The first cell containing `p`, the exterior when none does and the
     /// level has one.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn cell_of(&self, p: Vec3) -> Option<u8> {
         self.level().cell_of(p)
     }
@@ -407,6 +409,7 @@ impl<const P: usize> Cells<P> {
     /// blended there ([`blend_env`]): `(a, b, t)`, the portal's cells and how
     /// far from `a` to `b` the eye is, when it is within `blend` metres of
     /// the portal's plane (its thinnest side) and inside its opening.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn crossing(&self, eye: Vec3, blend: f32) -> Option<(u8, u8, f32)> {
         self.level().crossing(eye, blend)
     }
@@ -414,6 +417,7 @@ impl<const P: usize> Cells<P> {
     /// Bit mask of cells visible from `camera` on a `screen`-sized view.
     /// A camera outside every cell (exterior) sees all of them; a level
     /// without cells is all-visible.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn visible(&self, camera: &Camera3, screen: Vec2) -> u64 {
         self.level().visible(camera, screen)
     }
@@ -440,6 +444,7 @@ pub(crate) struct Level<'a> {
 }
 
 impl<'a> Level<'a> {
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub(crate) fn cell_of(&self, p: Vec3) -> Option<u8> {
         let exterior = self.exterior as usize;
         (0..self.cells.len())
@@ -481,6 +486,7 @@ impl<'a> Level<'a> {
     /// The cells across the portals of `mask`'s cells: the open ones when
     /// `open`, and with `eye` the shut ones it is near.
     #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn across(&self, mask: u64, eye: Option<Vec3>, open: bool) -> u64 {
         let mut out = 0;
         for (i, p) in self.portals.iter().enumerate() {
@@ -506,6 +512,7 @@ impl<'a> Level<'a> {
     }
 
     /// Whether `p` is in portal `i`'s box.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn portal_holds(&self, i: usize, p: Vec3) -> bool {
         let (c, h) = center_half(&self.portals[i].bounds);
         let l = local(p, c, self.portal_turn[i]);
@@ -513,6 +520,7 @@ impl<'a> Level<'a> {
     }
 
     /// The rooms behind the exterior's portals `eye` is near, open or shut.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn entries(&self, eye: Vec3) -> u64 {
         let mut out = 0;
         for (i, p) in self.portals.iter().enumerate() {
@@ -526,6 +534,7 @@ impl<'a> Level<'a> {
     }
 
     /// Whether `eye` is within portal `i`'s preload distance of its box.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn near(&self, i: usize, eye: Vec3) -> bool {
         let reach = self.preload[i] as f32 * 0.25;
         let (c, h) = center_half(&self.portals[i].bounds);
@@ -536,6 +545,7 @@ impl<'a> Level<'a> {
     }
 
     #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub(crate) fn crossing(&self, eye: Vec3, blend: f32) -> Option<(u8, u8, f32)> {
         let mut best: Option<(u8, u8)> = None;
         let (mut near, mut at) = (f32::MAX, 0.0);
@@ -571,6 +581,7 @@ impl<'a> Level<'a> {
     }
 
     #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub(crate) fn visible(&self, camera: &Camera3, screen: Vec2) -> u64 {
         let Some(start) = self.cell_of(camera.eye) else {
             return u64::MAX;
@@ -673,6 +684,7 @@ impl<'a> Level<'a> {
 
     /// What the search answers when it runs out of room: every cell, or with
     /// an exterior those open portals lead to from `from`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn reachable(&self, from: u64) -> u64 {
         if self.exterior == NO_CELL {
             return u64::MAX;
@@ -694,6 +706,7 @@ impl<'a> Level<'a> {
 
     /// [`Cells::load_mask`].
     #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn load_at(&self, visible: u64, eye: Vec3) -> u64 {
         let outside = self.exterior().map_or(0, |e| 1u64 << e);
         let mut doors = self.across(visible & !outside, Some(eye), false);
@@ -805,6 +818,7 @@ impl<const G: usize> CellGroups<G> {
     /// rooms. The exterior in view does not load every room with an open door
     /// or a window on it, only those whose portal `eye` is near (and those it
     /// sees): a level with an exterior streams with this one.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn stream_at<P: Platform + ?Sized, const C: usize>(
         &mut self,
         platform: &mut P,
@@ -826,6 +840,7 @@ impl<const G: usize> CellGroups<G> {
         }
     }
 
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn stream_cells<P: Platform + ?Sized>(
         &mut self,
         platform: &mut P,
@@ -868,6 +883,7 @@ impl<const G: usize> CellGroups<G> {
     }
 
     /// Unload every group this streamer holds (leaving the level).
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn release<P: Platform + ?Sized>(&mut self, platform: &mut P) {
         for i in 0..self.count {
             if self.idle[i] != NOT_HELD {

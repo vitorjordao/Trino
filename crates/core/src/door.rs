@@ -137,6 +137,7 @@ impl Door {
     }
 
     /// The cells of its portal, and those one open doorway beyond them.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn rooms(&self, level: Level<'_>) -> u64 {
         let mut rooms = 0u64;
         if let Some(p) = level.portal(self.portal) {
@@ -150,6 +151,7 @@ impl Door {
     }
 
     /// Open or shut by `dt` seconds.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn swing(&mut self, dt: f32, mut event: DoorEvent) -> DoorEvent {
         match self.state {
             DoorState::Opening => {
@@ -182,6 +184,7 @@ impl Door {
     /// it waits `delay` seconds, whatever is loaded, so the same asks at the
     /// same frames move it the same way on every machine. Nothing is covered
     /// and nothing times out; [`cover`](Door::cover) says what to draw.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn step<const C: usize>(&mut self, dt: f32, delay: f32, cells: &mut Cells<C>) -> DoorEvent {
         if self.state == DoorState::Waiting {
             self.waited += dt;
@@ -240,6 +243,7 @@ impl Door {
     /// Move it by `dt` seconds and write its portal's state into `cells`.
     /// `groups` are the level's streamed groups. Presentation only (the
     /// module docs).
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn update<const C: usize, const G: usize, P: Platform + ?Sized>(
         &mut self,
         dt: f32,
@@ -264,6 +268,7 @@ impl Door {
     }
 
     /// [`update`](Door::update), knowing whether its rooms are loaded.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn advance(&mut self, dt: f32, ready: bool) -> DoorEvent {
         let mut event = DoorEvent::None;
         if self.state == DoorState::Waiting {

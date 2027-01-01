@@ -7,12 +7,12 @@ use trino_core::render3d::Fog;
 use trino_core::scene::{SceneNode, Tags};
 use trino_core::vis::NO_CELL;
 use trino_core::vis::{NO_TURN, blend_env};
-use trino_core::{Caps, Entity, EntityStore, Material, ModelId, Renderer, SpriteId};
-use trino_core::{SpriteParams, Transform3};
 use trino_core::{
     Camera3, CellEnv, CellGroups, Cells, Door, DoorEvent, DoorState, GroupId, LoadState, Lods,
     ModelParams, Platform, StateHasher, VisFlags, VisVolume,
 };
+use trino_core::{Caps, Entity, EntityStore, Material, ModelId, Renderer, SpriteId};
+use trino_core::{SpriteParams, Transform3};
 
 const SCREEN: Vec2 = Vec2::new(320.0, 240.0);
 /// cos and sin of 30 degrees, as a node turned about Y has them: its local X

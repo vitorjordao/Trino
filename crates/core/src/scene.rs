@@ -1234,6 +1234,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
 /// The records of the chunk directory of a blob laid out as `tscn_layout`
 /// says (v22), checked: every chunk lies in the blob, tags ascending. Empty
 /// without one.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn tscn_directory(bytes: &[u8], env: usize, strings: usize) -> Result<&[u8], SceneError> {
     if env < TSCN_ENV_V22_BYTES {
         return Ok(&[]);

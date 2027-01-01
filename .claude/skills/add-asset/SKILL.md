@@ -710,7 +710,9 @@ A sheet of horizontal strips many models share. The strips are text, not pixels:
   texture or by a material of a prefab or a scene (not one the game's code
   sets). A layout that cannot be read is an error, here and in `model inspect`.
 - The N64's and 3DS's sheets keep each strip on 4x4 blocks too (a half-size
-  sheet needs `y` and `h` in multiples of 8); the check warns.
+  sheet needs `y` and `h` in multiples of 8); the check warns. The printed
+  bleed distance is the mip filter's: block compression reaches further unless
+  strips are aligned to `4 << level`.
 - `cargo xtask model inspect models/<name>` checks the UVs of every submesh that
   samples a sheet: across strips, in padding, stretch, density.
 - A sheet swap is a material swap (a material per sheet; on a prefab, the

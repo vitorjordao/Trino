@@ -3,7 +3,7 @@
 // `cargo xtask scene shot scenes/trim-doorway.scene.ron` draws it;
 // `xtask/tests/trim_doorway.rs` holds its pictures.
 (
-    version: 17,
+    version: 11,
     name: "trim-doorway",
     requires: ["boot", "trim-doorway"],
     environment: (

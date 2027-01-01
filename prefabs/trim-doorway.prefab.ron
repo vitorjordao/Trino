@@ -3,7 +3,7 @@
 // Some("materials/trim-wood"))]`: the same mesh and UVs, another sheet of the
 // layout (the Inspector's "Trim sheet" does this).
 (
-    version: 14,
+    version: 9,
     root: (
         name: "doorway",
         model: Some((

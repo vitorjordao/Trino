@@ -371,7 +371,10 @@ maps too; impostors are drawn with their model's texture. What was left out is i
 
 Follow-ups: a per-sample coverage mask for the change of level under MSAA (each pixel belongs to one
 level now, so an edge inside the change has one sample's worth of it); a material's own texture on an
-impostor; an impostor of a prefab.
+impostor; an impostor of a prefab; the editor's Model page and LOD section start a console's levels by
+the PC's mesh even where the console has a master of its own (`model inspect` and `scene budget` don't);
+`simplify` has no cancel, which a bake of large merged meshes will want (#378); a small open part may
+go whole even where its borders are locked.
 
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 

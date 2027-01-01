@@ -1,6 +1,6 @@
 ---
 name: blender-asset
-description: Build a low-poly 3D asset in Blender for Trino — static props or animated objects/characters — from blockout to a validated .glb in the manifest. Covers Trino's real limits (vertex colors, rigid or smooth skeleton, 32 joints on the consoles and 128 on the PC and the Web, N64 budgets), vertex-color painting, rigid-part animation, QA renders, glTF export and the `cargo xtask model inspect` acceptance gate. Use when modeling, coloring, rigging, animating or exporting any model for a Trino game, or when replacing a fake object with real art.
+description: Build a low-poly 3D asset in Blender for Trino — static props or animated objects/characters — from blockout to a validated .glb in the manifest. Covers Trino's real limits (vertex colors, rigid or smooth skeleton, 32 joints on the consoles and 128 on the PC and the Web, N64 budgets), vertex-color painting, rigid-part animation, QA renders, glTF export and the `cargo xtask model inspect` acceptance gate. Use when modeling, coloring, rigging, animating or exporting any model for a Trino game, or when replacing a fake object with real art. Buildings (foundations, worn walls, roof edges, chamfers, corner unwraps, vertex masks, map baking) are in references/buildings.md.
 ---
 
 # blender-asset: Blender → Trino
@@ -60,6 +60,7 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 | `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
 | `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
 | `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
+| `arch_tools.py` | Buildings (#371): `foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`, `masks`, `bake_maps`, `elevations`, `variant`; `qa_render.part_sheet`. See `references/buildings.md` |
 
 > **Status:** validated end to end on **Blender 4.5.14 LTS and 5.2.2 LTS** (headless) by
 > `cargo xtask blender smoke` (`tools/blender/smoke_test.py`): a static prop and a
@@ -307,6 +308,12 @@ ns["report"](obj, layout)                    # faces by strip; across, padding, 
 - A console that should skip the skeleton: `cargo xtask model pose models/x --clip walk
   --time 0.3 --name x-pose` (or Animation › Console pose) bakes a static glTF of that
   pose and declares it; point the entity's N64 variant at it (`platforms`).
+
+## Buildings
+
+Houses, walls, roofs and stone work follow their own path: **`references/buildings.md`**
+(issue #371). The rule in one line: geometry where the outline is read, maps elsewhere. Its
+map advice is for the PC and the Web; the consoles draw vertex colors and the base texture.
 
 ## Stage 5 — QA gates (mandatory)
 

@@ -2425,6 +2425,23 @@ since #122.
   `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. A material
   draws a sheet's maps through its `maps` (ADR 0121), and a sheet swap takes them along;
   the shipped materials don't (the color has the relief).
+- **A house with an interior (2027-01-01, ADR 0133, issues #360, #377):** cells and portals
+  that doors close, the outside and turned houses, on every target.
+  - **Names:** a portal finds its cells in its own prefab instance first, then outward, then in
+    the scene; an ambiguous name is a note (`Resolved::notes`, a warning of `scene check`).
+  - **Core:** `VisVolume::{Room, Opening}` with `VisFlags`, `Cells::set_open`, one cell as the
+    **exterior** (the street is seen and loaded from inside only through a doorway), turned
+    volumes, `CellGroups::stream_at` (rooms behind shut doors from near), `trino_core::Door`
+    (`update` follows this machine's loading: presentation; `step` + `cover` in a simulation),
+    `CellEnv` + `vis::blend_env`. A level with none of these answers as before.
+  - **Format:** scene v18 (`Cell(exterior, environment)`, `Portal(open, preload, limit,
+    stand_in)`), TSCN v22's **chunk directory** (`BakedScene::chunk(tag)`; `bake::Chunks`) with
+    `DOOR` and `CENV`.
+  - **Editor:** the cell's exterior and environment and the portal's door fields in the
+    Inspector, turned wireframes, why the scene's camera draws a cell, GameObject › Wrap
+    Selection in a Cell. `scene check` says thin doorways and what is on which side.
+  - **Worked example:** `scenes/door.scene.ron`; self-test step `door`; the recipe in the
+    `scene-authoring` skill.
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -2437,6 +2454,23 @@ since #122.
   holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
   keys are refused.
 
+- **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
+  panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
+  `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no
+  manifest entry). `trino_core::story::{StoryBlob, StoryPlayer}` (`no_std`, sprites,
+  rectangles and text only) runs on `dt` alone: a voiced panel's length is baked from its
+  longest voice, the audio clock is never read. Per-panel asset groups; a story started
+  with `start(Some(group))` covers that load, its panels' groups asked with
+  `Platform::load_group_first` (every loader serves those first and takes the other
+  bundle up where it was). `voice_language` names the default voices' language; a player
+  without a recording reads the caption. A advances, Start pauses, held B skips
+  (toggle with hold-to-toggle); reduced motion holds the camera and fades; 3DS layers at
+  stereo depths, captions on the touch screen; N64 two layers (its bake and check refuse
+  more), each drawn in strips that fit texture memory.
+  `cargo xtask story check|shot|play`, the editor's Story tab, the `tsto` fuzz target,
+  the `story` self-test step (`castle64::story_check`; in the N64 ROM only with
+  `TRINO_N64_STORY=1`, ~20 KB of code the base console's self-test can't spare). Demo:
+  `stories/lamplighter.story.ron` (art and voices by `tools/story/lamplighter_story.py`).
 - **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
   the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
   room behind a door, six cameras as entities. It is photographed again as each feature lands, so nothing
@@ -2623,6 +2657,9 @@ cargo xtask ui shot <screen> [--platform p] [--size WxH] [--lang l] [--scale S] 
 TRINO_STEREO=anaglyph[:0.5] TRINO_SIM=3ds cargo run -p trino-app-pc   # the 3DS profile's stereo preview (side-by-side|left|right|flip)
 cargo xtask ui export <screen> <out.rs> [--json]                    # static Rust for include! (a game without blobs)
 cargo xtask ui list [--json]                                        # screens and languages
+cargo xtask story check [name..] [--platform p] [--json]            # stories: missing images/voices/strings by panel, captions at 200 %, texture memory
+cargo xtask story shot <name> [--platform p] [--lang l] [--panel n] [--at s] [--captions] [--reduce-motion] [--out x.png] [--json]
+cargo xtask story play <name> [--lang l] [--headless] [--json]      # a window, or the timeline and its hash
 cargo xtask access check [dir] [--platform p] [--json]              # palettes apart/readable per color-vision mode, theme 7:1, captions per language, every screen at 200 %
 cargo xtask access shot <screen|scene.ron> [--cvd m] [--view m|off] [--text 200] [--contrast] [--platform p] [--out x.png] [--json]   # as a player with those settings sees it
 cargo xtask i18n check [--platform p] [--strict] [--dir <project>] [--json]   # keys, placeholders, plurals, glyphs per target, UI overflow per language, TMEM
@@ -2777,6 +2814,11 @@ cargo test --workspace
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
   after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
   per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A level with an exterior streams with `CellGroups::stream_at`**, not `stream` (ADR 0133):
+  `neighbors` of the exterior is every house with a window, at any distance.
+- **`Door::update` differs between machines** (it waits for this machine's loads): a door whose
+  angle drives a collider or enters `state_hash` uses `Door::step` with a fixed delay.
+- **A turned cell is about Y only**; any other tilt keeps the enclosing box and is a note.
 - **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
   under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
 - **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
@@ -3410,6 +3452,16 @@ cargo test --workspace
 - **An N64 failure only CI sees can be the data layout:** CI's toolchain path (in the
   ROM's panic strings) differs from yours. Rebuild with `--remap-path-prefix` to CI's
   path (the `ci` skill › Debugging) before calling it flaky.
+- **A 2D picture larger than a console's texture memory is drawn in regions** (#380): PC
+  strict mode counts a `draw_sprite` at 2 bytes a texel of its region, and the story's
+  160×120 layers panicked in the N64 profile's `asset groups` test though the story tools'
+  own renders passed (they are not strict). `StoryPlayer` draws strips; run a new
+  full-screen picture through a strict host.
+- **`story check` measures texture memory on the consoles only:** choosing the Web's KTX2
+  format takes minutes a picture in a dev build, and the editor's check timed out on it.
+- **Content added to the engine's `assets/` reaches the castle64 and showcase templates**
+  (`copy_demo` copies them): art for `stories/` or anything else a project doesn't get is
+  stripped there (`without_story`, `without_tuning`).
 - **`SceneNode` bytes are paid per node and per `EntityStore` slot, in console RAM.** Two
   decoded fields (44 bytes) for #96's slot colors and outline left the 4 MB N64 ~22 KB
   short. Its 79 200-byte batch reserve then failed after `castle64 golden frame`, which

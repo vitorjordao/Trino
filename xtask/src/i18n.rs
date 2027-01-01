@@ -242,6 +242,12 @@ fn used_keys(root: &Path) -> BTreeSet<String> {
             }
         }
     }
+    // Story panels' captions (issue #380).
+    for path in trino_scene::story::story_files(root) {
+        if let Ok(def) = trino_scene::story::StoryDef::load(&path) {
+            used.extend(def.panels.iter().map(|p| p.text.clone()));
+        }
+    }
     let mut files = Vec::new();
     rust_files(root, &mut files, 0);
     for f in files {

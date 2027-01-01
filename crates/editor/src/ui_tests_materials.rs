@@ -769,6 +769,8 @@ fn the_game_view_takes_a_material_where_it_shows_one() {
         e.vis = Some(trino_scene::VisComponent::Cell {
             size: [2.0; 3],
             groups: Vec::new(),
+            exterior: false,
+            environment: None,
         });
         e
     };

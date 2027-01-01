@@ -71,6 +71,8 @@ mod tests {
             room.vis = (i < 2).then(|| VisComponent::Cell {
                 size: [1.0; 3],
                 groups: vec!["level".into(), format!("g{i}")],
+                exterior: false,
+                environment: None,
             });
             let mut thing = Entity::new("thing");
             thing.model = Some(ModelComponent::new("models/a"));

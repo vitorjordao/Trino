@@ -81,7 +81,8 @@ const WANT: [(usize, u64); 4] = [(5, 0x8933_63fc_c857_9cc9); 4];
 /// What a console's image takes, by its own code (`console_models::bake` and
 /// `console_scene`): each model, and each scene for each hardware tier. Here
 /// the N64 has a master of its own, one model is the PC's alone, and each
-/// console's two tiers draw another scene.
+/// console's two tiers draw another scene. (The New 3DS's is without the box:
+/// one only hidden there, as this test had it, leaves its collider since #381.)
 #[test]
 fn a_console_image_without_levels_is_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
@@ -104,7 +105,7 @@ fn a_console_image_without_levels_is_as_it_was() {
         "(version: 11, name: \"hall\", entities: [\
          (name: \"box\", model: Some((path: \"models/box\")), collider: Some((shape: Auto)),\
          platforms: (n64_expanded: Some((model: Some(\"models/brick\"))),\
-         n3ds_new: Some((visible: Some(false))))),\
+         n3ds_new: Some((disabled: true)))),\
          (name: \"desk\", model: Some((path: \"models/desk\")),\
          collider: Some((shape: Auto)))])",
     );

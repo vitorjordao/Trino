@@ -717,6 +717,7 @@ pub const GOLDENS: [&str; 8] = [
     "draw_2d",
     "linear_sky",
     "scene_lights",
+    "story",
     "surface_maps",
     "parallax",
 ];

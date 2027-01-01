@@ -169,6 +169,8 @@ pub fn scene() -> Scene {
     house.vis = Some(VisComponent::Cell {
         size: [8.0, 4.0, 8.0],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     house
         .children
@@ -178,6 +180,8 @@ pub fn scene() -> Scene {
     yard.vis = Some(VisComponent::Cell {
         size: [8.0, 4.0, 8.0],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     s.entities.push(yard);
     // The portal comes before... nothing: cells are named, order-free.
@@ -186,6 +190,10 @@ pub fn scene() -> Scene {
         size: [0.2, 2.0, 1.0],
         a: "house".into(),
         b: "yard".into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     s.entities.push(door);
 

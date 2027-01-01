@@ -1,0 +1,11 @@
+// A panel that waits for A, with no camera: a preview still shows it.
+(
+    panels: [
+        (
+            layers: [(image: "sprites/story_p1_sky", depth: 1.0)],
+            hold: Input,
+            enter: Fade(1.0),
+            group: Some("story_p1"),
+        ),
+    ],
+)

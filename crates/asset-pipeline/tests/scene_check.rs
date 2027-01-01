@@ -2040,3 +2040,120 @@ fn a_camera_under_the_ground_or_inside_a_solid_is_named() {
         "{got:?}"
     );
 }
+#[test]
+fn a_gap_in_the_shell_of_a_house_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let scene = |turn: f32, b_at: f32, door_at: f32| {
+        format!(
+            "(version: 18, name: \"s\", entities: [
+                (name: \"street\", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0),
+                    scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+                (name: \"house\", transform: (pos: (3.0, 0.0, 1.0), rot: (0.0, {turn:?}, 0.0),
+                    scale: (1.0, 1.0, 1.0)), children: [
+                    (name: \"a\", vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+                    (name: \"b\", transform: (pos: ({b_at:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                        scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+                    (name: \"door\", transform: (pos: ({door_at:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                        scale: (1.0, 1.0, 1.0)),
+                        vis: Some(Portal(size: (0.4, 2.0, 1.0), a: \"a\", b: \"b\"))),
+                ]),
+            ])"
+        )
+    };
+    let said = |text: String| {
+        write(root, "scenes/s.scene.ron", &text);
+        let problems = check(root).problems;
+        problems
+            .into_iter()
+            .map(|p| (p.level, p.message))
+            .collect::<Vec<_>>()
+    };
+    for turn in [0.0, 30.0, 45.0] {
+        // The boxes meet: nothing to say.
+        assert_eq!(said(scene(turn, 4.0, 2.0)), []);
+        // A wall of 0.3 m that neither box reaches into.
+        let gap = said(scene(turn, 4.3, 2.15));
+        let [(level, message)] = &gap[..] else {
+            panic!("{turn}: {gap:?}");
+        };
+        assert_eq!(*level, Level::Error);
+        assert!(
+            message.contains("the rooms `house/a` and `house/b` do not meet")
+                || message.contains("the rooms `a` and `b` do not meet"),
+            "{message}"
+        );
+    }
+    // A doorway that stops short of a room.
+    let short = said(scene(0.0, 4.0, 2.5));
+    assert!(
+        short
+            .iter()
+            .any(|(l, m)| *l == Level::Error && m.contains("does not reach the room")),
+        "{short:?}"
+    );
+}
+
+/// A room's box reaches the outer face of its walls to the street (issue
+/// #377): one that stops at the inner face is said, and the street's walls
+/// inside a box that reaches out are not.
+#[test]
+fn a_room_that_stops_short_of_its_doorway_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.wall]\nfile = \"wall.glb\"\n",
+    );
+    let at = |x: f32, z: f32| {
+        format!(
+            "transform: (pos: ({x:?}, 0.0, {z:?}), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0))"
+        )
+    };
+    // The front wall is 1.9..2.25: the room's inner face, the shell's outer
+    // one. `depth` is the room box's.
+    let said = |depth: f32, turn: f32, lamp_z: f32| {
+        let (front, door, lamp) = (at(1.5, 2.15), at(0.0, 2.075), at(0.0, lamp_z));
+        let text = format!(
+            "(version: 18, name: \"s\", entities: [
+                (name: \"street\", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0),
+                    scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+                (name: \"house\", transform: (pos: (3.0, 0.0, 1.0), rot: (0.0, {turn:?}, 0.0),
+                    scale: (1.0, 1.0, 1.0)), children: [
+                    (name: \"a\", vis: Some(Cell(size: (4.0, 3.0, {depth:?})))),
+                    (name: \"front\", {front}, model: Some((path: \"models/wall\"))),
+                    (name: \"lamp\", {lamp}, model: Some((path: \"models/wall\"))),
+                    (name: \"door\", {door},
+                        vis: Some(Portal(size: (1.2, 2.0, 0.35), a: \"a\", b: \"street\"))),
+                ]),
+            ])"
+        );
+        write(root, "scenes/s.scene.ron", &text);
+        let problems = check(root).problems;
+        problems
+            .into_iter()
+            .map(|p| (p.level, p.message))
+            .collect::<Vec<_>>()
+    };
+    for turn in [0.0, 30.0] {
+        // Out to the outer face: nothing to say, the shell wall included.
+        assert_eq!(said(4.5, turn, 8.0), [], "{turn}");
+        // At the inner face.
+        let short = said(3.8, turn, 8.0);
+        let [(level, message)] = &short[..] else {
+            panic!("{turn}: {short:?}");
+        };
+        assert_eq!(*level, Level::Warning);
+        assert!(
+            message.contains("stops 0.35 m short of the doorway's outer face"),
+            "{message}"
+        );
+        // A street model well inside the room is still said.
+        let inside = said(4.5, turn, 0.5);
+        assert!(
+            matches!(&inside[..], [(Level::Warning, m)] if m.contains("but the street's")),
+            "{turn}: {inside:?}"
+        );
+    }
+}

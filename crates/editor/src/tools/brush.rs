@@ -508,31 +508,31 @@ impl Brush {
         // (Automatic masks not here yet come with the products.)
         self.coming = None;
         self.ended_over = input.products.map(|o| o.key);
-        let said = &mut self.said;
-        let files: Vec<PaintedFile> = (std::mem::take(&mut self.stroke).into_iter())
+        let mut changed: Vec<Instance> = (std::mem::take(&mut self.stroke).into_iter())
             .filter(|i| i.changed)
-            .filter_map(|i| {
-                let mut paint = i.paint;
-                paint.trim();
-                // Nothing painted on an instance that had no file.
-                if i.was.is_none() && i.shared.is_none() && paint.is_empty() {
-                    return None;
-                }
-                if let Some(shared) = &i.shared {
-                    said.push(format!(
-                        "{}: {shared}.tpnt is another instance's too: it has its own now, {}.tpnt",
-                        i.name, i.path
-                    ));
-                }
-                let now = paint.write();
-                (i.was.as_deref() != Some(&now[..])).then_some(PaintedFile {
-                    owner: i.owner,
-                    item: i.name,
-                    path: i.path,
-                    named: i.named,
-                    was: i.was,
-                    now,
-                })
+            .collect();
+        for i in &mut changed {
+            i.paint.trim();
+        }
+        // Nothing painted on an instance that had no file.
+        changed.retain(|i| i.was.is_some() || i.shared.is_some() || !i.paint.is_empty());
+        for i in &changed {
+            if let Some(shared) = &i.shared {
+                self.said.push(format!(
+                    "{}: {shared}.tpnt is another instance's too: it has its own now, {}.tpnt",
+                    i.name, i.path
+                ));
+            }
+        }
+        let files: Vec<PaintedFile> = (changed.iter().zip(written(&changed)))
+            .filter(|(i, now)| i.was.as_deref() != Some(&now[..]))
+            .map(|(i, now)| PaintedFile {
+                owner: i.owner.clone(),
+                item: i.name.clone(),
+                path: i.path.clone(),
+                named: i.named,
+                was: i.was.clone(),
+                now,
             })
             .collect();
         (!files.is_empty()).then_some(ViewAction::Paint(files))
@@ -769,6 +769,24 @@ impl Brush {
             });
         self.panel = shown.response.rect;
     }
+}
+
+/// Each instance's file, in their order. Compressing them is the cost of a
+/// stroke's end: it is shared among the processors.
+fn written(instances: &[Instance]) -> Vec<Vec<u8>> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunk = instances.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (instances.chunks(chunk))
+            .map(|some| {
+                let paints: Vec<&Paint> = some.iter().map(|i| &i.paint).collect();
+                scope.spawn(move || paints.into_iter().map(Paint::write).collect::<Vec<_>>())
+            })
+            .collect();
+        (parts.into_iter())
+            .flat_map(|p| p.join().expect("writing a paint file panicked"))
+            .collect()
+    })
 }
 
 /// The chosen instances that can be painted, loaded for a stroke, and what to

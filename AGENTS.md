@@ -2297,6 +2297,15 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
+  (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
+  `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
+  check|stress|list`: pure checks over the baked TMDL per platform (origin, footprint,
+  foundation, borders, coplanar faces), and a deterministic stress scene with its sheet.
+  Runs along a path are `trino_scene::run::expand`; `kit::loosen` keeps every socket within
+  what the parts hide; `kit::ground` finds floating foundations. The editor's **Kit** tab
+  (Window menu) snaps parts by socket, turns, changes variant and replaces, one undo step
+  each. Nothing of a kit reaches a console.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -3991,6 +4000,10 @@ cargo test --workspace
   it from the export (lights are not recognised, the `gltf` crate's punctual-lights
   feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
   is that joint's own matrix.
+- **A kit part's borders are compared by their open edges** (ADR 0126): a part whose end is
+  closed by faces has no profile to compare, so only the coplanar test sees it. A socket
+  faces its empty's Blender -Y (glTF +Z): one turned the other way mates the part inside
+  out.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web

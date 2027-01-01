@@ -332,6 +332,22 @@ about the origin.
    `TEXCOORD_0`), declare the sprite (`formats = { n64 = "CI4" }` or `CI8`), or set
    `texture` in a material to swap it per entity.
 
+## Kit parts (issue #370, ADR 0126)
+
+A part of a modular kit (`kits/<name>.kit.ron`) is checked by `cargo xtask kit check`:
+- **Footprint and origin:** the origin is the middle of the footprint's floor. The box stays
+  within half of the footprint in X and in Blender's Y, and goes up from Z = 0 (a `foundation`
+  part goes down, at least the kit's `foundation` meters). A roof's eave needs `overhang`.
+- **Sockets** are leaf empties named `snap.<type>` (`snap.side`, `snap.side.001`, `snap.top`),
+  parented to the part, on the kit's socket grid. The socket faces out along the empty's
+  **Blender -Y** (glTF +Z): turn the empty so -Y points away from the part.
+- **Borders untouched:** the open edges at an end must be the same profile on every variant and
+  on every part it may join. Model the border first, copy it, and never move its vertices.
+- **No faces in one plane** where parts overlap or within a part (1 cm): the N64's depth shows
+  it. Close an end with nothing where another part meets it.
+- A run's segment is modeled along +X, its origin in the middle of its floor, its two ends at
+  exactly half its length. An end piece reaches out along +X from its origin.
+
 ## Variants
 
 - **Static prop** (crate, rock, door): stages 0, 1, 2, 5, 6, 7. One object or a merged

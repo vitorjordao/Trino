@@ -28,6 +28,7 @@ mod i18n;
 mod impostor;
 mod install;
 mod intake;
+mod kit;
 mod lamplighter;
 mod model;
 mod model_bend;
@@ -214,6 +215,13 @@ commands:
   new                  the same, asking for name, folder and template
   gen-assets           regenerate the sample master assets (dev utility)
   scene check [file..] validate scenes/prefabs/materials (text-first loop)
+  kit check <kit> [--platform p] [--json]
+                       a modular kit's parts: footprints and origins, sockets
+                       on the grid, foundations, borders that must match,
+                       faces that would z-fight, cost per platform (#370)
+  kit stress <kit> [--out <sheet.png>] [--scene <file>] [--size WxH] [--json]
+                       every way its parts meet, as a scene and a sheet
+  kit list [--json]    the project's kits
   scene export [--platform pc|n64|3ds] [--bake-grading] <scene.ron> <out.rs>
                        bake a scene into no_std Rust data for games
                        (--bake-grading: its colors through post.grading)
@@ -775,6 +783,15 @@ fn main() -> ExitCode {
             // The selected project's scenes, prefabs, materials and manifest
             // (the engine's own when no project is selected).
             scene::run(&project.root, &rest)
+        }
+        (Some("kit"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`kit stress`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            kit::run(&project.root, &rest)
         }
         (Some("lut"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

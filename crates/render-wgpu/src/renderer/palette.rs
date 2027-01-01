@@ -32,12 +32,12 @@ fn tint_vecs(tints: [Color; MAX_TINTS]) -> [[f32; 4]; MAX_TINTS] {
 /// The uniform of a parsed palette, every tint set the file's own.
 fn uniform_of(p: &SurfacePalette) -> Vec<[f32; 4]> {
     let mut out = vec![[0.0f32; 4]; UNIFORM_VECS];
-    for i in 0..p.slots() {
+    for (i, slot) in out.iter_mut().enumerate().take(p.slots()) {
         let Some(e) = p.entry(i) else {
             continue;
         };
         let packed = u32::from(e.layer) + 32 * (u32::from(e.untile) + 2 * u32::from(e.project));
-        out[i] = [e.uv_scale, e.gloss, f32::from(e.tint), packed as f32];
+        *slot = [e.uv_scale, e.gloss, f32::from(e.tint), packed as f32];
     }
     let vary = p.vary();
     let dirt = match (p.dirt(), p.dirt_projected()) {

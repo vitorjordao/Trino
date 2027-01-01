@@ -25,8 +25,9 @@ use trino_core::access::color::{to_linear, to_srgb};
 use trino_core::mip::MipAlpha;
 use trino_core::palette::{
     DIRT_PROJECT, ENTRY_BYTES, ENTRY_PROJECT, ENTRY_UNTILE, ENTRY_USED, HEADER, MAX_TINTS,
-    PALETTE_MAGIC, PALETTE_VERSION, array_layers, blob_len,
+    PALETTE_MAGIC, PALETTE_VERSION, SurfacePalette, array_layers, blob_len,
 };
+use trino_core::{SpriteAlpha, SpriteId};
 use trino_scene::palette::PaletteDef;
 
 use crate::manifest::{Manifest, ModelDecl, Platform, SpriteDecl};
@@ -35,6 +36,134 @@ use crate::record::chain;
 use crate::resolve::resolve_source;
 use crate::texture::bc::{BcFormat, BlockSprite, Traits};
 use crate::texture::{Ktx2Mode, ktx2};
+
+/// One texture array of a baked palette, as a PC host uploads it.
+pub struct Array<'a> {
+    pub format: BcFormat,
+    pub width: u32,
+    pub height: u32,
+    /// Per layer, its mip levels as blocks.
+    pub layers: Vec<Vec<&'a [u8]>>,
+}
+
+impl Array<'_> {
+    /// The same pixels as RGBA8, for a GPU without BC.
+    pub fn decoded(&self) -> Option<Vec<Vec<Vec<u8>>>> {
+        let level = |(l, blocks): (usize, &&[u8])| {
+            let (w, h) = ((self.width >> l).max(1), (self.height >> l).max(1));
+            self.format.decode(w, h, blocks)
+        };
+        let layers = self.layers.iter();
+        layers
+            .map(|l| l.iter().enumerate().map(level).collect())
+            .collect()
+    }
+}
+
+/// A baked palette's dirt: a sprite of its own size.
+pub struct Dirt<'a> {
+    pub id: SpriteId,
+    pub format: BcFormat,
+    pub width: u32,
+    pub height: u32,
+    pub alpha: SpriteAlpha,
+    pub levels: Vec<&'a [u8]>,
+}
+
+/// A baked PC palette: its `TPAL` table and what the table names.
+pub struct Baked<'a> {
+    pub table: &'a [u8],
+    pub color: Array<'a>,
+    pub maps: Array<'a>,
+    pub dirt: Option<Dirt<'a>>,
+}
+
+/// Every texture a palette reads.
+fn textures_of(p: &SurfacePalette<'_>) -> impl Iterator<Item = SpriteId> {
+    let layers = (0..p.layers()).flat_map(|i| [p.color_layer(i), p.maps_layer(i)]);
+    layers.chain([p.dirt()]).flatten()
+}
+
+/// The handles of the tables a host uploads after `blobs` arrived: those
+/// among them that are tables, and any of `loaded` that one of them is a
+/// texture of.
+pub fn tables_of<'a>(
+    blob: &impl Fn(u32) -> Option<&'a [u8]>,
+    blobs: &[u32],
+    loaded: impl IntoIterator<Item = u32>,
+) -> Vec<u32> {
+    let is_table = |id: &u32| blob(*id).is_some_and(|b| b.starts_with(&PALETTE_MAGIC));
+    let mut out: Vec<u32> = blobs.iter().copied().filter(is_table).collect();
+    for id in loaded {
+        let touched = blob(id).is_some_and(|b| {
+            SurfacePalette::parse(b).is_ok_and(|p| textures_of(&p).any(|t| blobs.contains(&t.0)))
+        });
+        if touched && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// The palette whose table is the blob `id`, with its textures.
+pub fn baked<'a>(blob: &impl Fn(u32) -> Option<&'a [u8]>, id: u32) -> Result<Baked<'a>, String> {
+    let table = blob(id).ok_or("its table is not loaded")?;
+    let palette = SurfacePalette::parse(table).map_err(|e| format!("{e:?}"))?;
+    let sprite = |id: SpriteId| {
+        let b = blob(id.0).ok_or_else(|| format!("texture {:#010x} is not loaded", id.0))?;
+        BlockSprite::parse(b).ok_or_else(|| format!("texture {:#010x} is not a whole TBCS", id.0))
+    };
+    let array = |maps: bool| -> Result<Array<'a>, String> {
+        let layers = (0..palette.layers())
+            .map(|i| {
+                let layer = if maps {
+                    palette.maps_layer(i)
+                } else {
+                    palette.color_layer(i)
+                };
+                sprite(layer.ok_or("a layer has no texture")?)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let first = layers.first().ok_or("no layers")?;
+        let (format, width, height) = (first.format, first.width, first.height);
+        let layers = layers
+            .iter()
+            .map(|s| {
+                ((s.format, s.width, s.height) == (format, width, height))
+                    .then(|| format.levels(width, height, s.blocks))
+                    .flatten()
+                    .ok_or("its layers differ in format or size")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Array {
+            format,
+            width,
+            height,
+            layers,
+        })
+    };
+    let dirt = match palette.dirt() {
+        None => None,
+        Some(id) => {
+            let s = sprite(id)?;
+            let levels = s.format.levels(s.width, s.height, s.blocks);
+            Some(Dirt {
+                id,
+                format: s.format,
+                width: s.width,
+                height: s.height,
+                alpha: s.traits.alpha,
+                levels: levels.ok_or("the dirt is not whole")?,
+            })
+        }
+    };
+    Ok(Baked {
+        table,
+        color: array(false)?,
+        maps: array(true)?,
+        dirt,
+    })
+}
 
 /// The largest side of a palette's layers.
 const MAX_SIDE: u32 = 4096;

@@ -409,8 +409,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let tint_groups = e.model.as_ref().map_or_else(Vec::new, |m| {
         let mut groups: Vec<(String, String)> = Vec::new();
         for name in m.material.iter().chain(&m.materials) {
-            let def = app.lib.materials.get(name);
-            let file = def.and_then(|d| app.lib.material_palette(d));
+            let def = lib.materials.get(name);
+            let file = def.and_then(|d| lib.material_palette(d));
             for t in file.iter().flat_map(|f| &f.tints) {
                 if !groups.iter().any(|(n, _)| *n == t.name) {
                     groups.push((t.name.clone(), t.color.clone()));

@@ -3,7 +3,7 @@
 //! surface so the blends between neighbors show. The file is text: it is
 //! edited there, and a save shows here.
 
-use egui::{Color32, RichText};
+use eframe::egui::{self, Color32, RichText};
 use trino_asset_pipeline::texture::bc::BlockSprite;
 use trino_core::palette::PaletteId;
 use trino_scene::PaletteDef;
@@ -133,7 +133,7 @@ fn swatch(
     let s = BlockSprite::parse(bytes)?;
     let level0 = s.format.levels(s.width, s.height, s.blocks)?[0];
     let rgba = s.format.decode(s.width, s.height, level0)?;
-    let side = (SWATCH * ctx.pixels_per_point()).round() as u32;
+    let side = (SWATCH * ctx.pixels_per_point()).round() as usize;
     let picture = crate::textures::fit(side, s.width as usize, s.height as usize, &rgba);
     let name = format!("palette:{logical}:{index}");
     let t = ctx.load_texture(name, picture, egui::TextureOptions::LINEAR);

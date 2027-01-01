@@ -516,7 +516,7 @@ impl Project {
             all.find(|(b, _)| *b == id)
                 .map(|(_, bytes)| bytes.as_slice())
         };
-        trino_runner_pc::upload_palettes(r, blob, ids);
+        crate::surface_upload::upload_palettes(r, blob, ids);
     }
 
     /// The `TLUT` blob of `logical` (`luts/x`), when the bake has it.

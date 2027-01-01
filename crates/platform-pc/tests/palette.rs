@@ -267,7 +267,7 @@ fn tinted_copies_are_one_draw_and_a_33rd_set_is_counted() {
         let palettes: Vec<[Color; 4]> = (0..n).map(tint).collect();
         (instances, palettes)
     };
-    let mut draw = |r: &mut PcRenderer, n: u8| {
+    let draw = |r: &mut PcRenderer, n: u8| {
         let (instances, palettes) = copies(n);
         frame(r, |r| {
             r.draw_model_instances_with(tri, &instances, &palettes, &params());

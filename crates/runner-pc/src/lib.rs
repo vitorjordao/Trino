@@ -546,13 +546,7 @@ pub fn upload_sprite(
     if (target == trino_asset_pipeline::Platform::Pc || blocks_only)
         && let Some(c) = &sprite.compressed
     {
-        let format = match c.format {
-            trino_asset_pipeline::BcFormat::Bc1 => trino_platform_pc::CompressedFormat::Bc1,
-            trino_asset_pipeline::BcFormat::Bc3 => trino_platform_pc::CompressedFormat::Bc3,
-            trino_asset_pipeline::BcFormat::Bc4 => trino_platform_pc::CompressedFormat::Bc4,
-            trino_asset_pipeline::BcFormat::Bc5 => trino_platform_pc::CompressedFormat::Bc5,
-            trino_asset_pipeline::BcFormat::Bc7 => trino_platform_pc::CompressedFormat::Bc7,
-        };
+        let format = palette::compressed(c.format);
         // The master said what the alpha is (the blocks of a BC7 can't):
         // a mask lets the GPU path cut it instead of the CPU path blending.
         let alpha = sprite.alpha;

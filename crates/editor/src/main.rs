@@ -94,6 +94,7 @@ mod recent;
 mod scenes;
 mod selection;
 mod shipping;
+mod surface_upload;
 mod texel;
 mod textures;
 mod theme;

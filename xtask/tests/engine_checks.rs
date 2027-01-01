@@ -1610,6 +1610,7 @@ fn the_draw_2d_step_probes_the_sprite_filter_where_it_is_on() {
 #[test]
 fn the_surface_palette_step_reads_every_layer() {
     use castle64::surface_palette as step;
+    use trino_core::Renderer;
     use trino_core::palette::PaletteId;
     use trino_platform_pc::PaletteArray;
     let save_dir = tempfile::tempdir().unwrap();

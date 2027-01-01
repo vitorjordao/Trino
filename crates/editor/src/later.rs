@@ -53,6 +53,12 @@ impl<T: Send + 'static> Later<T> {
         true
     }
 
+    /// What is on its way was made from something that changed since, outside
+    /// the content: it is not taken.
+    pub fn drop_running(&mut self) {
+        self.running = None;
+    }
+
     /// Nothing is on its way.
     #[cfg(test)]
     pub fn idle(&self) -> bool {

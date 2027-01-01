@@ -865,6 +865,8 @@ pub struct Tally {
     pub filtered: usize,
     /// Pictures of assets made.
     pub pictures: usize,
+    /// Platform budgets made in the frame.
+    pub budgets: usize,
 }
 
 /// The manifest the budgets cut decals with, by what the assets were.
@@ -2076,6 +2078,19 @@ impl App {
         }
     }
 
+    /// The budgets' manifest is of the assets as they are.
+    #[cfg(test)]
+    pub fn manifest_is_current(&self) -> bool {
+        let of = (self.project.generation, self.sources_rev);
+        self.manifest_kept.as_ref().is_some_and(|(k, _)| *k == of)
+    }
+
+    /// A master of the assets changed, as the watcher counts it.
+    #[cfg(test)]
+    pub fn sources_changed(&mut self) {
+        self.sources_rev += 1;
+    }
+
     /// The budgets are the scene's as it is, and no thread works on more.
     #[cfg(test)]
     pub fn all_made(&self, unasked: bool) -> bool {
@@ -2132,14 +2147,32 @@ impl App {
         if self.budget_job.turn_to(self.doc.id()) {
             self.budgets = None;
         }
-        let have = self.budgets.as_ref().map(|b| b.0);
-        if have != Some(content) {
-            let of = (self.project.generation, self.sources_rev);
+        let mut have = self.budgets.as_ref().map(|b| b.0);
+        // The manifest is read once per state of the assets, and budgets made
+        // with the one before are made again.
+        let of = (self.project.generation, self.sources_rev);
+        if self.manifest_kept.as_ref().is_none_or(|(k, _)| *k != of) {
             let manifest = self.budget_manifest();
             self.manifest_kept = Some((of, manifest));
+            self.budget_job.drop_running();
+            have = None;
+            if let Some(budgets) = &mut self.budgets {
+                budgets.0 = (u64::MAX, u64::MAX, u64::MAX);
+            }
         }
-        if self.resolved.items.len() <= crate::later::IN_FRAME {
+        // A scene with decals cuts each platform's meshes: never in the frame
+        // a projector is dragged in.
+        let items = &self.resolved.items;
+        let in_frame = items.len() <= crate::later::IN_FRAME
+            && !items
+                .iter()
+                .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()));
+        if in_frame {
             if have != Some(content) {
+                #[cfg(test)]
+                {
+                    self.tally.budgets += 1;
+                }
                 self.budgets = Some((content, self.platform_budgets()));
             }
             return;

@@ -12,10 +12,11 @@ GPU that is most of what the effect costs: at 1080p the gather and the blur took
 
 ## Decisions
 
-### 1. One pass copies the depth once, at the picture's size
+### 1. One pass copies the depth once, at its size
 
 With MSAA a pass (`fs_depth`, GPU zone `ao depth`) writes an `R32Float` of the
-picture's size: every pixel's first sample. The gather, the blur and the composite
+depth's size (the picture's; under dynamic resolution the range's top): every
+pixel's first sample. The gather, the blur and the composite
 read it as the depth. Only that pass reads the multisampled target.
 
 Without MSAA there is no copy: no new pipeline, no new target (decision 5 is the
@@ -26,6 +27,18 @@ color and depth of a 64-bit scene (66 MB of a 32-bit one). `SceneMemory::ao_dept
 occlusion's targets, and goes with them when MSAA is switched or the passes are
 released. castle64 on WebGPU draws 4x at 640×360, so its peak video memory grows
 by 0.9 MB: the web test's ceiling went from 27.6 to 28.5 MB.
+
+The copy and the two occlusion targets are sized by the depth, not by the frame,
+so a step of dynamic resolution allocates nothing. Over a depth taller than 540
+lines the occlusion targets are half of it, but never under 540 lines and the
+width that goes with them: a step no taller than that computes the occlusion at
+full resolution. A 1280×720 picture holds 0.6 MB more for it; 1920×1080 and up,
+next to nothing.
+
+The copy's pipeline is built with the first occlusion that reads it, or by the
+occlusion's precompile job, and is one for the renderer. The post stack builds its
+occlusion pass with or without occlusion, so a pipeline made with the pass would
+be compiled for games that never turn the occlusion on.
 
 ### 2. Not at the occlusion's size
 
@@ -52,7 +65,9 @@ multisampled target's read, not the size written.
 The copy takes sample 0, which the occlusion read before, so the picture stays.
 The nearest of the four was looked at on both copies. At half size it drew dashed
 lines along thin geometry and washed the occlusion off a beam (69 999 pixels of the
-street camera over 8/255). At full size it differs from sample 0 mostly on roof
+street camera over 8/255). `ambient_occlusion.rs::the_depth_copy_takes_the_first_sample`
+holds the choice (an edge that covers three samples of a row and not the first).
+At full size it differs from sample 0 mostly on roof
 edges and grazing roof tiles (32 276, 5 652 and 2 922 pixels of the three cameras
 over 8/255), with neither looking better. The mask of sample 0 is nearer the
 single-sampled one (30 514, 6 123 and 1 215 pixels over 8/255 against 37 110, 9 145
@@ -135,12 +150,14 @@ By zone, `street` at 4x and 1.7 to 1.8 GHz: gather 3.45 → 0.96, blur 3.26 → 
 composite 2.06 → 0.81, and the copy 1.44 ms. The whole GPU frame at 4x went 26.0 →
 20.6 (`street`), 19.4 → 15.7 (`inside`) and 25.9 → 21.7 ms (`birdseye`).
 
-The linear-light bench (`linear_frame.rs`, one cloth and open sky, 1080p, one run
-each) at 4x: 7.59 → 2.48 ms; at 1x: 2.53 → 1.49 ms, the blur and the composite
-skipping its open pixels.
+The linear-light bench (`linear_frame.rs`, one cloth and open sky, 1080p) at 4x:
+7.59 → 2.48 ms; at 1x: 2.53 → 1.49 ms, the blur and the composite skipping its open
+pixels. These are one run each, all of before and then all of after, with no clock
+recorded.
 
 A 1x frame builds the same pipelines as before (`pipes=` 26 on the street, before
-and after); an MSAA frame one more, the copy's (43 → 44).
+and after), and so does a frame without occlusion under MSAA. An MSAA frame with
+occlusion builds one more, the copy's (43 → 44).
 
 ## What is left of the three passes at 1x
 
@@ -152,7 +169,10 @@ than 8/255 from the same frame without the change (game view, the street before 
 |---|---|---|
 | a 3-tap blur (now 5) | 0.19 / 0.20 / 0.10 ms | 9 402 / 1 520 / 4 650 |
 | the composite takes the nearest texel, no depth test | 0.39 / 0.36 / not measured ms | 6 076 / 5 721 / 3 875 |
-| 8 samples a pixel (`AoQuality::Low`, already a setting) | 0.25 / 0.77 / 0.40 ms | 2 651 / 3 629 / 274 |
+| 8 samples a pixel (`AoQuality::Low`, already a setting) | 0.59 / 0.77 / 0.40 ms | 2 651 / 3 629 / 274 |
+
+These are one or two runs each. One `street` run of the third row that sat at
+1.0 GHz is left out.
 
 None gives more than 1 ms, so none is done. A composite at half size can't exist: it
 multiplies the frame, so only its upsample can be cheaper (the second row).

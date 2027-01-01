@@ -5,8 +5,9 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use trino_asset_pipeline::{Platform, bake_all, texture};
-use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
+use trino_asset_pipeline::texture::{self, ktx2};
+use trino_asset_pipeline::{Manifest, Platform, bake_all};
+use trino_platform_pc::{CompressedFormat, PcAudio, PcPlatform, PcRenderer, SimProfile};
 
 fn write_png(path: &Path, w: u32, h: u32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -118,4 +119,66 @@ fn the_report_counts_what_trino_textures_counts() {
         counted(&renderer) - before,
         texture::memory_total(&entries, Platform::Pc)
     );
+}
+
+/// The Web has no `TRINO_TEXTURES` to read natively (the browser transcodes
+/// the KTX2 file), so: the levels of the file the bake writes, uploaded as
+/// blocks of the format a GPU with BC gets through the call the Web makes,
+/// count what the report says.
+#[test]
+fn the_web_report_counts_the_chain_the_renderer_holds() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let assets = project(dir.path());
+    let mut renderer = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => r,
+        Err(e) => return skip(&format!("no GPU ({e})"), true),
+    };
+    if !renderer.supports_bc() {
+        return skip("this GPU samples no BC", cfg!(target_os = "linux"));
+    }
+    let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    let mut chained = 0;
+    for e in texture::report_project(&assets, &[Platform::Web]).unwrap() {
+        let r = e.platforms[0].1.as_ref().unwrap();
+        if r.levels == 1 {
+            continue;
+        }
+        let (_, master) = texture::master(&assets, &manifest, &e.logical, Platform::Web).unwrap();
+        let mode = ktx2::Ktx2Mode::parse(&r.format).unwrap_or_else(|| panic!("{}", r.format));
+        let file = ktx2::encode_mipmapped(
+            mode,
+            master.width,
+            master.height,
+            &master.rgba,
+            Default::default(),
+        )
+        .unwrap()
+        .ktx2;
+        let info = ktx2::parse(&file).unwrap();
+        // The formats `platform-web` transcodes to on a BC GPU.
+        let format = match (info.mode, info.alpha) {
+            (ktx2::Ktx2Mode::Uastc, _) => CompressedFormat::Bc7,
+            (ktx2::Ktx2Mode::Etc1s, false) => CompressedFormat::Bc1,
+            (ktx2::Ktx2Mode::Etc1s, true) => CompressedFormat::Bc3,
+        };
+        let blocks: Vec<Vec<u8>> = (0..info.levels)
+            .map(|l| {
+                let (w, h) = trino_core::mip::level_size(info.width, info.height, l);
+                vec![0; (w / 4 * (h / 4) * format.block_bytes()) as usize]
+            })
+            .collect();
+        let levels: Vec<&[u8]> = blocks.iter().map(Vec::as_slice).collect();
+        let id = trino_core::SpriteId::from_path(&e.logical);
+        assert!(renderer.upload_sprite_compressed_levels(
+            id,
+            info.width,
+            info.height,
+            format,
+            &levels,
+            None
+        ));
+        assert_eq!(renderer.sprite_bytes(id), r.memory_bytes, "{}", e.logical);
+        chained += 1;
+    }
+    assert_eq!(chained, 4);
 }

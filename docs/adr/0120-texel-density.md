@@ -112,7 +112,10 @@ on the PC and the Web (`trino_core::mip`'s levels, per format), which is what
 the renderer uploads. `texture report` totals it per platform (`memory_bytes`,
 "in memory with mips") and lists the biggest in memory first;
 `crates/runner-pc/tests/texture_report.rs` holds that total
-(`texture::memory_total`) equal to what `TRINO_TEXTURES` counts. `assets report` and the editor's texture panel read
+(`texture::memory_total`) equal to what `TRINO_TEXTURES` counts. On the Web the browser
+transcodes, so no native test reads the upload: the same file holds the
+report's figure equal to what the renderer counts for the chain of the baked
+KTX2 file's levels in BC blocks (ETC2 blocks are the same size; ASTC's too). `assets report` and the editor's texture panel read
 the same number. On a GPU without BC the runner uploads decoded pixels and holds
 more; the report states the compressed bytes and says so. Render targets, runtime textures
 and the renderer's own 1×1 sprites are not assets and are not counted.

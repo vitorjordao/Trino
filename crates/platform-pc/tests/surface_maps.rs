@@ -1265,9 +1265,10 @@ fn the_density_view_reads_each_submeshs_own_texture() {
                     let i = usize::from(scene.panel_at(size, (x, y)).unwrap());
                     let got = values[(y * size.0 + x) as usize];
                     let px = want.texels_per_m.unwrap();
-                    assert_eq!(got[1..], [1.0, 0.0, 1.0], "{x},{y}: {got:?}");
-                    let off = (got[0] - px).abs() / px;
-                    assert!(off <= 0.004, "panel {i} at {x},{y}: {} not {px}", got[0]);
+                    assert_eq!([got[1], got[3]], [1.0, 1.0], "{x},{y}: {got:?}");
+                    let texels = density_of([got[0], got[1], got[2]]).unwrap_or(0.0);
+                    let off = (texels - px).abs() / px;
+                    assert!(off <= 0.004, "panel {i} at {x},{y}: {texels} not {px}");
                     (seen[i], densities[i]) = (seen[i] + 1, px);
                 }
             }

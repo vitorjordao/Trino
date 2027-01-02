@@ -200,6 +200,9 @@ pub struct OldStreetGame {
     view: Option<View>,
     screen: Vec2,
     scale: Scale,
+    /// [`Self::camera`]'s last answer and the bits it was worked out from.
+    seen: Camera3,
+    seen_from: [u32; 5],
     shown: Shown,
     covered: bool,
     room_ready: bool,
@@ -224,6 +227,9 @@ impl OldStreetGame {
             view: None,
             screen,
             scale: Scale(DRAW_SCALE),
+            seen: Camera3::DEFAULT,
+            // No position, yaw and door has these bits.
+            seen_from: [u32::MAX; 5],
             shown: Shown::default(),
             covered: false,
             room_ready: false,
@@ -265,6 +271,19 @@ impl OldStreetGame {
         }
     }
 
+    /// [`Self::camera`], worked out once a frame: streaming and drawing both
+    /// ask, and its ray against the ground's mesh costs 0.35 ms on the N64.
+    /// The body, the yaw and the door are all that move it.
+    fn frame_camera(&mut self) -> Camera3 {
+        let p = Vec3::from(self.sim.body.pos);
+        let from = [p.x, p.y, p.z, self.sim.cam_yaw, self.sim.door.amount()].map(f32::to_bits);
+        if from != self.seen_from {
+            self.seen = self.camera();
+            self.seen_from = from;
+        }
+        self.seen
+    }
+
     fn draw_body(&self, r: &mut dyn Renderer) {
         let b = &self.sim.body;
         let feet = Vec3::from(b.pos) - Vec3::new(0.0, b.cfg.half.y, 0.0);
@@ -304,7 +323,7 @@ impl OldStreetGame {
         if self.view.is_none() && ready {
             self.view = Some(View::new());
         }
-        let camera = self.camera();
+        let camera = self.frame_camera();
         let amount = self.sim.door.amount();
         if let Some(v) = &mut self.view {
             if let Some(portal) = v.portal {
@@ -463,7 +482,7 @@ impl Game for OldStreetGame {
     }
 
     fn render(&mut self, r: &mut dyn Renderer) {
-        let camera = self.camera();
+        let camera = self.frame_camera();
         #[cfg(feature = "draw")]
         let clear = self.view.as_ref().map_or(SKY, |_| code::CLEAR);
         #[cfg(not(feature = "draw"))]

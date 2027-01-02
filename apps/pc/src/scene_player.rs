@@ -292,7 +292,7 @@ impl ScenePlayer {
             c.eye[2] - c.target[2],
         );
         let dist = d.dot(d).sqrt().max(1.0);
-        let mut player = ScenePlayer {
+        let player = ScenePlayer {
             root: root.to_path_buf(),
             files,
             path,

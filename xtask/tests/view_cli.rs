@@ -322,3 +322,165 @@ fn density_probes_are_the_reports_texels_per_meter() {
         said(&o)
     );
 }
+
+/// Two 1 m walls side by side facing the camera: the first names surface 0 of
+/// a palette, on UVs of one repeat, the second surface 1, which reads the
+/// world's plane and not its UVs of three repeats.
+fn painted(name: &str, art: &str) -> PathBuf {
+    let dir = textured(name, art);
+    let assets = dir.join("assets");
+    let mut bin = Vec::new();
+    let mut floats = |values: &[f32]| {
+        let from = bin.len();
+        bin.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        (from, bin.len() - from)
+    };
+    // Bottom left, bottom right, top left, top right of each wall.
+    let corners: Vec<[f32; 2]> = [-1.1f32, 0.1]
+        .iter()
+        .flat_map(|&x| [[x, -0.5], [x + 1.0, -0.5], [x, 0.5], [x + 1.0, 0.5]])
+        .collect();
+    let positions: Vec<f32> = corners.iter().flat_map(|c| [c[0], c[1], 0.0]).collect();
+    let uvs: Vec<f32> = (corners.iter().enumerate())
+        .flat_map(|(i, c)| {
+            let repeats = if i < 4 { 1.0 } else { 3.0 };
+            let left = if i < 4 { -1.1 } else { 0.1 };
+            [(c[0] - left) * repeats, (0.5 - c[1]) * repeats]
+        })
+        .collect();
+    let entries: Vec<f32> = (0..8).map(|i| f32::from(i >= 4)).collect();
+    let views = [
+        floats(&positions),
+        floats(&[0.0f32, 0.0, -1.0].repeat(8)),
+        floats(&uvs),
+        floats(&entries),
+    ];
+    let from = bin.len();
+    let indices: Vec<u16> = [0u16, 4]
+        .iter()
+        .flat_map(|&q| [0u16, 2, 1, 1, 2, 3].map(|i| q + i))
+        .collect();
+    bin.extend(indices.iter().flat_map(|v| v.to_le_bytes()));
+    let views: Vec<String> = (views.iter().copied())
+        .chain([(from, bin.len() - from)])
+        .map(|(o, n)| format!(r#"{{"buffer":0,"byteOffset":{o},"byteLength":{n}}}"#))
+        .collect();
+    let accessor = |view: usize, ty: &str, kind: u32, count: usize, more: &str| {
+        format!(
+            r#"{{"bufferView":{view},"componentType":{kind},"count":{count},"type":"{ty}"{more}}}"#
+        )
+    };
+    let accessors = [
+        accessor(
+            0,
+            "VEC3",
+            5126,
+            8,
+            r#","min":[-1.1,-0.5,0],"max":[1.1,0.5,0]"#,
+        ),
+        accessor(1, "VEC3", 5126, 8, ""),
+        accessor(2, "VEC2", 5126, 8, ""),
+        accessor(3, "SCALAR", 5126, 8, ""),
+        accessor(4, "SCALAR", 5123, 12, ""),
+    ];
+    std::fs::write(assets.join("shared/models/painted.bin"), &bin).unwrap();
+    std::fs::write(
+        assets.join("shared/models/painted.gltf"),
+        format!(
+            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":
+{{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"_ENTRY":3}},"indices":4}}]}}],
+"buffers":[{{"uri":"painted.bin","byteLength":{}}}],
+"bufferViews":[{}],"accessors":[{}]}}"#,
+            bin.len(),
+            views.join(","),
+            accessors.join(",")
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(assets.join("surfaces")).unwrap();
+    std::fs::write(
+        assets.join("surfaces/walls.palette.ron"),
+        r#"(version: 1, span_m: 2.0, entries: [
+            (index: 0, name: "plaster", color: "sprites/plaster"),
+            (index: 1, name: "brick", color: "sprites/brick", uv_scale: 4.0, project: true),
+        ])"#,
+    )
+    .unwrap();
+    let mut manifest = std::fs::read_to_string(assets.join("manifest.toml")).unwrap();
+    for sprite in ["plaster", "brick"] {
+        std::fs::copy(
+            assets.join("shared/textures/check.png"),
+            assets.join(format!("shared/textures/{sprite}.png")),
+        )
+        .unwrap();
+        manifest +=
+            &format!("[sprites.{sprite}]\nfile = \"textures/{sprite}.png\"\npalette_only = true\n");
+    }
+    manifest += "[palettes.walls]\nfile = \"surfaces/walls.palette.ron\"\n\
+                 [models.painted]\nfile = \"models/painted.gltf\"\npalette = \"surfaces/walls\"\n";
+    std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+    std::fs::write(
+        dir.join("scenes/painted.scene.ron"),
+        "(version: 7, name: \"painted\", environment: (
+            camera: (eye: (0.0, 0.0, -3.0), target: (0.0, 0.0, 0.0), fov: 60.0),
+         ), entities: [(name: \"walls\", model: Some((path: \"models/painted\")))])",
+    )
+    .unwrap();
+    dir
+}
+
+/// A palette wall's probes are what `model inspect` measures of each surface
+/// (issue #363): the renderer's density view reads the same texture at the
+/// same tiling.
+#[test]
+fn a_palettes_probes_are_the_reports_texels_per_meter() {
+    let art = "[art]\ntexel_density = { pc = 64 }\ntolerance = 0.25\n";
+    let dir = painted("view-cli-palette-density", art);
+    let args = [
+        "scene",
+        "shot",
+        "scenes/painted.scene.ron",
+        "--view",
+        "density",
+        "--size",
+        "96x54",
+        "--probe",
+        "39,27",
+        "--probe",
+        "57,27",
+        "--out",
+        "target/density.png",
+        "--json",
+    ];
+    let o = xtask(&dir, &args);
+    if gpu_missing(&o) {
+        return;
+    }
+    assert!(o.status.success(), "{}", said(&o));
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON");
+    let manifest = trino_asset_pipeline::Manifest::load(&dir.join("assets/manifest.toml")).unwrap();
+    let surfaces =
+        trino_asset_pipeline::texel::model(&dir.join("assets"), &manifest, "painted").unwrap();
+    let mut report: Vec<f32> = (surfaces.iter())
+        .filter(|s| s.platform == trino_asset_pipeline::Platform::Pc)
+        .map(|s| s.spread.median)
+        .collect();
+    report.sort_by(f32::total_cmp);
+    assert_eq!(report.len(), 2, "{surfaces:?}");
+    assert!((report[0] - 64.0).abs() < 0.5, "{surfaces:?}");
+    assert!((report[1] - 128.0).abs() < 1.0, "{surfaces:?}");
+    let mut probes: Vec<(f32, [u8; 3])> = [(0, 39), (1, 57)]
+        .map(|(i, x)| {
+            let value = j["probes"][i]["value"].as_f64().expect("texels per meter");
+            (value as f32, pixel(&dir.join("target/density.png"), x, 27))
+        })
+        .into();
+    probes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (&(got, shown), want) in probes.iter().zip(&report) {
+        assert!((got - want).abs() < want * 0.01, "{got} {want} {j}");
+        let c = trino_core::texel_density::view_color(got, 64.0, 0.25);
+        assert_eq!(shown, [c.r, c.g, c.b], "{got}");
+    }
+    assert_ne!(probes[0].1, probes[1].1);
+}

@@ -469,7 +469,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
   texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
-  target to those asset groups' models (the engine's own holds the old street alone).
+  target to those asset groups' models (the engine's own holds the old street alone). Surface palettes count:
+  `texture report` and the budget have a line for each on the PC and the Web, and a palette model's surfaces are
+  measured one by one on those platforms.
 - **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
   grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
   [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.

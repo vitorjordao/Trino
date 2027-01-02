@@ -220,6 +220,38 @@ fn a_debug_view_reads_a_palette_as_the_light_does() {
         }
         assert!(worst <= 2, "hardware {hw}: albedo {worst} steps of 255 off");
     }
+    // `masks` is what the corners paint: the first two corners' weights and
+    // the dirt; `occlusion` is the corners' own.
+    let (dirt, open) = ([0, 128, 255], [255, 192, 64]);
+    r.upload_mesh(id, painted_mesh(entries, dirt, open));
+    let painted =
+        |w: [f32; 3], v: [u8; 3]| -> f32 { (0..3).map(|k| w[k] * f32::from(v[k]) / 255.0).sum() };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        assert!(r.set_debug_view(DebugView::Masks));
+        draw(&mut r);
+        let masks = r.read_view_values().expect("a view's values");
+        assert!(r.set_debug_view(DebugView::Occlusion));
+        draw(&mut r);
+        let occlusion = r.read_view_values().expect("a view's values");
+        for (x, y, w) in inside() {
+            let at = (y * SIZE.0 + x) as usize;
+            let want = [w[0], w[1], painted(w, dirt)];
+            for k in 0..3 {
+                assert!(
+                    (masks[at][k] - want[k]).abs() < 0.01,
+                    "hardware {hw} at {x},{y}: masks {:?}, painted {want:?}",
+                    masks[at]
+                );
+            }
+            let want = painted(w, open);
+            assert!(
+                (occlusion[at][0] - want).abs() < 0.01,
+                "hardware {hw} at {x},{y}: occlusion {:?}, painted {want}",
+                occlusion[at]
+            );
+        }
+    }
 }
 
 fn near(a: &[u8], b: &[u8]) -> bool {
@@ -584,17 +616,26 @@ fn the_border_follows_the_next_entrys_height() {
         "both surfaces in the band: {mixed:?}"
     );
     golden(&frames[0], "palette_border");
-    golden(&frames[1], "palette_border");
+    // The CPU path is held to the same picture, and never writes it.
+    compare(&frames[1], "palette_border");
 }
 
-/// Compare with `tests/golden/pc/<name>.png` (or bless it).
+fn golden_path(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tests/golden/pc/{name}.png"))
+}
+
+/// Compare with `tests/golden/pc/<name>.png` (`TRINO_BLESS=1` writes it).
 fn golden(frame: &[u8], name: &str) {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../tests/golden/pc/{name}.png"));
-    if std::env::var("TRINO_BLESS").is_ok() && !path.exists() {
-        common::write_png(&path, SIZE.0, SIZE.1, frame);
+    if std::env::var("TRINO_BLESS").as_deref() == Ok("1") {
+        common::write_png(&golden_path(name), SIZE.0, SIZE.1, frame);
     }
-    let file = std::fs::File::open(&path).expect("the golden (TRINO_BLESS=1 writes it)");
+    compare(frame, name);
+}
+
+fn compare(frame: &[u8], name: &str) {
+    let file =
+        std::fs::File::open(golden_path(name)).expect("the golden (TRINO_BLESS=1 writes it)");
     let mut reader = png::Decoder::new(std::io::BufReader::new(file))
         .read_info()
         .expect("a PNG");

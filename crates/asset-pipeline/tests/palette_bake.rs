@@ -1491,3 +1491,51 @@ fn a_relief_strip_keeps_a_palette_models_surfaces() {
         "{weights:?}"
     );
 }
+
+#[test]
+fn texture_report_lists_a_palette_with_what_it_takes() {
+    use trino_asset_pipeline::texture;
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let entries = texture::report_project(&root, &Platform::ALL).unwrap();
+    // The palette is one line; its `palette_only` sprites are none.
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.logical.as_str())
+            .collect::<Vec<_>>(),
+        ["surfaces/town"]
+    );
+    let of = |platform| {
+        let (_, r) = (entries[0].platforms.iter())
+            .find(|(p, _)| *p == platform)
+            .unwrap();
+        r.as_ref().unwrap()
+    };
+    // A console holds no palette.
+    assert_eq!(entries[0].platforms.len(), 2);
+    let manifest = Manifest::load(&root.join("manifest.toml")).unwrap();
+    let def = palette::load_def(&root, &manifest, "surfaces/town")
+        .unwrap()
+        .0;
+    for (platform, format) in [(Platform::Pc, "BC7"), (Platform::Web, "KTX2-UASTC")] {
+        let r = of(platform);
+        let held = palette::texture_bytes(&root, &manifest, platform, "surfaces/town").unwrap();
+        assert_eq!((r.format.as_str(), r.memory_bytes), (format, held));
+        assert_eq!((r.width, r.height, r.levels), (SIDE, SIDE, 3));
+        assert!(r.rgba8_bytes() >= 4 * held, "{r:?}");
+    }
+    assert_eq!(of(Platform::Pc).bytes, of(Platform::Pc).memory_bytes);
+    // The Web's bytes are the download: the files the bake writes.
+    let loaded = bake(&root, dir.path(), Platform::Web);
+    let textures =
+        palette::textures(&root, &manifest, Platform::Web, "surfaces/town", &def).unwrap();
+    let files: usize = palette::layers("surfaces/town", &textures)
+        .iter()
+        .map(|l| blob(&loaded, &l.logical).len())
+        .sum();
+    assert_eq!(of(Platform::Web).bytes, files as u64);
+    // Only consoles asked: no line.
+    let console = texture::report_project(&root, &[Platform::N64]).unwrap();
+    assert_eq!(console.len(), 0);
+}

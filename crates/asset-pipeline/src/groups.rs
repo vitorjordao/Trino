@@ -475,33 +475,20 @@ pub fn effect_problems(
     out
 }
 
-/// The sprites the materials name, by id: a resolved draw keeps ids only.
-fn material_sprites(lib: &Library) -> std::collections::HashMap<trino_core::SpriteId, &str> {
-    lib.materials
-        .values()
-        .flat_map(|m| m.sprites())
-        .map(|(_, path)| (trino_core::SpriteId::from_path(path), path))
-        .collect()
-}
-
-/// The textures a resolved draw samples, its color's and its maps'.
-fn textures_of(item: &trino_scene::DrawItem) -> Vec<trino_core::SpriteId> {
-    let p = &item.params;
-    let mut out: Vec<trino_core::SpriteId> = p.texture.into_iter().collect();
-    out.extend(p.detail.map(|d| d.sprite));
-    for s in item.surface.iter().chain(item.sets.iter().flatten()) {
-        out.extend(s.sprites());
-    }
-    for s in &item.surfaces {
-        out.extend(s.texture);
-        out.extend(s.detail.map(|d| d.sprite));
-    }
-    out
+/// The textures the mesh cut for `item`'s decal samples: none for a projector
+/// that only burns vertex colors, and none for anything else. A model's own
+/// are the game's to load.
+fn decal_textures<'a>(item: &trino_scene::DrawItem, lib: &'a Library) -> Vec<&'a str> {
+    let art = item.art.as_ref().filter(|a| !a.burn);
+    let decal = art.and_then(|a| a.decal.as_ref());
+    let material = decal.and_then(|d| lib.materials.get(&d.material));
+    let sprites = material.into_iter().flat_map(|m| m.sprites());
+    sprites.map(|(_, path)| path).collect()
 }
 
 /// The assets `scene` draws on some platform, each with the cell it sits
 /// in (`NO_CELL` outside every cell): models, LOD levels, sprites, the
-/// textures of the materials (a decal's too) and
+/// textures a decal samples and
 /// particle effects as every target resolves them (prefabs and variants included), the scene's
 /// sounds, and the assets its entities' `props` name (issue #174: a game
 /// loads what an `Asset` field names, so its group must be loaded too).
@@ -513,20 +500,11 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
         }
     };
     let mut from_props: Vec<String> = Vec::new();
-    let textures = material_sprites(lib);
     for target in Target::EVERY {
         for item in resolve_for(scene, lib, 0.0, target).items {
-            if item.model.is_some() {
-                for path in textures_of(&item).iter().filter_map(|t| textures.get(t)) {
-                    add(path, item.cell);
-                }
-            }
             // (A projector has no model: the bake's mesh draws its material.)
-            let decal = item.art.as_ref().and_then(|a| a.decal.as_ref());
-            if let Some(m) = decal.and_then(|d| lib.materials.get(&d.material)) {
-                for (_, path) in m.sprites() {
-                    add(path, item.cell);
-                }
+            for path in decal_textures(&item, lib) {
+                add(path, item.cell);
             }
             for f in item.blocks().flat_map(|p| &p.fields) {
                 for a in f.value.assets().into_iter().filter(|a| !a.is_empty()) {
@@ -624,14 +602,21 @@ pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<
     out
 }
 
-/// The [`scene_problems`] that are a material's texture: `scene check` says
+/// The [`scene_problems`] that are a decal's texture: `scene check` says
 /// these too (the file names the material, not the texture or its group).
 pub fn texture_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
-    let textures = material_sprites(lib);
-    let is_texture = |path: &str| textures.contains_key(&trino_core::SpriteId::from_path(path));
+    let mut sampled: std::collections::HashSet<&str> = Default::default();
+    for target in Target::EVERY {
+        for item in resolve_for(scene, lib, 0.0, target).items {
+            sampled.extend(decal_textures(&item, lib));
+        }
+    }
+    if sampled.is_empty() {
+        return Vec::new();
+    }
     let missing = unloaded(scene, lib, manifest).into_iter();
     missing
-        .filter_map(|(path, message)| is_texture(&path).then_some(message))
+        .filter_map(|(path, message)| sampled.contains(path.as_str()).then_some(message))
         .collect()
 }
 

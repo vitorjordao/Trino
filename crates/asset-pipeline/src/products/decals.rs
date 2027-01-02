@@ -238,14 +238,14 @@ impl Weld {
         let down = |v: f32| {
             let v = v / self.within;
             let t = v as i32;
-            if t as f32 > v { t - 1 } else { t }
+            if t as f32 > v { t.saturating_sub(1) } else { t }
         };
         let cell = [down(p.x), down(p.y), down(p.z)];
         for n in 0..27 {
             let at = [
-                cell[0] + n / 9 - 1,
-                cell[1] + n / 3 % 3 - 1,
-                cell[2] + n % 3 - 1,
+                cell[0].saturating_add(n / 9 - 1),
+                cell[1].saturating_add(n / 3 % 3 - 1),
+                cell[2].saturating_add(n % 3 - 1),
             ];
             let near = self.points.get(&at).and_then(|found| {
                 found.iter().find(|q| {

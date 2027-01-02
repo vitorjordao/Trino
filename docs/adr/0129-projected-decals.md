@@ -79,9 +79,10 @@ vertex or cannot read the texture. Warned: a part of it over something not `stat
 receiver with levels of detail; a receiver in another cell than the projector's. Each is
 judged per platform, from that platform's own meshes.
 
-A material's textures count among a scene's assets, decals' materials included: a texture in
-a group the scene does not require (or stream by a cell) is an error of `scene check` and
-`assets check`, since the mark would draw white.
+The textures a decal samples count among a scene's assets: one in a group the scene does not
+require (or stream by a cell) is an error of `scene check` and `assets check`, since the mark
+would draw white. A projector that only burns samples none, and a model's material textures
+are not counted, as before.
 
 ### 6. The editor
 

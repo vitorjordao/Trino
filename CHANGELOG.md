@@ -344,7 +344,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   Six marks come with it (leak, damp foot, soot, crack, moss, paint wear; `materials/decal-*`,
   group `decal_marks`): 1024 px wide with soft alpha and normal maps on the PC and the Web, small
   copies on the consoles. The Inspector's platform budgets count the decals.
-  `assets check` and `scene check` now say when a material's texture is in a group the scene does
+  `assets check` and `scene check` say when a decal's texture is in a group the scene does
   not load (it would draw white); dropping a decal material adds the group to `requires`.
 - **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by

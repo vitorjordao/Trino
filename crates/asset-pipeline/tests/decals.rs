@@ -1103,6 +1103,63 @@ fn a_decals_texture_must_be_in_a_group_the_scene_loads() {
     assert_eq!(said("requires: [\"boot\", \"marks\"], "), (vec![], vec![]));
 }
 
+/// A project with no decals, or with marks that only burn, may load a
+/// material's texture group in the game's own code: neither check refuses it.
+#[test]
+fn a_texture_no_cut_mesh_samples_is_not_the_checks_business() {
+    let dir = project();
+    let root = dir.path();
+    let manifest_file = root.join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest_file).unwrap();
+    let grouped = "file = \"red.png\"\ngroups = [\"marks\"]\n[groups.marks]\n";
+    let text = text.replace("file = \"red.png\"\n", grouped);
+    std::fs::write(&manifest_file, text).unwrap();
+    let worn = ROOM.replace(
+        "path: \"models/wall\"",
+        "path: \"models/wall\", material: Some(\"materials/red\")",
+    );
+    assert_ne!(worn, ROOM);
+    let burn = "Some((decal: Some(Burn)))";
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "")
+        .replace("materials/mark", "materials/red")
+        .replace(
+            "))),\n",
+            &format!(")), platforms: (pc: {burn}, n64: {burn}, n3ds: {burn}, web: {burn})),\n"),
+        );
+    for entities in [worn, format!("{ROOM}{mark}")] {
+        let text = format!("(version: 18, name: \"s\", entities: [{entities}])");
+        write(root, "scenes/s.scene.ron", &text);
+        let lib = Library::load(root);
+        let manifest = Manifest::load(&manifest_file).unwrap();
+        let scene = Scene::from_ron(&text).unwrap();
+        let assets = trino_asset_pipeline::groups::scene_problems(&scene, &lib, &manifest);
+        assert_eq!(assets, [""; 0], "{entities}");
+        let mut check = Checker::new(root, &lib);
+        check.scene_file(&root.join("scenes/s.scene.ron"));
+        let problems = check.report.problems.iter();
+        let said: Vec<&String> = problems
+            .map(|p| &p.message)
+            .filter(|m| m.contains("sprites/red"))
+            .collect();
+        assert!(said.is_empty(), "{said:?}");
+    }
+}
+
+/// A wall 3,000 km out is past what the weld's grid counts: it is cut without
+/// a panic.
+#[test]
+fn a_mark_far_from_the_origin_does_not_panic() {
+    let dir = project();
+    for x in [3_000_000.0_f32, -3_000_000.0] {
+        let wall = format!(
+            "(name: \"wall\", static: true, transform: (pos: ({x:?}, 1.5, -0.1), \
+             rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/wall\"))),"
+        );
+        let mark = decal("mark", [x, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+        made(dir.path(), &format!("{wall}{mark}"));
+    }
+}
+
 /// A door's leaf moves, and a mark would stay in the doorway: no decal is cut
 /// from it, though it says `static`.
 #[test]

@@ -669,6 +669,26 @@ mod tests {
         }
     }
 
+    /// A kept cascade draws no caster: one only seen keeps its span, and one
+    /// neither drawn nor seen is let go.
+    #[test]
+    fn a_caster_only_seen_is_not_let_go() {
+        for seen in [true, false] {
+            let mut s = SunCasters::default();
+            settle(&mut s, 0..1, u64::MAX);
+            assert_eq!(s.kept.len(), 1);
+            for _ in 0..IDLE + 2 * TIDY {
+                s.begin();
+                if seen {
+                    s.see(&[0]);
+                }
+            }
+            assert_eq!(s.kept.len(), usize::from(seen), "seen: {seen}");
+            let again = frame(&mut s, 0..1, u64::MAX);
+            assert_eq!(again, usize::from(!seen), "its triangles are there");
+        }
+    }
+
     /// The part of a caster that found room, given back as the rest found
     /// none, is in nobody's write: not in the one of the caster before it,
     /// that the one after it goes on.

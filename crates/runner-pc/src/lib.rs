@@ -174,6 +174,13 @@ pub fn boot_precompile(renderer: &mut PcRenderer, default: PrecompileAtBoot) {
     boot_warm(renderer, default, trino_core::PrecompileRequest::EVERYTHING);
 }
 
+/// What the boot warm-up asks the renderer to build for `cfg`.
+fn boot_request(cfg: &RunConfig) -> trino_core::PrecompileRequest {
+    let mut request = trino_core::PrecompileRequest::EVERYTHING;
+    request.cascades = cfg.warm_cascades;
+    request
+}
+
 fn boot_warm(
     renderer: &mut PcRenderer,
     default: PrecompileAtBoot,
@@ -1241,9 +1248,7 @@ impl Host {
             None,
         )
         .unwrap_or_else(|e| panic!("failed to load baked assets: {e}"));
-        let mut request = trino_core::PrecompileRequest::EVERYTHING;
-        request.cascades = cfg.warm_cascades;
-        boot_warm(&mut renderer, cfg.precompile, request);
+        boot_warm(&mut renderer, cfg.precompile, boot_request(cfg));
         let mut groups = GroupLoader::new(&cfg.baked_dir(), &renderer, &mut platform);
         if cfg.package.is_none()
             && let Some(plan) = GroupLoader::strict_plan(&cfg.assets_dir(), &renderer)
@@ -1943,5 +1948,22 @@ mod tests {
             &ctx.window
         }
         let _check: fn(&Ctx) -> &cursor::GuardedWindow<Window> = assert_guarded;
+    }
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+
+    /// [`RunConfig::warm_cascades`] reaches the boot warm-up.
+    #[test]
+    fn warm_cascades_is_asked_at_boot() {
+        let mut cfg = RunConfig::new("Demo", "/work/demo");
+        assert_eq!(boot_request(&cfg), trino_core::PrecompileRequest::EVERYTHING);
+        cfg.warm_cascades = true;
+        assert_eq!(
+            boot_request(&cfg),
+            trino_core::PrecompileRequest::EVERYTHING.with_cascades()
+        );
     }
 }

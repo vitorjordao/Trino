@@ -1250,15 +1250,27 @@ fn a_mover_behind_the_camera_casts_where_it_is() {
 #[test]
 fn movers_over_the_still_casters_show_what_fresh_maps_show() {
     let _gpu = gpu();
+    // Without and with the casters' pull along their normals, which keeps
+    // their triangles a map at a time.
+    for normal_bias in [0.0, 2.0] {
+        movers_over_the_still_ones(normal_bias);
+    }
+}
+
+fn movers_over_the_still_ones(normal_bias: f32) {
     let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
         return;
     };
     let s = ShadowSettings {
         distance: 60.0,
         map_size: 1024,
+        normal_bias,
         ..settings(3)
     };
-    let one = settings(1);
+    let one = ShadowSettings {
+        normal_bias,
+        ..settings(1)
+    };
     let mut blocks = street();
     // One that walks and stops near, one that never stops far away, one that
     // stops casting.
@@ -1304,10 +1316,10 @@ fn movers_over_the_still_casters_show_what_fresh_maps_show() {
         }
     }
     eprintln!(
-        "movers: worst {} pixels past 8/255 (frame {})",
+        "movers, bias {normal_bias}: worst {} pixels past 8/255 (frame {})",
         worst.0, worst.1
     );
-    assert!(worst.0 <= 20, "{worst:?}");
+    assert!(worst.0 <= 20, "bias {normal_bias}: {worst:?}");
     // The still layers are there, and counted: maps of 1024, 4 bytes a texel.
     let layers = kept.video_memory().targets - fresh.video_memory().targets;
     assert!(layers > 0 && layers % (1024 * 1024 * 4) == 0, "{layers}");

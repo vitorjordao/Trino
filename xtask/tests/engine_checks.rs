@@ -337,8 +337,8 @@ fn the_cascades_step_probes_the_native_profile_only() {
             renderer.set_hw_tnl(gpu);
             assert_eq!(cascades(&mut renderer), Ok(want), "GPU path {gpu}");
             if profile == SimProfile::Native {
-                for _ in 0..3 {
-                    cascades_frame(&mut renderer, true);
+                for step in castle64::selftest::CASCADES_STEPS {
+                    cascades_frame(&mut renderer, true, step);
                 }
                 let size = renderer.internal_size();
                 let read = |x, y| trino_core::Renderer::read_pixel(&mut renderer, x, y);

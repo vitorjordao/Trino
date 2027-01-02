@@ -939,20 +939,21 @@ impl Run {
                         built_ahead(&host.renderer, name, &mut self.failed);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
-                    for _ in 0..3 {
-                        castle64::selftest::cascades_frame(&mut host.renderer, false);
+                    for (i, step) in castle64::selftest::CASCADES_STEPS.into_iter().enumerate() {
+                        castle64::selftest::cascades_frame(&mut host.renderer, false, step);
                         built_ahead(&host.renderer, CASCADES, &mut self.failed);
-                    }
-                    let drawn = host.renderer.frame_times().cascades_drawn;
-                    if drawn >= 3 {
-                        self.failed = Some(format!(
-                            "cascades: {drawn} maps drawn in a frame like the last"
-                        ));
+                        // The third frame is like the two before it.
+                        let drawn = host.renderer.frame_times().cascades_drawn;
+                        if i == 2 && drawn >= 3 {
+                            self.failed = Some(format!(
+                                "cascades: {drawn} maps drawn in a frame like the last"
+                            ));
+                        }
                     }
                     reads.push((CASCADES, Some(host.renderer.start_read_offscreen())));
                     castle64::linear_sky::linear_sky_frame(&mut host.renderer);
                     reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
-                    castle64::selftest::cascades_frame(&mut host.renderer, true);
+                    castle64::selftest::cascades_frame(&mut host.renderer, true, 3);
                     reads.push((CASCADES_LINEAR, Some(host.renderer.start_read_offscreen())));
                     if let Err(e) = castle64::surface_maps::surface_maps_frame(&mut host.renderer) {
                         self.failed = Some(e.into());

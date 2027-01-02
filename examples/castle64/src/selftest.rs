@@ -5378,16 +5378,18 @@ pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static
 }
 
 /// The sun's cascades ([`ShadowSettings::cascades`], ADR 0135): frames of
-/// [`cascades_frame`], three alike, so the last draws over the far maps the
-/// first two left in the atlas. The consoles have no shadow map.
+/// [`cascades_frame`], three alike, so the third draws over the maps the
+/// first two left in the atlas, then two in which the walker moves, so it is
+/// drawn over the kept depth of the still sheets. The consoles have no shadow
+/// map.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn cascades(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
     let caps = *renderer.caps();
     if caps.shadow_tier != ShadowTier::Map || caps.max_dynamic_vertices == 0 {
         return Ok(DynamicProbe::NoneHere);
     }
-    for _ in 0..3 {
-        cascades_frame(renderer, false);
+    for step in CASCADES_STEPS {
+        cascades_frame(renderer, false, step);
     }
     let size = (caps.screen_width.into(), caps.screen_height.into());
     Ok(
@@ -5414,10 +5416,16 @@ const CASCADES_PROBES: [(Vec3, Vec3); 2] = [
     (Vec3::new(0.0, 0.0, 22.0), Vec3::new(4.0, 0.0, 22.0)),
 ];
 
-/// A floor under two sheets, one near and one far, each throwing its shadow
-/// aside of itself, with three cascades.
+/// The walker's place in each frame of the `cascades` step.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn cascades_frame(renderer: &mut dyn Renderer, linear: bool) {
+pub const CASCADES_STEPS: [u32; 5] = [0, 0, 0, 1, 2];
+
+/// A floor under two sheets, one near and one far, each throwing its shadow
+/// aside of itself, with three cascades. A third, the walker, hangs over the
+/// near sheet, `step` small steps along: its square over the map reaches the
+/// near probes, which its own shadow doesn't.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn cascades_frame(renderer: &mut dyn Renderer, linear: bool, step: u32) {
     use trino_core::{DynVertex, DynamicMesh, Mat34};
     let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .map(|(x, z)| DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE));
@@ -5454,6 +5462,8 @@ pub fn cascades_frame(renderer: &mut dyn Renderer, linear: bool) {
     sheet(Vec3::new(0.0, 0.0, 30.0), 40.0, ShadowCast::None);
     sheet(Vec3::new(-2.0, 1.5, 0.0), 0.5, ShadowCast::Mesh);
     sheet(Vec3::new(-2.0, 1.5, 22.0), 1.5, ShadowCast::Mesh);
+    let walker = Vec3::new(-3.2 + 0.03 * step as f32, 2.4, 0.6);
+    sheet(walker, 0.5, ShadowCast::Mesh);
     renderer.end_frame();
 }
 

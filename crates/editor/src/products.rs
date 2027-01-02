@@ -89,6 +89,9 @@ pub struct Overlay {
     pub hidden: BTreeSet<usize>,
     /// The generated nodes, and the items that draw another model.
     pub extra: Vec<DrawItem>,
+    /// The item each of the first [`Overlay::extra`] is a copy of: one that
+    /// draws another model (a burned decal's).
+    pub copies: Vec<usize>,
     /// The generated meshes, to upload.
     pub models: Vec<GenModel>,
     /// The painted mask an item draws over its model, by item (issue #372).
@@ -108,6 +111,7 @@ impl Overlay {
     fn new(resolved: &Resolved, made: Products) -> Overlay {
         let mut hidden = BTreeSet::new();
         let mut extra = Vec::new();
+        let mut copies = Vec::new();
         let mut masks = BTreeMap::new();
         for (index, edit) in &made.edits {
             let i = *index as usize;
@@ -126,6 +130,7 @@ impl Overlay {
                     item.model = Some((m.id, m.name.clone()));
                     item.lod.clone_from(lod);
                     hidden.insert(i);
+                    copies.push(i);
                     extra.push(item);
                 }
                 Edit::Mask { blob } => {
@@ -155,6 +160,7 @@ impl Overlay {
             key: made.key,
             hidden,
             extra,
+            copies,
             models: made.models,
             masks,
             extra_masks,

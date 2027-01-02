@@ -1403,10 +1403,20 @@ impl Viewport {
         };
     }
 
+    /// The bytes of the painted masks on the renderer, for tests.
+    #[cfg(test)]
+    pub fn mask_bytes(&self) -> u64 {
+        self.renderer.mask_bytes()
+    }
+
     /// Play `session` here, with the meshes its scene's products made.
     pub fn play_here(&mut self, session: PlaySession) {
         for m in &session.models {
             self.renderer.upload_mesh(m.id, m.tmdl.clone());
+        }
+        for (id, blob) in &session.masks {
+            self.renderer.upload_mask(*id, blob);
+            self.masks.push(*id);
         }
         // (The view's own are uploaded again when it draws the scene.)
         self.uploaded_products = 0;
@@ -1477,8 +1487,12 @@ impl Viewport {
         let shown = input.resolved.items.iter().enumerate();
         // Each item with the painted mask it draws (issue #372).
         let brush = &self.brush;
+        // (While the brush paints an item that a copy stands for, a burn's,
+        // the item itself draws with the brush's mask, and its copy waits.)
+        let painting =
+            |i: usize| brush.mask(i).is_some() && overlay.is_some_and(|o| o.copies.contains(&i));
         let shown = shown
-            .filter(|(i, _)| !overlay.is_some_and(|o| o.hidden.contains(i)))
+            .filter(|(i, _)| painting(*i) || !overlay.is_some_and(|o| o.hidden.contains(i)))
             .map(|(i, item)| {
                 let mask = brush.mask(i);
                 let mask = mask.or_else(|| overlay.and_then(|o| o.masks.get(&i).copied()));
@@ -1486,7 +1500,10 @@ impl Viewport {
             })
             .chain(overlay.into_iter().flat_map(|o| {
                 let masks = o.extra_masks.iter().copied().chain(std::iter::repeat(None));
-                masks.zip(&o.extra)
+                let extra = masks.zip(&o.extra).enumerate();
+                extra
+                    .filter(move |(n, _)| !o.copies.get(*n).is_some_and(|&i| painting(i)))
+                    .map(|(_, drawn)| drawn)
             }));
         for (mask, item) in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {

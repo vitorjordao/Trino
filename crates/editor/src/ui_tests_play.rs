@@ -1283,3 +1283,25 @@ fn play_here_draws_the_decals() {
     assert_eq!(app.game_view.stats.frame.not_loaded, 0);
     leave_temp_project(&repo);
 }
+
+/// Play here draws painted instances painted (issue #372): their entities
+/// name their masks, and the masks are on the renderer.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_here_draws_the_painted_masks() {
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(SIZE, |_, _| {}) else {
+        return;
+    };
+    let scene = "scenes/selftest-paint.scene.ron";
+    h.state_mut().cmds.push(Cmd::OpenScene(scene.into()));
+    h.step();
+    run(&mut h, Cmd::PlayHere);
+    h.run_steps(3);
+    let app = h.state();
+    let play = app.game_view.play.as_ref().expect("playing");
+    let entities = play.game.world.iter();
+    let masked = entities.filter(|(_, e)| e.mask.is_some()).count();
+    assert_eq!(masked, 1);
+    assert!(app.game_view.mask_bytes() > 0, "uploaded");
+    leave_temp_project(&repo);
+}

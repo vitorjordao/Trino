@@ -162,6 +162,54 @@ fn the_view_draws_a_painted_instance_from_the_products() {
     leave_temp_project(&repo);
 }
 
+/// A crate a decal burns on the PC draws a copy of itself: a stroke on it
+/// shows while the button is down all the same (issue #372).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_stroke_on_a_burned_instance_shows_while_the_button_is_down() {
+    let burn = "(version: 18, name: \"s\", entities: [(name: \"mark\", static: true, \
+        transform: (pos: (0.0, 1.0, 0.0), rot: (-90.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+        decal: Some((material: \"materials/selftest-decal\", size: (3.0, 3.0, 0.6))), \
+        platforms: (pc: Some((decal: Some(Burn))))),])";
+    let mark = trino_scene::Scene::from_ron(burn)
+        .unwrap()
+        .entities
+        .remove(0);
+    let mut left = crate_at("Left", [0.0, 0.0, 0.0]);
+    left.fixed = Some(true);
+    let Some((mut h, _tmp, repo)) = editor(vec![left, mark], WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    wait_up_to(&mut h, 60, "the burned copy and no glow", |app| {
+        app.scene_overlay().is_some_and(|o| o.copies.len() == 1) && !app.scene_view.flashing()
+    });
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    h.hover_at(top(-0.2));
+    h.run_steps(3);
+    let burned = h.state().scene_view.pixels();
+    h.drag_at(top(-0.2));
+    h.run_steps(1);
+    h.hover_at(top(0.2));
+    wait_for(&mut h, "the stroke's instances", |app| {
+        app.scene_view.brush.previewing()
+    });
+    h.hover_at(top(-0.2));
+    h.run_steps(3);
+    assert!(h.state().scene_view.brush.painting(), "still held");
+    assert!(h.state().scene_view.pixels() != burned, "the stroke shows");
+    h.drop_at(top(-0.2));
+    h.run_steps(3);
+    leave_temp_project(&repo);
+}
+
 /// A duplicate carries its original's `paint:` line: painting it makes a file
 /// of its own, and the original's stays.
 #[test]

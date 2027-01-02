@@ -2148,11 +2148,24 @@ impl App {
         self.sources_rev += 1;
     }
 
+    /// What the Scene view draws of the products, for tests.
+    #[cfg(test)]
+    pub fn scene_overlay(&self) -> Option<&crate::products::Overlay> {
+        self.products[0].overlay()
+    }
+
+    /// A file the products read beside the scene changed, as a paint file
+    /// written does.
+    #[cfg(test)]
+    pub fn side_files_changed(&mut self) {
+        self.products_rev += 1;
+    }
+
     /// The budgets are the scene's as it is, and no thread works on more.
     #[cfg(test)]
     pub fn all_made(&self, unasked: bool) -> bool {
         let of = self.budgets.as_ref().map(|b| b.0);
-        of == Some(self.content()) && self.budget_job.idle() && (unasked || self.groups.idle())
+        of == Some(self.budget_key()) && self.budget_job.idle() && (unasked || self.groups.idle())
     }
 
     /// The products (issue #381) `kind`'s view draws, made for what it shows.
@@ -2196,13 +2209,22 @@ impl App {
         }
     }
 
+    /// What the budgets are made of: the content, and the files beside the
+    /// scene the products read (a paint file written changes nothing else).
+    /// (Both only grow, so their sum names one state.)
+    pub fn budget_key(&self) -> crate::kept::Content {
+        let (doc, lib, assets) = self.content();
+        (doc, lib, assets.wrapping_add(self.products_rev))
+    }
+
     /// `budgets` for the scene as it is, or on their way for a large one.
-    fn keep_budgets(&mut self, ctx: &egui::Context, content: crate::kept::Content) {
+    fn keep_budgets(&mut self, ctx: &egui::Context) {
         // (Before the small scenes' way out: going back to a large one from a
         // small one is another document as well.)
         if self.budget_job.turn_to(self.doc.id()) {
             self.budgets = None;
         }
+        let content = self.budget_key();
         let mut have = self.budgets.as_ref().map(|b| b.0);
         // The manifest is read once per state of the assets, and budgets made
         // with the one before are made again.
@@ -2216,13 +2238,11 @@ impl App {
                 budgets.0 = (u64::MAX, u64::MAX, u64::MAX);
             }
         }
-        // A scene with decals cuts each platform's meshes: never in the frame
-        // a projector is dragged in.
+        // A scene with decals or paint makes each platform's meshes: never in
+        // the frame a projector is dragged in.
         let items = &self.resolved.items;
-        let in_frame = items.len() <= crate::later::IN_FRAME
-            && !items
-                .iter()
-                .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()));
+        let in_frame =
+            items.len() <= crate::later::IN_FRAME && !crate::budget::makes_products(items);
         if in_frame {
             if have != Some(content) {
                 #[cfg(test)]
@@ -8095,7 +8115,7 @@ impl eframe::App for App {
         }
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
-        self.keep_budgets(&ctx, content);
+        self.keep_budgets(&ctx);
         crate::kit::read(self, &ctx);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook

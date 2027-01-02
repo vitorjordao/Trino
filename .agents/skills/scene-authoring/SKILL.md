@@ -303,7 +303,7 @@ A leak, a stain, a crack or a poster cut onto whatever static geometry is behind
 - The mesh is in its receiver's cell, so the projector may sit anywhere in the tree.
 - In the editor, dropping a `decal: true` material on a surface makes the projector and makes
   that surface `static` (one undo step); with Shift the material goes on the model.
-- Play here shows decals and plants. A project's own game on a scene the manifest does not
+- Play here shows decals, plants and painted masks. A project's own game on a scene the manifest does not
   list shows neither (it says so, and `scene check` warns): list the scene under `[scenes]`.
 
 ## Gameplay components (all optional)

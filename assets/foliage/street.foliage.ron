@@ -1,0 +1,9 @@
+// The grass of the old street (issues #361, #374): the engine's tuft over pieces of the drawn
+// ground (`models/street_lawn`), in place of the cards that stood one by one.
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 7.0, scale: (0.5, 0.9), slope: (0.0, 35.0), align: 0.3,
+            tint: ((160, 128, 140), (195, 145, 115))),
+    ],
+    seed: 374,
+)

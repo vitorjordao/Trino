@@ -721,6 +721,18 @@ impl OwnMeshes {
     }
 }
 
+/// What frames drew with, so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Drawn {
+    /// A frame was begun.
+    any: bool,
+    /// The last one with a model in it: lit in linear light, and into the
+    /// float scene. (A frame of 2D alone says nothing of a level's.)
+    scene: Option<(bool, bool)>,
+    /// That one came after the last request for a warm-up.
+    since_asked: bool,
+}
+
 pub struct PcRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -1187,8 +1199,8 @@ pub struct PcRenderer {
     follow_ups: u8,
     /// The linear blend some frame drew under, so far.
     blend_drawn: Option<trino_core::lit::LinearBlend>,
-    /// Whether the last frame was lit in linear light; `None` before one.
-    linear_drawn: Option<bool>,
+    /// What frames drew with, for a warm-up's late parts.
+    drawn: Drawn,
     /// Its threads ([`trino_core::ThreadSetting`], `TRINO_THREADS`).
     precompile_threads: u32,
     /// A warm-up ran since the pipeline cache was last saved.
@@ -3947,7 +3959,7 @@ impl PcRenderer {
             paced: cfg!(target_arch = "wasm32"),
             follow_ups: 0,
             blend_drawn: None,
-            linear_drawn: None,
+            drawn: Drawn::default(),
             precompile_threads: precompile_threads_from_env(),
             pipes_at_begin: pipes_at_start,
             cache_unsaved: false,
@@ -4567,6 +4579,7 @@ impl PcRenderer {
             }
             None => {
                 self.asked.push(*request);
+                self.drawn.since_asked = false;
                 // The post stack's passes are for one precision: the one
                 // named last.
                 let float = self.named_float(request);
@@ -5173,14 +5186,23 @@ impl PcRenderer {
             // with now, not for every setting it names (ADR 0123). Others
             // build at their first use.
             // (Before a first frame nothing says what frames draw with.)
-            let drawn = self.linear_drawn.is_some();
-            let lit = self.linear.is_some() || self.linear_drawn == Some(true);
+            let drawn = self.drawn.any;
             let blended = self.linear_blend.scene || self.blend_drawn.is_some_and(|b| b.scene);
+            let named = self.asked.last();
             let now = |v: surface::Variant| {
-                v.ms == (self.msaa > 1)
-                    && v.hdr == self.post_targets
-                    && v.blend == blended
-                    && v.linear.is_some() == lit
+                let as_drawn = self.drawn.scene.is_some_and(|(lit, hdr)| {
+                    v.hdr == hdr
+                        && v.blend == blended
+                        && v.linear.is_some() == (lit || self.linear.is_some())
+                });
+                // A level that loads under frames without a model (a loading
+                // screen, a story's panel) is drawn as its request says.
+                let as_named = named.is_some_and(|n| {
+                    (n.linear.is_some() || !self.drawn.since_asked)
+                        && v.blend == n.linear_blend.map_or(blended, |b| b.scene)
+                        && v.linear.is_some() == (n.linear.is_some() || self.linear.is_some())
+                });
+                v.ms == (self.msaa > 1) && (as_drawn || as_named)
             };
             let takes = |v: &surface::Variant| seen[v.fill as usize][v.relief as usize];
             for v in surface::Variant::all().filter(takes) {
@@ -12135,7 +12157,11 @@ impl Renderer for PcRenderer {
         self.pending_surf.clear();
         self.palettes.begin_frame();
         self.locals = LightList::EMPTY;
-        self.linear_drawn = Some(self.linear.is_some());
+        self.drawn.any = true;
+        if self.last_stats.tris > 0 {
+            self.drawn.scene = Some((self.linear.is_some(), self.post_targets));
+            self.drawn.since_asked = true;
+        }
         self.linear = None;
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
         self.scene_asked = false;

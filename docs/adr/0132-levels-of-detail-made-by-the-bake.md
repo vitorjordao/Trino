@@ -176,6 +176,18 @@ object's pixels with nothing like them one pixel around. Three small round thing
 pixels are further off, up to 21.72 and 11.17 %: their outline holds, and the one broad gradient of
 light their few triangles carry does not.
 
+**The levels' and the fade's time** (#376). The old street at High, 1920 × 1080, native PC
+(Radeon Renoir, 2027-01-02), cameras street / wall / threshold / inside: without its levels the
+GPU frame is 1.2 / 0.4 / 0 / 0.3 ms longer (489,275 triangles against 366,733 at the street, 19
+draw calls fewer). With every levelled item between two levels at once (948 drawn twice at the
+street camera, a worst case no walk gives) it is 13.4 / 15.2 / 16.3 / 10.6 ms longer, about
+14 µs an item; a real change of level is a few items for a quarter of a second.
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): at Medium the levels save 7.1 ms at the
+street camera (rounds 2.4 to 8.1) and 2.4 ms at a wall (0.5 to 4.4); the same worst-case fade costs
+15.0 and 13.4 ms.
+
 ## Consequences
 
 - A project without `lods` bakes the bytes it baked to before (`no_lods_golden.rs` holds their hash on

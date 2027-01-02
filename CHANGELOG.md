@@ -124,6 +124,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   surface first drawn after a background warm-up draws flat for the frames until they are in.
   After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
   `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
+- **A level that loads under a loading screen or a story's panel is warmed for its own light** (PC
+  and Web, [ADR 0123](docs/adr/0123-surface-palettes.md), GitHub #380). The pipelines of its palettes and
+  grounds followed what frames drew with, and a frame of 2D alone drew with no light: the level's first
+  frame compiled them. Now its request counts (`with_linear`, `with_cascades`); the scene player names
+  its scene's cascades and surfaces, and so does the old street's game.
 - **The base N64 self-test has more heap to spare** (GitHub #381): 52 KB at its tightest
   with everything of this release, against a floor of 32 KB. Its steps are built by size and the
   probes no N64 reaches are left out of the ROM; no golden or ceiling moved.
@@ -469,7 +474,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
   texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
-  target to those asset groups' models (the engine's own holds the old street alone).
+  target to those asset groups' models (the engine's own holds the old street alone). Surface palettes count:
+  `texture report` and the budget have a line for each on the PC and the Web, and a palette model's surfaces are
+  measured one by one on those platforms.
 - **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
   grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
   [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.

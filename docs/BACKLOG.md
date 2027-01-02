@@ -273,8 +273,6 @@ shipping a 3D game first**, then by cost:
   - The reference street takes none of it yet.
 - **The old street on the N64, the last 3 ms** (M, #361). The walk takes 53.0 ms a frame in ares (66.6
   at p95, mean over 4 code layouts) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
-- **The old street on the N64, the last 4 ms** (M, #361). The walk takes 53.7 ms a frame in ares (65.1
-  at p95) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
   - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
     (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
   - A turned camera rebuilds every RSP draw (493 of the walk's 835 measured frames): the memo's

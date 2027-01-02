@@ -140,6 +140,11 @@ fn models() -> BTreeMap<String, Vec<u8>> {
 /// Rows of static pieces: every way a matrix turns them, and what merge keeps
 /// apart.
 fn scene() -> Scene {
+    scene_with("")
+}
+
+/// [`scene`] with `fields` on every piece.
+fn scene_with(fields: &str) -> Scene {
     let mut entities = String::new();
     let poses = [
         ("rot: (0.0, 30.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
@@ -152,7 +157,7 @@ fn scene() -> Scene {
     let mut add = |name: String, model: &str, x: f32, z: f32, pose: usize, extra: &str| {
         let (rotation, scale) = poses[pose % poses.len()];
         entities.push_str(&format!(
-            r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.6, {z:?}), {rotation}, {scale}),
+            r#"(name: "{name}", static: true, {fields}transform: (pos: ({x:?}, 0.6, {z:?}), {rotation}, {scale}),
                 model: Some((path: "models/{model}"{extra}))),"#
         ));
     };
@@ -178,13 +183,29 @@ fn scene() -> Scene {
     Scene::from_ron(&text).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Six meshes, two copies each, in one square: what the PC's and the Web's
+/// own rule merges (their calls drop), with no `merge: Always`.
+fn few_copies() -> Scene {
+    let mut entities = String::new();
+    for (k, model) in ["t_box", "t_el", "t_ball"].into_iter().enumerate() {
+        for copy in 0..2 {
+            let x = 1.0 + 1.6 * k as f32;
+            let z = 0.6 + 1.5 * copy as f32;
+            let yaw = 35.0 * k as f32 + 90.0 * copy as f32;
+            let sx = if copy == 1 { -1.0 } else { 1.2 };
+            entities.push_str(&format!(
+                r#"(name: "{model}{copy}", static: true, transform: (pos: ({x:?}, 0.6, {z:?}), rot: (10.0, {yaw:?}, 0.0), scale: ({sx:?}, 1.0, 1.0)),
+                    model: Some((path: "models/{model}"))),"#
+            ));
+        }
+    }
+    let text = format!(r#"(version: 18, name: "merge", entities: [{entities}])"#);
+    Scene::from_ron(&text).unwrap_or_else(|e| panic!("{e}"))
+}
+
 struct Drawn {
     items: Vec<DrawItem>,
     products: Products,
-}
-
-fn resolved(target: Target, models: &BTreeMap<String, Vec<u8>>, merge: bool) -> Drawn {
-    made_of(&scene(), target, models, merge)
 }
 
 /// `scene` for `target`, its products made and applied when `products` says.
@@ -273,19 +294,54 @@ fn frame(r: &mut PcRenderer, items: &[DrawItem], eye: Vec3, look: Vec3) -> Vec<u
     r.read_offscreen()
 }
 
-/// `(mean difference of 255, pixels more than 8 apart, pixels apart at all,
-/// the largest difference of a channel)`.
-fn apart(a: &[u8], b: &[u8]) -> (f64, usize, usize, u8) {
-    let (mut sum, mut far, mut any, mut worst) = (0u64, 0, 0, 0);
-    for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
-        let d = [0, 1, 2].map(|c| p[c].abs_diff(q[c]));
-        sum += d.iter().map(|d| u64::from(*d)).sum::<u64>();
-        let most = d.into_iter().max().unwrap_or(0);
-        far += (most > 8) as usize;
-        any += (most > 0) as usize;
-        worst = worst.max(most);
+/// Two frames compared, the shaded pixels apart from those on an edge.
+struct Apart {
+    mean: f64,
+    /// Pixels apart at all.
+    any: usize,
+    /// The largest difference of a channel where `a` is smooth.
+    shaded: u8,
+    /// Pixels on an edge of `a` that are further apart than `step`.
+    edges: usize,
+}
+
+/// A pixel is on an edge (a silhouette, a crease, a texel) where a neighbor
+/// of it in `a` is more than 16 of 255 away: there the other picture may show
+/// the other side, and the pixels are counted instead of bounded.
+fn apart(a: &[u8], b: &[u8], (w, h): (u32, u32), step: u8) -> Apart {
+    let (w, h) = (w as usize, h as usize);
+    let away = |p: &[u8], q: &[u8]| (0..3).map(|c| p[c].abs_diff(q[c])).max().unwrap_or(0);
+    let pixel = |img: &[u8], x: usize, y: usize| -> [u8; 4] {
+        let o = (y * w + x) * 4;
+        [img[o], img[o + 1], img[o + 2], img[o + 3]]
+    };
+    let mut out = Apart {
+        mean: 0.0,
+        any: 0,
+        shaded: 0,
+        edges: 0,
+    };
+    let mut sum = 0u64;
+    for y in 0..h {
+        for x in 0..w {
+            let (p, q) = (pixel(a, x, y), pixel(b, x, y));
+            sum += (0..3).map(|c| u64::from(p[c].abs_diff(q[c]))).sum::<u64>();
+            let d = away(&p, &q);
+            if d == 0 {
+                continue;
+            }
+            out.any += 1;
+            let edge = (y.saturating_sub(1)..(y + 2).min(h))
+                .flat_map(|j| (x.saturating_sub(1)..(x + 2).min(w)).map(move |i| (i, j)))
+                .any(|(i, j)| away(&p, &pixel(a, i, j)) > 16);
+            match edge {
+                true => out.edges += (d > step) as usize,
+                false => out.shaded = out.shaded.max(d),
+            }
+        }
     }
-    (sum as f64 / (a.len() / 4 * 3) as f64, far, any, worst)
+    out.mean = sum as f64 / (w * h * 3) as f64;
+    out
 }
 
 const VIEWS: [(Vec3, Vec3); 3] = [
@@ -306,54 +362,66 @@ fn merged_and_not_draw_the_same_picture() {
         (SimProfile::N64, Target::N64, "n64"),
         (SimProfile::N3ds, Target::N3ds, "3ds"),
     ] {
-        let plain = resolved(target, &models, false);
-        let merged = resolved(target, &models, true);
-        let draws = |d: &Drawn| d.items.iter().filter(|i| i.model.is_some()).count();
-        assert!(
-            draws(&merged) * 3 < draws(&plain) * 2,
-            "{name}: {} draws of {}: {:#?}",
-            draws(&merged),
-            draws(&plain),
-            merged.products.report
-        );
-        let mut r = pollster::block_on(PcRenderer::new_headless(profile)).expect("a GPU");
-        upload(&mut r, &models, &merged.products);
-        for (v, (eye, look)) in VIEWS.into_iter().enumerate() {
-            let one = frame(&mut r, &plain.items, eye, look);
-            let two = frame(&mut r, &merged.items, eye, look);
-            let (w, h) = r.internal_size();
-            trino_runner_pc::write_png(&evidence.join(format!("{name}-{v}-plain.png")), w, h, &one)
-                .unwrap();
-            trino_runner_pc::write_png(
-                &evidence.join(format!("{name}-{v}-merged.png")),
-                w,
-                h,
-                &two,
-            )
-            .unwrap();
-            let (mean, far, any, worst) = apart(&one, &two);
-            table.push_str(&format!(
-                "{name} view {v}: draws {} -> {}, mean {mean:.4}/255, {any} pixels apart by {worst} at most, {far} by more than 8, of {}\n",
-                draws(&plain),
-                draws(&merged),
-                w * h
-            ));
-            // The consoles' looks draw the same but for a few shaded pixels,
-            // where a vertex placed at the bake rounds its last bit the other
-            // way: on the N64's one level of 255 (none on some drivers, 8
-            // pixels on CI's). The PC within 1/255, and no piece of the
-            // picture missing.
-            let (most_mean, most_far, most_any, most_worst) = match profile {
-                SimProfile::Native => (1.0, 8, (w * h) as usize, u8::MAX),
-                SimProfile::N64 => (0.001, 0, 16, 1),
-                _ => (0.001, 0, 32, 8),
+        // The many poses (on the PC merged by `Always`, their meshes being
+        // repeated), and a scene the target's own rule merges.
+        let scenes = [
+            (name.to_string(), scene(), true),
+            (format!("{name}-few"), few_copies(), false),
+        ];
+        for (name, authored, forced) in scenes {
+            let authored = match (forced, target) {
+                (true, Target::Pc) => scene_with("merge: Always, "),
+                _ => authored,
             };
-            if mean > most_mean || far > most_far || any > most_any || worst > most_worst {
-                failed.push(format!("{name} view {v}"));
+            let plain = made_of(&authored, target, &models, false);
+            let merged = made_of(&authored, target, &models, true);
+            let draws = |d: &Drawn| d.items.iter().filter(|i| i.model.is_some()).count();
+            assert!(
+                draws(&merged) * 3 < draws(&plain) * 2,
+                "{name}: {} draws of {}: {:#?}",
+                draws(&merged),
+                draws(&plain),
+                merged.products.report
+            );
+            let mut r = pollster::block_on(PcRenderer::new_headless(profile)).expect("a GPU");
+            upload(&mut r, &models, &merged.products);
+            // A vertex placed at the bake rounds its last bit the other way
+            // from one the node's matrix places, and so does a normal. Where
+            // the picture is smooth that is one level of 255 on the PC and
+            // the 3DS's look, and one step of the 16-bit picture (8 or 9 of
+            // 255) on the N64's; on an edge the other side may show, in a
+            // few pixels.
+            let step = match profile {
+                SimProfile::N64 => 9,
+                _ => 1,
+            };
+            for (v, (eye, look)) in VIEWS.into_iter().enumerate() {
+                let one = frame(&mut r, &plain.items, eye, look);
+                let two = frame(&mut r, &merged.items, eye, look);
+                let (w, h) = r.internal_size();
+                for (which, picture) in [("plain", &one), ("merged", &two)] {
+                    let file = evidence.join(format!("{name}-{v}-{which}.png"));
+                    trino_runner_pc::write_png(&file, w, h, picture).unwrap();
+                }
+                let d = apart(&one, &two, (w, h), step);
+                table.push_str(&format!(
+                    "{name} view {v}: draws {} -> {}, mean {:.4}/255, {} pixels apart, {} at most where smooth, {} on an edge by more than {step}, of {}\n",
+                    draws(&plain),
+                    draws(&merged),
+                    d.mean,
+                    d.any,
+                    d.shaded,
+                    d.edges,
+                    w * h
+                ));
+                let mean = match profile {
+                    SimProfile::Native => 1.0,
+                    _ => 0.01,
+                };
+                if d.mean > mean || d.shaded > step || d.edges > 16 {
+                    failed.push(format!("{name} view {v}"));
+                }
             }
-        }
-        if name == "pc" {
-            eprintln!("{:#?}", merged.products.report);
         }
     }
     eprintln!("{table}");

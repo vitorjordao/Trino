@@ -593,7 +593,8 @@ fn a_kept_stroke_is_saved_on_its_entity_after_the_list_moves() {
         return;
     };
     let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 0.6);
-    refused_stroke(&mut h, 0.0);
+    // (Near a corner: the crate has no vertex within reach of its middle.)
+    refused_stroke(&mut h, -0.4);
     let gone = find(&h.state().doc.scene, "First");
     command(&mut h, Cmd::Delete(gone));
 

@@ -91,16 +91,25 @@ The march itself is in the modules of surfaces with a parallax alone (`surface::
 march, depth), since a shader pays the registers of all it links, taken or not: behind a uniform
 branch in every mapped surface's shader it cost 2 ms a frame of an old street with no parallax at
 all, on an integrated GPU at 1080p (epic #381). A surface without parallax, or with `depth_mm: 0`,
-compiles to what it did before this ADR. A march pipeline still on its way draws its surface flat;
-where a warm-up was asked to block, the draw waits for it.
+compiles to what it did before this ADR. In `surface.wgsl` the march is what lies between
+`//#march` and `//#end`.
 
-A warm-up can't know of them before such a surface is seen, and a scene shows its surfaces as it
-draws them: the review measured a first frame of 481 ms after a blocking warm-up of everything. So
-the first `Renderer::surface` of one has every warm-up asked for build its pipelines too, and a
-draw whose depth pipeline is still to come goes without the written depth, waiting for nothing,
-for the frames until it is there. A game that wants the depth from the first frame asks for the
-surface before it (`Renderer::surface` at load) and then warms up blocking. A game that never
-warms up builds the pipeline at the first draw, as every other pipeline (ADR 0113).
+A warm-up can't know of the march's pipelines before a surface with a parallax is seen, nor of
+the depth ones before one that writes it, and a scene shows its surfaces as it draws them: the
+review measured a first frame of 481 ms after a blocking warm-up of everything. So the first
+`Renderer::surface` of each kind has every warm-up asked for build its pipelines too, and until
+they are in:
+
+- written depth is never waited for: the draws go without it;
+- a march is not waited for either, the draws go flat, except where a warm-up was asked to block
+  or there is no flat pipeline built to draw with (a parallax over layers alone, before any map):
+  then the frame waits for the march, so that nothing is compiled to be thrown away.
+
+A game that wants both from the first frame asks for the surfaces before it (`Renderer::surface`
+at load) and then warms up blocking. A game that never warms up builds the pipelines at the first
+draw, as every other pipeline (ADR 0113). A capture of a windowed run (`TRINO_SMOKE_FRAMES`, a
+screenshot) under a background warm-up may show a surface flat; the headless host asks for no
+warm-up.
 
 ### 7. Layers: the two heaviest
 

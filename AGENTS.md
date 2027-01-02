@@ -4451,14 +4451,15 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
-- **A shader pays for all it links, taken or not** (ADR 0122, #381): the parallax march behind a
-  uniform branch took every mapped surface from 1330 to 4474 instructions and a wave per SIMD
-  (2 ms of an iGPU's frame). What a surface doesn't use goes in another variant
-  (`surface::Relief`); compare `RADV_DEBUG=shaderstats` of a scene that doesn't use a feature.
+- **A shader pays for all it links, taken or not, and a uniform branch does not help** (ADR 0122,
+  #381): the parallax march behind one took every mapped surface from 1330 to 4474 instructions and
+  cost a wave per SIMD (4 to 3): 2 ms of an iGPU's frame. What a surface doesn't use goes in
+  another variant (`surface::Relief`, `//#march`); compare `RADV_DEBUG=shaderstats` of a scene that
+  doesn't use a feature.
 - **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
   can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
-  parallax depth variants). Draw without the feature while the job is still to come, and test
-  it with the ask made late, under `hold_precompile`.
+  parallax depth variants). Draw without the feature while the job is still to come, if what it
+  falls back to is built, and test it with the ask made late, under `hold_precompile`.
 - **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
   `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
   on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same

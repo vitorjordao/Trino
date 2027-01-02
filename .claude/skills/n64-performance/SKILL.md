@@ -463,6 +463,9 @@ same image. Code is RAM on the N64: for a feature, diff both ELFs' symbol sizes 
 and, under it, one copy of the UI per `Ui<N>` size (60 KB), now shared (`UiCore`). Closures
 don't inherit `optimize(size)`: move big ones into `fn`s. A hot function near or above 16 KB (the I-cache) is a lever on its own:
 `tessellate_with` was 60 KB until 1i. Code layout then moves less between builds too.
+`optimize(size)` readers don't take an `#[inline]` hint either: a blob parsed in a hot path
+reads one record with one checked `first_chunk` and `#[inline(always)]` field helpers (the
+collision mesh, 2027-01-02: -0.4 ms of a 5.7 ms update).
 
 Then find the function (`grep` its mangled name, e.g. `tessellate_joints`) and count
 `div.s` (~29 cycles each), `cvt`/`trunc`, `jal` targets (non-inlined helpers,

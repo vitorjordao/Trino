@@ -267,6 +267,8 @@ def paint(color_of):
     normal = np.zeros((H, W, 3))
     normal[..., 2] = 1.0
     color[:] = (0.5, 0.45, 0.38)
+    heights = np.zeros((H, W))
+    used = np.zeros(H, dtype=bool)
     for name, s in LAYOUT["strips"].items():
         top, rows = s["y"] + s["pad"], s["h"] - 2 * s["pad"]
         x, y = np.meshgrid(np.arange(W) + 0.5, np.arange(rows) + top + 0.5)
@@ -287,7 +289,13 @@ def paint(color_of):
         pad = s["pad"]
         color[s["y"]:s["y"] + s["h"]] = np.pad(c, ((pad, pad), (0, 0), (0, 0)), mode="edge")
         normal[s["y"]:s["y"] + s["h"]] = np.pad(n, ((pad, pad), (0, 0), (0, 0)), mode="edge")
-    return color, normal * 0.5 + 0.5
+        heights[s["y"]:s["y"] + s["h"]] = np.pad(height, ((pad, pad), (0, 0)), mode="edge")
+        used[s["y"]:s["y"] + s["h"]] = True
+    # The height map: black the deepest groove of any strip, white the highest
+    # crown, so one `relief_mm` reads it (what no strip uses stays deep).
+    low, high = float(heights[used].min()), float(heights[used].max())
+    heights = np.where(used[:, None], heights - low, 0.0) / (high - low)
+    return color, normal * 0.5 + 0.5, heights, (high - low) * 1000.0
 
 
 def to_linear(c):
@@ -338,12 +346,15 @@ def save(img, name, color, into="trims"):
 
 def sheets():
     for name, color_of in SHEETS.items():
-        color, normal = paint(color_of)
+        color, normal, _, _ = paint(color_of)
         save(color, name, True)
     # The reliefs are the strips', the same on every sheet.
     save(normal, "doorway_n", False)
-    color, _ = paint(street_color)
+    color, _, height, relief_mm = paint(street_color)
     save(color, "dressed", True, "old_street")
+    # For the relief cut into the street's corner stones and garden wall.
+    save(np.repeat(height[..., None], 3, axis=2), "dressed_height", False, "old_street")
+    print(f"dressed_height spans {relief_mm:.1f} mm")
 
 
 # ---- the doorway ----

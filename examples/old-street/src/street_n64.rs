@@ -36,7 +36,7 @@ pub const AO: Option<AmbientOcclusion> = Some(AmbientOcclusion {
     radius: 0.55,
     intensity: 1.0,
     bias: 0.025,
-    quality: AoQuality::Medium,
+    quality: AoQuality::Low,
 });
 
 pub const LINEAR_LIGHT: Option<LinearLight> = Some(LinearLight {
@@ -52,14 +52,14 @@ pub const LINEAR_BLEND: Option<LinearBlend> = None;
 
 pub const SHADOWS: Option<ShadowSettings> = Some(ShadowSettings {
     tier_max: ShadowTier::Map,
-    map_size: 2048,
+    map_size: 1024,
     distance: 60.0,
     softness: 160,
     color: Color::rgba(0, 0, 0, 140),
     soft_growth: 0.0,
     fade_distance: 0.0,
     normal_bias: 0.0,
-    cascades: 1,
+    cascades: 3,
     cascade_split: 0.75,
 });
 

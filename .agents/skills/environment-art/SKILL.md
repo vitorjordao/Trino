@@ -89,6 +89,10 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
   | Where nobody looks (backs, tops out of reach, far walls) | flat | texture, normal map |
   | Where the edge is read against the sky or the ground (corners, wall tops, column sides) | hybrid | flat middle (`parallax` in the material if it wants depth) + `relief_edges` on the model (PC, Web; ADR 0124) |
   | Where the player stands against it (door frame, steps, the table) | modeled | real geometry |
+
+  Relief edges are for hero pieces seen from about 2 m, not for a kit: a part drawn many times,
+  or one made of many small blocks, multiplies its triangles (the old street's corner stone,
+  440 to 88 348). Make a second model for the one piece the player passes (`docs/OLD_STREET.md`).
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique
   texture is for what the player reads: a sign, a door.

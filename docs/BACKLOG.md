@@ -19,7 +19,9 @@ shipping a 3D game first**, then by cost:
   and D"). From its review: many
   separate stones hit the vertex and triangle limits with a message that does not name
   `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
-  editor reads a relieved model's master a second time to count the strip.
+  editor reads a relieved model's master a second time to count the strip. A palette model with
+  `relief_edges` and a parallax has a hard step at the strip (whole triangles march or not, ADR
+  0124 §6): the ramp needs the share in a stream a palette draw leaves free.
 
 - **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
   shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers

@@ -228,6 +228,20 @@ fn pack(c: Color) -> u32 {
     u32::from_le_bytes([c.r, c.g, c.b, c.a])
 }
 
+/// `at` in `skin` and `skin2` as `surf_under_mesh` reads it: 12.12 with a
+/// sign, so ±2048 repeats. The color slot (`skin[2]`) and the flutter
+/// (`skin2[0]`) stay 0: every other pipeline reads a plain still vertex.
+fn under_bytes(at: trino_core::Vec2) -> ([u8; 4], [u8; 4]) {
+    const MOST: f32 = 2047.999;
+    let fixed = |v: f32| {
+        let v = v.clamp(-MOST, MOST) * 4096.0;
+        (v + 0.5).floor() as i32
+    };
+    let [a, b, c, _] = fixed(at.x).to_le_bytes();
+    let [d, e, f, _] = fixed(at.y).to_le_bytes();
+    ([a, b, 0, c], [0, d, e, f])
+}
+
 /// The vertex stream of `mesh` for the GPU path: three vertices per
 /// triangle, in index order.
 pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
@@ -253,7 +267,11 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
             // A vertex that does not skin has its flutter mask where the
             // second skin has nothing: 0 none, else the mask plus one.
             let leaf = || mesh.flutter(i).map_or(0, |f| f.min(254) + 1);
-            let (skin, skin2) = if !skinned && mesh.has_march_weights() {
+            let (skin, skin2) = if !skinned && let Some(under) = mesh.uv2(i) {
+                // A decal over a marched surface: that surface's coordinate
+                // where a still mesh has no joint (`surf_under_mesh`).
+                under_bytes(under)
+            } else if !skinned && mesh.has_march_weights() {
                 // A still mesh with `relief_edges`: what the march leaves
                 // out here, behind a joint no skeleton has (the march's
                 // vertex stage reads it, `surface.rs`; no other does).
@@ -2311,7 +2329,7 @@ impl GpuTnl {
         &self,
         range: Range<u32>,
         kind: &dyn Fn(TexKey) -> (Fill, Relief),
-        needed: &mut [[[bool; Relief::COUNT]; 2]; 3],
+        needed: &mut [[[bool; Relief::COUNT]; 2]; Fill::ALL.len()],
     ) {
         for b in self.batches(range) {
             if let Some(t) = b.texture.filter(|t| t.has_maps()) {
@@ -2345,7 +2363,7 @@ impl GpuTnl {
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
         // Surfaces' and palettes', by [`Fill`], in the base tier and in the
         // linear one, by relief; `kind` says which a draw's key takes.
-        maps: [[[Option<&super::surface::SurfacePipes>; Relief::COUNT]; 2]; 3],
+        maps: [[[Option<&super::surface::SurfacePipes>; Relief::COUNT]; 2]; Fill::ALL.len()],
         kind: &dyn Fn(TexKey) -> (Fill, Relief),
     ) -> u32 {
         let pipes = match (
@@ -2862,8 +2880,9 @@ pub(super) fn surface_pipelines(
     (vs, fs, deep): (&'static str, [&'static str; 3], Option<[&'static str; 2]>),
     samples: u32,
     format: wgpu::TextureFormat,
-    // A palette's draws read their stream in slot 2.
-    palette: bool,
+    // A palette's draws read their stream in slot 2; `all`: every pass but
+    // the multiplied one takes `deep`.
+    (palette, all): (bool, bool),
 ) -> Family<LINEAR_MESH_PIPES> {
     let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
     let third = if palette { Third::Palette } else { Third::None };
@@ -2871,7 +2890,7 @@ pub(super) fn surface_pipelines(
         let i = LINEAR_PIPES[slot];
         let (pass, _, _, cut) = pipe_kind(i);
         let opaque = match deep {
-            Some(deep) if pass == MeshPass::Opaque => deep,
+            Some(deep) if pass == MeshPass::Opaque || all => deep,
             _ => [fs[0], fs[1]],
         };
         let fs = if pass == MeshPass::Multiply {

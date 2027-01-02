@@ -1466,6 +1466,7 @@ impl<'a> Work<'a> {
             wide: take(&src.wide, count, place()),
             lod_priority: take(&src.lod_priority, count, shade()),
             relief: take(&src.relief, count, shade()),
+            uv2: take(&src.uv2, count, shade()),
             indices,
             submeshes,
             skeleton,

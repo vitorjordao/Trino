@@ -98,6 +98,8 @@ const PARALLAX: &str = "parallax";
 /// Probed here: the same cards, the marched one from a mesh whose
 /// `relief_edges` strip takes all of the march (`RLFW`).
 const PARALLAX_SHARE: &str = "parallax share";
+/// Probed here: a mark over the marched card, marching with it (ADR 0129 §8).
+const PARALLAX_MARK: &str = "parallax mark";
 /// And one debug view (ADR 0119), `density`: its shader reads the bound
 /// texture's size and the screen's derivatives.
 const DENSITY_VIEW: &str = "density view";
@@ -640,6 +642,16 @@ impl Run {
                     self.fail(format!("engine: {e}"));
                     return Flow::Continue;
                 }
+                // (Drawn once before the precompile, which builds what has
+                // been seen: the golden stage reads it back.)
+                host.renderer.upload_mesh(
+                    castle64::parallax::MARK_MODEL,
+                    castle64::parallax::mark_model(),
+                );
+                if let Err(e) = castle64::parallax::mark_frame(&mut host.renderer) {
+                    self.fail(format!("engine: {e}"));
+                    return Flow::Continue;
+                }
                 host.platform.log("TRINO_STEP:audio\n");
                 if let Err(e) = castle64::selftest::audio_checks(&mut host.audio) {
                     self.fail(format!("audio: {e}"));
@@ -1135,6 +1147,10 @@ impl Run {
                             self.failed = Some(e.into());
                         }
                         reads.push((PARALLAX_SHARE, Some(host.renderer.start_read_offscreen())));
+                        if let Err(e) = castle64::parallax::mark_frame(&mut host.renderer) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((PARALLAX_MARK, Some(host.renderer.start_read_offscreen())));
                         let began = host.platform.now_micros();
                         match density_view_frame(&mut host.renderer) {
                             Ok(true) => reads
@@ -1218,6 +1234,7 @@ impl Run {
                             SURFACE_PALETTE,
                             PARALLAX,
                             PARALLAX_SHARE,
+                            PARALLAX_MARK,
                             DENSITY_VIEW,
                         ]
                         .contains(name)
@@ -1261,6 +1278,9 @@ impl Run {
                             } else if *name == PARALLAX_SHARE {
                                 castle64::parallax::check_share(caps, (w, h), pixel)
                                     .map(|spared| spared.is_some())
+                            } else if *name == PARALLAX_MARK {
+                                castle64::parallax::check_mark(caps, (w, h), pixel)
+                                    .map(|moved| moved.is_some())
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);

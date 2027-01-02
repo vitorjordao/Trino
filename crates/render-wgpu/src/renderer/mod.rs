@@ -1131,7 +1131,7 @@ pub struct PcRenderer {
     warm_waiting: std::collections::VecDeque<precompile::Asked>,
     /// The requests asked before the first palette came: they promised
     /// nothing about its pipelines (`precompile_plan`).
-    before: [Vec<trino_core::PrecompileRequest>; 3],
+    before: [Vec<trino_core::PrecompileRequest>; 4],
     /// Every request made, for a renderer that takes over from this one.
     asked: Vec<trino_core::PrecompileRequest>,
     /// What is drawn once per pixel over a scene without alpha.
@@ -1344,6 +1344,7 @@ const NO_SURFACE: SurfaceVert = SurfaceVert {
     normal: trino_core::Vec3::ZERO,
     base: Color::WHITE,
     march: 255.0,
+    under: Vec2::ZERO,
 };
 
 /// The water pipelines and their group 3: the water sets and a copy of
@@ -1925,6 +1926,30 @@ fn relief_of(
     }
 }
 
+/// Whether the height surface slot `slot` marches is another surface's,
+/// under a decal.
+fn is_under(surfaces: &[SurfaceEntry], slot: u16) -> bool {
+    surface_of(surfaces, slot)
+        .and_then(|s| s.set.parallax)
+        .is_some_and(|p| p.is_under())
+}
+
+/// The whole repeats under a triangle's least coordinate: taken off all
+/// three, its texels stay and the numbers fit [`under_weights`]'.
+fn under_base(at: [Vec2; 3]) -> Vec2 {
+    let least = |f: fn(Vec2) -> f32| f(at[0]).min(f(at[1])).min(f(at[2])).floor();
+    Vec2::new(least(|v| v.x), least(|v| v.y))
+}
+
+/// `at - base` in two numbers of 4.12 (`surf_under_tri`): 1/4096 of a repeat,
+/// over 16 of them.
+fn under_weights(at: Vec2, base: Vec2) -> [u8; 4] {
+    let fixed = |v: f32| (v * 4096.0 + 0.5).clamp(0.0, 65535.0) as u16;
+    let [a, b] = fixed(at.x - base.x).to_le_bytes();
+    let [c, d] = fixed(at.y - base.y).to_le_bytes();
+    [a, b, c, d]
+}
+
 /// Which pipelines a draw of surface slot `slot` takes (`palette`: a
 /// palette's draw, whose slot is the one it marches by): the fill of its
 /// shader, and how it reads the height. What a surface doesn't use is in
@@ -1941,8 +1966,14 @@ fn kind_of(
             .and_then(|s| layer_set(layer_sets, s.layers))
             .is_some_and(trino_core::SurfaceLayers::is_extended)
     };
+    let under = || {
+        surface_of(surfaces, slot)
+            .and_then(|s| s.set.parallax)
+            .is_some_and(|p| p.is_under())
+    };
     let fill = match palette {
         true => Fill::Palette,
+        false if under() => Fill::Under,
         false if ground() => Fill::Ground,
         false => Fill::Maps,
     };
@@ -2434,13 +2465,16 @@ enum BlendRun {
 }
 
 /// The batch's blended work in one back-to-front stream: `cpu` (the CPU
-/// path's blended triangles, `(group, painter key)` sorted, the group's low
-/// byte their draws' order) and `gpu` (the GPU path's translucent copies,
-/// `(order, painter key, draw)` sorted), both by their order, then by
-/// [`trino_core::render3d::painter_key`] (view depth, farther first). A
-/// triangle as far as a copy goes first.
+/// path's blended triangles, [`batch_keys`]' keys, sorted) and `gpu` (the GPU
+/// path's translucent copies, `(order, painter key, draw)` sorted), both by
+/// their order, then by [`trino_core::render3d::painter_key`] (view depth,
+/// farther first). A triangle as far as a copy goes first, and a mark over a
+/// marched surface counts as the farthest of its order.
 fn merge_back_to_front(cpu: &[(u64, u64)], gpu: &[(u8, u64, u32)]) -> Vec<BlendRun> {
-    let cpu_at = |&(group, key): &(u64, u64)| (group as u8, key >> 32);
+    let cpu_at = |&(group, key): &(u64, u64)| {
+        let far = if group & BY_DEPTH != 0 { key >> 32 } else { 0 };
+        ((group >> ORDER_AT) as u8, far)
+    };
     let gpu_at = |&(order, key, _): &(u8, u64, u32)| (order, key >> 32);
     let (mut c, mut g) = (0, 0);
     let mut runs = Vec::new();
@@ -2467,16 +2501,27 @@ fn merge_back_to_front(cpu: &[(u64, u64)], gpu: &[(u8, u64, u32)]) -> Vec<BlendR
     runs
 }
 
+/// A blended triangle's [`batch_keys`] group: this bit, the draw's order from
+/// [`ORDER_AT`], then [`BY_DEPTH`] or a marched mark's surface and texture.
+const BLENDED: u64 = 1 << 62;
+const ORDER_AT: u32 = 49;
+/// All the blended but a decal's over a marched surface.
+const BY_DEPTH: u64 = 1 << 48;
+
 /// The batch's sort keys, `(group, painter key)` ascending:
 ///
 /// - **opaque** triangles grouped by texture (one bind per group) and
 ///   pipeline (plain / lit, whole / cut), each group in painter order: the
 ///   z-buffer resolves the order between groups;
 /// - **blended** triangles (bit 62, [`blends`], or [`Mix`]) after every
-///   opaque one, by their draws' order (the low byte), then in painter
-///   order across textures and pipelines: they write no depth, so
-///   only the order makes the nearer cover the farther, and a texture
-///   group drawn first would have hidden the opaque triangles behind it;
+///   opaque one: they write no depth, so only the order makes the nearer
+///   cover the farther, and a texture group drawn first would have hidden
+///   the opaque triangles behind it. By their draws' order; in one order,
+///   first the decals over a marched surface (`under`, [`is_under`]): each
+///   lies on an opaque one, so they are grouped by surface and texture. In
+///   depth order among the other marks (another pipeline and other maps) they
+///   would cut the stream into a draw call per switch. Then the rest of the
+///   order ([`BY_DEPTH`]) in painter order across textures and pipelines;
 /// - **water** (bit 63) last: it blends over what the batch drew under it,
 ///   and writes no depth.
 fn batch_keys(
@@ -2485,6 +2530,7 @@ fn batch_keys(
     surf: &[Option<SurfTri>],
     mix: &[Mix],
     alpha_texture: impl Fn(u32) -> bool,
+    under: impl Fn(u16) -> bool,
 ) -> Vec<(u64, u64)> {
     let mut keys: Vec<(u64, u64)> = tris
         .iter()
@@ -2512,7 +2558,11 @@ fn batch_keys(
                 // Additive triangles (`Blend::Add`) sort among the blended
                 // ones: adding commutes, blending over them doesn't. So do
                 // the multiplying ones.
-                (1 << 62 | mix.order as u64, painter)
+                let within = match t.filter(|t| under(t.layers)) {
+                    Some(t) => (t.layers as u64) << 32 | t.id as u64,
+                    None => BY_DEPTH,
+                };
+                (BLENDED | (mix.order as u64) << ORDER_AT | within, painter)
             } else {
                 (kind, painter)
             }
@@ -4530,9 +4580,9 @@ impl PcRenderer {
     /// [`surface::Relief`]: the flat maps' always, a palette's flat ones once
     /// a palette is loaded, the others once a surface takes them. (A depth
     /// surface takes the march's too, while its own are on their way.)
-    fn surfaces_seen(&self) -> [[bool; surface::Relief::COUNT]; 3] {
+    fn surfaces_seen(&self) -> [[bool; surface::Relief::COUNT]; surface::Fill::ALL.len()] {
         use surface::{Fill, Relief};
-        let mut seen = [[false; Relief::COUNT]; 3];
+        let mut seen = [[false; Relief::COUNT]; Fill::ALL.len()];
         seen[Fill::Maps as usize][Relief::Flat as usize] = true;
         seen[Fill::Palette as usize][Relief::Flat as usize] = !self.palettes.is_empty();
         for (i, s) in self.surfaces.iter().enumerate() {
@@ -5209,8 +5259,8 @@ impl PcRenderer {
             let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
             let blends = linear_blend.is_some_and(|b| b.scene);
             let seen = self.surfaces_seen();
-            // A request from before the first palette, or the first ground,
-            // did not cover it: its pipelines are built for what frames draw
+            // A request from before the first palette, ground or marched
+            // mark did not cover it: its pipelines are built for what frames draw
             // with now, not for every setting it names (ADR 0123). Others
             // build at their first use.
             // (Before a first frame nothing says what frames draw with.)
@@ -5697,7 +5747,7 @@ impl PcRenderer {
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
         use surface::{Fill, Relief};
         // By fill, by tier (base, linear) and by relief.
-        let mut needed = [[[false; Relief::COUNT]; 2]; 3];
+        let mut needed = [[[false; Relief::COUNT]; 2]; Fill::ALL.len()];
         let kind = |t: TexKey| {
             let palette = t.palette != 0;
             kind_of(&self.surfaces, &self.layer_sets, t.layers, palette)
@@ -5764,7 +5814,7 @@ impl PcRenderer {
                 }
             }
         }
-        for i in 0..6 * Relief::COUNT {
+        for i in 0..2 * Relief::COUNT * Fill::ALL.len() {
             let (fill, tier, relief) = (
                 i / (2 * Relief::COUNT),
                 i / Relief::COUNT % 2,
@@ -6337,12 +6387,13 @@ impl PcRenderer {
 
     /// The distance from the eye past which the march of a draw reading
     /// `texture` does nothing (ADR 0122): infinite where there is no march,
-    /// and for a surface that writes depth, which keeps its pipeline.
+    /// and for a surface that writes depth and a decal that marches the one
+    /// under it (ADR 0129 §8), which keep their pipelines.
     fn march_end(&self, texture: Option<TexKey>) -> f32 {
         texture
             .filter(|t| self.march_cut && t.has_maps())
             .and_then(|t| surface_of(&self.surfaces, t.layers)?.set.parallax)
-            .filter(|p| p.depth_mm > 0 && !p.writes_depth())
+            .filter(|p| p.depth_mm > 0 && !p.writes_depth() && !p.is_under())
             .map_or(f32::INFINITY, |p| {
                 let (from, to) = p.fade();
                 to.max(from + 1e-3)
@@ -8335,6 +8386,11 @@ impl PcRenderer {
     }
 
     fn flush_model_batch_now(&mut self) {
+        // The GPU path's translucent and additive copies, and its water.
+        let (gpu_blend, gpu_water) = match &self.gpu {
+            Some(g) => (g.sorted(false), g.sorted(true)),
+            None => (Vec::new(), Vec::new()),
+        };
         // Painter order as keys (texture group, depth, submission index) —
         // the same order the console backends draw in.
         let keys = batch_keys(
@@ -8343,6 +8399,7 @@ impl PcRenderer {
             &self.pending_surf,
             &self.pending_mix,
             |id| self.sprites.get(&id).is_some_and(|e| e.alpha),
+            |slot| is_under(&self.surfaces, slot),
         );
         let order: Vec<BatchTri> = keys
             .iter()
@@ -8374,10 +8431,6 @@ impl PcRenderer {
         self.push_shadow_runs();
         // The blended and additive triangles and the GPU path's translucent
         // and additive copies, back to front: one stream, cut wherever the other is farther.
-        let (gpu_blend, gpu_water) = match &self.gpu {
-            Some(g) => (g.sorted(false), g.sorted(true)),
-            None => (Vec::new(), Vec::new()),
-        };
         for run in merge_back_to_front(&keys[blend_at..water_at], &gpu_blend) {
             match run {
                 BlendRun::Cpu(r) => {
@@ -8460,6 +8513,14 @@ impl PcRenderer {
                 .and_then(|m| m.cut)
                 .unwrap_or(Cut::at(0));
             let lit = surf.is_some();
+            // A decal over a marched surface (`Parallax::UNDER`): its
+            // corners' weights are the coordinate under it, over the whole
+            // repeats of the triangle's least.
+            let under = (surf.as_ref())
+                .filter(|s| !s.palette)
+                .zip(*tex)
+                .filter(|(_, t)| is_under(&self.surfaces, t.layers))
+                .map(|(s, _)| under_base(s.v.map(|v| v.under)));
             let k = kind(surf, *blend);
             if Some((*tex, k)) != run {
                 let first = run_start;
@@ -8525,7 +8586,9 @@ impl PcRenderer {
                             relief_of(&self.surfaces, &self.layer_sets, t.layers)
                                 != surface::Relief::Flat
                         });
-                    if marched && sv.march < 255.0 {
+                    if let Some(base) = under {
+                        v.weights = under_weights(sv.under, base);
+                    } else if marched && sv.march < 255.0 {
                         v.weights[3] = (sv.march + 0.5) as u8;
                     }
                     v.gloss = s.gloss;
@@ -12846,8 +12909,9 @@ impl Renderer for PcRenderer {
                     plain: self.plain_march,
                 });
                 self.surface_slots.insert(set, i as u16);
-                // The first surface of a kind (a ground, a palette; one that
-                // marches or writes depth): those pipelines were in no
+                // The first surface of a kind (a ground, a palette, a decal
+                // over a march; one that marches or writes depth): those
+                // pipelines were in no
                 // warm-up asked before it was seen. (Of layers alone, it
                 // brought no texture of numbers to ask them either.)
                 let kind = |j: usize| {
@@ -12859,10 +12923,9 @@ impl Renderer for PcRenderer {
                 if new != (surface::Fill::Maps, surface::Relief::Flat)
                     && !(0..i).any(|j| kind(j) == new)
                 {
-                    let ground = surface::Fill::Ground;
-                    let first_ground = new.0 == ground && !(0..i).any(|j| kind(j).0 == ground);
-                    match first_ground {
-                        true => self.ask_for_a_new_fill(ground),
+                    let narrow = matches!(new.0, surface::Fill::Ground | surface::Fill::Under);
+                    match narrow && !(0..i).any(|j| kind(j).0 == new.0) {
+                        true => self.ask_for_a_new_fill(new.0),
                         false => self.ask_surfaces(),
                     }
                 }
@@ -15595,8 +15658,44 @@ mod webgl2_tests {
             )
             .and_then(|mut w| w.write().map(|_| ()))
             .map_err(|e| format!("{}: {e}", ep.name))?;
+            // (The writer writes these for ES 3.00 too, without a word:
+            // the browser's compiler is the first to say.)
+            if let Some(name) = later_builtin(&out) {
+                return Err(format!("{}: `{name}` is not in GLSL ES 3.00", ep.name));
+            }
         }
         Ok(module.entry_points.len())
+    }
+
+    /// A built-in function of GLSL ES 3.10 or 3.20 that `glsl` calls.
+    fn later_builtin(glsl: &str) -> Option<&'static str> {
+        const LATER: [&str; 18] = [
+            "bitfieldExtract",
+            "bitfieldInsert",
+            "bitfieldReverse",
+            "bitCount",
+            "findLSB",
+            "findMSB",
+            "packUnorm4x8",
+            "packSnorm4x8",
+            "unpackUnorm4x8",
+            "unpackSnorm4x8",
+            "textureGather",
+            "textureGatherOffset",
+            "umulExtended",
+            "imulExtended",
+            "uaddCarry",
+            "frexp",
+            "ldexp",
+            "fma",
+        ];
+        let name_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+        LATER.into_iter().find(|name| {
+            glsl.match_indices(name).any(|(at, _)| {
+                let before = at.checked_sub(1).map(|i| glsl.as_bytes()[i]);
+                !before.is_some_and(name_byte) && glsl[at + name.len()..].starts_with('(')
+            })
+        })
     }
 
     /// The linear tier's maps with the sun's cascades (and `lamps`').
@@ -15613,6 +15712,11 @@ mod webgl2_tests {
     /// why the transform exists (the browser's first run failed there).
     #[test]
     fn webgl2_shaders_translate_to_glsl_es_300() {
+        let later = glsl_es_300(
+            "@fragment fn f(@location(0) @interpolate(flat) x: i32) -> @location(0) vec4<f32> \
+             { return vec4<f32>(f32(extractBits(x, 0u, 8u))); }",
+        );
+        assert!(later.unwrap_err().contains("bitfieldExtract"));
         for (name, source) in [
             ("shaders.wgsl", SCENE_WGSL),
             ("ao.wgsl", include_str!("ao.wgsl")),
@@ -15869,6 +15973,73 @@ mod batch_order_tests {
         })
     }
 
+    /// The decals over a marched surface come before everything else that
+    /// blends, grouped by their surface: by depth among the other marks
+    /// they would take a draw call at each switch.
+    #[test]
+    fn marks_over_marched_surfaces_are_grouped_before_the_blended_ones() {
+        // Nearest to farthest by turns, all of one alpha texture.
+        let depths = [6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
+        let tris: Vec<ScreenTri> = depths.iter().map(|&d| tri(d, 128)).collect();
+        let on = |layers| tex(5, false).map(|t| TexKey { layers, ..t });
+        // Two marched surfaces (1 and 2), and plain marks (0).
+        let texs = [on(1), on(0), on(2), on(1), on(0), on(2)];
+        let keys = batch_keys(&tris, &texs, &[], &[], |id| id == 5, |l| l != 0);
+        let order: Vec<usize> = keys
+            .iter()
+            .map(|&(_, k)| trino_core::render3d::painter_index(k))
+            .collect();
+        assert_eq!(order, [0, 3, 2, 5, 1, 4]);
+        let by_depth: Vec<bool> = keys.iter().map(|k| k.0 & BY_DEPTH != 0).collect();
+        assert_eq!(by_depth, [false, false, false, false, true, true]);
+        assert!(keys.iter().all(|k| k.0 >> 62 == 1));
+    }
+
+    /// A draw's order wins over the grouping: in one order the marked marks
+    /// go first, and the GPU path's copies merge by the same.
+    #[test]
+    fn a_marks_order_wins_over_its_early_group() {
+        let tris: Vec<ScreenTri> = [3.0, 2.0, 1.0].iter().map(|&d| tri(d, 128)).collect();
+        let on = |layers| tex(5, false).map(|t| TexKey { layers, ..t });
+        // Two marks over marched surfaces, one plain mark between them.
+        let texs = [on(1), on(0), on(1)];
+        let at = |order: i8| {
+            Mix::of(
+                &ModelParams {
+                    flags: trino_core::DrawFlags::NONE.with_order(order),
+                    ..ModelParams::DEFAULT
+                },
+                &Caps::PC,
+                None,
+            )
+        };
+        let keys = |mix: &[Mix]| batch_keys(&tris, &texs, &[], mix, |id| id == 5, |l| l != 0);
+        let drawn = |mix: &[Mix]| {
+            (keys(mix).iter())
+                .map(|&(_, k)| trino_core::render3d::painter_index(k))
+                .collect::<Vec<_>>()
+        };
+        // One order: the marks first.
+        assert_eq!(drawn(&[at(0), at(0), at(0)]), [0, 2, 1]);
+        // A mark over the plain one by its order stays over it.
+        assert_eq!(drawn(&[at(5), at(0), at(0)]), [2, 1, 0]);
+        // And under it.
+        assert_eq!(drawn(&[at(0), at(5), at(0)]), [0, 2, 1]);
+        let ones = keys(&[at(1); 3]);
+        let copy = |order: i8, depth| {
+            let key = trino_core::render3d::painter_key(depth, 9);
+            merge_back_to_front(&ones, &[(at(order).order, key, 0)])
+        };
+        let (cpu, gpu) = (BlendRun::Cpu, BlendRun::Gpu(0..1));
+        // A copy of a lower order, though nearer, is under both marks.
+        assert_eq!(copy(0, 0.5), [gpu.clone(), cpu(0..3)]);
+        // One of their order, though farther, is over them; the plain
+        // triangle in front of it is over it.
+        assert_eq!(copy(1, 9.0), [cpu(0..2), gpu.clone(), cpu(2..3)]);
+        // One of a higher order is over all.
+        assert_eq!(copy(2, 9.0), [cpu(0..3), gpu]);
+    }
+
     /// Opaque triangles group by texture; every blended one (vertex alpha,
     /// a model texture with alpha) comes after them, farthest first across
     /// textures; a billboard's alpha is a cutout and stays opaque.
@@ -15894,7 +16065,7 @@ mod batch_order_tests {
             tex(5, true),
             tex(7, false),
         ];
-        let keys = batch_keys(&tris, &texs, &[], &[], |id| id == 5);
+        let keys = batch_keys(&tris, &texs, &[], &[], |id| id == 5, |_| false);
         let order: Vec<usize> = keys
             .iter()
             .map(|&(_, k)| trino_core::render3d::painter_index(k))
@@ -15920,7 +16091,7 @@ mod batch_order_tests {
         };
         let mut mix = [Mix::PLAIN; 6];
         (mix[3], mix[5]) = (at(-8, true), at(7, false));
-        let order: Vec<usize> = batch_keys(&tris, &texs, &[], &mix, |id| id == 5)
+        let order: Vec<usize> = batch_keys(&tris, &texs, &[], &mix, |id| id == 5, |_| false)
             .iter()
             .map(|&(_, k)| trino_core::render3d::painter_index(k))
             .collect();

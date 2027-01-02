@@ -36,6 +36,10 @@ pub struct SurfaceVert {
     /// What of a parallax's depth the march draws here
     /// ([`Mesh::march_weight`]): 255 all of it.
     pub march: f32,
+    /// The texture coordinate of the marched surface under a decal
+    /// ([`Mesh::uv2`]): zero without one.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub under: Vec2,
 }
 
 const NO_SURFACE: SurfaceVert = SurfaceVert {
@@ -43,6 +47,8 @@ const NO_SURFACE: SurfaceVert = SurfaceVert {
     normal: Vec3::ZERO,
     base: Color::WHITE,
     march: 255.0,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    under: Vec2::ZERO,
 };
 
 /// A clip vertex of this path: the original `(position, color, uv)` for
@@ -95,6 +101,8 @@ impl Vert for SurfVert {
             normal: a.normal + (b.normal - a.normal) * t,
             base: lerp_color(a.base, b.base, t),
             march: a.march + (b.march - a.march) * t,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            under: a.under + (b.under - a.under) * t,
         }
     }
     #[inline(always)]
@@ -1412,6 +1420,8 @@ fn joints<
                 normal: n,
                 base: ls.albedo(mesh, i),
                 march: march_of(mesh, i),
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                under: mesh.uv2(i).unwrap_or(Vec2::ZERO),
             });
             tag[slot] = i as u32;
             cache_pos[slot] = p;
@@ -1485,6 +1495,8 @@ fn joints<
                 },
                 base: ls.albedo(mesh, i),
                 march: march_of(mesh, i),
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                under: mesh.uv2(i).unwrap_or(Vec2::ZERO),
             }
         });
         tag[slot] = i as u32;

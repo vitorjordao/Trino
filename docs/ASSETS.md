@@ -448,8 +448,9 @@ optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a ske
 (`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`), timeline events (`AEVT`),
 submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-joint boxes
 (`JBND`), a palette's surface, dirt and occlusion per vertex (`SURF`, PC and Web), what shakes in
-the wind (`FLUT`) and the share of a parallax left to the march under `relief_edges` (`RLFW`, PC
-and Web).
+the wind (`FLUT`), the share of a parallax left to the march under `relief_edges` (`RLFW`, PC
+and Web) and a second texture coordinate (`UV2 `, PC and Web: a decal's receiver's, for the march
+under it).
 New data goes into new sections; unknown tags are skipped.
 
 - **Markers (glTF empties):** a named empty (Blender: Add > Empty) is baked as a marker

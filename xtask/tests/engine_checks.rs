@@ -390,8 +390,8 @@ fn the_surface_maps_step_probes_the_native_profile_only() {
 #[test]
 fn the_parallax_step_probes_the_native_profile_only() {
     use castle64::parallax::{
-        SHARE_MODEL, check_parallax, check_share, parallax, parallax_frame, share_frame,
-        share_model,
+        MARK_MODEL, SHARE_MODEL, check_mark, check_parallax, check_share, mark_frame, mark_model,
+        parallax, parallax_frame, share_frame, share_model,
     };
     type Frame = fn(&mut dyn trino_core::Renderer) -> Result<(), &'static str>;
     let save_dir = tempfile::tempdir().unwrap();
@@ -430,6 +430,17 @@ fn the_parallax_step_probes_the_native_profile_only() {
                     };
                     let flat = check_share(&caps, (w, h), read);
                     assert_eq!(flat.is_ok(), shared, "GPU path {gpu}: {flat:?}");
+                }
+                // A mark over the march, drawn and then not.
+                renderer.upload_mesh(MARK_MODEL, mark_model());
+                for (marked, frame) in [(true, mark_frame as Frame), (false, parallax_frame)] {
+                    frame(&mut renderer).unwrap();
+                    let img = renderer.read_offscreen();
+                    let moved = check_mark(&caps, (w, h), |x, y| {
+                        let i = ((y * w + x) * 4) as usize;
+                        Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                    });
+                    assert_eq!(moved.is_ok(), marked, "GPU path {gpu}: {moved:?}");
                 }
             }
         }

@@ -1264,6 +1264,43 @@ fn a_warm_up_from_before_the_first_ground_builds_what_frames_draw() {
     assert!(late > 0 && late < all, "{late} of {all}");
 }
 
+/// A warm-up from before the first mark over a marched wall builds what
+/// frames draw with, as one from before the first ground does.
+#[test]
+fn a_warm_up_from_before_the_first_marched_mark_builds_what_frames_draw() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let total = |r: &PcRenderer| {
+        let c = r.pipeline_counts();
+        c.render_thread + c.precompiled
+    };
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    frame(&mut r, |_| {});
+    let before = total(&r);
+    let mut marked = Surface::NONE;
+    marked.maps.height = trino_core::SpriteId(8003);
+    marked.parallax = Some(trino_core::Parallax {
+        depth_mm: 40,
+        steps: 16,
+        fade_dm: [120, 180],
+        flags: trino_core::Parallax::UNDER,
+    });
+    r.surface(&marked);
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        frame(&mut r, |_| {});
+    }
+    let late = total(&r) - before;
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    let all = total(&r) - before;
+    eprintln!("a marched mark after its warm-up: {late} pipelines of {all}");
+    assert!(late > 0 && late < all, "{late} of {all}");
+}
+
 /// A palette draw with no light set left draws its own texture, and is cut by
 /// it, alone or as a copy.
 #[test]

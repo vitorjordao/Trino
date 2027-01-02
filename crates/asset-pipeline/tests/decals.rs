@@ -1450,3 +1450,254 @@ fn a_burned_copy_of_a_relieved_wall_keeps_its_march_shares() {
     let painted = trino_asset_pipeline::paint::recolored(&copy.tmdl, &colors).unwrap();
     assert_eq!(shares(&painted, "the painted copy"), source);
 }
+
+/// [`ROOM`] with its `wall` of `materials/deep`, and a mark on it.
+fn over_the_wall(mark: &str) -> String {
+    let room = ROOM.replacen(
+        "path: \"models/wall\"",
+        "path: \"models/wall\", material: Some(\"materials/deep\")",
+        1,
+    );
+    format!("{room}{mark}")
+}
+
+fn warned(m: &Made) -> Vec<&str> {
+    m.out.warnings.iter().map(|w| w.message.as_str()).collect()
+}
+
+/// A mark over a wall that marches its one height map takes the wall's
+/// coordinates and its march (issue #366), on the platforms that march.
+#[test]
+fn a_decal_over_a_marched_wall_carries_its_march() {
+    let dir = project();
+    write(
+        dir.path(),
+        "assets/materials/deep.material.ron",
+        "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
+    );
+    // (A model keeps its coordinates only when something samples them.)
+    let manifest = dir.path().join("assets/manifest.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap().replace(
+        "file = \"wall.prim.ron\"\n",
+        "file = \"wall.prim.ron\"\ntexture = \"sprites/red\"\n",
+    );
+    std::fs::write(&manifest, declared).unwrap();
+    let text = over_the_wall(&decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.5, 0.5, 0.6],
+        "",
+    ));
+    for target in [Target::Pc, Target::Web] {
+        let m = made_for(dir.path(), &text, target);
+        assert_eq!((said(&m), warned(&m)), (vec![], vec![]), "{target:?}");
+        let [model] = decals(&m.out)[..] else {
+            panic!("one mesh");
+        };
+        let node = &m.out.nodes[0];
+        let surface = node.surface.expect("a surface");
+        let parallax = surface.parallax.expect("a march");
+        assert!(parallax.is_under() && parallax.depth_mm == 40);
+        let red = trino_core::SpriteId::from_path("sprites/red");
+        assert_eq!(surface.maps.height, red);
+        // The wall's coordinates, corner by corner: its front face is 4 by 3
+        // from (0, 0), one picture over it.
+        let mesh = placed(&m, model);
+        assert_eq!(mesh.uv2.len(), mesh.positions.len());
+        assert_eq!(mesh.uvs.len(), mesh.positions.len());
+        let wall = MeshData::from_tmdl(&m.meshes.tmdl("models/wall").unwrap()).unwrap();
+        let front: Vec<usize> = (0..wall.positions.len())
+            .filter(|&i| wall.normals[i][2] > 0.9)
+            .collect();
+        // (A box's face is flat: its coordinates are affine in the place.)
+        let of = |x: f32, y: f32, k: usize| {
+            let at = |i: usize| (wall.positions[i], wall.uvs[i][k]);
+            let (p0, v0) = at(front[0]);
+            let mut v = v0;
+            for axis in [0, 1] {
+                let other = front
+                    .iter()
+                    .map(|&i| at(i))
+                    .find(|(p, _)| p[axis] != p0[axis] && p[1 - axis] == p0[1 - axis]);
+                let (p1, v1) = other.unwrap();
+                let here = [x, y][axis];
+                v += (v1 - v0) * (here - p0[axis]) / (p1[axis] - p0[axis]);
+            }
+            v
+        };
+        for (p, uv) in mesh.positions.iter().zip(&mesh.uv2) {
+            let (x, y) = (p[0] - 2.0, p[1] - 1.5);
+            for k in 0..2 {
+                assert!((uv[k] - of(x, y, k)).abs() < 1e-4, "{p:?} {uv:?}");
+            }
+        }
+    }
+    // A console draws the wall flat: no march, and the bytes of a plain mark.
+    let m = made_for(dir.path(), &text, Target::N64);
+    assert_eq!(warned(&m), [""; 0]);
+    assert!(m.out.nodes[0].surface.is_none());
+    assert!(
+        MeshData::from_tmdl(&decals(&m.out)[0].tmdl)
+            .unwrap()
+            .uv2
+            .is_empty()
+    );
+}
+
+/// What a decal cannot march, `scene check` says: an unlit material, and a
+/// height that is layers'.
+#[test]
+fn a_decal_over_a_parallax_it_does_not_march_is_said() {
+    let dir = project();
+    write(
+        dir.path(),
+        "assets/materials/deep.material.ron",
+        "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
+    );
+    write(
+        dir.path(),
+        "assets/materials/mark.material.ron",
+        "(version: 1, shading: Unlit)",
+    );
+    let text = over_the_wall(&decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.5, 0.5, 0.6],
+        "",
+    ));
+    let m = made(dir.path(), &text);
+    assert_eq!(said(&m), [""; 0]);
+    let [warning] = warned(&m)[..] else {
+        panic!("{:?}", warned(&m));
+    };
+    assert!(
+        warning.starts_with("mark: `wall` has a parallax the decal does not march"),
+        "{warning}"
+    );
+    assert!(
+        MeshData::from_tmdl(&decals(&m.out)[0].tmdl)
+            .unwrap()
+            .uv2
+            .is_empty()
+    );
+}
+
+/// A wall drawn blended would cover a mark drawn before it: a see-through
+/// texture, or a mask without a cutoff, is not marched.
+#[test]
+fn a_see_through_wall_under_a_decal_is_not_marched() {
+    let dir = project();
+    let manifest = dir.path().join("assets/manifest.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap().replace(
+        "file = \"wall.prim.ron\"\n",
+        "file = \"wall.prim.ron\"\ntexture = \"sprites/red\"\n",
+    );
+    let sheets =
+        "\n[sprites.glass]\nfile = \"glass.png\"\n\n[sprites.grille]\nfile = \"grille.png\"\n";
+    std::fs::write(&manifest, declared + sheets).unwrap();
+    for (name, alphas) in [("glass", [128, 128]), ("grille", [255, 0])] {
+        let file = std::fs::File::create(dir.path().join(format!("assets/shared/{name}.png")));
+        let mut png = png::Encoder::new(file.unwrap(), 2, 2);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        let texels: Vec<u8> = (alphas.iter().chain(&alphas))
+            .flat_map(|&a| [0, 0, 255, a])
+            .collect();
+        png.write_header()
+            .unwrap()
+            .write_image_data(&texels)
+            .unwrap();
+    }
+    let text = over_the_wall(&decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.5, 0.5, 0.6],
+        "",
+    ));
+    let of = |rest: &str| {
+        write(
+            dir.path(),
+            "assets/materials/deep.material.ron",
+            &format!(
+                "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40){rest})"
+            ),
+        );
+        let m = made(dir.path(), &text);
+        assert_eq!(said(&m), [""; 0]);
+        let mesh = MeshData::from_tmdl(&decals(&m.out)[0].tmdl).unwrap();
+        (
+            m.out.nodes[0].surface.is_some(),
+            mesh.uv2.is_empty(),
+            warned(&m).len(),
+        )
+    };
+    let flat = (false, true, 1);
+    let marched = (true, false, 0);
+    assert_eq!(of(", texture: Some(\"sprites/red\")"), marched);
+    assert_eq!(of(", texture: Some(\"sprites/glass\")"), flat);
+    assert_eq!(of(", texture: Some(\"sprites/grille\")"), flat);
+    assert_eq!(
+        of(", texture: Some(\"sprites/grille\"), alpha_cutoff: 0.5"),
+        marched
+    );
+}
+
+/// A mark over many repeats of its wall's picture, some below zero: its
+/// triangles are cut so that none spans more than fifteen.
+#[test]
+fn a_long_mark_over_a_marched_wall_is_cut_by_its_repeats() {
+    let dir = project();
+    let manifest = dir.path().join("assets/manifest.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap();
+    let long = "\n[models.long]\nfile = \"long.prim.ron\"\ntexture = \"sprites/red\"\n";
+    std::fs::write(&manifest, declared + long).unwrap();
+    write(
+        dir.path(),
+        "assets/shared/long.prim.ron",
+        "(version: 1, shape: Box(size: (40.0, 3.0, 0.2)))",
+    );
+    write(
+        dir.path(),
+        "assets/materials/deep.material.ron",
+        "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
+    );
+    let wall = "(name: \"wall\", static: true, transform: (pos: (0.0, 1.5, -0.1), \
+                rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: \
+                \"models/long\", material: Some(\"materials/deep\")))),\n";
+    let mark = decal("mark", [0.0, 1.5, 0.0], [0.0, 0.0], [38.0, 1.0, 0.6], "");
+    let m = made(dir.path(), &format!("{wall}{mark}"));
+    assert_eq!((said(&m), warned(&m)), (vec![], vec![]));
+    let [model] = decals(&m.out)[..] else {
+        panic!("one mesh");
+    };
+    let mesh = placed(&m, model);
+    assert!(m.out.nodes[0].surface.is_some());
+    for tri in mesh.indices.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| mesh.uv2[tri[k] as usize]);
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            let far = (p[0] - q[0]).abs().max((p[1] - q[1]).abs());
+            assert!(far <= 15.0 + 1e-3, "{p:?} {q:?}");
+        }
+    }
+    // The wall's own coordinates still, from -18.5 to 19.5.
+    for (p, uv) in mesh.positions.iter().zip(&mesh.uv2) {
+        assert!((uv[0] - (p[0] + 0.5)).abs() < 1e-3, "{p:?} {uv:?}");
+        assert!((uv[1] - (2.0 - p[1])).abs() < 1e-3, "{p:?} {uv:?}");
+    }
+    let least = mesh.uv2.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
+    let most = mesh.uv2.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
+    assert!((least + 18.5).abs() < 1e-3 && (most - 19.5).abs() < 1e-3);
+    // Over more than 240 repeats a triangle is not cut: the mark lies flat.
+    write(
+        dir.path(),
+        "assets/shared/long.prim.ron",
+        "(version: 1, shape: Box(size: (600.0, 3.0, 0.2)))",
+    );
+    let mark = decal("mark", [0.0, 1.5, 0.0], [0.0, 0.0], [590.0, 1.0, 0.6], "");
+    let m = made(dir.path(), &format!("{wall}{mark}"));
+    assert_eq!((said(&m), warned(&m).len()), (vec![], 1));
+    assert!(m.out.nodes[0].surface.is_none());
+}

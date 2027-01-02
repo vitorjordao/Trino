@@ -20,6 +20,9 @@ pub const GRID_CELL: f32 = 4.0;
 /// corners, and the submesh.
 pub type TriangleSink<'a> = dyn FnMut([Vec3; 3], [Vec3; 3], [[u8; 4]; 3], u8) + 'a;
 
+/// A [`TriangleSink`] that takes the corners' texture coordinates too.
+pub type MappedSink<'a> = dyn FnMut([Vec3; 3], [Vec3; 3], [[u8; 4]; 3], [[f32; 2]; 3], u8) + 'a;
+
 /// The one way a product places a vertex of an original: a decal cut from a
 /// mesh and a cluster that holds it end at the same bits.
 pub fn place(m: &Mat34, v: Vec3) -> Vec3 {
@@ -194,6 +197,12 @@ impl<'a> World<'a> {
     /// Each triangle of the item's mesh in the world: positions, normals,
     /// colors and its submesh.
     pub fn triangles(&self, item: u32, f: &mut TriangleSink<'_>) {
+        self.triangles_mapped(item, &mut |p, n, c, _, sub| f(p, n, c, sub));
+    }
+
+    /// [`World::triangles`] with each corner's texture coordinate (zero for
+    /// a mesh without).
+    pub fn triangles_mapped(&self, item: u32, f: &mut MappedSink<'_>) {
         let (Some(it), Some(mesh)) = (self.resolved.items.get(item as usize), self.mesh(item))
         else {
             return;
@@ -214,7 +223,8 @@ impl<'a> World<'a> {
             let p = i.map(|v| place(&m, vec3(mesh.positions[v])));
             let n = i.map(|v| normals.apply(vec3(mesh.normals[v])).normalized());
             let c = i.map(|v| mesh.colors[v]);
-            f(p, n, c, sub as u8);
+            let uv = i.map(|v| mesh.uvs.get(v).copied().unwrap_or_default());
+            f(p, n, c, uv, sub as u8);
         }
     }
 

@@ -24,8 +24,8 @@ use trino_core::mip::MipAlpha;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
-    Color, DEFAULT_LIGHT, Instance, LayerBlend, LightShadow, LocalLight, Mat34, Material,
-    ModelParams, Parallax, PrecompileMode, PrecompileRequest, QualitySettings, Renderer,
+    Color, DEFAULT_LIGHT, DrawFlags, Instance, LayerBlend, LightShadow, LocalLight, Mat34,
+    Material, ModelParams, Parallax, PrecompileMode, PrecompileRequest, QualitySettings, Renderer,
     ShadowCast, ShadowSettings, SpriteId, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps,
     SurfaceSetting, TexFilter, Vec2, Vec3,
 };
@@ -2135,4 +2135,325 @@ fn past_the_fade_the_pipeline_without_the_march_draws_the_same() {
     from(&mut s, 6.0);
     s.draw(&mut r);
     assert_eq!(r.marches_cut(), 0);
+
+    // A decal that marches the wall under it keeps its pipeline.
+    let mut s = wall(with(Surface::of(height_only(SMOOTH)), deep));
+    s.upload(&mut r);
+    from(&mut s, 6.0);
+    r.set_march_cut(false);
+    let marched = marked(&mut r, &s, Some(deep));
+    r.set_march_cut(true);
+    let cut = marked(&mut r, &s, Some(deep));
+    assert_eq!(r.marches_cut(), 1, "the wall's alone");
+    assert_eq!(count(&apart(&marched, &cut, 0)), 0);
+}
+
+// --- a decal over a marched wall (ADR 0129 §8) -------------------------------
+
+const TURNED: &str = "sprites/bricks_turned";
+
+/// The part of `wall` between the coordinates `lo` and `hi` as a projected
+/// decal of it: the same bricks in a picture of its own, turned a quarter,
+/// its coordinates turned with it, and the wall's in `UV2 `.
+fn mark(wall: &Panel, lo: f32, hi: f32, under: Option<Parallax>) -> (Panel, Vec<u8>) {
+    mark_from(wall, lo, hi, under, Vec2::ZERO)
+}
+
+/// [`mark`] with the wall's coordinates `shift` whole repeats away: the same
+/// picture of the wall.
+fn mark_from(
+    wall: &Panel,
+    lo: f32,
+    hi: f32,
+    under: Option<Parallax>,
+    shift: Vec2,
+) -> (Panel, Vec<u8>) {
+    // The wall's place of a coordinate, by the corners that have (0, 0),
+    // (1, 0) and (0, 1): the decal's triangles are cut as the wall's.
+    let corner = |u: f32, v: f32| {
+        let has = wall.uv.iter().position(|&c| c == Vec2::new(u, v));
+        wall.p[has.expect("an upright wall")]
+    };
+    let o = corner(0.0, 0.0);
+    let (across, down) = (corner(1.0, 0.0) - o, corner(0.0, 1.0) - o);
+    let at = |uv: Vec2| o + across * uv.x + down * uv.y;
+    let wall_uv = wall
+        .uv
+        .map(|c| Vec2::new(lo + (hi - lo) * c.x, lo + (hi - lo) * c.y));
+    let mut decal = wall.clone();
+    decal.model = model("models/mark");
+    decal.p = wall_uv.map(at);
+    decal.uv = wall_uv.map(|uv| Vec2::new(uv.y, 1.0 - uv.x));
+    decal.base = sprite(TURNED);
+    decal.surface = match under {
+        Some(p) => {
+            let flags = p.flags | Parallax::UNDER;
+            with(Surface::of(wall.surface.maps), Parallax { flags, ..p })
+        }
+        None => Surface::NONE,
+    };
+    decal.params.flags = (decal.params.flags)
+        .with(DrawFlags::DECAL)
+        .with(DrawFlags::BLEND)
+        .with(DrawFlags::CLAMP);
+    let mut blob = blob_of(std::slice::from_ref(&decal));
+    blob.extend_from_slice(b"UV2 ");
+    blob.extend(32u32.to_le_bytes());
+    let pairs = wall_uv
+        .iter()
+        .flat_map(|uv| [uv.x + shift.x, uv.y + shift.y]);
+    blob.extend(pairs.flat_map(f32::to_le_bytes));
+    (decal, blob)
+}
+
+/// `wall` and a decal of part of it.
+fn marked(r: &mut PcRenderer, wall: &RefScene, under: Option<Parallax>) -> Vec<u8> {
+    marked_from(r, wall, under, Vec2::ZERO)
+}
+
+fn marked_from(
+    r: &mut PcRenderer,
+    wall: &RefScene,
+    under: Option<Parallax>,
+    shift: Vec2,
+) -> Vec<u8> {
+    let (decal, blob) = mark_from(&wall.panels[0], 0.2, 0.8, under, shift);
+    let turned = Picture::of(SIDE, |a, b| bricks(1.0 - b, a));
+    r.upload_sprite(decal.base, SIDE, SIDE, &turned.rgba);
+    r.upload_mesh(decal.model, blob);
+    wall.draw_by(r, |r| {
+        for p in [&wall.panels[0], &decal] {
+            let params = p.params_in(r);
+            r.draw_model_matrix(p.model, &Mat34::IDENTITY, Material::VertexLit, &params);
+        }
+    })
+}
+
+#[test]
+fn a_decal_over_a_marched_wall_stays_on_its_stones() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let mut failed = Vec::new();
+    let levels = [
+        SurfaceSetting::Low,
+        SurfaceSetting::Medium,
+        SurfaceSetting::High,
+    ];
+    let writes = Parallax::SHADOW | Parallax::WRITE_DEPTH;
+    for (name, flags) in [("flat depth", Parallax::SHADOW), ("its depth", writes)] {
+        let p = Parallax {
+            flags,
+            ..parallax(80, 32)
+        };
+        let surface = with(Surface::of(height_only(STEPPED)), p);
+        let mut s = grazing(surface);
+        s.upload(&mut r);
+        // The camera steps around the wall: the march moves the stones by
+        // another amount in each place, and the decal with them.
+        let eye = s.camera.eye;
+        let moves = [
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.07, -0.09),
+            Vec3::new(-0.35, 0.3, -0.5),
+        ];
+        for (step, by) in moves.into_iter().enumerate() {
+            s.camera.eye = eye + by;
+            for surface in levels {
+                level(&mut r, surface);
+                for (tier, linear) in [("base", None), ("linear", Some(linear()))] {
+                    s.linear = linear;
+                    for hw in [true, false] {
+                        r.set_hw_tnl(hw);
+                        let frame = marked(&mut r, &s, Some(p));
+                        // Against the CPU's march of the wall alone: the
+                        // decal shows the wall's own bricks where they are.
+                        let off = compare_to(r.internal_size(), &frame, 1, |at| {
+                            s.expect_at(SIZE, at, surface)
+                        });
+                        let path = if hw { "gpu" } else { "cpu" };
+                        let what =
+                            format!("mark, {name}, {step}, {}, {tier}, {path}", surface.key());
+                        save(&what, &frame);
+                        assert!(off.pixels > 5_000, "{what}: {off:?}");
+                        // (The bound of a grazed stepped wall, as in
+                        // `no_terracing_at_high`: the wall alone has the
+                        // same cliffs.)
+                        if off.mean > 1.0 || off.over * 50 > off.pixels {
+                            failed.push(format!("{what}: {off:?}"));
+                        }
+                        // And the wall's own frame, pixel for pixel but
+                        // the edges of its bricks.
+                        let alone = s.draw(&mut r);
+                        let near = count(&apart(&alone, &frame, 2));
+                        let far = count(&apart(&alone, &frame, 24));
+                        if near * 100 > off.pixels || far > 32 {
+                            failed.push(format!("{what}: {near} and {far} from the wall alone"));
+                        }
+                        // The wall's coordinates below zero and past the
+                        // sixteen repeats of the CPU path's vertex.
+                        let away = marked_from(&mut r, &s, Some(p), Vec2::new(-21.0, 37.0));
+                        // (By 8: the GPU path's coordinate is rounded coarser
+                        // at 37 repeats, which a march at a grazing angle
+                        // shows on a few pixels at the stones' edges.)
+                        let moved = count(&apart(&frame, &away, 8));
+                        if moved * 1000 > off.pixels {
+                            failed.push(format!("{what}: {moved} move whole repeats away"));
+                        }
+                        // A flat decal floats over the same wall.
+                        let flat = marked(&mut r, &s, None);
+                        let slid = count(&apart(&flat, &frame, 24));
+                        eprintln!("{what}: {off:?}, a flat decal differs in {slid}");
+                        assert!(slid > 600, "{what}: a flat decal differs in {slid}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A draw's `order` wins over the place a mark over a march is drawn at.
+#[test]
+fn a_mark_over_a_march_keeps_its_order_on_both_paths() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let p = parallax(80, 32);
+    let s = grazing(with(Surface::of(height_only(STEPPED)), p));
+    s.upload(&mut r);
+    let turned = Picture::of(SIDE, |a, b| bricks(1.0 - b, a));
+    r.upload_sprite(sprite(TURNED), SIDE, SIDE, &turned.rgba);
+    let (mut marched, blob) = mark(&s.panels[0], 0.2, 0.8, Some(p));
+    r.upload_mesh(marched.model, blob);
+    let (mut plain, blob) = mark(&s.panels[0], 0.2, 0.8, None);
+    plain.model = model("models/mark-plain");
+    r.upload_mesh(plain.model, blob);
+    marched.params.tint = Color::rgb(255, 60, 60);
+    plain.params.tint = Color::rgb(60, 60, 255);
+    let draw = |r: &mut PcRenderer, marks: &[&Panel]| {
+        s.draw_by(r, |r| {
+            for p in std::iter::once(&s.panels[0]).chain(marks.iter().copied()) {
+                let params = p.params_in(r);
+                r.draw_model_matrix(p.model, &Mat34::IDENTITY, Material::VertexLit, &params);
+            }
+        })
+    };
+    let at = |p: &Panel, order| {
+        let mut p = p.clone();
+        p.params.flags = p.params.flags.with_order(order);
+        p
+    };
+    for (under, over) in [(5, 0), (0, 5)] {
+        let (a, b) = (at(&marched, under), at(&plain, over));
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let top = if under > over { &a } else { &b };
+            let only = draw(&mut r, &[top]);
+            let other = draw(&mut r, &[if under > over { &b } else { &a }]);
+            assert!(count(&apart(&only, &other, 24)) > 5_000);
+            for both in [[&a, &b], [&b, &a]] {
+                let frame = draw(&mut r, &both);
+                let off = count(&apart(&only, &frame, 2));
+                assert!(off < 16, "{under} over {over}, hw {hw}: {off} pixels");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run alone in release with --ignored --nocapture"]
+fn cost_of_a_decal_over_parallax_at_1080p() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let size = (1920, 1080);
+    r.set_internal_size(size.0, size.1);
+    eprintln!("adapter: {}", r.adapter_info());
+    let p = parallax(40, 24);
+    let mut s = wall(with(Surface::of(height_only(SMOOTH)), p));
+    // Close: the wall fills the picture.
+    s.camera.eye = Vec3::new(0.55, 1.15, -1.15);
+    s.camera.target = Vec3::new(0.0, 1.0, 0.0);
+    s.upload(&mut r);
+    let turned = Picture::of(SIDE, |a, b| bricks(1.0 - b, a));
+    r.upload_sprite(sprite(TURNED), SIDE, SIDE, &turned.rgba);
+    let (flat, blob) = mark(&s.panels[0], 0.25, 0.75, None);
+    r.upload_mesh(flat.model, blob.clone());
+    let (mut over, _) = mark(&s.panels[0], 0.25, 0.75, Some(p));
+    over.model = model("models/mark-over");
+    r.upload_mesh(over.model, blob);
+    let draw = |r: &mut PcRenderer, decal: Option<&Panel>| {
+        s.draw_by(r, |r| {
+            for p in std::iter::once(&s.panels[0]).chain(decal) {
+                let params = p.params_in(r);
+                r.draw_model_matrix(p.model, &Mat34::IDENTITY, Material::VertexLit, &params);
+            }
+        })
+    };
+    let quality = |surface| {
+        let mut q = QualitySettings {
+            surface,
+            msaa: 4,
+            ..QualitySettings::HIGH
+        };
+        // Pinned at 1: the renderer times each frame on the GPU.
+        q.dynamic_resolution = Some(trino_core::DynRes {
+            target_us: 1_000_000,
+            min_scale: 1.0,
+            max_scale: 1.0,
+        });
+        q
+    };
+    let block = |r: &mut PcRenderer, decal, surface, n: usize| {
+        r.apply_quality(&quality(surface));
+        let mut times = Vec::new();
+        for i in 0..n + 4 {
+            draw(r, decal);
+            r.wait_gpu();
+            if i >= 4 {
+                times.push(r.gpu_frame_us() as f64 / 1000.0);
+            }
+        }
+        median(&mut times)
+    };
+    r.apply_quality(&quality(SurfaceSetting::High));
+    let mut red = over.clone();
+    red.params.tint = Color::rgb(255, 0, 0);
+    let (alone, marked) = (draw(&mut r, None), draw(&mut r, Some(&red)));
+    let covered = count(&apart(&alone, &marked, 24)) as f32 / (size.0 * size.1) as f32;
+    eprintln!("the decal covers {:.0}% of the frame", covered * 100.0);
+    // The clock warmed first.
+    for _ in 0..8 {
+        block(&mut r, Some(&over), SurfaceSetting::High, 60);
+    }
+    for (name, level) in [
+        ("one shift (Low)", SurfaceSetting::Low),
+        ("march (Medium)", SurfaceSetting::Medium),
+        ("march and shadow (High)", SurfaceSetting::High),
+    ] {
+        let (mut base, mut with, mut deltas) = (Vec::new(), Vec::new(), Vec::new());
+        for pair in 0..24 {
+            let (a, b) = if pair % 2 == 0 {
+                let a = block(&mut r, Some(&flat), level, 10);
+                (a, block(&mut r, Some(&over), level, 10))
+            } else {
+                let b = block(&mut r, Some(&over), level, 10);
+                (block(&mut r, Some(&flat), level, 10), b)
+            };
+            base.push(a);
+            with.push(b);
+            deltas.push(b - a);
+        }
+        eprintln!(
+            "decal, {name}: flat {:.2} ms, marched {:.2} ms, difference {:.2} ms at {}",
+            median(&mut base),
+            median(&mut with),
+            median(&mut deltas),
+            clock()
+        );
+    }
 }

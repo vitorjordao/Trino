@@ -459,6 +459,9 @@ pub struct MeshData {
     /// none, where the strip's triangles are the relief -> `RLFW`. Empty =
     /// all of it everywhere.
     pub relief: Vec<u8>,
+    /// A second texture coordinate per vertex -> `UV2 `: of a decal over a
+    /// marched surface, that surface's (ADR 0129 §8). Empty = none.
+    pub uv2: Vec<[f32; 2]>,
 }
 
 /// Where a palette model's surface values came from, in vertices.
@@ -661,6 +664,7 @@ impl MeshData {
         permute(&mut self.surf, &order);
         permute(&mut self.lod_priority, &order);
         permute(&mut self.relief, &order);
+        permute(&mut self.uv2, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
@@ -815,6 +819,9 @@ impl MeshData {
         }
         if self.relief.len() == base_v {
             self.relief.extend_from_within(..);
+        }
+        if self.uv2.len() == base_v {
+            self.uv2.extend_from_within(..);
         }
         if has_toon_normals {
             self.toon_normals.reserve(base_v);
@@ -1018,6 +1025,9 @@ impl MeshData {
         let n = mesh.vertex_count;
         let three = |v: Vec3| [v.x, v.y, v.z];
         let mut out = MeshData {
+            uv2: ((0..n).filter_map(|i| mesh.uv2(i)))
+                .map(|uv| [uv.x, uv.y])
+                .collect(),
             positions: (0..n).map(|i| three(mesh.position(i))).collect(),
             normals: (0..n).map(|i| three(mesh.normal(i))).collect(),
             colors: (0..n)
@@ -1258,6 +1268,21 @@ impl MeshData {
                 ));
             }
             section(&mut blob, b"RLFW", &self.relief);
+        }
+
+        if !self.uv2.is_empty() {
+            let v = self.positions.len();
+            if self.uv2.len() != v {
+                return Err(format!(
+                    "{} second coordinates for {v} vertices",
+                    self.uv2.len()
+                ));
+            }
+            let mut body = Vec::with_capacity(v * 8);
+            for uv in &self.uv2 {
+                put_f32s(&mut body, uv);
+            }
+            section(&mut blob, b"UV2 ", &body);
         }
 
         if !self.flutter.is_empty() {

@@ -1700,9 +1700,7 @@ fn surface_of(surfaces: &[SurfaceEntry], slot: u16) -> Option<&SurfaceEntry> {
 /// Whether the surface slot `slot` names writes the depth its parallax
 /// shows (it takes the depth pipelines).
 fn writes_depth(surfaces: &[SurfaceEntry], slot: u16) -> bool {
-    surface_of(surfaces, slot)
-        .and_then(|s| s.set.parallax)
-        .is_some_and(|p| p.writes_depth() && p.depth_mm > 0)
+    relief_of(surfaces, slot) == surface::Relief::Depth
 }
 
 /// How the pipelines of surface slot `slot` read its height: a surface
@@ -5284,27 +5282,26 @@ impl PcRenderer {
             ms,
             relief,
         };
-        // A depth or march pipeline a warm-up is still bringing is not waited
-        // for (a scene shows its surfaces only as it draws them, after the
-        // warm-up was asked): those draws go without the written depth, or
-        // flat, until it is there. Where a warm-up was asked to block, a
-        // march is waited for: its first frame shows the relief.
+        // A pipeline a warm-up is still bringing (a scene shows its surfaces
+        // only as it draws them, after the warm-up was asked): depth is never
+        // waited for, those draws take the march. A march is waited for where
+        // a warm-up was asked to block, and where no flat pipeline is built to
+        // draw with meanwhile.
         let blocking = trino_core::PrecompileMode::Blocking;
         let blocking = self.asked.iter().any(|a| a.mode == blocking);
         for (tier, needed) in needed.iter_mut().enumerate() {
             let coming = |r| self.surface_coming(variant(tier, r));
+            let flat = self.surface_gpu.as_ref();
+            let flat = flat.is_some_and(|g| g.pipes(variant(tier, Relief::Flat)).is_some());
+            let waits = blocking || !flat || !coming(Relief::March);
+            let next = if waits { Relief::March } else { Relief::Flat };
             let depth = Relief::Depth as usize;
             if needed[depth] && coming(Relief::Depth) {
                 needed[depth] = false;
-                let next = if coming(Relief::March) {
-                    Relief::Flat
-                } else {
-                    Relief::March
-                };
                 needed[next as usize] = true;
             }
             let march = Relief::March as usize;
-            if needed[march] && !blocking && coming(Relief::March) {
+            if needed[march] && next == Relief::Flat {
                 needed[march] = false;
                 needed[Relief::Flat as usize] = true;
             }
@@ -14698,5 +14695,47 @@ mod batch_order_tests {
         assert!(!blends(&tris[4], texs[4], |id| id == 5));
         assert!(blends(&tris[2], texs[2], |id| id == 5));
         assert!(blends(&tris[0], None, |_| false));
+    }
+}
+
+#[cfg(test)]
+mod relief_tests {
+    use super::*;
+    use trino_core::{LayersId, Parallax, Surface};
+
+    #[test]
+    fn only_a_depth_of_its_own_marches_and_only_write_depth_writes() {
+        use surface::Relief;
+        let entry = |depth_mm: Option<u16>, flags| SurfaceEntry {
+            set: Surface {
+                parallax: depth_mm.map(|depth_mm| Parallax {
+                    depth_mm,
+                    steps: 24,
+                    fade_dm: [120, 180],
+                    flags,
+                }),
+                ..Surface::NONE
+            },
+            layers: 0,
+        };
+        let entries = [
+            entry(None, 0),
+            entry(Some(0), 0),
+            entry(Some(0), Parallax::WRITE_DEPTH),
+            entry(Some(40), Parallax::SHADOW),
+            entry(Some(40), Parallax::WRITE_DEPTH),
+        ];
+        let of = |i| relief_of(&entries, LayersId::of_surface(i).0);
+        let want = [
+            Relief::Flat,
+            Relief::Flat,
+            Relief::Flat,
+            Relief::March,
+            Relief::Depth,
+        ];
+        assert_eq!(std::array::from_fn::<_, 5, _>(of), want);
+        // A slot that names no surface, and plain layers.
+        assert_eq!(relief_of(&entries, 0), Relief::Flat);
+        assert_eq!(relief_of(&entries, LayersId::of_surface(9).0), Relief::Flat);
     }
 }

@@ -587,6 +587,9 @@ content with the march's pipeline on every draw of house A's stone:
   the shader runs 4 waves a SIMD instead of 3. 1.6 ms at `wall`, 1.1 at `threshold`. A draw past
   the fade takes the flat pipeline (§11): 0.3 ms at `street`.
 - **`wall` is inside by 0.1 ms**, and its slowest round was 16.75: there is no room there.
+- **The marks that march the stone under them** (ADR 0129 §8) came after the table: 0.1 ms or less.
+  Four rounds of the tree before and after, alternated, give 19.1 and 19.2 ms at `street`, 16.5 and
+  16.55 at `wall`, 16.0 and 16.1 at `threshold`, 15.5 and 15.6 at `inside`.
 - **`street` is over by 2.3 ms**, and the march is not the reason: it is the view with the most
   geometry (339,000 triangles), the planting and the sun's cascades.
 

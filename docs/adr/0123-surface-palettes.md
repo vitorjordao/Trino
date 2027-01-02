@@ -239,6 +239,12 @@ for the cut; in the linear tier the share rides over the triangle's flat number 
 - A palette draw the renderer cannot shade (a toon ramp or a liquid over it, or no light
   set left in the frame) is drawn with its own texture in the mean of its surfaces' mean
   colors: one color for the whole model, where a console has one per surface.
+- The editor's panel does not renumber a surface (`index` is what the vertices hold; the
+  file does it), does not follow a tint group's rename or removal into a scene's
+  `palette_tint` (`scene check` names those), and drops a change its validation still
+  refuses when the editor closes (the panel says it is not saved). The format has no
+  normal-strength or roughness number: roughness is the ORM texture's, and `gloss` is the
+  one number per surface.
 
 
 ## What was rejected

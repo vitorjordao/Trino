@@ -287,8 +287,8 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: Some(Collider {
-            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.8269997, 27.6838) },
-            offset: Vec3::new(-8.3229, 3.8742998, 13.6838),
+            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.85135, 27.6838) },
+            offset: Vec3::new(-8.3229, 3.8499498, 13.6838),
             trigger: false,
             layer: 1,
             one_way: false,
@@ -5386,7 +5386,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5546,7 +5546,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5586,7 +5586,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -5626,7 +5626,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5666,7 +5666,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
     },
     SceneNode {
@@ -5706,7 +5706,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5746,7 +5746,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -5786,7 +5786,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5826,7 +5826,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -5866,7 +5866,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5906,7 +5906,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -5946,7 +5946,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -5986,7 +5986,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -6026,7 +6026,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -6066,7 +6066,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -6106,7 +6106,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -6146,7 +6146,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -6186,7 +6186,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -6226,7 +6226,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -6266,7 +6266,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -6306,7 +6306,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -8746,7 +8746,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -8786,7 +8786,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -8826,7 +8826,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -8866,7 +8866,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
     },
     SceneNode {
@@ -8906,7 +8906,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -8946,7 +8946,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -8986,7 +8986,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -9026,7 +9026,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -9066,7 +9066,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -9106,7 +9106,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -9146,7 +9146,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -9186,7 +9186,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -9226,7 +9226,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -9266,7 +9266,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -9306,7 +9306,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -9346,7 +9346,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -12226,7 +12226,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12266,7 +12266,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -12306,7 +12306,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12346,7 +12346,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
     },
     SceneNode {
@@ -12386,7 +12386,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12426,7 +12426,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -12466,7 +12466,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12506,7 +12506,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -12546,7 +12546,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12586,7 +12586,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -12626,7 +12626,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12666,7 +12666,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -12706,7 +12706,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12746,7 +12746,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -12786,7 +12786,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12826,7 +12826,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -12866,7 +12866,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12906,7 +12906,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -12946,7 +12946,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -12986,7 +12986,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -14466,7 +14466,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14506,7 +14506,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
     },
     SceneNode {
@@ -14546,7 +14546,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14586,7 +14586,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -14626,7 +14626,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14666,7 +14666,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -14706,7 +14706,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14746,7 +14746,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -14786,7 +14786,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14826,7 +14826,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -14866,7 +14866,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14906,7 +14906,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -14946,7 +14946,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -14986,7 +14986,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -15026,7 +15026,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -15066,7 +15066,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -15106,7 +15106,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -15146,7 +15146,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -15186,7 +15186,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -15226,7 +15226,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -17666,7 +17666,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -17706,7 +17706,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -17746,7 +17746,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -17786,7 +17786,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
     },
     SceneNode {
@@ -17826,7 +17826,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -17866,7 +17866,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -17906,7 +17906,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -17946,7 +17946,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -17986,7 +17986,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -18026,7 +18026,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -18066,7 +18066,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -18106,7 +18106,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -18146,7 +18146,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -18186,7 +18186,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -18226,7 +18226,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -18266,7 +18266,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -18306,7 +18306,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -18346,7 +18346,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
     },
     SceneNode {
@@ -18386,7 +18386,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -18426,7 +18426,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
     },
     SceneNode {
@@ -24502,7 +24502,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -24742,7 +24742,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -24982,7 +24982,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -25222,7 +25222,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -25462,7 +25462,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -25702,7 +25702,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -25942,7 +25942,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -26262,7 +26262,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -26502,7 +26502,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -26742,7 +26742,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -26982,7 +26982,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -27302,7 +27302,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -27542,7 +27542,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -27782,7 +27782,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -28022,7 +28022,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
     },
     SceneNode {
@@ -28262,7 +28262,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -28422,7 +28422,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -28662,7 +28662,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -28782,7 +28782,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -28902,7 +28902,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -29022,7 +29022,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -29222,7 +29222,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -29342,7 +29342,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -29462,7 +29462,7 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
     },
     SceneNode {
@@ -43964,15 +43964,16 @@ pub static PROPS: PropsSection<'static> =
     PropsSection::new(&PROPS_BYTES).for_nodes(1094);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
-pub static SURFACE_SETS: [u8; 832] = [
-    0, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+pub static SURFACE_SETS: [u8; 936] = [
+    2, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 35, 55, 79, 53, 0, 20, 40, 0, 120, 0, 200, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 164, 205, 78, 24, 0, 24, 50, 0, 100, 0, 160, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 91, 204, 205, 214, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 180, 3, 64, 44, 38, 185, 38, 141, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 68, 76, 201, 167, 150, 152, 219, 85, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 166, 116, 195, 228, 52, 235, 33, 221, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 162, 201, 184, 75, 120, 8, 57, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 214, 160, 195, 116, 132, 3, 181, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
     trino_core::SurfaceSets::new(&SURFACE_SETS)

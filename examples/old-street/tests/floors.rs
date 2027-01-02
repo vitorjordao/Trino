@@ -18,7 +18,7 @@ use trino_core::replay::Replay;
 use trino_core::{Audio, Game, MusicId, SoundId, Vec2, Vec3};
 use trino_scene::{Library, Scene, resolve};
 
-const TOLERANCE: f32 = 0.05;
+const TOLERANCE: f32 = 0.02;
 
 struct Silent;
 

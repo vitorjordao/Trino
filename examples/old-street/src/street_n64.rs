@@ -167,8 +167,8 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: Some(Collider {
-            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.8269997, 27.6838) },
-            offset: Vec3::new(-8.3229, 3.8742998, 13.6838),
+            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.85135, 27.6838) },
+            offset: Vec3::new(-8.3229, 3.8499498, 13.6838),
             trigger: false,
             layer: 1,
             one_way: false,

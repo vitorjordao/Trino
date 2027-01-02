@@ -27,9 +27,10 @@ use std::time::Instant;
 use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 use trino_asset_pipeline::profile::{Profile, select};
 use trino_asset_pipeline::{Manifest, Platform, bake_all};
+use trino_core::foliage::{Foliage, FoliageView};
 use trino_core::{
-    Color, LightPicker, LightView, Mat34, ModelId, NodeAccess, QualitySettings, Renderer, Vec2,
-    Vec3,
+    Color, DynRes, LightPicker, LightView, Mat34, ModelId, NodeAccess, QualitySettings, Renderer,
+    Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_runner_pc::golden::Goldens;
@@ -49,7 +50,12 @@ const SWING: f32 = -96.0;
 /// Two tests would bake into one folder: they take turns.
 static BAKE: Mutex<()> = Mutex::new(());
 
+/// The repository; or, to measure `numbers` on another content, the folder in
+/// `TRINO_STREET_ROOT` (`assets/`, `scenes/`, `prefabs/`).
 fn root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("TRINO_STREET_ROOT").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .canonicalize()
@@ -241,6 +247,8 @@ impl Street {
         r.set_post(post.as_ref());
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
+        // The wind (issue #374), caught at time 0.
+        r.set_wind(0.0, env.core_wind().as_ref());
         let visible = cells.visible(&cam, screen);
         let mut lamps = LightPicker::new();
         let sources = resolved.light_sources(visible);
@@ -274,6 +282,17 @@ impl Street {
             }
             r.set_draw_mask(self.masks.get(i).copied().flatten());
             item.draw_with(r, id, &matrix, &item.params, &access);
+        }
+        r.set_draw_mask(None);
+        // The lawn, as the scene player draws it.
+        if resolved.plants_seen(visible) {
+            let plants = FoliageView::with_quality(cam.eye, &QualitySettings::HIGH);
+            for blob in self.made.iter().flat_map(|m| &m.blobs) {
+                if blob.format == "TFOL" {
+                    let lawn = Foliage::parse(&blob.bytes).unwrap_or_else(|e| panic!("{e:?}"));
+                    lawn.draw(r, &plants);
+                }
+            }
         }
         r.end_frame();
     }
@@ -452,8 +471,17 @@ fn numbers() {
         return;
     };
     let resolved = street.resolved();
+    // Dynamic resolution held at a scale of 1: the renderer times the GPU then.
+    street.r.apply_quality(&QualitySettings {
+        dynamic_resolution: Some(DynRes {
+            target_us: 1,
+            min_scale: 1.0,
+            max_scale: 1.0,
+        }),
+        ..QualitySettings::HIGH
+    });
     let mut table = format!(
-        "{} at 1920x1080, High\n\n| Camera | Mean ms | Worst ms | CPU ms of it | GPU MHz |\n|---|---|---|---|---|\n",
+        "{} at 1920x1080, High\n\n| Camera | Mean ms | Worst ms | CPU ms of it | GPU ms, median | GPU MHz |\n|---|---|---|---|---|---|\n",
         street.r.adapter_info()
     );
     for camera in CAMERAS {
@@ -463,6 +491,7 @@ fn numbers() {
         }
         let (mut sum, mut worst, mut cpu) = (0.0f64, 0.0f64, 0.0f64);
         let mut clock = Vec::new();
+        let mut gpu = Vec::new();
         const FRAMES: u32 = 120;
         for _ in 0..FRAMES {
             let t = Instant::now();
@@ -470,16 +499,19 @@ fn numbers() {
             cpu += t.elapsed().as_secs_f64() * 1e3;
             clock.extend(gpu_mhz());
             street.r.wait_gpu();
+            gpu.push(street.r.gpu_frame_us());
             let ms = t.elapsed().as_secs_f64() * 1e3;
             sum += ms;
             worst = worst.max(ms);
         }
         let n = f64::from(FRAMES);
+        gpu.sort_unstable();
         writeln!(
             table,
-            "| {camera} | {:.2} | {worst:.2} | {:.2} | {} |",
+            "| {camera} | {:.2} | {worst:.2} | {:.2} | {:.2} | {} |",
             sum / n,
             cpu / n,
+            f64::from(gpu[gpu.len() / 2]) / 1e3,
             clock.iter().sum::<u64>() / (clock.len() as u64).max(1)
         )
         .unwrap();

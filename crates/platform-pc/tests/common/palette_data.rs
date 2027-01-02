@@ -80,8 +80,14 @@ pub fn upload_of(r: &mut PcRenderer, surfaces: &[[u8; 3]]) {
 /// A triangle facing the camera of [`camera`], its corners.
 pub const CORNERS: [[f32; 3]; 3] = [[-1.1, -0.9, 0.0], [0.0, 1.0, 0.0], [1.2, -0.8, 0.0]];
 
-/// A TMDL of the triangle with UVs and a `SURF` of `entries`.
+/// A TMDL of the triangle with UVs and a `SURF` of `entries`, clean and
+/// open.
 pub fn mesh(entries: [u8; 3]) -> Vec<u8> {
+    painted_mesh(entries, [0; 3], [255; 3])
+}
+
+/// [`mesh`] with each corner's `dirt` and `occlusion`.
+pub fn painted_mesh(entries: [u8; 3], dirt: [u8; 3], occlusion: [u8; 3]) -> Vec<u8> {
     let mut out = b"TMDL".to_vec();
     out.extend_from_slice(&3u32.to_le_bytes());
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -104,8 +110,8 @@ pub fn mesh(entries: [u8; 3]) -> Vec<u8> {
     out.extend_from_slice(&20u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&id().0.to_le_bytes());
-    for e in entries {
-        out.extend_from_slice(&[e, 0, 255, 0]);
+    for i in 0..3 {
+        out.extend_from_slice(&[entries[i], dirt[i], occlusion[i], 0]);
     }
     out
 }

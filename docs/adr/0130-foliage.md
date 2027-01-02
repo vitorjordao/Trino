@@ -315,6 +315,11 @@ edges smooth. It comes within 0.31 ms from the edge and meets 3 ms from the midd
 the largest single part (3.91 of the 6.98 ms) but is a quality preset's choice for the whole
 picture, not the foliage's.
 
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): a lawn of 9,325 plants (144 draws) at
+Medium adds 1.15 ms of GPU to the bare ground, and 1.07 ms with the wind: the wind is not measurable
+apart (two rounds).
+
 ## Rejected
 
 - **A random generator walked over the area:** one new wall would move every plant after it.

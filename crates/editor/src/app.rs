@@ -1112,7 +1112,7 @@ pub struct App {
     /// Counts the changes of a master of `assets/` a console's bake may read
     /// (its override, which rebakes nothing of the PC's), for
     /// [`crate::products::Sources`].
-    sources_rev: u64,
+    pub(crate) sources_rev: u64,
     /// Counts changes of the files the products read beside the scene
     /// ([`crate::products::FOLDERS`]); not the assets' generation, which
     /// uploads and bakes everything again.
@@ -1186,6 +1186,9 @@ pub struct App {
     /// (`None`).
     pub palette_pictures:
         std::collections::HashMap<(String, Option<u8>), (u64, egui::TextureHandle)>,
+    /// The surface palette the Inspector edits (issue #367). Boxed: the app
+    /// is moved whole.
+    pub palette_edit: Option<Box<crate::surface_palette::PaletteEdit>>,
     /// The Animation tab.
     pub anim: crate::anim_panel::AnimPanel,
     /// Where the Animation tab was last drawn, and in which frame: Delete
@@ -1814,6 +1817,7 @@ impl App {
             impostor_defs: load_impostor_defs(&root.join("assets")),
             impostor_thumbs: Default::default(),
             palette_pictures: Default::default(),
+            palette_edit: None,
             anim: crate::anim_panel::AnimPanel::from_env(),
             anim_area: None,
             graph_gen: 0,
@@ -2944,7 +2948,7 @@ impl App {
     }
 
     /// Say which comments of a file a save could not keep.
-    fn warn_lost(&mut self, file: &Path, lost: &[String]) {
+    pub(crate) fn warn_lost(&mut self, file: &Path, lost: &[String]) {
         let Some(first) = lost.first() else { return };
         for c in lost {
             self.log
@@ -4706,6 +4710,7 @@ impl App {
 
     /// Write pending material / fake-object edits (called once input settles).
     fn flush_pending(&mut self) {
+        crate::surface_palette::commit(self);
         let mats: Vec<String> = self.pending_materials.drain().collect();
         for logical in &mats {
             if let Some(def) = self.lib.materials.get(logical).cloned() {
@@ -7526,16 +7531,29 @@ impl App {
             ctx.cumulative_frame_nr().saturating_sub(frame) <= 1
                 && ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p))
         });
+        // And over the palette the Inspector shows, on its file (issue
+        // #367).
+        let over_palette = matches!(self.asset_sel, Some(AssetSel::Palette(_)))
+            && self.palette_edit.as_ref().is_some_and(|e| {
+                e.area.is_some_and(|(frame, rect)| {
+                    ctx.cumulative_frame_nr().saturating_sub(frame) <= 1
+                        && ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p))
+                })
+            });
         if sc(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || sc(Modifiers::COMMAND, Key::Y) {
             // The graph keeps no redo: right after one of its undos, over
             // the tab, a redo must not replay an unrelated scene step.
-            if !(over_anim && self.graph_undone) {
+            if over_palette {
+                crate::surface_palette::redo(self);
+            } else if !(over_anim && self.graph_undone) {
                 self.cmds.push(Cmd::Redo);
             }
         }
         if sc(Modifiers::COMMAND, Key::Z) {
             self.graph_undone = over_anim && self.anim.wants_undo();
-            if self.graph_undone {
+            if over_palette {
+                crate::surface_palette::undo(self);
+            } else if self.graph_undone {
                 self.anim.undo_graph();
             } else {
                 self.cmds.push(Cmd::Undo);

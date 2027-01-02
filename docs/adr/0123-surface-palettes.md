@@ -135,6 +135,20 @@ builds all it names. In a
 browser on software WebGPU the whole set cost the frames after a level's first palette
 upload about 100 s.
 
+### 6. The editor writes the same file
+
+The palette panel (Assets › Materials) edits the fields of `*.palette.ron`; there is no
+second store. A change is written when the interaction ends, over the file's own text
+(`PaletteDef::to_ron_over`), so comments and layout stay; a comment that can't be kept is
+named in the Console. Three rules keep it from destroying work: nothing is written over text
+the panel has not read, over a file that does not parse, or while the file's own validation
+refuses the change (it is said beside the field). An edit from outside is taken as it is and
+clears the panel's undo history. Undo and redo are the panel's, apart from the scene's.
+
+A tint group renamed in the panel renames the entries that name it; a scene's
+`palette_tint` is another file and is left to `scene check`. A surface's `index` is shown
+and not edited: it is what every painted vertex holds.
+
 ## Ground layers (#188)
 
 - A fourth slot, weighed by the control's alpha (1 where `untile` takes it, or without a

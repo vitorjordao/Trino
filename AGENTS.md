@@ -2356,7 +2356,8 @@ since #122.
   - **#188:** a fourth slot, world and triplanar slots, `waterline: true` +
     `Renderer::set_waterline`; `layers::shade` is the reference.
   - **Tools:** `cargo xtask palette check|inspect|list [--json]`, `model inspect`, `scene check`,
-    Assets › Materials (a palette's surfaces and ball), Inspector › Model › Palette tints.
+    Assets › Materials (a palette's surfaces and ball, every field editable and written back
+    over the file's comments, `surface_palette.rs`), Inspector › Model › Palette tints.
   - Tests: `crates/platform-pc/tests/{palette,layers2}.rs`, `crates/core/tests/palette.rs`,
     `crates/asset-pipeline/tests/palette_bake.rs`, the `surface palette` self-test step.
 - **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**

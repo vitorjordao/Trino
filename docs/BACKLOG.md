@@ -64,7 +64,9 @@ shipping a 3D game first**, then by cost:
 
 - **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
   (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
-  level-of-detail change, editing a palette in the editor.
+  level-of-detail change. In the editor's palette panel: renumbering a surface's `index` (the
+  file does that), and a warning when a scene's `palette_tint` names a tint group renamed or
+  removed there (`scene check` says it).
 
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's

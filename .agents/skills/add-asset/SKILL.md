@@ -591,6 +591,8 @@ surface's mean color.
            untile: true),
       ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt")
 
+- The editor edits the file too: Assets › Materials, the palette (editor skill › Surface
+  palettes).
 - The model says `palette = "surfaces/<name>"`, its material `palette: (set:
   "surfaces/<name>")`, and an entity may tint a group: `palette_tint: [(tint: "walls",
   color: "#c0a080")]`. `cargo xtask palette check` and `scene check` name what is wrong.

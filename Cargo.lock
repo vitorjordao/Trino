@@ -3096,6 +3096,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "old-street"
+version = "0.2.0-dev.1"
+dependencies = [
+ "trino-asset-pipeline",
+ "trino-core",
+ "trino-game-api",
+ "trino-scene",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4360,6 +4370,7 @@ name = "trino-app-3ds"
 version = "0.2.0-dev.1"
 dependencies = [
  "castle64",
+ "old-street",
  "showcase",
  "trino-core",
  "trino-platform-3ds",
@@ -4370,6 +4381,7 @@ name = "trino-app-n64"
 version = "0.2.0-dev.1"
 dependencies = [
  "castle64",
+ "old-street",
  "showcase",
  "trino-core",
  "trino-platform-n64",
@@ -4381,6 +4393,7 @@ version = "0.2.0-dev.1"
 dependencies = [
  "castle64",
  "hot-lib-reloader",
+ "old-street",
  "pollster",
  "showcase",
  "solid-eleven",
@@ -4400,6 +4413,7 @@ version = "0.2.0-dev.1"
 dependencies = [
  "castle64",
  "js-sys",
+ "old-street",
  "showcase",
  "solid-eleven",
  "trino-core",
@@ -5797,6 +5811,7 @@ dependencies = [
  "libloading 0.9.0",
  "notify 8.2.0",
  "notify-debouncer-full 0.6.0",
+ "old-street",
  "platformer",
  "png",
  "pollster",

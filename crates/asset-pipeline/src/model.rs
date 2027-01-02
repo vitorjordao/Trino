@@ -3287,7 +3287,10 @@ pub(crate) fn scene_library(
         return Err(format!("scene `{file}`: library error: {e}"));
     }
     facts.fill(&mut lib);
-    lib.collision = crate::collision::ground_meshes(assets_root);
+    // (A bake loop's facts carry none.)
+    if lib.collision.is_empty() {
+        lib.collision = crate::collision::ground_meshes(assets_root);
+    }
     lib.impostors = crate::impostor::baked(assets_root);
     Ok(lib)
 }

@@ -643,6 +643,14 @@ jobs:
         env:
           TRINO_ARES: docker
           TRINO_EMU_TIMEOUT: "900"
+      # Old Street's recorded walk (issue #361) in its own ROM: the group
+      # loads, the heap and the PC's state hashes. Keep it last, it
+      # overwrites target/n64/trino.z64.
+      - name: Replay the Old Street walk (ares)
+        run: cargo xtask replay run examples/old-street/walk.trec --platform n64
+        env:
+          TRINO_ARES: docker
+          TRINO_EMU_TIMEOUT: "900"
       - name: Upload golden mismatch
         if: failure()
         uses: actions/upload-artifact@v4

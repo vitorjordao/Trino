@@ -44,6 +44,52 @@ The pictures and the goldens are blessed once per wave of the epic, by whoever m
 `TRINO_SCENE=scenes/old-street.scene.ron` plays the scene: the scene player loads the groups of the
 scene's `requires`.
 
+## Walk it
+
+```sh
+TRINO_GAME=old-street cargo run -p trino-app-pc
+```
+
+The left stick (WASD) walks, the right stick or L and R turn the camera, A (Z) opens and shuts house
+A's door from near it. `examples/old-street` is the game; it depends on `trino-core` only.
+
+- **What is simulated** is in the crate, so a recording ends on one hash on every target, with or
+  without assets: the walk's colliders (`scenes/walk-street.scene.ron`, baked to
+  `src/walk.tscn`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
+  `tests/ground.rs` rewrites it), the door (`Door::step`) and a `CharacterController`.
+- **Two floors.** The scene has colliders of its own (the `walk-ground` mesh and the room's
+  `floor-solid`) for physics queries. The walk does not stand on them: it keeps its floor compiled
+  in, because a simulation that waits for a group to load starts on another frame on each target and
+  ends on another hash. `tests/floors.rs` holds the two within 2 cm along the recorded walk (1.0 cm
+  at worst), except on the house's steps, where the scene has no collider, so an edit of the street
+  that moves one and not the other is caught. Both are cut from what is drawn: the walk's floor is
+  within 0.7 cm of it under a walker (`tests/surface.rs`), and `walk-ground` within 1.1 cm.
+- **What is drawn** is the street's own scene, compiled in on every target (`scene export`:
+  `src/street_pc.rs`, and the consoles' light copy `src/street_n64.rs`; `xtask/tests/scene_codegen.rs` fails
+  when either is stale). A baked scene has to be `'static`, so it could not sit in the street's
+  asset group, and in `boot` it would need models that only that group holds. Its cells and
+  portals stream the room's group (`CellGroups::stream_at`), its door's leaves (`leaf:doorway`)
+  are swung 96 degrees by the game, and its stand-in fills the doorway while the room loads.
+- **The room has its own light**, as a game would do it: its cell's `environment` (here the
+  exposure) blends in across the doorway, its lamps (the fire, the candle, the lantern) light it,
+  and with the eye inside the sun comes in only as far as the door is open. One sun map leaks a
+  line at the foot of a thin leaf: with a 5 cm leaf, nothing at a shadow distance of 12 m, 37
+  pixels at 20 m, 369 at 40 m and 1023 at the street's 60 m. Three cascades hold it at 60 m
+  ([ADR 0133](adr/0133-house-interiors.md), light at a shut door).
+- **`walk.trec`** is the waypoint bot's walk (`src/bot.rs`): up the cobbles, up the steps, in through
+  the door, back out, the door shut, back to the start. `tests/walk.rs` checks every frame that the
+  body is in no wall and under no floor, `xtask/tests/old_street_walk.rs` replays it with no window
+  (pictures in `target/evidence/old-street-walk`), and `cargo xtask replay run
+  examples/old-street/walk.trec --platform pc|n64|web` replays it on a target.
+  `TRINO_BLESS=1 cargo test -p old-street --test walk` records it again.
+- **On the consoles** the walk is its own build, not a step of castle64's: the base N64's self-test
+  has no heap for the street. `TRINO_N64_GAME=old-street cargo xtask build n64` (and
+  `TRINO_3DS_GAME=old-street ... build 3ds`) makes it. In ares the recording ends on the PC's hash
+  (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is slow there
+  (about 260 ms estimated), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
+  as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes only
+  the mesh-floor fix (576 bytes of code).
+
 ## Pictures
 
 ### PC, 1280×720, High
@@ -336,7 +382,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #377 doors | The kit's walls belong to the street, so the room needs its own front and side walls to be there with the door shut. A room's box must reach the outer face of its doorway (`scene check` says by how much). The room's opening must be a hair wider than the street's jambs, or it shows as a second frame from outside. |
 | #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
 | #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
-| Scene player | When the street was built it did not load the asset groups a scene requires. It does now. |
+| Scene player | When the street was built it did not load the asset groups a scene requires. It does now. The walk above is a game of its own (`examples/old-street`). |
 | #362 look development | `scene shot` has no MSAA, no mip chains, no cells and ignores a submesh's material, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |
 
@@ -349,8 +395,9 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
   (#378), or a world drawn at a smaller scale.
 - **The 3DS transforms all 47 draws on the CPU** (`textured mesh`): its GPU path takes no textured
   models. No time is claimed: nothing of ours has timed it.
-- **No console or browser plays the scene**: no host loads a scene file there. Their pictures here are
-  the PC's simulation, and WebGL2 is not measured. `scene budget --platform web` counts 166 calls.
+- **No console or browser loads the scene file**: they play it compiled in, through the walk (above).
+  The console pictures here are the PC's simulation, and WebGL2 is not measured. `scene budget
+  --platform web` counts 166 calls.
 
 ## Where things are
 

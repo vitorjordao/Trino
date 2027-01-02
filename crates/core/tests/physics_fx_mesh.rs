@@ -222,5 +222,5 @@ fn fixed_point_mesh_course_is_pinned() {
             }
         }
     }
-    assert_eq!(h, 0x166e_2876, "Fx mesh course hash: {h:#010x}");
+    assert_eq!(h, 0x9082_5c63, "Fx mesh course hash: {h:#010x}");
 }

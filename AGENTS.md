@@ -2574,6 +2574,12 @@ since #122.
 - **The ground stays a mesh (2027-01-01, ADR 0131 proposed, GitHub #375, the `blender-asset` skill):** no
   terrain system; `tools/blender/ground_tools.py` levels it under a building (`conform`) and lays a road on an
   engine path (`road`, through `cargo xtask scene path`). Whether that is enough is the owner's decision.
+- **Walking into a house (2027-01-01, GitHub #361, #375, #377, `docs/OLD_STREET.md` "Walk it"):**
+  `examples/old-street`, a `no_std` game on `trino-core` only: the character controller on the
+  walk's colliders and a ground mesh cut from the drawn cobbles, `Door::step` with the leaf's
+  collider, the room streamed by `CellGroups::stream_at`, `state_hash`/`portable_state`, and
+  `walk.trec`, a waypoint bot's walk. The simulation reads only what the crate holds, so the
+  recording ends on one hash on every target.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2777,7 +2783,7 @@ cargo xtask scene shot <scene.ron> --view depth [--range 0,20] [--probe x,y].. [
 cargo xtask scene export --platform n64 --bake-grading <scene.ron> <out.rs>   # the scene's colors graded for a console
 env -u DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc   # no window, no display (ADR 0050)
 TRINO_HEADLESS=1 TRINO_REPLAY=x.trec TRINO_CAPTURE_VIDEO=x.gif TRINO_CAPTURE_AUDIO=x.wav cargo run -p trino-app-pc   # frames + mix on disk
-cargo xtask headless run [--game castle64|showcase|solid-eleven] [--replay x.trec] [--frames N] [--sim p] [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot x.png] [--json]
+cargo xtask headless run [--game castle64|showcase|solid-eleven|old-street] [--replay x.trec] [--frames N] [--sim p] [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot x.png] [--json]
 cargo xtask replay dump <file.trec> [--json]                    # a recording's header and frames (issue #67)
 cargo xtask replay run <file.trec> --platform pc|n64|3ds|web [--until-frame N] [--shot x.png] [--window] [--json]
 cargo xtask replay check <file.trec>.. [--platforms pc,n64,3ds,web] [--json]   # every target, one final hash
@@ -2918,6 +2924,19 @@ cargo test --workspace
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
   after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
   per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A mesh floor's support is held inside its triangle** (`MeshInstance::support`, `FxMesh`'s):
+  the plane at the footprint's uphill corner, extrapolated past the edge, floated a body up to
+  4 cm over cobbles. Keep the f32 and the fixed-point queries doing the same step.
+- **The character controller makes the body's box once per axis, before the solids:** after it
+  steps onto one surface, another that overlaps the old box and is no higher than the new position
+  is a wall. A step's top collider must not overlap the floor it leads to (a walk stuck at the
+  fifth of seven steps).
+- **The sun's one shadow map leaks at the foot of a thin shut door** (a 5 cm leaf: 0 px at a
+  shadow distance of 12 m, 369 at 40 m, 1023 at 60 m; ADR 0133). The room takes its light from
+  its lamp and the game lowers the sun indoors while the door is shut.
+- **A game can't hold a baked scene from an asset group** (`BakedScene` wants `'static`), and a
+  boot scene in the engine's manifest that draws grouped models breaks the package profiles. A game
+  crate compiles its scene in (`scene export`) and tests the export for drift.
 - **A level with an exterior streams with `CellGroups::stream_at`**, not `stream` (ADR 0133):
   `neighbors` of the exterior is every house with a window, at any distance.
 - **`Door::update` differs between machines** (it waits for this machine's loads): a door whose
@@ -3902,6 +3921,9 @@ cargo test --workspace
   N64's heap layout and castle64's palette meshes then failed a 10 KB
   allocation with 55 KB free. List the frames with `mips64-elf-objdump -d -C`
   (the `addiu sp,sp,-N` prologues).
+  Nor move the renderer and the platform by value into a function of their own:
+  `apps/n64`'s castle64 boot in `castle64_rom(..)` took the peak from 56 192 to
+  65 048 bytes (#361).
 - **Renderer state (camera, light) outlives frames and games.** A game that never
   calls `set_light` inherits the last one. On consoles the self-test's showcase
   fog leaked into castle64. Set both every frame.
@@ -4492,6 +4514,11 @@ cargo test --workspace
   `cargo xtask scene export scenes/showcase.scene.ron examples/showcase/src/showcase_gen.rs`
   (`scene_codegen` fails otherwise). Then decide the field in `MemoKey::new` and
   `rsp_eligible`.
+- **xtask's binary compiles no scene export in.** `scene export` is the command that
+  writes a stale export again, so it must build when one no longer compiles (a field
+  added to `SceneNode`): xtask takes `old-street` without its `draw` feature, the
+  showcase's river by path, and plays the showcase in a child process. Keep
+  `showcase` and `old-street`'s drawing out of `[dependencies]` (#361).
 - **glTF custom attributes lose their underscore in the `gltf` crate:** `_SLOT` is
   `Semantic::Extras("SLOT")`. Blender exports them only with `export_attributes=True`
   (`export_glb` sets it), and always as float SCALAR, even from INT attributes.

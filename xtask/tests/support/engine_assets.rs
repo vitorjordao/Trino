@@ -20,7 +20,7 @@ pub fn engine_assets(root: &Path, platform: Platform) -> &'static Path {
         let assets = root.join("assets");
         let all = Manifest::load(&assets.join("manifest.toml")).unwrap_or_else(|e| panic!("{e}"));
         let mut groups = all.group_names();
-        groups.retain(|g| g != LEFT_OUT);
+        groups.retain(|g| !g.starts_with(LEFT_OUT));
         // For the process, from here on: every manifest it loads is this one.
         select(Some(Profile {
             name: "tests".into(),

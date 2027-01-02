@@ -149,8 +149,13 @@ pub struct Shown {
     pub loaded: bool,
     /// A stand-in (or the shut leaf) covered the doorway.
     pub covered: bool,
-    /// Draws the street made, its nodes with a model.
-    pub nodes: u32,
+    /// Models the renderer drew for the street, and for the room's cell.
+    pub models: u32,
+    pub room: u32,
+    /// Draws of the frame whose asset was not loaded.
+    pub not_loaded: u32,
+    /// The eye is in the room.
+    pub indoors: bool,
 }
 
 /// The game: the simulation, and what this machine shows of it.
@@ -297,7 +302,8 @@ impl OldStreetGame {
             access: &trino_core::scene::NodeAccess::NONE,
         };
         let sets = code::surface_sets();
-        let mut nodes = 0;
+        let street = r.stats().models;
+        let mut room = 0;
         for node in code::NODES {
             if node.model.is_none() {
                 continue;
@@ -311,13 +317,17 @@ impl OldStreetGame {
                 }
                 node.matrix = node.matrix.mul(&swing(node.model, amount));
             }
+            let in_room = Some(node.cell) == v.room;
+            let before = if in_room { r.stats().models } else { 0 };
             trino_core::scene::draw_nodes_surfaced(
                 r,
                 core::slice::from_ref(&node),
                 &node_view,
                 sets,
             );
-            nodes += 1;
+            if in_room {
+                room += r.stats().models - before;
+            }
         }
         // While the door waits for its room, the stand-in fills the doorway.
         let mut covered = false;
@@ -332,7 +342,10 @@ impl OldStreetGame {
             open: amount > 0.0,
             loaded: self.room_ready,
             covered,
-            nodes,
+            models: r.stats().models - street,
+            room,
+            not_loaded: r.stats().not_loaded,
+            indoors: v.indoors(camera.eye),
         };
     }
 }
@@ -420,6 +433,10 @@ impl Game for OldStreetGame {
         r.end_frame();
     }
 
+    fn resize(&mut self, screen: Vec2) {
+        self.screen = screen;
+    }
+
     fn state_hash(&self) -> Option<u64> {
         let mut h = StateHasher::new();
         self.sim.write_hash(&mut h);
@@ -427,7 +444,7 @@ impl Game for OldStreetGame {
     }
 
     fn state_size(&self) -> usize {
-        core::mem::size_of::<Sim>()
+        trino_core::snapshot::size_of_copy::<Sim>()
     }
 
     fn save_state(&self, out: &mut [u8]) -> Option<usize> {

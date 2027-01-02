@@ -20,6 +20,8 @@ pub const MAX_SOLIDS: usize = 32;
 
 /// Seconds an asked door waits before it moves: the rooms load while it does.
 pub const DOOR_DELAY: f32 = 0.25;
+/// Nearer than this to what it looks at, the camera rises.
+const CLOSE: f32 = 1.0;
 
 /// Where a walk starts: on the cobbles, below house A.
 const SPAWN: Vec3 = Vec3::new(0.0, 1.0, -4.0);
@@ -114,6 +116,15 @@ impl Sim {
         d.x * d.x + d.z * d.z < REACH * REACH && d.y.abs() < 1.0
     }
 
+    /// The leaf, `amount` open, would be in the body.
+    fn touches(&self, amount: f32) -> bool {
+        let pos = Vec3::from(self.body.pos);
+        let half = Vec3::from(self.body.cfg.half);
+        leaf_solid(amount)
+            .aabb
+            .overlaps(&Aabb::new(pos - half, pos + half))
+    }
+
     /// The body is where the leaf swings: a shut would catch it.
     fn in_swing(&self) -> bool {
         let p = Vec3::from(self.body.pos);
@@ -162,7 +173,13 @@ impl Sim {
         }
         self.a_held = a;
         // The simulation's door owns no portal: a host sets the drawn one.
-        self.door.step(dt, DOOR_DELAY, &mut Cells::<1>::default());
+        // The leaf is solid, so it waits while the body is where it would go:
+        // moved into it, the body would be put on top of it.
+        let mut door = self.door;
+        door.step(dt, DOOR_DELAY, &mut Cells::<1>::default());
+        if door.amount() == self.door.amount() || !self.touches(door.amount()) {
+            self.door = door;
+        }
 
         self.body.vel.x = dir.x * SPEED;
         self.body.vel.z = dir.z * SPEED;
@@ -217,15 +234,19 @@ impl Sim {
         if let Some(h) = ground.raycast(target, dir, reach) {
             reach = h.t;
         }
-        let reach = if reach < full {
-            (reach - 0.15).max(0.4)
-        } else {
-            reach
-        };
-        (target + dir * reach, target)
+        if reach < full {
+            // Never past what stopped it, however close that is: the eye
+            // would leave the room's cell through the wall.
+            reach = (reach - 0.15).max(0.05);
+        }
+        let mut eye = target + dir * reach;
+        // That close, it looks over the character's head, not from inside it.
+        eye.y += (CLOSE - reach).max(0.0) * 0.8;
+        (eye, target)
     }
 
-    /// Everything that decides later frames.
+    /// What decides later frames. The controller's slide state is private and
+    /// left out: no slope here is steep enough to set it.
     pub fn write_hash(&self, h: &mut StateHasher) {
         h.vec3(self.body.pos.into())
             .vec3(self.body.vel.into())

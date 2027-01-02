@@ -1,37 +1,133 @@
 //! The committed walk (`examples/old-street/walk.trec`, issue #361) on the PC
 //! with no window: the game draws the baked street, ends on the recording's
-//! hashes, goes into the house and comes back, and never shows the room behind
-//! the door while it is not loaded without covering the doorway. The walls and
-//! the floor are checked frame by frame in the game's own `walk` test.
+//! hashes, goes into the house and comes back. The room is not drawn while the
+//! door is shut, and one that loads late is behind the stand-in, on the same
+//! hashes. The walls and the floor are checked frame by frame in the game's own
+//! `walk` test.
 //! Pictures go to `target/evidence/old-street-walk`. GPU-gated like the goldens
 //! (`TRINO_REQUIRE_GPU=1` turns a missing adapter into a failure).
 
 use std::path::PathBuf;
 
-use old_street::{HINGE, OldStreetGame};
+use old_street::{HINGE, OldStreetGame, Shown};
 use trino_core::replay::{Check, Replay};
+use trino_core::{Audio, BlobId, Game, GroupId, InputState, LoadState, Platform, Renderer};
 use trino_platform_pc::SimProfile;
 use trino_runner_pc::golden::headless_or_skip;
-use trino_runner_pc::headless::{AssetSource, HeadlessConfig};
+use trino_runner_pc::headless::{AssetSource, Headless, HeadlessConfig};
 
-#[test]
-fn the_recorded_walk_goes_into_the_house_and_back() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let bytes = std::fs::read(root.join("examples/old-street/walk.trec")).unwrap();
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("old-street-walk");
+/// A walk, on this machine or on one with a slower disk.
+trait Walk: Game {
+    fn walk(&self) -> &OldStreetGame;
+}
+
+impl Walk for OldStreetGame {
+    fn walk(&self) -> &OldStreetGame {
+        self
+    }
+}
+
+/// The room's group is late: it says it is loading until the door has stood
+/// open for a while.
+struct Late {
+    game: OldStreetGame,
+    open_frames: u32,
+}
+
+const LATE_FRAMES: u32 = 40;
+
+struct Held<'a> {
+    platform: &'a mut dyn Platform,
+    hold: bool,
+}
+
+impl Held<'_> {
+    fn held(&self, group: GroupId) -> bool {
+        self.hold && group == GroupId::from_name("old_street_room")
+    }
+}
+
+impl Platform for Held<'_> {
+    fn now_micros(&self) -> u64 {
+        self.platform.now_micros()
+    }
+    fn log(&self, message: &str) {
+        self.platform.log(message);
+    }
+    fn blob(&self, id: BlobId) -> Option<&'static [u8]> {
+        self.platform.blob(id)
+    }
+    fn group_blob(&self, id: BlobId) -> Option<&[u8]> {
+        self.platform.group_blob(id)
+    }
+    fn load_group(&mut self, group: GroupId) -> LoadState {
+        if self.held(group) {
+            return LoadState::Loading;
+        }
+        self.platform.load_group(group)
+    }
+    fn unload_group(&mut self, group: GroupId) {
+        self.platform.unload_group(group);
+    }
+    fn group_state(&self, group: GroupId) -> LoadState {
+        if self.held(group) {
+            return LoadState::Loading;
+        }
+        self.platform.group_state(group)
+    }
+}
+
+impl Game for Late {
+    fn update(&mut self, input: &InputState, audio: &mut dyn Audio, dt: f32) {
+        self.game.update(input, audio, dt);
+    }
+    fn update_with(
+        &mut self,
+        platform: &mut dyn Platform,
+        input: &InputState,
+        audio: &mut dyn Audio,
+        dt: f32,
+    ) {
+        let mut held = Held {
+            platform,
+            hold: self.open_frames < LATE_FRAMES,
+        };
+        self.game.update_with(&mut held, input, audio, dt);
+        self.open_frames += (self.game.sim.door.amount() > 0.0) as u32;
+    }
+    fn render(&mut self, r: &mut dyn Renderer) {
+        self.game.render(r);
+    }
+    fn state_hash(&self) -> Option<u64> {
+        self.game.state_hash()
+    }
+}
+
+impl Walk for Late {
+    fn walk(&self) -> &OldStreetGame {
+        &self.game
+    }
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The harness with the street baked, or `None` with no GPU.
+fn harness<G: Walk>(name: &str, make: impl FnOnce(trino_core::Vec2) -> G) -> Option<Headless<G>> {
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let cfg = HeadlessConfig::new("old-street", SimProfile::Native)
-        .assets(AssetSource::bake(root.join("assets"), out))
+        .assets(AssetSource::bake(root().join("assets"), out))
         .size(640, 360);
-    let Some(mut h) = headless_or_skip(cfg, OldStreetGame::new) else {
-        return;
-    };
-    let evidence = root.join("target/evidence/old-street-walk");
-    std::fs::create_dir_all(&evidence).unwrap();
-    let mut wanted = vec!["street", "threshold", "room"];
+    headless_or_skip(cfg, make)
+}
 
+/// Replay the recording, holding every frame to its hashes, and hand what
+/// was drawn to `frame`.
+fn replay<G: Walk>(h: &mut Headless<G>, mut frame_of: impl FnMut(&mut Headless<G>, u32, Shown)) {
+    let bytes = std::fs::read(root().join("examples/old-street/walk.trec")).unwrap();
     let mut replay = Replay::new(&bytes, "old-street").unwrap();
     assert!(matches!(replay.start(h.game()), Check::Match));
-    let (mut deepest, mut opened, mut drawn) = (0.0f32, false, 0);
     let mut frames = 0u32;
     while let Some(frame) = replay.next_frame() {
         let frame = frame.unwrap();
@@ -43,12 +139,28 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
             replay.diverged
         );
         frames += 1;
-        let game = h.game();
-        let shown = game.shown();
+        let shown = h.game().walk().shown();
         assert!(
             !shown.open || shown.loaded || shown.covered,
             "frame {frames}: an empty room behind the open door"
         );
+        frame_of(h, frames, shown);
+    }
+    assert!(replay.checked > 10);
+}
+
+#[test]
+fn the_recorded_walk_goes_into_the_house_and_back() {
+    let Some(mut h) = harness("old-street-walk", OldStreetGame::new) else {
+        return;
+    };
+    let evidence = root().join("target/evidence/old-street-walk");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let mut wanted = vec!["street", "threshold", "room"];
+    let (mut deepest, mut opened, mut room_seen) = (0.0f32, false, 0);
+    let mut fewest = u32::MAX;
+    replay(&mut h, |h, frames, shown| {
+        let game = h.game();
         let feet = game.sim.feet();
         // (The street falls to the south, to 1 m below the origin.)
         assert!(feet.y > -1.1, "frame {frames}: fell to {feet:?}");
@@ -56,7 +168,18 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
             deepest = deepest.max(feet.x);
         }
         opened |= game.sim.door.amount() == 1.0;
-        drawn = drawn.max(shown.nodes);
+        if game.street_ready() {
+            // The street is drawn, with everything it asks for.
+            fewest = fewest.min(shown.models);
+            assert_eq!(shown.not_loaded, 0, "frame {frames}");
+            // Shut, and seen from the street, the room costs nothing.
+            assert!(
+                shown.open || shown.indoors || shown.room == 0,
+                "frame {frames}: {} draws of the room behind a shut door",
+                shown.room
+            );
+            room_seen = room_seen.max(shown.room);
+        }
         let here = match wanted.first() {
             Some(&"street") => game.street_ready() && frames > 30,
             Some(&"threshold") => opened && (feet.x - HINGE.x).abs() < 0.3,
@@ -69,12 +192,16 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
                 .write_png(&evidence.join(format!("{name}.png")))
                 .unwrap();
         }
-    }
+    });
     assert!(wanted.is_empty(), "never reached {wanted:?}");
-    assert!(replay.checked > 10);
     assert!(opened, "the door never opened");
     assert!(deepest > 4.9, "never deep in the room: {deepest}");
-    assert!(drawn > 5, "the street drew {drawn} nodes");
+    println!("at least {fewest} street models a frame, up to {room_seen} of the room");
+    assert!(
+        fewest > 20 && fewest < u32::MAX,
+        "a frame drew {fewest} models"
+    );
+    assert!(room_seen > 5, "the room drew {room_seen} models");
     let game = h.game();
     assert_eq!(game.sim.door.amount(), 0.0);
     let feet = game.sim.feet();
@@ -82,4 +209,23 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
         feet.x.abs() < 0.2 && (feet.z + 2.0).abs() < 0.2,
         "not back on the street: {feet:?}"
     );
+}
+
+#[test]
+fn a_room_that_loads_late_is_covered_and_the_walk_does_not_wait() {
+    let late = |screen| Late {
+        game: OldStreetGame::new(screen),
+        open_frames: 0,
+    };
+    let Some(mut h) = harness("old-street-late", late) else {
+        return;
+    };
+    let (mut covered, mut room_after) = (0u32, false);
+    // Every frame is held to the recording's hashes: nothing waits on a load.
+    replay(&mut h, |_, _, shown| {
+        covered += shown.covered as u32;
+        room_after |= covered > 0 && shown.loaded && !shown.covered && shown.room > 0;
+    });
+    assert!(covered > 10, "the stand-in covered only {covered} frames");
+    assert!(room_after, "the room never came");
 }

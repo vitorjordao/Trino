@@ -34,6 +34,7 @@ use crate::carried::{self, Effects, Through};
 use crate::gizmo::{self, AxisEvent, OrbitCam, Proj, RenderCam};
 use crate::index::{self, Index};
 use crate::overlay::{Frame, Into, Items, Overlay};
+use crate::play::PlaySession;
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 use crate::tools::gizmo::{GizmoMode, Handle};
@@ -1386,6 +1387,16 @@ impl Viewport {
             renders: self.stats.renders.wrapping_add(1),
             times: r.frame_times(),
         };
+    }
+
+    /// Play `session` here, with the meshes its scene's products made.
+    pub fn play_here(&mut self, session: PlaySession) {
+        for m in &session.models {
+            self.renderer.upload_mesh(m.id, m.tmdl.clone());
+        }
+        // (The view's own are uploaded again when it draws the scene.)
+        self.uploaded_products = 0;
+        self.play = Some(session);
     }
 
     /// Draw the scene's 3D as `shot` sees it, on the target or the screen.

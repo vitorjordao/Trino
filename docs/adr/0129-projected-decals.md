@@ -132,10 +132,13 @@ the browsers keep the frame as a golden, `decals_corner`.
 - **Soft edges on the N64**: `fade` and a translucent tint don't blend there.
 - **The receiver's surface maps** (#365): the decal's mesh carries its own material's maps and
   layers (PC, Web), not the receiver's, so a normal map under a decal is not seen through it.
-- **Parallax** (#366) is not in the engine yet. A flat decal over a marched surface would
-  float by up to its depth.
+- **Parallax** (#366): the decal is not marched. A flat decal over a marched surface
+  floats by up to its depth, and nothing says so.
 - **Burn** needs vertices where the mark is.
 - Decals born at run time are not part of this.
+- **A project's own game on a scene its manifest does not list** (Play from the editor,
+  ADR 0100) shows no decals and no plants: that scene is baked from its entities alone, and
+  the run says so on the terminal. List the scene in the manifest. Play here shows both.
 
 ## Measured
 

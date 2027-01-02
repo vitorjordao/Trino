@@ -584,6 +584,29 @@ pub enum Leave {
     Tab,
 }
 
+/// What the products of the open scene are made from (issue #381), for
+/// `target`; `assets` counts the project's baked files.
+fn products_work(
+    project: &Project,
+    lib: &Noted<Library>,
+    doc: &Doc,
+    (sources, assets): (&mut crate::products::Sources, (u64, u64)),
+    target: trino_scene::Target,
+) -> crate::products::Work {
+    let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
+    let models = project.models.values();
+    crate::products::Work {
+        lib: lib.shared(),
+        models: models
+            .map(|m| (m.logical.clone(), m.tmdl.clone()))
+            .collect(),
+        meshes: sources.get(assets, &project.root, target),
+        root: project.root.clone(),
+        file: file.to_string_lossy().into_owned(),
+        target,
+    }
+}
+
 /// The project's name for the window title: `trino.toml`'s `[project]
 /// name`, else the folder's.
 fn project_name(root: &Path) -> String {
@@ -2121,18 +2144,7 @@ impl App {
         let assets = (project.generation, self.sources_rev);
         let rev = self.products_rev;
         let said = self.products[i].frame(ctx, doc.id(), content, rev, resolved, target, || {
-            let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
-            let models = project.models.values();
-            crate::products::Work {
-                lib: lib.shared(),
-                models: models
-                    .map(|m| (m.logical.clone(), m.tmdl.clone()))
-                    .collect(),
-                meshes: sources.get(assets, &project.root, target),
-                root: project.root.clone(),
-                file: file.to_string_lossy().into_owned(),
-                target,
-            }
+            products_work(project, lib, doc, (sources, assets), target)
         });
         for problem in said {
             self.log
@@ -6107,6 +6119,9 @@ impl App {
     fn start_play_here(&mut self) {
         let screen = self.game_view.internal_size();
         let target = self.game_view.target();
+        let assets = (self.project.generation, self.sources_rev);
+        let sources = (&mut self.product_sources, assets);
+        let work = products_work(&self.project, &self.lib, &self.doc, sources, target);
         match crate::play::PlaySession::start_with(
             &self.doc.scene,
             &self.lib,
@@ -6114,10 +6129,11 @@ impl App {
             screen,
             (&self.project.collision, &self.particles),
             self.simulate_controller,
+            Some(work),
         ) {
             Ok(session) => {
                 let left_out = session.left_out;
-                self.game_view.play = Some(session);
+                self.game_view.play_here(session);
                 self.focus_tab = Some(Tab::Game);
                 self.log.toast(
                     Level::Ok,

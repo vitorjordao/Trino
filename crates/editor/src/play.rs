@@ -15,6 +15,8 @@ use std::time::Instant;
 
 use eframe::egui;
 use trino_asset_pipeline::particles::{EffectPlayback, ParticlesDef, Playing};
+use trino_asset_pipeline::products::{self, GenModel, Products};
+use trino_core::foliage::{Foliage, FoliageView};
 use trino_core::particles::Effect;
 use trino_core::{BakedScene, Button, EntityId, InputState, Vec2};
 
@@ -297,6 +299,10 @@ pub struct PlaySession {
     /// Entities of the scene the runtime has no room for: it is the engine's
     /// sample game, whose memory is fixed ([`showcase::CAPACITY`]).
     pub left_out: usize,
+    /// The meshes the scene's products made (issue #381), to upload.
+    pub models: Vec<GenModel>,
+    /// The `TFOL` blobs of its plants, which no entity draws.
+    foliage: Vec<Vec<u8>>,
 }
 
 impl PlaySession {
@@ -319,12 +325,14 @@ impl PlaySession {
             screen,
             (&none, &Default::default()),
             false,
+            None,
         )
     }
 
     /// [`Self::start`] with the project's collision meshes (`TCOL` blobs
     /// by id, for `Mesh` colliders), its particle effects and, with `simulate`, the hero on the
-    /// engine's character controller even without a `character` body.
+    /// engine's character controller even without a `character` body. `work`
+    /// makes its products (decals, plants), applied as a bake applies them.
     pub fn start_with(
         scene: &trino_scene::Scene,
         lib: &trino_scene::Library,
@@ -332,8 +340,16 @@ impl PlaySession {
         screen: (u32, u32),
         (collision, particles): (&BTreeMap<u32, Vec<u8>>, &BTreeMap<String, ParticlesDef>),
         simulate: bool,
+        work: Option<crate::products::Work>,
     ) -> Result<Self, String> {
-        let (blob, warnings) = trino_scene::bake::to_tscn_for(scene, lib, target);
+        let mut resolved = trino_scene::resolve_for(scene, lib, 0.0, target);
+        let made = match work {
+            Some(work) if products::wanted(&resolved) => work.products(&resolved, None)?,
+            _ => None,
+        };
+        let made = made.unwrap_or_else(Products::default);
+        products::apply(&mut resolved, &made);
+        let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, &resolved, &made.chunks);
         if let Some(w) = warnings.first() {
             return Err(format!("cannot play: {w}"));
         }
@@ -373,6 +389,13 @@ impl PlaySession {
             due: 0,
             scene_name: scene.name.clone(),
             left_out,
+            models: made.models,
+            foliage: made
+                .blobs
+                .into_iter()
+                .filter(|b| b.format == "TFOL")
+                .map(|b| b.bytes)
+                .collect(),
         })
     }
 
@@ -455,8 +478,16 @@ impl PlaySession {
 
     /// Draw the frame.
     pub fn render(&mut self, r: &mut dyn trino_core::Renderer) {
-        let effects = &self.effects.playback;
-        self.game.render_with(r, &mut |r| effects.draw(r));
+        let (effects, foliage) = (&self.effects.playback, &self.foliage);
+        let view = FoliageView::new(self.game.camera().eye);
+        self.game.render_with(r, &mut |r| {
+            for blob in foliage {
+                if let Ok(plants) = Foliage::parse(blob) {
+                    plants.draw_under(r, &view, None);
+                }
+            }
+            effects.draw(r);
+        });
     }
 
     /// Particles alive, for tests.
@@ -895,7 +926,7 @@ mod tests {
         let session = |scene: &trino_scene::Scene, target| {
             let assets = (&Default::default(), &defs);
             let lib = Default::default();
-            PlaySession::start_with(scene, &lib, target, (320, 240), assets, false).unwrap()
+            PlaySession::start_with(scene, &lib, target, (320, 240), assets, false, None).unwrap()
         };
         let run = |s: &mut PlaySession, frames| {
             for _ in 0..frames {

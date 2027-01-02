@@ -171,6 +171,22 @@ pub struct Work {
 impl Work {
     /// `None` when `cancel` stopped it.
     fn make(self, resolved: &Resolved, cancel: &AtomicBool) -> Option<Overlay> {
+        match self.products(resolved, Some(cancel)) {
+            Ok(made) => Some(Overlay::new(resolved, made?)),
+            Err(e) => Some(Overlay {
+                problems: vec![e],
+                ..Overlay::default()
+            }),
+        }
+    }
+
+    /// The products themselves, as Play here applies them; `None` when
+    /// `cancel` stopped it, an error for a manifest that does not load.
+    pub fn products(
+        self,
+        resolved: &Resolved,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<Products>, String> {
         let loaded;
         let models: BTreeMap<String, Arc<Vec<u8>>> = self.models.into_iter().collect();
         let baked = MapMeshes {
@@ -184,12 +200,7 @@ impl Work {
                 loaded = Manifest::load(&self.root.join("assets/manifest.toml"));
                 match &loaded {
                     Ok(manifest) => (manifest, &baked),
-                    Err(e) => {
-                        return Some(Overlay {
-                            problems: vec![e.to_string()],
-                            ..Overlay::default()
-                        });
-                    }
+                    Err(e) => return Err(e.to_string()),
                 }
             }
         };
@@ -200,10 +211,9 @@ impl Work {
             manifest,
             meshes,
             stages: Stages::ALL,
-            cancel: Some(cancel),
+            cancel,
         };
-        let made = products::generate_or_stop(resolved, &req)?;
-        Some(Overlay::new(resolved, made))
+        Ok(products::generate_or_stop(resolved, &req))
     }
 }
 

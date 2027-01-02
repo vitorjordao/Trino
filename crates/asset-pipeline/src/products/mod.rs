@@ -420,6 +420,14 @@ pub fn wanted(resolved: &Resolved) -> bool {
     resolved.items.iter().any(makes)
 }
 
+/// [`wanted`] of the scene at `file` of `project`, on the PC; `false` for one
+/// that does not load.
+pub fn wanted_at(project: &Path, file: &str) -> bool {
+    let lib = Library::load(project);
+    let scene = resolve_scene(project, file, &lib, Target::Pc, None);
+    scene.is_ok_and(|(_, resolved)| wanted(&resolved))
+}
+
 /// The key of the products of `resolved` (design §1.7): equal keys, equal
 /// products.
 pub fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {

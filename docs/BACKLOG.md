@@ -392,7 +392,10 @@ shipping a 3D game first**, then by cost:
 - Overlapping decals of different `order` can swap on the painter-sorted targets.
 - A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
 - A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
-  parallax (a warning for that waits for #366).
+  parallax (nothing warns of the last).
+- A project's own game on a scene the manifest does not list shows no decals or plants (M):
+  the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
+  products, upload their meshes and hand over their blobs.
 21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
     - The old street (#361) built with `kits/old_town.kit.ron`.
     - Parts inside a prefab instance offer no sockets in the editor's Kit tab.

@@ -266,6 +266,13 @@ fn folder_to_watch(file: &str) -> Result<Option<PathBuf>, ()> {
 /// scene of the engine's (a game of its own format reads it itself).
 fn bake(root: &Path, r: &PlayRequest) -> Option<Result<Vec<u8>, String>> {
     r.file.ends_with(play_link::SCENE_SUFFIX).then(|| {
+        if trino_asset_pipeline::products::wanted_at(root, &r.file) {
+            eprintln!(
+                "[trino] {}: its decals and plants are not shown: list the scene in the \
+                 manifest to bake them",
+                r.file
+            );
+        }
         trino_asset_pipeline::model::bake_scene(&root.join("assets"), &r.file)
             .map_err(|e| format!("the open scene can't be baked: {e}"))
     })

@@ -398,7 +398,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         }
         JobKind::Surface(v) => {
             let src = (i.surface.as_ref()).expect("planned only with surfaces asked for");
-            let shaders = src.shaders(d, v.linear, v.blend);
+            let shaders = src.shaders(d, v.linear, v.blend, v.relief);
             Built::Surface(v, Box::new(src.build(d, &shaders, v, i.float)))
         }
     }

@@ -79,8 +79,16 @@ Grade each **surface**, not each house: the wall by the road is near, its back i
 
 The full tables, with the reasons and the consoles: `references/decisions.md`.
 
-- **Does it break the outline, or cast a shadow you'd miss?** Geometry. Otherwise it is
-  texture or vertex color: Trino has no normal map or parallax today.
+- **Does it break the outline, or cast a shadow you'd miss?** Geometry, or relief edges
+  for a stone or brick surface. Otherwise it is texture or vertex color; the PC and the Web
+  can also take a normal map and `parallax` (ADR 0122).
+- **Flat, hybrid or modeled?** Per surface (#368, ADR 0124):
+
+  | Surface | Choose | How |
+  |---|---|---|
+  | Where nobody looks (backs, tops out of reach, far walls) | flat | texture, normal map |
+  | Where the edge is read against the sky or the ground (corners, wall tops, column sides) | hybrid | flat middle + `relief_edges` on the model (PC, Web) |
+  | Where the player stands against it (door frame, steps, the table) | modeled | real geometry |
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique
   texture is for what the player reads: a sign, a door.
@@ -92,18 +100,20 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | You want | Today | Coming |
 |---|---|---|
 | Several materials on one house | `submeshes = true`: up to 8 parts, **one texture and one draw each** | — |
-| Normal, roughness, occlusion maps | No. Model it, or paint the shade in the color | #365 |
-| Parallax, displaced edges | No. Model the edge | #366, #368 |
-| Layers of plaster over brick | `ModelParams::layers`, up to 3 textures by mask or vertex weight: **game code only**, PC and Web; the consoles draw the base | #188, #367 |
+| Normal, roughness, occlusion maps | `maps:` in a material (PC and Web, ADR 0121). The consoles draw the color; `bake_light` on the color sprite paints the shade in | — |
+| Displaced edges | `relief_edges` on the model: the bake cuts the sharp edges and pushes them in by the material's height (ADR 0124). Thousands of triangles a model: for the edges that are read | — |
+| Parallax | `parallax: (depth_mm: 40)` in a material: depth from the height, PC and Web (ADR 0122). The outline stays straight; the consoles draw it flat | — |
+| Layers of plaster over brick | `layers:` in a material (or `ModelParams::layers` in code), up to 3 textures by mask or vertex weight: PC and Web; the consoles draw the base | #367 |
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
-| Kit parts with sockets, a kit check | No. Prefabs, snapping and your own measures | #370 |
-| Pixels per metre, measured | No. Compute it (`references/stages.md`, stage 5) | #363 |
-| Views of depth, normals, masks, overdraw in the game | Yes: `scene shot --view normals` (`--probe x,y --json` for the values), `TRINO_VIEW` in a window on the PC, the editor's Surface view | ADR 0119 |
-| Grass, ivy, scattered plants, wind | No. Place models by hand | #374 |
-| Terrain | No. A ground mesh from Blender in tiles, `collision = "visual"` (stage 7) | #375 |
-| Lighter copies for distance | `lod`: meshes **you** make, a hard switch; an impostor (`cargo xtask impostor`, no textures) | #376 |
+| Kit parts with sockets, a kit check | `kits/<name>.kit.ron` over prefabs, `snap.<type>` empties: `cargo xtask kit check` and `kit stress`, runs along a path, the editor's Kit tab (ADR 0126) | — |
+| One strip texture for borders | A trim sheet: `assets/trims/<name>.trim.ron`, `tools/blender/trim_tools.py` lays the UVs, `cargo xtask trim check` (ADR 0125) | — |
+| Pixels per metre, measured | `[art] texel_density` in the manifest; `model inspect`, `texture report`, `scene budget`, `kit check` and `scene shot --view density` hold to it (ADR 0120) | — |
+| Views of depth, normals, masks, overdraw, texel density in the game | Yes: `scene shot --view normals` (`--probe x,y --json` for the values; `--view density` for texels per meter against `[art]`), `TRINO_VIEW` in a window on the PC, the editor's Surface view | ADR 0119 |
+| Grass, ivy, scattered plants, wind | `assets/foliage/<name>.foliage.ron` and a scene's `foliage` (`cargo xtask foliage check`, ADR 0130): instances on the PC and the Web, merged patches on the consoles, none on the base N64. The scene player, the editor and `scene shot` draw them, a game draws the blobs itself and sets the wind | #374 |
+| Terrain | No. A ground mesh from Blender in tiles, `collision = "visual"` (stage 7); `tools/blender/ground_tools.py` levels it under a house (`conform`) and lays a road on it (ADR 0131) | #375 |
+| Lighter copies for distance | `lods = { .. }` on the model makes the levels and `lod: Auto` picks them (ADR 0132); a level you make still goes in `lod`. The PC and the Web fade, the consoles switch. An impostor (`cargo xtask impostor`) | — |
 | Far houses merged | No. Draws of one mesh in one state already share a call on the PC and the Web | #378 |
-| Rooms hidden behind a closed door | Cells and portals; a portal has no open or closed, and from outside every room is drawn | #377 |
+| Rooms hidden behind a closed door | Cells and portals: an exterior cell for the street and `Portal(open: false, ..)` (ADR 0133; `scene-authoring`) | — |
 | Sun shadows over a whole street | One map over `shadows.distance` (40 m unless set); planar on the 3DS, blobs on the N64 | #379 |
 
 ## The loop
@@ -161,5 +171,6 @@ One scene, reduced by `platforms` on its entities; never a second scene.
   mirrored.
 - **A beam stayed straight on a wall that bent,** and `model inspect` called it slivers: its
   only vertices were at its ends. What lies on a bent wall is cut as often as the wall.
-- **Two houses from one prefab shared a room's door** (#360): a portal takes the first cell of
-  that name in the scene. Keep portals out of a prefab used twice, or name the cells apart.
+- **Two houses from one prefab shared a room's door** (#360, fixed by ADR 0133): a portal now
+  looks for its cell in its own prefab instance first, and `scene check` warns of a name that
+  fits two. Read that warning.

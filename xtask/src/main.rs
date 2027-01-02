@@ -20,6 +20,7 @@ mod deck;
 mod emulators;
 mod face;
 mod fbgolden;
+mod foliage;
 mod font_assets;
 mod fuzz;
 mod hardware;
@@ -319,6 +320,9 @@ commands:
   impostor bake <name>.. | --all
                        pre-render a model from N yaws into a billboard atlas
                        (PC/3DS RGBA + N64 CI4 within TMEM) + its TIMP table
+  foliage check [file.foliage.ron ..] [--json]
+                       scatter rules (assets/foliage/): parse, ranges and the
+                       models the manifest declares
   particles new <name> --sprite sprites/x | check
   particles inspect <name> [--seconds S] [--seed N] [--json]
                        particle effects as text: validate, and simulate each
@@ -851,6 +855,10 @@ fn main() -> ExitCode {
             }
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             anim::run(&project.root, &rest)
+        }
+        (Some("foliage"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            foliage::run(&project.root, &rest)
         }
         (Some("physics"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

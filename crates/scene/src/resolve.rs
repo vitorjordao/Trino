@@ -478,6 +478,20 @@ impl Resolved {
         self.cells().visible(camera, screen)
     }
 
+    /// The exterior's cell (issue #377), if the scene has one.
+    pub fn exterior_cell(&self) -> Option<u8> {
+        let exterior = |v: VisVolume| v.flags().0 & VisFlags::EXTERIOR != 0;
+        let found = self.items.iter().find(|i| i.vis.is_some_and(exterior));
+        found.map(|i| i.cell)
+    }
+
+    /// Whether the scene's plants (issue #374) are drawn with the cells of
+    /// `visible` ([`visible_cells`](Self::visible_cells)): they grow outdoors
+    /// alone, so they are the exterior's.
+    pub fn plants_seen(&self, visible: u64) -> bool {
+        trino_core::vis::in_view(self.exterior_cell().unwrap_or(NO_CELL), visible)
+    }
+
     /// Which of the [`doors`](Self::doors) `item` is a leaf of: its entity
     /// is tagged `leaf:<the portal's name>`, and the nearest portal of that
     /// name is its door. The engine moves no leaf (a game swings or hides
@@ -680,7 +694,8 @@ fn art_of(
             problems.push(format!("{name}: `proxy` inside another proxy"));
         }
     }
-    if e.foliage.is_some() && ctx.cell != NO_CELL {
+    // (The exterior's cell is outdoors: plants belong there.)
+    if e.foliage.is_some() && ctx.cell != NO_CELL && ctx.exterior != Some(ctx.cell) {
         problems.push(format!("{name}: `foliage` under an interior cell"));
     }
     ctx.out.warnings.extend(problems);

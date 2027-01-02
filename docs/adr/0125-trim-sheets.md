@@ -106,7 +106,8 @@ The model's UVs do not change. Each console takes its own smaller sheet from
 ## Left out
 
 - The shipped materials do not draw the normal map: the sheets' color already has the
-  relief baked softly, and the light would count it twice.
+  relief baked softly, and the light would count it twice. A material that does is lit through
+  it: `xtask/tests/trim_doorway.rs` turns the light around a chamfer.
 - No visual layout editor: a layout is a few lines of text, and `trim template` draws it.
 - The sheet picker does not follow a prefab part whose whole model an instance replaced.
 - No sheet picker on a prefab part whose model has several submeshes: an override holds one

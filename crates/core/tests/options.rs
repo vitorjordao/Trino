@@ -7,7 +7,8 @@ use trino_core::render::{FontId, SpriteId, SpriteParams, TextAlign, TextParams};
 use trino_core::{
     AoSetting, Button, Caps, Color, FrameLimit, GpuClass, GraphicsOptions, InputState, Material,
     ModelId, ModelParams, OptionsEvent, OptionsRow, OptionsStyle, Platform, PresetTable,
-    QualityInfo, QualityPreset, QualitySettings, QualitySource, Rect, Renderer, Transform3, Vec2,
+    QualityInfo, QualityPreset, QualitySettings, QualitySource, Rect, Renderer, SurfaceSetting,
+    Transform3, Vec2,
 };
 
 /// A host that applies the game's requests after the frame, as the PC's
@@ -170,6 +171,21 @@ fn the_page_changes_the_hosts_quality_row_by_row() {
     frame(&mut page, &mut host, Button::DpadRight);
     assert_eq!(host.settings.ao, AoSetting::Off, "High wraps to Off");
 
+    // The surfaces' maps cycle their levels.
+    frame(&mut page, &mut host, Button::DpadDown);
+    assert_eq!(page.row(), OptionsRow::Surface);
+    assert_eq!(page.value(OptionsRow::Surface).as_str(), "Medium");
+    frame(&mut page, &mut host, Button::DpadRight);
+    assert_eq!(host.settings.surface, SurfaceSetting::High);
+    assert_eq!(page.value(OptionsRow::Surface).as_str(), "High");
+    frame(&mut page, &mut host, Button::DpadRight);
+    assert_eq!(
+        host.settings.surface,
+        SurfaceSetting::Off,
+        "High wraps to Off"
+    );
+    assert_eq!(page.value(OptionsRow::Surface).as_str(), "Off");
+
     // Detect again asks the host; Back (or B) closes.
     frame(&mut page, &mut host, Button::DpadDown);
     assert_eq!(page.row(), OptionsRow::Detect);
@@ -214,6 +230,7 @@ fn a_consoles_fixed_quality_offers_nothing_to_change() {
     page.open();
     page.update(&mut console, &InputState::default(), &InputState::default());
     assert_eq!(page.rows(), &OptionsRow::FIXED);
+    assert_eq!(OptionsRow::FIXED, [OptionsRow::Preset, OptionsRow::Back]);
     assert_eq!(page.value(OptionsRow::Preset).as_str(), "Low (fixed)");
     assert!(page.info_lines().is_none());
     assert_eq!(
@@ -270,8 +287,8 @@ fn the_page_draws_its_rows_values_and_info_in_a_panel() {
     page.update(&mut host, &InputState::default(), &InputState::default());
     page.draw(&mut r, FontId(1), Vec2::new(40.0, 30.0), &style);
     let size = page.size(&style);
-    // The title, 8 rows and 2 info lines, one line of padding.
-    assert_eq!(size, Vec2::new(260.0, 12.0 * 12.0));
+    // The title, 9 rows and 2 info lines, one line of padding.
+    assert_eq!(size, Vec2::new(260.0, 12.0 * 13.0));
     assert_eq!(
         r.rects[0],
         (Rect::new(40.0, 30.0, size.x, size.y), style.panel)

@@ -9,13 +9,19 @@
 //! are not touched, and nothing here exists before the first surface is drawn
 //! (or `PrecompileRequest::with_surfaces`).
 //!
+//! A surface with a parallax (issue #366, ADR 0122) marches the view ray
+//! there too, and has entries that write the depth it shows (`*_depth`).
+//! The march is in those surfaces' modules alone ([`Relief`]): a shader pays
+//! the registers of all it links, taken or not, and it cost every mapped
+//! surface of a street 2 ms a frame.
+//!
 //! A draw names its surface where others name their layers (`TexKey::layers`),
 //! so what is recorded per triangle stays what it was: a segment or a mesh
 //! call whose texture key is a surface's takes these pipelines and the group
 //! with the maps. Only a draw lit per pixel does; any other keeps the
 //! surface's layers and the pipelines of the plain draws.
 
-use trino_core::surface_set::NO_MAP;
+use trino_core::surface_set::{NO_MAP, Parallax};
 use trino_core::{SpriteId, Surface, SurfaceLayers, SurfaceSetting};
 
 use super::blend::module;
@@ -45,18 +51,99 @@ const BASE: &str = "let base = textureSample(t_sprite, s_sprite, in.uv);";
 const LAYERED: &str = "let surf = layered(in.uv, base, in.weights, in.world);";
 const RELIEF: &str = "layer_relief(in.normal, in.world, surf.w)";
 
+/// The base tier's sun highlight, and in the relief's own shadow (`surf_sun`).
+const SUN_SHINE: &str = "* (1.0 - (*lset).sun_dir.w) * shine;";
+const SUN_SHINE_SHADOWED: &str = "* (1.0 - (*lset).sun_dir.w) * shine * surf_sun;";
+
+/// `source` without the march: the lines between each `//#march` and its
+/// `//#end` (each alone on its line, any number of blocks) are cut, so no
+/// entry reaches a function of it. What they would have set stays as declared
+/// (a surface read where the pixel is), so only code that is dead without a
+/// parallax goes between them.
+fn without_march(source: String) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut inside = false;
+    for line in source.lines() {
+        match line.trim() {
+            "//#march" => {
+                assert!(!inside, "a //#march inside another");
+                inside = true;
+            }
+            "//#end" => {
+                assert!(inside, "an //#end without its //#march");
+                inside = false;
+            }
+            code => {
+                assert!(
+                    !code.contains("//#"),
+                    "not a marker alone on its line: {code}"
+                );
+                if !inside {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    assert!(!inside, "a //#march without its //#end");
+    out
+}
+
+/// The entries that write depth: those that write it at all.
+pub(crate) const DEPTH_SUFFIX: &str = "_depth";
+
+/// `source` with, beside each of `entries`, one that returns the depth of
+/// the point it shows too (`surf_depth`).
+fn with_depth(source: String, entries: &[&str]) -> String {
+    let mut added = String::new();
+    for name in entries {
+        let head = format!("@fragment\nfn {name}(");
+        let start = source
+            .find(&head)
+            .unwrap_or_else(|| panic!("no entry {name}"))
+            + head.len();
+        let open = start
+            + source[start..]
+                .find(") -> @location(0) vec4<f32> {")
+                .expect("a color");
+        let body = open + source[open..].find('{').expect("a body");
+        let end = body + source[body..].find("\n}\n").expect("the entry's end");
+        let args = &source[start..open];
+        let arg = args.split(':').next().unwrap_or_default().trim();
+        added += &format!(
+            "\nfn {name}_flat({args}) -> vec4<f32> {}\n}}\n\
+             @fragment\nfn {name}{DEPTH_SUFFIX}({args}) -> SurfOut {{\n    \
+             let color = {name}_flat({arg});\n    \
+             return SurfOut(color, surf_depth({arg}.clip.z));\n}}\n",
+            &source[body..end],
+        );
+    }
+    source + &added
+}
+
 /// The linear tier's fragment over the maps.
 fn linear_patched(source: &str) -> String {
     patched(
         source,
         "linear_color",
         &[
+            // Before the lamps: their maps are asked about the point shown
+            // ([`surf_lit_at`] takes it to the face the light crosses).
             (
-                BASE,
+                "var lamps_seen = 0xffffffffu;",
                 "let lit_by = lin_bits(in.glow.w) & 31u;
     let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, lin_sets.sets[lit_by].eye.xyz, lin_sets.sets[lit_by].to_sun.xyz);
-    let base = sp.base;",
+    var lamps_seen = 0xffffffffu;",
             ),
+            (
+                "lamp_visible(0u, in.world, g)",
+                "lamp_visible(0u, surf_lit_at(sp.world, lamp_maps.lamps[0].pos.xyz - sp.world), g)",
+            ),
+            (
+                "lamp_visible(1u, in.world, g)",
+                "lamp_visible(1u, surf_lit_at(sp.world, lamp_maps.lamps[1].pos.xyz - sp.world), g)",
+            ),
+            (BASE, "let base = sp.base;"),
             (
                 "textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0))",
                 "surf_detail(sp.uv, in.uv, detail_scale)",
@@ -74,7 +161,7 @@ fn linear_patched(source: &str) -> String {
             ("var visible = 1.0;", "var visible = sp.self_shadow;"),
             (
                 "visible = sun_visible(in.world, g,",
-                "visible *= sun_visible(sp.world, g,",
+                "visible *= sun_visible(surf_lit_at(sp.world, (*l).to_sun.xyz), g,",
             ),
             (
                 "var rgb = emissive + albedo * lin_ambient(s, n) * given;",
@@ -140,13 +227,14 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
                 "max(in.params.x, wet * 0.9)",
                 "max(surf_or(surf_shine.x, in.params.x), wet * 0.9)",
             ),
+            (SUN_SHINE, SUN_SHINE_SHADOWED),
         ],
     ) + WGSL
 }
 
 /// The GPU T&L path's module in the base tier.
 pub(crate) fn mesh_base_wgsl() -> String {
-    patched(
+    let lit = patched(
         gpu_tnl::MESH_WGSL,
         "mesh_lit_color",
         &[
@@ -181,8 +269,11 @@ pub(crate) fn mesh_base_wgsl() -> String {
                 "max(in.params.x, wet * 0.9)",
                 "max(surf_or(sp.gloss, in.params.x), wet * 0.9)",
             ),
+            // The relief's shadow is over the sun's highlight too.
+            (SUN_SHINE, SUN_SHINE_SHADOWED),
         ],
-    ) + WGSL
+    );
+    lit + WGSL
 }
 
 fn with_lamps(source: String, lamps: bool) -> String {
@@ -220,6 +311,8 @@ pub(super) struct SurfUniform {
 const NORMAL: u32 = 1;
 const ORM: u32 = 2;
 const HEIGHT: u32 = 4;
+const PARALLAX: u32 = 8;
+const SHADOW: u32 = 16;
 
 impl SurfUniform {
     pub(super) const SIZE: u64 = core::mem::size_of::<SurfUniform>() as u64;
@@ -235,18 +328,31 @@ impl SurfUniform {
     ) -> SurfUniform {
         let m = &surface.maps;
         let there = |id: SpriteId| id != NO_MAP && size(id).is_some();
+        // A parallax marches the layers' heights, or the map's.
+        let march = surface.parallax.filter(|p| {
+            p.depth_mm > 0 && level != SurfaceSetting::Off && (layers.is_some() || there(m.height))
+        });
         // One relief at a time: the layers' blended height stands for the
         // whole surface, and a normal map holds its height's slopes already.
+        // A marched height tilts the light by the depth it is marched by.
         let span = match layers {
             Some(l) => l.relief(),
             None if m.normal != NO_MAP => 0.0,
+            None if let Some(p) = march => p.depth(),
             None if there(m.height) => m.relief(),
             None => 0.0,
         };
         let reads_height = layers.is_none() && span > 0.0;
+        let shades = march.is_some_and(|p| p.casts_shadow() && level == SurfaceSetting::High);
         let maps = NORMAL * there(m.normal) as u32
             + ORM * there(m.orm) as u32
-            + HEIGHT * reads_height as u32;
+            + HEIGHT * reads_height as u32
+            + PARALLAX * march.is_some() as u32
+            + SHADOW * shades as u32;
+        let (depth, fade, steps) = march.map_or((0.0, (0.0, 1.0), 0), |p| {
+            let steps = p.steps.clamp(Parallax::MIN_STEPS, Parallax::MAX_STEPS);
+            (p.depth(), p.fade(), steps)
+        });
         let height = size(m.height).unwrap_or((1, 1));
         SurfUniform {
             head: [
@@ -255,8 +361,13 @@ impl SurfUniform {
                 m.metal as f32 / 255.0,
                 maps as f32,
             ],
-            relief: [span, 0.0, 0.0, 0.0],
-            march: [0.0, 0.0, level.level() as f32, 0.0],
+            relief: [span, depth, fade.0, 1.0 / (fade.1 - fade.0).max(1e-3)],
+            march: [
+                steps as f32,
+                Parallax::SHADOW_STEPS as f32,
+                level.level() as f32,
+                0.0,
+            ],
             size: [height.0 as f32, height.1 as f32, 0.0, 0.0],
             a3: [0.0; 4],
             b3: [0.0; 4],
@@ -316,13 +427,35 @@ pub(crate) struct Variant {
     pub hdr: bool,
     /// 4× MSAA.
     pub ms: bool,
+    pub relief: Relief,
+}
+
+/// How a surface's pipelines read its height (ADR 0122): what the surface
+/// doesn't use is not in its shader.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Relief {
+    /// No parallax: read at the pixel, and nothing of the march in the module.
+    Flat,
+    /// The view ray is marched to where it meets the height.
+    March,
+    /// Marched, and writing the depth of what it shows (`write_depth`).
+    Depth,
+}
+
+impl Relief {
+    pub(crate) const ALL: [Relief; 3] = [Relief::Flat, Relief::March, Relief::Depth];
+
+    /// Whether its module has the march.
+    fn marches(self) -> bool {
+        self != Relief::Flat
+    }
 }
 
 /// The base tier, and the linear one's rungs without and with the lamps.
 const TIERS: usize = 1 + 2 * Terms::COUNT;
 
 impl Variant {
-    pub(crate) const COUNT: usize = TIERS * 8;
+    pub(crate) const COUNT: usize = TIERS * 24;
 
     fn tier(linear: Option<(Terms, bool)>) -> usize {
         match linear {
@@ -332,7 +465,8 @@ impl Variant {
     }
 
     pub(crate) fn slot(self) -> usize {
-        Self::tier(self.linear) * 8
+        Self::tier(self.linear) * 24
+            + self.relief as usize * 8
             + self.blend as usize * 4
             + self.hdr as usize * 2
             + self.ms as usize
@@ -341,12 +475,13 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            linear: (i / 8)
+            linear: (i / 24)
                 .checked_sub(1)
                 .map(|t| (Terms::ALL[t / 2], t % 2 == 1)),
             blend: i & 4 != 0,
             hdr: i & 2 != 0,
             ms: i & 1 != 0,
+            relief: Relief::ALL[(i / 8) % 3],
         })
     }
 
@@ -394,6 +529,40 @@ pub(crate) struct SurfaceSource {
     linear: Option<[wgpu::PipelineLayout; 2]>,
 }
 
+/// The CPU path's module and the GPU path's. Only a parallax's `relief` has
+/// the march and the entries that write depth.
+fn surface_wgsl(
+    webgl2: bool,
+    linear: Option<(Terms, bool)>,
+    blend: bool,
+    relief: Relief,
+) -> [String; 2] {
+    let sources = match linear {
+        None => [tri_base_wgsl(webgl2), mesh_base_wgsl()],
+        Some((terms, lamps)) => [
+            tri_linear_wgsl(webgl2, terms, lamps),
+            mesh_linear_wgsl(terms, lamps),
+        ],
+    };
+    let sources = if blend {
+        sources.map(|s| super::blend::twin(&s))
+    } else {
+        sources
+    };
+    if !relief.marches() {
+        return sources.map(without_march);
+    }
+    // (After the twin: the depth entries return what the entries do.)
+    let [tri, mesh] = sources;
+    match linear {
+        None => [
+            with_depth(tri, &["fs_tri_lit", "fs_tri_lit_cut"]),
+            with_depth(mesh, &["fs_mesh_lit", "fs_mesh_lit_cut"]),
+        ],
+        Some(_) => [tri, mesh].map(|s| with_depth(s, &["fs_linear", "fs_linear_cut"])),
+    }
+}
+
 /// `groups`: the globals', the textures' and the lights' layouts.
 fn layouts(
     device: &wgpu::Device,
@@ -432,29 +601,14 @@ impl SurfaceSource {
         }
     }
 
-    /// The CPU path's module and the GPU path's.
-    fn wgsl(&self, linear: Option<(Terms, bool)>, blend: bool) -> [String; 2] {
-        let sources = match linear {
-            None => [tri_base_wgsl(self.webgl2), mesh_base_wgsl()],
-            Some((terms, lamps)) => [
-                tri_linear_wgsl(self.webgl2, terms, lamps),
-                mesh_linear_wgsl(terms, lamps),
-            ],
-        };
-        if blend {
-            sources.map(|s| super::blend::twin(&s))
-        } else {
-            sources
-        }
-    }
-
     pub(crate) fn shaders(
         &self,
         device: &wgpu::Device,
         linear: Option<(Terms, bool)>,
         blend: bool,
+        relief: Relief,
     ) -> [wgpu::ShaderModule; 2] {
-        let [tri, mesh] = self.wgsl(linear, blend);
+        let [tri, mesh] = surface_wgsl(self.webgl2, linear, blend, relief);
         [
             module(device, "surface_tri.wgsl", tri),
             module(device, "surface_mesh.wgsl", mesh),
@@ -469,7 +623,7 @@ impl SurfaceSource {
         float: wgpu::TextureFormat,
     ) -> SurfacePipes {
         let (format, samples) = (v.format(float), v.samples());
-        let ([tri_layout, mesh_layout], (vs_tri, fs_tri), (vs_mesh, fs_mesh)) = match v.linear {
+        let ([tri_layout, mesh_layout], (vs_tri, mut fs_tri), (vs_mesh, fs_mesh)) = match v.linear {
             None => (
                 &self.base,
                 (
@@ -490,13 +644,29 @@ impl SurfaceSource {
                 )
             }
         };
+        // The draws that write depth: the opaque and the cut ones.
+        let depth = v.relief == Relief::Depth;
+        let deep: Option<[&'static str; 2]> = depth.then_some(match v.linear {
+            None => ["fs_mesh_lit_depth", "fs_mesh_lit_cut_depth"],
+            Some(_) => ["fs_linear_depth", "fs_linear_cut_depth"],
+        });
+        if depth && v.linear.is_none() {
+            fs_tri = ["fs_tri_lit_depth", "fs_tri_lit_cut_depth", "fs_tri_lit_mul"];
+        } else if depth {
+            fs_tri = ["fs_linear_depth", "fs_linear_cut_depth", "fs_linear_mul"];
+        }
+        // (A blended draw writes none.)
+        let flat = match v.linear {
+            None => "fs_tri_lit",
+            Some(_) => "fs_linear",
+        };
         let (dev, layout, shader) = (device.clone(), tri_layout.clone(), tri_shader.clone());
         let tri = Family::new(move |i| {
             let alpha = wgpu::BlendState::ALPHA_BLENDING;
             let (fs, write, blend) = [
                 (fs_tri[0], true, alpha),
-                (fs_tri[0], false, alpha),
-                (fs_tri[0], false, super::ADDITIVE),
+                (flat, false, alpha),
+                (flat, false, super::ADDITIVE),
                 (fs_tri[1], true, alpha),
                 (fs_tri[2], false, super::MULTIPLY),
             ][i];
@@ -516,6 +686,7 @@ impl SurfaceSource {
             mesh_layout,
             mesh_shader,
             (vs_mesh, fs_mesh),
+            deep,
             samples,
             format,
         );
@@ -528,8 +699,9 @@ pub(super) struct SurfaceGpu {
     /// The layout of a surface's textures ([`surf_bgl`]).
     pub bgl: wgpu::BindGroupLayout,
     source: SurfaceSource,
-    /// By tier, then plain or returning linear color.
-    shaders: [[Option<[wgpu::ShaderModule; 2]>; 2]; TIERS],
+    /// By tier, then plain or returning linear color, then without or with
+    /// the march.
+    shaders: [[[Option<[wgpu::ShaderModule; 2]>; 2]; 2]; TIERS],
     pipes: [Option<SurfacePipes>; Variant::COUNT],
 }
 
@@ -573,8 +745,9 @@ impl SurfaceGpu {
         if self.pipes(v).is_some() {
             return;
         }
-        let shaders = self.shaders[Variant::tier(v.linear)][v.blend as usize]
-            .get_or_insert_with(|| self.source.shaders(device, v.linear, v.blend));
+        let slot = &mut self.shaders[Variant::tier(v.linear)][v.blend as usize];
+        let shaders = slot[v.relief.marches() as usize]
+            .get_or_insert_with(|| self.source.shaders(device, v.linear, v.blend, v.relief));
         self.pipes[v.slot()] = Some(self.source.build(device, shaders, v, float));
     }
 
@@ -625,6 +798,11 @@ mod tests {
                 ));
             }
         }
+        let flat: Vec<_> = all
+            .iter()
+            .map(|(name, s)| (format!("{name}, no march"), without_march(s.clone())))
+            .collect();
+        all.extend(flat);
         all
     }
 
@@ -652,6 +830,91 @@ mod tests {
                 .filter(|l| !l.contains("t_scene_depth"))
                 .count();
             assert!(count <= 16, "{name}: {count} textures");
+        }
+    }
+
+    /// What a surface doesn't use is not in its shader: a module without a
+    /// parallax links no function of the march and writes no depth.
+    #[test]
+    fn a_surface_without_parallax_links_no_march() {
+        use naga::compact::{KeepUnused, compact};
+        // The march's functions: all of the parallax's part of surface.wgsl.
+        let part = WGSL
+            .split_once("// --- parallax ---")
+            .expect("its header")
+            .1;
+        let part = part
+            .split_once("fn surf_pixel(")
+            .expect("what follows it")
+            .0;
+        let march_fns: Vec<&str> = part
+            .lines()
+            .filter_map(|l| Some(l.strip_prefix("fn ")?.split_once('(')?.0))
+            .collect();
+        for name in [
+            "surf_march",
+            "surf_parallax",
+            "surf_height_at",
+            "surf_depth",
+        ] {
+            assert!(march_fns.contains(&name), "{march_fns:?}");
+        }
+        // The functions of `source` some entry point reaches.
+        let linked = |source: &str| -> Vec<String> {
+            let mut module = naga::front::wgsl::parse_str(source).expect("wgsl");
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .expect("a valid module");
+            compact(&mut module, KeepUnused::No);
+            let names = module.functions.iter().filter_map(|f| f.1.name.clone());
+            names.collect()
+        };
+        let mut tiers = vec![None];
+        tiers.extend(Terms::ALL.map(|t| Some((t, false))));
+        tiers.extend(Terms::ALL.map(|t| Some((t, true))));
+        for webgl2 in [false, true] {
+            for (linear, blend) in tiers.iter().flat_map(|&t| [(t, false), (t, true)]) {
+                for source in surface_wgsl(webgl2, linear, blend, Relief::Flat) {
+                    let there = linked(&source);
+                    assert!(there.iter().any(|f| f == "surf_pixel"), "{there:?}");
+                    let march: Vec<_> = there
+                        .iter()
+                        .filter(|f| march_fns.contains(&f.as_str()))
+                        .collect();
+                    assert!(march.is_empty(), "{linear:?} {blend}: {march:?}");
+                }
+                // (The names above are the march's: a parallax links them.)
+                for relief in [Relief::March, Relief::Depth] {
+                    for source in surface_wgsl(webgl2, linear, blend, relief) {
+                        let there = linked(&source);
+                        for f in &march_fns {
+                            assert!(there.iter().any(|g| g == f), "{linear:?} {blend}: no {f}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_march_is_cut_between_its_markers_alone() {
+        let cut = |s: &str| without_march(s.to_string());
+        assert_eq!(cut("a\nb\n"), "a\nb\n");
+        assert_eq!(
+            cut("a\n  //#march\nb\n  //#end\nc\n//#march\nd\n//#end\n"),
+            "a\nc\n"
+        );
+        for bad in [
+            "//#march\n//#march\n//#end\n//#end\n",
+            "//#march\na\n",
+            "a\n//#end\n",
+            "a //#march\nb\n//#end\n",
+            "//#marsh\n",
+        ] {
+            assert!(std::panic::catch_unwind(|| cut(bad)).is_err(), "{bad:?}");
         }
     }
 

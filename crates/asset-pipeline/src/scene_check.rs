@@ -10,7 +10,7 @@ use trino_scene::level::real_file;
 use trino_scene::prefab::Prefab;
 use trino_scene::props::KindTypes;
 use trino_scene::{
-    Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
+    Entity, Library, MapsDef, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
 use crate::products::{MeshSource, SourceMeshes};
@@ -449,7 +449,6 @@ impl<'a> Checker<'a> {
             });
         };
         let mut project = |message: String| say(Level::Error, message);
-        lib.errors.iter().cloned().for_each(&mut project);
         // A project may have no manifest yet; one that doesn't load is an
         // error (every check below that needs it would pass unseen).
         let path = root.join("assets/manifest.toml");
@@ -462,6 +461,10 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        lib.errors.iter().cloned().for_each(&mut project);
+        relief_problems(root, lib, manifest.as_ref())
+            .into_iter()
+            .for_each(&mut project);
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
             model_map_problems(root, m)
@@ -844,6 +847,7 @@ impl<'a> Checker<'a> {
             }
         }
         floating(lib, &r, &mut found);
+        plant_problems(self.root, lib, &r, &mut found);
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -863,6 +867,34 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// A `relief_mm` beside a normal map that no model's `relief_edges` reads
+/// (issue #368): it does nothing.
+fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> Vec<String> {
+    // A manifest that does not load says so itself, and then nobody knows
+    // which materials a strip reads.
+    let Some(manifest) = manifest else {
+        return Vec::new();
+    };
+    let read = |logical: &str| {
+        manifest.models.values().any(|d| {
+            let edges = d.relief_edges.as_ref();
+            edges.is_some_and(|r| {
+                Library::material_file(root, &r.material) == Library::material_file(root, logical)
+            })
+        })
+    };
+    lib.materials
+        .iter()
+        .filter(|(logical, def)| {
+            def.maps.as_ref().is_some_and(MapsDef::relief_beside_normal) && !read(logical)
+        })
+        .map(|(logical, _)| {
+            let file = Library::material_file(root, logical);
+            format!("{}: {}", file.display(), MapsDef::RELIEF_BESIDE_NORMAL)
+        })
+        .collect()
 }
 
 /// The shell of a house with an interior (issue #377, ADR 0133), checked in
@@ -1126,8 +1158,8 @@ pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
     out
 }
 
-/// Materials whose maps the project's consoles leave out, and whose texture
-/// does not have their shade either.
+/// What the project's consoles leave out of materials: maps whose shade the
+/// texture does not have either, and parallax.
 fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
     // (Without the list a project is made for the PC and both consoles. The
     // engine's own folder has no file, and ships nothing.)
@@ -1141,6 +1173,11 @@ fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<Str
     }
     let mut out = Vec::new();
     for (logical, def) in &lib.materials {
+        if def.parallax.is_some() {
+            out.push(format!(
+                "{logical}: the consoles draw its surface flat, without the parallax"
+            ));
+        }
         let maps = def.maps.iter().flat_map(|m| m.slots());
         if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
             continue;
@@ -1303,6 +1340,26 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
                 item.name
             );
             found.error(Some(&item.owner), message);
+        }
+    }
+}
+
+/// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
+/// answers to: a warning. (Rules that don't load are the products' to say.)
+fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    for item in &r.items {
+        let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
+            continue;
+        };
+        let rules = trino_scene::foliage::rules_path(&def.rules)
+            .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+            .and_then(|text| trino_scene::foliage::FoliageRules::from_ron(&text).ok());
+        let Some(rules) = rules else {
+            continue;
+        };
+        for said in crate::products::foliage::unmatched_keep_off(&rules, r, lib) {
+            let message = format!("{}: {said}", item.name);
+            found.say(Level::Warning, Some(item.owner.clone()), message);
         }
     }
 }

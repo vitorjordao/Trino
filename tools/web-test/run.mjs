@@ -579,6 +579,64 @@ const engines = { chromium, firefox, webkit };
 // at 640x360 (issue #310, ADR 0137), which raised its ceiling from 27.6 MB.
 const GPU_CEILING = { webgl2: 24_600_000, webgpu: 28_500_000 };
 
+function launch(run) {
+  return engines[run.browser].launch({
+    // Headless Firefox on a GPU-less Linux has no WebGL at all ("Exhausted
+    // GL driver options"); headed under Xvfb it gets Mesa's llvmpipe. CI
+    // sets TRINO_WEB_FIREFOX_HEADED=1 and runs the harness in xvfb-run.
+    headless: !headed && !(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX_HEADED === "1"),
+    // Chromium: audio waits for a gesture, as on a real page.
+    args: run.browser === "chromium" ? [...run.args, "--autoplay-policy=user-gesture-required"] : [],
+    channel: run.channel,
+    // TRINO_WEB_FIREFOX=/usr/bin/firefox: the system's own Firefox over
+    // WebDriver BiDi, where Playwright's build of it isn't installed.
+    ...(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX
+      ? { channel: "moz-firefox", executablePath: process.env.TRINO_WEB_FIREFOX }
+      : {}),
+    firefoxUserPrefs:
+      run.browser === "firefox"
+        ? { "webgl.force-enabled": true, "media.autoplay.default": 1 }
+        : undefined,
+  });
+}
+
+// WebGPU compiles the linear light's pipelines in software for minutes, one at
+// a time: a second browser runs that part of the self-test (`?part=linear`,
+// `BlendWarm` and the frames it must cover) while the first runs the rest.
+async function linearPart(run, dir) {
+  const r = { pass: false };
+  const log = [];
+  const steps = stepTimes();
+  const started = Date.now();
+  let browser;
+  try {
+    browser = await launch(run);
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    page.on("console", (m) => {
+      log.push(`[${m.type()}] ${m.text()}`);
+      steps.mark(m.text());
+    });
+    page.on("pageerror", (e) => log.push(`[pageerror] ${e.message}`));
+    await page.goto(`${base}?selftest&part=linear&backend=${run.backend}&size=640x480`);
+    await page.waitForFunction(() => globalThis.__trino && globalThis.__trino.done, null, {
+      timeout: timeoutMs,
+      polling: 500,
+    });
+    const state = await page.evaluate(() => globalThis.__trino);
+    r.pass = state.pass;
+    r.error = state.error;
+  } catch (e) {
+    r.error = String(e && e.message ? e.message : e).split("\n")[0];
+  } finally {
+    if (browser) await browser.close();
+  }
+  r.ms = Date.now() - started;
+  fs.writeFileSync(path.join(dir, "console-linear.log"), log.join("\n") + "\n");
+  r.steps = steps.seconds();
+  return r;
+}
+
 fs.mkdirSync(out, { recursive: true });
 const results = { url: base, runs: [] };
 
@@ -589,26 +647,11 @@ for (const run of plan) {
   const r = { name: run.name, browser: run.browser, backend: run.backend, pass: false };
   const log = [];
   const steps = stepTimes();
+  const split = run.backend === "webgpu" && !smoke && !page_query;
+  const linear = split ? linearPart(run, dir) : null;
   let browser;
   try {
-    browser = await engines[run.browser].launch({
-      // Headless Firefox on a GPU-less Linux has no WebGL at all ("Exhausted
-      // GL driver options"); headed under Xvfb it gets Mesa's llvmpipe. CI
-      // sets TRINO_WEB_FIREFOX_HEADED=1 and runs the harness in xvfb-run.
-      headless: !headed && !(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX_HEADED === "1"),
-      // Chromium: audio waits for a gesture, as on a real page.
-      args: run.browser === "chromium" ? [...run.args, "--autoplay-policy=user-gesture-required"] : [],
-      channel: run.channel,
-      // TRINO_WEB_FIREFOX=/usr/bin/firefox: the system's own Firefox over
-      // WebDriver BiDi, where Playwright's build of it isn't installed.
-      ...(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX
-        ? { channel: "moz-firefox", executablePath: process.env.TRINO_WEB_FIREFOX }
-        : {}),
-      firefoxUserPrefs:
-        run.browser === "firefox"
-          ? { "webgl.force-enabled": true, "media.autoplay.default": 1 }
-          : undefined,
-    });
+    browser = await launch(run);
     r.version = browser.version();
     const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
@@ -661,7 +704,7 @@ for (const run of plan) {
     }
 
     // 1) The self-test.
-    const first = smoke ? "?frames=120" : "?selftest";
+    const first = smoke ? "?frames=120" : split ? "?selftest&part=main" : "?selftest";
     await page.goto(`${base}${first}&backend=${run.backend}&size=640x480`);
     if (!smoke) {
       // The gesture that lets audio run (`audio codecs` waits for it).
@@ -731,6 +774,7 @@ for (const run of plan) {
       }
     }
 
+    steps.mark("TRINO_STEP:harness loading");
     if (r.pass) {
       const log = await page.evaluate(() => globalThis.__loading);
       const first = log.slice(0, log.findIndex((l) => l.phase === "ready") + 1 || undefined);
@@ -758,6 +802,7 @@ for (const run of plan) {
       }
     }
 
+    steps.mark("TRINO_STEP:harness noblocks");
     if (r.pass && run.noblocks) {
       const bad = noblocksBad(log);
       if (!smoke) {
@@ -776,6 +821,7 @@ for (const run of plan) {
       // The save's A/B slots (issue #68: `<key>.a`, `<key>.b`).
       const slots = () =>
         ["a", "b"].map((s) => localStorage.getItem(`trino-save:selftest.${s}`)).join("|");
+      steps.mark("TRINO_STEP:harness save reload");
       const saved = await page.evaluate(slots);
       const game = smoke ? "" : "game=castle64&";
       await page.goto(`${base}?${game}backend=${run.backend}&size=640x480`);
@@ -791,6 +837,7 @@ for (const run of plan) {
       r.save_persisted = smoke || (saved !== "|" && written < 2);
       r.save_on_leaving = smoke || written === 1;
 
+      steps.mark("TRINO_STEP:harness audio, input, focus");
       // 3) Audio: suspended until a gesture, running after a click.
       r.audio_before = await page.evaluate(() => globalThis.__trino.info.audio);
       await page.click("canvas", { position: { x: 320, y: 240 } });
@@ -938,6 +985,7 @@ for (const run of plan) {
         extra.push(`frame time: ${JSON.stringify(await history(page, "long_frame"))}`);
       }
 
+      steps.mark("TRINO_STEP:harness frame check");
       // 6) The focus of a game in another page's frame.
       // Playwright sends no touch to the system's own Firefox (its WebDriver
       // BiDi `touchscreen.tap` does nothing, on any page): there the finger is
@@ -949,6 +997,7 @@ for (const run of plan) {
       }
       extra.push(...(await frameCheck(browser, `${base}?${game}backend=${run.backend}`, fingers)));
 
+      steps.mark("TRINO_STEP:harness touch check");
       // 7) Several fingers at once.
       if (run.browser !== "firefox") {
         const touch = await touchCheck(browser, run, `${base}?${game}backend=${run.backend}`);
@@ -956,6 +1005,7 @@ for (const run of plan) {
         if (touch.bad.length) extra.push(`touch: ${touch.bad.join(", ")} (${touch.log.join(" | ")})`);
       }
 
+      steps.mark("TRINO_STEP:harness memory checks");
       // 8) A GPU with little memory, or none left (issue #287). Not in WebKit.
       if (!smoke && run.browser !== "webkit") {
         const at = `${base}?game=castle64&quality=high&backend=${run.backend}`;
@@ -984,6 +1034,12 @@ for (const run of plan) {
   } finally {
     if (browser) await browser.close();
   }
+  const main = (Date.now() - started) / 1000;
+  const part = linear && (await linear);
+  if (part && !part.pass && !r.skipped) {
+    r.pass = false;
+    r.error = [r.error, `linear part: ${part.error}`].filter(Boolean).join("; ");
+  }
   r.ms = Date.now() - started;
   fs.writeFileSync(path.join(dir, "console.log"), log.join("\n") + "\n");
   r.steps = steps.seconds();
@@ -993,6 +1049,11 @@ for (const run of plan) {
     (r.error ? ` · ${r.error}` : ""));
   const slow = Object.entries(r.steps).slice(0, 10).map(([name, t]) => `${name} ${t} s`);
   if (slow.length) console.log(`[web-test] ${run.name}: slowest steps: ${slow.join(", ")}`);
+  if (part) {
+    const its = Object.entries(part.steps).slice(0, 5).map(([name, t]) => `${name} ${t} s`);
+    console.log(`[web-test] ${run.name}: ${main.toFixed(1)} s the main page, ${(part.ms / 1000).toFixed(1)} s beside it the linear part: ${its.join(", ")}`);
+    r.linear = part;
+  }
   if (r.audio_codecs) console.log(`[web-test] ${run.name}: ${r.audio_codecs}`);
   for (const l of r.audio_lines || []) console.log(`[web-test] ${run.name}: ${l}`);
   results.runs.push(r);

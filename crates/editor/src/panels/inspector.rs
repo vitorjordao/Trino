@@ -1019,6 +1019,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.glow = None;
     }
 
+    // Foliage (issue #374).
+    let mut remove_foliage = false;
+    if let Some(f) = &mut e.foliage {
+        theme::component(ui, "c-foliage", icon::PLANT, c::TRIGGER, "Foliage", |ui| {
+            remove_foliage = foliage_component(ui, f, &app.project.root, &model_names, &marks)
+        });
+    }
+    if remove_foliage {
+        e.foliage = None;
+    }
+
     // Light (issue #176).
     let mut remove_light = false;
     if let Some(l) = &mut e.light {
@@ -1389,6 +1400,20 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()
                 {
                     e.glow = Some(trino_scene::GlowComponent::default());
+                }
+                if !fixed
+                    && e.foliage.is_none()
+                    && ui
+                        .button(format!("{}  Foliage", icon::PLANT))
+                        .on_hover_text("Plants scattered over an area, from a rules file")
+                        .clicked()
+                {
+                    e.foliage = Some(trino_scene::art::FoliageDef {
+                        rules: "foliage/lawn".into(),
+                        area: trino_scene::art::FoliageArea::Box(crate::multi::FOLIAGE_BOX),
+                        density: 1.0,
+                        seed: None,
+                    });
                 }
                 if e.light.is_none()
                     && ui
@@ -2266,6 +2291,7 @@ pub(crate) fn material_editor_on(
     }
     changed |= super::surface::maps_editor(ui, def, textures);
     changed |= super::surface::layers_editor(ui, &mut def.layers, textures);
+    changed |= super::surface::parallax_editor(ui, def);
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);
@@ -2714,6 +2740,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     ];
     let mut proxy = m.proxy.clone();
     let baked_ao = m.ao.clone();
+    let (relief, relief_triangles) = (m.relief.clone(), m.relief_triangles);
     let level = m.lod.clone();
     let grading = m.grading.clone();
 
@@ -2794,6 +2821,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     crate::panels::impostor::section(app, ui, logical, tris, verts);
     crate::panels::levels::section(app, ui, &name);
     baked_ao_section(app, ui, &name, baked_ao.as_ref());
+    relief_section(app, ui, &name, relief.as_ref(), relief_triangles);
 
     if let Some(p) = &mut proxy {
         theme::component(
@@ -2916,6 +2944,176 @@ fn baked_ao_section(
             if let Some(b) = baked {
                 ui.label(
                     RichText::new(format!("Baked: ao = {}", b.to_toml()))
+                        .monospace()
+                        .size(11.0)
+                        .color(c::TEXT_WEAK),
+                );
+            }
+            ui.data_mut(|d| d.insert_temp(id, draft));
+        },
+    );
+}
+
+/// Model › Relief edges: the manifest's `relief_edges` for this model. The
+/// bake cuts a strip along its sharp edges and pushes it in by a material's
+/// height, so the outline breaks where the light looks.
+fn relief_section(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    name: &str,
+    set: Option<&trino_asset_pipeline::relief::ReliefEdgesDecl>,
+    triangles: usize,
+) {
+    use trino_asset_pipeline::Platform;
+    use trino_asset_pipeline::manifest::PerPlatform;
+    use trino_asset_pipeline::relief::{DIVISIONS_MAX, ReliefEdgesDecl, ReliefLock, WIDTH_MAX};
+    // The materials with a height of their own.
+    let stones: Vec<String> = app
+        .lib
+        .materials
+        .iter()
+        .filter(|(_, m)| m.maps.as_ref().is_some_and(|m| !m.height.is_empty()))
+        .map(|(n, _)| n.clone())
+        .collect();
+    if app.inspect_focus.as_deref() == Some("relief") {
+        let top = ui.cursor().min;
+        ui.scroll_to_rect(
+            egui::Rect::from_min_size(top, Vec2::new(1.0, 1.0)),
+            Some(egui::Align::TOP),
+        );
+    }
+    theme::component(
+        ui,
+        "c-relief",
+        icon::MOUNTAINS,
+        c::TEXT,
+        "Relief edges",
+        |ui| {
+            ui.label(
+                RichText::new(
+                    "Cuts the sharp edges and pushes them in by a material's height: mesh \
+                     data, so shadows and AO see it. Rewrites the manifest and rebakes.",
+                )
+                .size(11.5)
+                .color(c::TEXT_FAINT),
+            );
+            if set.is_none() && stones.is_empty() {
+                ui.label(
+                    RichText::new("No material has a height map yet (Materials › Maps).")
+                        .color(c::TEXT_WEAK),
+                );
+                return;
+            }
+            let id = ui.id().with(("relief", name));
+            let mut draft = ui.data_mut(|d| {
+                d.get_temp::<ReliefEdgesDecl>(id).unwrap_or_else(|| {
+                    set.cloned().unwrap_or_else(|| ReliefEdgesDecl {
+                        material: stones.first().cloned().unwrap_or_default(),
+                        width: 0.2,
+                        divisions: PerPlatform::All(4),
+                        angle: 40.0,
+                        lock: ReliefLock::Borders,
+                    })
+                })
+            });
+            theme::prop(ui, "Material", |ui| {
+                theme::fixed_width(ui, ui.available_width(), |ui| {
+                    egui::ComboBox::from_id_salt("relief-material")
+                        .truncate()
+                        .width(ui.available_width())
+                        .selected_text(draft.material.trim_start_matches("materials/"))
+                        .show_ui(ui, |ui| {
+                            for m in &stones {
+                                let short = m.trim_start_matches("materials/");
+                                ui.selectable_value(&mut draft.material, m.clone(), short);
+                            }
+                        });
+                });
+            });
+            theme::prop(ui, "Width", |ui| {
+                ui.add(
+                    theme::drag(&mut draft.width)
+                        .range(0.01..=WIDTH_MAX)
+                        .speed(0.005)
+                        .suffix(" m"),
+                );
+            });
+            let mut pc = draft.divisions_on(Platform::Pc);
+            let mut n64 = draft.divisions_on(Platform::N64);
+            let mut n3ds = draft.divisions_on(Platform::N3ds);
+            let was = (pc, n64, n3ds);
+            theme::prop(ui, "Divisions", |ui| {
+                ui.add(theme::slider(&mut pc, 0..=DIVISIONS_MAX));
+            });
+            theme::prop(ui, "On the N64", |ui| {
+                ui.add(theme::slider(&mut n64, 0..=DIVISIONS_MAX))
+                    .on_hover_text("0 keeps the edges straight on the console");
+            });
+            theme::prop(ui, "On the 3DS", |ui| {
+                ui.add(theme::slider(&mut n3ds, 0..=DIVISIONS_MAX))
+                    .on_hover_text("0 keeps the edges straight on the console");
+            });
+            if (pc, n64, n3ds) != was {
+                let mut each = match &draft.divisions {
+                    PerPlatform::Each(map) => map.clone(),
+                    PerPlatform::All(_) => Default::default(),
+                };
+                each.insert("pc".into(), pc);
+                for (key, cuts) in [("n64", n64), ("3ds", n3ds)] {
+                    match cuts {
+                        0 => each.remove(key),
+                        n => each.insert(key.into(), n),
+                    };
+                }
+                draft.divisions = match each.len() {
+                    1 => PerPlatform::All(pc),
+                    _ => PerPlatform::Each(each),
+                };
+            }
+            theme::prop(ui, "Angle", |ui| {
+                ui.add(
+                    theme::drag(&mut draft.angle)
+                        .range(1.0..=179.0)
+                        .speed(1.0)
+                        .suffix("°"),
+                )
+                .on_hover_text("Edges whose faces turn more than this are cut");
+            });
+            theme::prop(ui, "Open edges", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut draft.lock, ReliefLock::Borders, "stay")
+                        .on_hover_text("A kit's joints: open edges and sockets do not move");
+                    ui.selectable_value(&mut draft.lock, ReliefLock::Sockets, "move")
+                        .on_hover_text("Only what lies in a snap.* socket's plane stays");
+                });
+            });
+            ui.horizontal(|ui| {
+                let label = if set.is_some() {
+                    "Re-cut the edges"
+                } else {
+                    "Cut relief edges"
+                };
+                let ready = !draft.material.is_empty();
+                ui.add_enabled_ui(ready, |ui| {
+                    if theme::primary_button(ui, format!("{}  {label}", icon::MOUNTAINS)).clicked()
+                    {
+                        app.cmds.push(Cmd::SetModelRelief(
+                            name.to_string(),
+                            Some(Box::new(draft.clone())),
+                        ));
+                    }
+                });
+                if set.is_some() && ui.button(format!("{}  Remove", icon::TRASH)).clicked() {
+                    app.cmds.push(Cmd::SetModelRelief(name.to_string(), None));
+                }
+            });
+            if let Some(d) = set {
+                ui.label(
+                    RichText::new(format!("The strip adds {triangles} triangles on the PC."))
+                        .color(c::TEXT_WEAK),
+                );
+                ui.label(
+                    RichText::new(format!("relief_edges = {}", d.to_toml()))
                         .monospace()
                         .size(11.0)
                         .color(c::TEXT_WEAK),
@@ -4961,6 +5159,116 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent, marks: 
             );
     });
     marks.row("glow").foot(ui, "Remove")
+}
+
+/// An entity's foliage (issue #374): the rules file, the area the plants grow
+/// on, their density and seed. Returns true to remove it.
+fn foliage_component(
+    ui: &mut egui::Ui,
+    f: &mut trino_scene::art::FoliageDef,
+    root: &std::path::Path,
+    models: &[(String, bool)],
+    marks: &Marks,
+) -> bool {
+    use trino_scene::art::FoliageArea;
+    use trino_scene::foliage::{FOLIAGE_DIR, FOLIAGE_SUFFIX};
+    marks.row("foliage").who_has(ui);
+    marks.row("foliage.rules").prop(ui, "Rules", |ui| {
+        egui::ComboBox::from_id_salt("foliage-rules")
+            .selected_text(theme::several::shown(f.rules.as_str()))
+            .show_ui(ui, |ui| {
+                // (The folder is read while the list is open.)
+                let mut names: Vec<String> = std::fs::read_dir(root.join(FOLIAGE_DIR))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .filter_map(|n| Some(format!("foliage/{}", n.strip_suffix(FOLIAGE_SUFFIX)?)))
+                    .collect();
+                names.sort();
+                for name in names {
+                    if theme::option(ui, f.rules == name, &name) {
+                        f.rules = name;
+                    }
+                }
+            })
+            .response
+            .on_hover_text("assets/foliage/<name>.foliage.ron: the plants and where they may grow");
+    });
+    let kind = match f.area {
+        FoliageArea::Box(_) => "Box",
+        FoliageArea::Mesh(_) => "Mesh",
+        FoliageArea::Map { .. } => "Density map",
+    };
+    marks.row("foliage.area").prop(ui, "Area", |ui| {
+        egui::ComboBox::from_id_salt("foliage-area")
+            .selected_text(theme::several::shown(kind))
+            .show_ui(ui, |ui| {
+                if theme::option(ui, kind == "Box", "Box") && kind != "Box" {
+                    f.area = FoliageArea::Box(crate::multi::FOLIAGE_BOX);
+                }
+                if theme::option(ui, kind == "Mesh", "Mesh") && kind != "Mesh" {
+                    let first = models.first().map(|(n, _)| n.clone());
+                    f.area = FoliageArea::Mesh(first.unwrap_or_default());
+                }
+                if theme::option(ui, kind == "Density map", "Density map") && kind != "Density map"
+                {
+                    f.area = FoliageArea::Map {
+                        file: "density.png".into(),
+                        size: crate::multi::FOLIAGE_MAP,
+                    };
+                }
+            });
+    });
+    let metres = |ui: &mut egui::Ui, v: &mut f32| {
+        ui.add(theme::drag(v).speed(0.05).range(0.1..=1000.0).suffix(" m"));
+    };
+    match &mut f.area {
+        FoliageArea::Box(size) => {
+            marks.row("foliage.area.size").prop(ui, "Size", |ui| {
+                for v in size.iter_mut() {
+                    metres(ui, v);
+                }
+            });
+        }
+        FoliageArea::Mesh(model) => {
+            marks.row("foliage.area.mesh").prop(ui, "Surface", |ui| {
+                egui::ComboBox::from_id_salt("foliage-mesh")
+                    .selected_text(theme::several::shown(model.as_str()))
+                    .show_ui(ui, |ui| {
+                        for (name, _) in models {
+                            if theme::option(ui, model == name, name) {
+                                model.clone_from(name);
+                            }
+                        }
+                    });
+            });
+        }
+        FoliageArea::Map { file, size } => {
+            marks.row("foliage.area.file").prop(ui, "Map", |ui| {
+                ui.add(egui::TextEdit::singleline(file).desired_width(140.0))
+                    .on_hover_text("An 8-bit PNG under assets/foliage/: white is full density");
+            });
+            marks.row("foliage.area.size").prop(ui, "Size", |ui| {
+                for v in size.iter_mut() {
+                    metres(ui, v);
+                }
+            });
+        }
+    }
+    marks.row("foliage.density").prop(ui, "Density", |ui| {
+        ui.add(theme::drag(&mut f.density).speed(0.01).range(0.0..=8.0))
+            .on_hover_text("Multiplies every species' plants per square metre");
+    });
+    marks.row("foliage.seed").prop(ui, "Own seed", |ui| {
+        let mut own = f.seed.is_some();
+        if ui.checkbox(&mut own, "").changed() {
+            f.seed = own.then_some(0);
+        }
+        if let Some(seed) = &mut f.seed {
+            ui.add(theme::drag(seed));
+        }
+    });
+    marks.row("foliage").foot(ui, "Remove")
 }
 
 /// An entity's Light component (issue #176). Returns true to remove it.

@@ -119,7 +119,7 @@ mod web {
             host.load_pack(which.pack()).await?;
         }
         if selftest {
-            crate::selftest::start(host);
+            crate::selftest::start(host, &query.get("part").unwrap_or_default())?;
             return Ok(());
         }
         // `?groups=a,b`: asset groups loaded beside the game, for the check of a

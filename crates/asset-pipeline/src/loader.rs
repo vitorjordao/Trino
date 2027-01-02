@@ -29,6 +29,8 @@ struct IndexEntry {
     ktx2: Option<String>,
     #[serde(default)]
     graded: Option<String>,
+    #[serde(default)]
+    graded_3ds: Option<String>,
     /// The non-boot groups it is in (issue #56); empty = `boot`.
     #[serde(default)]
     groups: Vec<String>,
@@ -161,6 +163,9 @@ pub struct LoadedModel {
     /// Its console-graded twin (PC bakes of a model with `grading`, issue
     /// #64): what the PC's console profiles draw.
     pub graded: Option<Vec<u8>>,
+    /// Its twin for the 3DS profile, where that console's relief strip is
+    /// not the N64's (issue #368).
+    pub graded_3ds: Option<Vec<u8>>,
 }
 
 /// A font's glyph table (`TFNT`); its atlas arrives as a sprite with the
@@ -211,7 +216,10 @@ impl LoadedAssets {
             s.rgba.len() + len(&s.preview_3ds) + len(&s.graded) + len(&s.ktx2) + blocks
         });
         let sounds = self.sounds.iter().chain(&self.music).map(|s| s.blob.len());
-        let models = self.models.iter().map(|m| m.tmdl.len() + len(&m.graded));
+        let models = self
+            .models
+            .iter()
+            .map(|m| m.tmdl.len() + len(&m.graded) + len(&m.graded_3ds));
         let fonts = self.fonts.iter().map(|f| f.table.len());
         let blobs = self.blobs.iter().map(|b| b.bytes.len());
         let all = sprites
@@ -364,6 +372,7 @@ fn load_where_report(
                 compressed: entry.compressed.as_deref().map(read).transpose()?,
                 ktx2: entry.ktx2.as_deref().map(read).transpose()?,
                 graded: entry.graded.as_deref().map(read).transpose()?,
+                graded_3ds: entry.graded_3ds.as_deref().map(read).transpose()?,
             };
             push_entry(
                 &mut out,
@@ -388,13 +397,14 @@ fn load_where_report(
 }
 
 /// A sprite's extra files (`preview_3ds`, `compressed`, `ktx2`), a
-/// model's (`graded`).
+/// model's (`graded`, `graded_3ds`).
 #[derive(Default)]
 struct Variants {
     preview_3ds: Option<Vec<u8>>,
     compressed: Option<Vec<u8>>,
     ktx2: Option<Vec<u8>>,
     graded: Option<Vec<u8>>,
+    graded_3ds: Option<Vec<u8>>,
 }
 
 /// Parse one baked asset into `out`; `what` names it in errors.
@@ -582,10 +592,10 @@ fn push_entry(
             if let Err(e) = trino_core::render3d::Mesh::from_tmdl(&bytes) {
                 return Err(format!("{}: bad model blob ({e:?})", what()));
             }
-            if variants
-                .graded
-                .as_ref()
-                .is_some_and(|g| !g.starts_with(b"TMDL"))
+            if [&variants.graded, &variants.graded_3ds]
+                .into_iter()
+                .flatten()
+                .any(|g| !g.starts_with(b"TMDL"))
             {
                 return Err(format!("{}: bad graded model blob", what()));
             }
@@ -594,6 +604,7 @@ fn push_entry(
                 id,
                 tmdl: bytes,
                 graded: variants.graded,
+                graded_3ds: variants.graded_3ds,
             });
         }
         "font" => {
@@ -717,7 +728,8 @@ impl BundleLoad {
         use trino_core::bundle::EntryKind as K;
         let b = trino_core::bundle::Bundle::parse(&self.bytes).expect("checked by open");
         // Plan the next assets: each one's entry and its variants' (slot
-        // 0 = 3DS preview, 1 = BCn, 2 = KTX2, 3 = a graded model).
+        // 0 = 3DS preview, 1 = BCn, 2 = KTX2, 3 = a graded model, 4 = the
+        // 3DS's, which follows it).
         let mut plans: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
         while self.next < b.len() && plans.len() < threads.max(1) as usize {
             let at = self.next;
@@ -736,6 +748,7 @@ impl BundleLoad {
                     K::SpritePreview3ds => 0,
                     K::SpriteBc => 1,
                     K::SpriteKtx2 => 2,
+                    K::ModelGraded if variants.iter().any(|v: &(usize, usize)| v.0 == 3) => 4,
                     K::ModelGraded => 3,
                     _ => break,
                 };
@@ -788,7 +801,8 @@ impl BundleLoad {
                     0 => variants.preview_3ds = v,
                     1 => variants.compressed = v,
                     2 => variants.ktx2 = v,
-                    _ => variants.graded = v,
+                    3 => variants.graded = v,
+                    _ => variants.graded_3ds = v,
                 }
                 read += e.read_bytes() as u64;
             }

@@ -25,12 +25,11 @@ percentiles.
 `trino_core::texel_density::triangle` is the one function. `trino_core::density`
 is the display's pixels per point, so nothing here is called `density` alone.
 
-The `density` view of #362 is not in this change (it needs that lane's
-shaders). The module's documentation gives the shader formula (screen-space
-derivatives of `uv * size` and of the world position), and
+The `density` view ([ADR 0119](0119-debug-views.md) §3) draws it: per pixel,
+from the screen-space derivatives of `uv * size` and of the world position.
 `texel_density::view_color` is its CPU reference: grey (128) within the
 tolerance, toward blue to a quarter of the target, toward red to four times it,
-linear in the density, so a shader needs no logarithm.
+linear in the density, so the shader needs no logarithm.
 
 ### 2. `[art]` in the manifest
 
@@ -62,9 +61,8 @@ A model with a reason to differ has `texel_density` in its `[models.*]` entry
   atlas is a submesh with its own texture;
 - the detail texture at its `2^n` repeats, reported and not judged (it is
   denser on purpose);
-- `SurfaceLayers` layers at their repeats, judged. Materials cannot name layers
-  yet, so a scene file has none; the function takes them, and the test builds
-  them in code;
+- `SurfaceLayers` layers at their repeats, judged: the ones a material file
+  names (`layers:`, ADR 0121), per submesh where the materials differ;
 - the instance's matrix, so a scale of 2 halves the density;
 - each platform's own bake, variants and texture overrides (`scene budget
   --platform n64_expanded|n3ds_new` takes that tier's variants);
@@ -163,6 +161,30 @@ declared, with `scene budget` and `texture report`:
   numbers too. The largest total measured is 0.72 MiB: no content here can
   confirm or refute them.
 
+### 8. The engine's own `[art]`
+
+`assets/manifest.toml` holds the old street to its own densities (ADR 0118):
+
+```toml
+[art]
+texel_density = { pc = 430, n3ds = 104, n64 = 26 }  # the Web takes the PC's
+groups = ["old_street"]
+```
+
+The street's repeating textures are 1024 px on the PC and the Web, 256 on the
+3DS and 64 on the N64, over 2 to 3 m: stone, plaster and tiles at 341 px/m,
+cobbles at 512, and 3DS and N64 in the same proportion. Brick (569), planks and
+leaf cards stay off the band, and the report says so.
+
+`groups` is new: the project's target holds the models of those asset groups,
+and another model is judged only by its own `texel_density`. It is there
+because a target for the whole manifest warned on every textured scene of the
+repository: 149 lines of `scene check` over 10 scenes (2027-01-01, the targets
+of section 7's table but for `pc = 448`, `n3ds = 104`, `n64 = 26`). A group no
+model is in is an error. The kit's own `texel_density` (ADR 0126) and the
+density view's target are not narrowed by it: they hold what they are pointed
+at.
+
 ## Consequences
 
 - A project opts in with one table; nothing else changes for the others.
@@ -170,7 +192,6 @@ declared, with `scene budget` and `texture report`:
   the manifest's); given a file path it says nothing about it.
 - The check is a gate between modelling and dressing (#364): run
   `model inspect` before placing, `scene budget` after.
-- Left: the `density` view (#362's shaders), layers authored in materials
-  (#188), trim strip names (#369), and the mask of a `liquid` material (data
+- Left: trim strip names (#369), and the mask of a `liquid` material (data
   tiled by its own `repeat`, drawn on the PC and the Web), which is not
   measured.

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use trino_core::VisVolume;
 use trino_core::props::NO_NODE;
 use trino_scene::art::{FoliageArea, ProxyDef};
 use trino_scene::{DrawItem, LodDraw, PropField, PropValue, Resolved};
@@ -99,7 +100,44 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
             h.u64(hash.unwrap_or(0));
         }
     }
+    let grows = |i: &DrawItem| i.art.as_ref().is_some_and(|a| a.foliage.is_some());
+    if resolved.items.iter().any(grows) {
+        hash_foliage_inputs(&mut h, resolved, req);
+    }
     h.0
+}
+
+/// What the foliage stage reads of items that make no product and stop none
+/// (`foliage.rs`): the rooms, whatever the rules may keep off, the names of
+/// the collision layers, and which species the manifest bakes here.
+fn hash_foliage_inputs(h: &mut Fnv, resolved: &Resolved, req: &Request<'_>) {
+    let _ = write!(h, "{:?}", req.lib.physics);
+    let mut species = BTreeSet::new();
+    for item in &resolved.items {
+        if item.art.as_ref().is_some_and(|a| a.foliage.is_some()) {
+            species.extend(named_models(item, req));
+        }
+        let room = matches!(
+            item.vis,
+            Some(VisVolume::Cell { .. } | VisVolume::Room { .. })
+        );
+        if !room && item.tags.is_empty() && item.collider.is_none() {
+            continue;
+        }
+        for v in item.matrix.m.iter().flatten() {
+            h.u32(v.to_bits());
+        }
+        let _ = write!(h, "{:?}{:?}{:?}", item.vis, item.tags, item.collider);
+        if let Some((_, name)) = &item.model {
+            h.str(name);
+            h.u64(req.meshes.hash(name).unwrap_or(0));
+        }
+    }
+    for model in species {
+        let name = model.strip_prefix("models/").unwrap_or(&model);
+        let decl = req.manifest.models.get(name);
+        h.bytes(&[decl.is_none_or(|d| d.bakes_for(req.target)) as u8]);
+    }
 }
 
 fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, req: &Request<'_>) {

@@ -52,7 +52,7 @@ Run modes and switches for `trino-app-pc`:
 | `TRINO_QUALITY=low\|medium\|high\|ultra\|auto` | The quality preset for this run (`cargo xtask run pc --quality low`), never saved; `auto` runs the calibration. Native profile only (below) |
 | `TRINO_QUALITY_BENCH=1` | Run the calibration, print its `TRINO_QUALITY: bench` line and exit (`cargo xtask quality bench`) |
 | `TRINO_MSAA=0` | No MSAA, whatever the preset says |
-| `TRINO_VIEW=<view>[:near,far]` | What the surfaces are made of in the lit frame's place: `base`, `normals`, `depth` (the two meters are its range), `gloss`, `metal`, `occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`; a console's look has `base`, `masks`, `lod` and `wire` (`apps/pc` starts in the N64's: add `TRINO_SIM=native`). Windows only: a headless run uses `scene shot --view`; [ADR 0119](adr/0119-debug-views.md) |
+| `TRINO_VIEW=<view>[:near,far]` | What the surfaces are made of in the lit frame's place: `base`, `normals`, `depth` (the two meters are its range), `gloss`, `metal`, `occlusion`, `masks`, `lod`, `batches`, `overdraw`, `wire`, `steps` (a parallax's march), `density` (`density:<px>[,<tolerance>]`: texels per meter against that target, else the project's `[art]`, else 512 ±25 %; a page's `?view=density` reads no `[art]`, so ask it for the target); a console's look has `base`, `masks`, `lod` and `wire` (`apps/pc` starts in the N64's: add `TRINO_SIM=native`). Windows only: a headless run uses `scene shot --view`; [ADR 0119](adr/0119-debug-views.md) |
 | `TRINO_SHADOWS=off\|debug` | No shadows, or every shadow in magenta at full strength (where each caster's lands); [ADR 0025](adr/0025-shadows-per-tier.md) |
 
 Keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter, Select = Right Shift,
@@ -490,7 +490,9 @@ What a browser changes:
 - **No threads:** the parallel CPU T&L runs on one worker (wasm without
   `SharedArrayBuffer`); the GPU T&L path takes most draws anyway.
 
-`test web` serves the build and drives `?selftest` in each browser: the engine checks
+`test web` serves the build and drives `?selftest` in each browser (on WebGPU as two
+pages at once, `&part=main` and `&part=linear`, the second with the linear light's
+pipeline warm-up and its frames): the engine checks
 (blobs, a save to `localStorage`, every renderer step), audio and idle input, the KTX2
 transcode (both Basis modes decode exactly as the bake's native transcoder did), the
 quality calibration as a page runs it (done in 3 s, the renderer restored), the

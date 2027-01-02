@@ -43,6 +43,7 @@ pub mod codegen;
 pub mod curve;
 mod edit;
 pub mod face;
+pub mod foliage;
 pub mod follow;
 pub mod i18n;
 pub mod kit;
@@ -94,7 +95,7 @@ pub use resolve::{
     DrawItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into, resolve_part,
     resolve_without_into,
 };
-pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef};
+pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef, ParallaxDef};
 pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};

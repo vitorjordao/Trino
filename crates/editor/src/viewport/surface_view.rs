@@ -6,7 +6,7 @@
 use eframe::egui::{
     self, Color32, CornerRadius, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
 };
-use trino_core::debug_view::{DEFAULT_RANGE, ViewKind, legend};
+use trino_core::debug_view::{DEFAULT_DENSITY, DEFAULT_RANGE, ViewKind, legend};
 use trino_core::{DebugProbe, DebugView};
 use trino_platform_pc::PcRenderer;
 
@@ -20,6 +20,9 @@ pub const RANGES: [f32; 5] = [5.0, 20.0, 50.0, 200.0, 1000.0];
 pub struct SurfaceView {
     pub view: DebugView,
     pub range: (f32, f32),
+    /// The density view's target (texels per meter) and tolerance: the
+    /// project's `[art]` for the look shown.
+    pub density: (f32, f32),
 }
 
 impl Default for SurfaceView {
@@ -27,6 +30,7 @@ impl Default for SurfaceView {
         SurfaceView {
             view: DebugView::Off,
             range: DEFAULT_RANGE,
+            density: DEFAULT_DENSITY,
         }
     }
 }
@@ -38,10 +42,17 @@ impl SurfaceView {
         let (view, range) = trino_platform_pc::view_named(&text)
             .map_err(|why| eprintln!("TRINO_EDITOR_VIEW: {why}"))
             .ok()?;
-        Some(SurfaceView {
+        let mut shown = SurfaceView {
             view,
-            range: range.unwrap_or(DEFAULT_RANGE),
-        })
+            ..SurfaceView::default()
+        };
+        match (view, range) {
+            // (The project's target goes over this once it is read.)
+            (DebugView::Density, Some(spread)) => shown.density = spread,
+            (_, Some(spread)) => shown.range = spread,
+            _ => {}
+        }
+        Some(shown)
     }
 
     /// Have `r` draw it from the next frame on, a world drawn `in_` this space.
@@ -49,6 +60,8 @@ impl SurfaceView {
     pub fn ask(self, r: &mut PcRenderer, in_: Space) -> DebugView {
         let depth = |meters: f32| (meters + in_.pull) * in_.scale;
         r.set_debug_view_range(depth(self.range.0), depth(self.range.1));
+        // (A world drawn at a scale has that much fewer meters for a texel.)
+        r.set_debug_view_density(self.density.0 / in_.scale, self.density.1);
         r.set_debug_view(self.view);
         r.debug_view()
     }
@@ -95,6 +108,7 @@ impl Reading {
         self.from = from;
         self.value = pixel.and_then(|(x, y)| r.read_view(x, y)).map(|v| match v {
             DebugProbe::Meters(m) => DebugProbe::Meters(m / in_.scale - in_.pull),
+            DebugProbe::Density(px) => DebugProbe::Density(px.map(|px| px * in_.scale)),
             v => v,
         });
     }
@@ -164,7 +178,11 @@ pub fn show_legend(
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
                 head(ui, shown, drawn, reading);
                 ui.horizontal(|ui| {
-                    legend(drawn, shown.range, &mut |label, color| {
+                    let spread = match drawn {
+                        DebugView::Density => shown.density,
+                        _ => shown.range,
+                    };
+                    legend(drawn, spread, &mut |label, color| {
                         // (A narrow view has the first ones.)
                         if ui.available_width() >= 44.0 {
                             swatch(ui, color);

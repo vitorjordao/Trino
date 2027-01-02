@@ -232,6 +232,7 @@ fn audit_web_dir(
         for forbidden in [
             ".3ds.sprite",
             ".graded.model",
+            ".3ds.model",
             ".graded.sprite",
             ".t3x",
             ".wav64",
@@ -378,6 +379,7 @@ mod tests {
             "assets/00000001.t3x",
             "assets/00000001.bc",
             "00000001.graded.model",
+            "00000001.3ds.model",
             "00000001.wav64",
         ] {
             let p = dir.join(bad);

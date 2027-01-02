@@ -497,10 +497,7 @@ pub(super) struct SurfUniform {
     relief: [f32; 4],
     march: [f32; 4],
     size: [f32; 4],
-    a3: [f32; 4],
-    b3: [f32; 4],
     proj: [f32; 4],
-    water: [f32; 4],
 }
 
 const NORMAL: u32 = 1;
@@ -558,10 +555,7 @@ impl SurfUniform {
             relief: [span, relief[0], relief[1], relief[2]],
             march,
             size: [height.0 as f32, height.1 as f32, 0.0, 0.0],
-            a3: [0.0; 4],
-            b3: [0.0; 4],
             proj: projections(layers),
-            water: [0.0; 4],
         }
     }
 

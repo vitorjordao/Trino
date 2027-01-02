@@ -1123,7 +1123,7 @@ fn repo_root() -> PathBuf {
 fn trace_invocation(cmd: Option<&str>, platform: Option<&str>) -> Result<(), String> {
     match (cmd, platform) {
         (Some("run" | "watch"), Some("pc"))
-        | (Some("build" | "run" | "test"), Some("n64" | "3ds" | "n3ds" | "web")) => Ok(()),
+        | (Some("build" | "run" | "test"), Some("n64" | "3ds" | "n3ds" | "web")) | (Some("replay"), _) => Ok(()),
         _ => Err(
             "xtask: --trace goes with `run|watch pc` or `build|run|test n64|3ds|web` \
                   (an instrumented build; `trace collect` reads any log)"

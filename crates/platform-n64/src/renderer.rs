@@ -1030,6 +1030,8 @@ impl N64Renderer {
         zone.end();
         let t1 = self.tick();
         trino_core::zone!("submit");
+        let m0 = now_us();
+        let (mut binds, mut with_tex) = (0u32, 0u32);
         if !textured {
             unsafe { ffi::trino_3d_begin() }
             for &(_, key) in &self.order {
@@ -1040,7 +1042,13 @@ impl N64Renderer {
             for &(_, key) in &self.order {
                 let i = painter_index(key);
                 let tex = self.pending_tex.get(i).copied().flatten();
+                if tex.is_some() {
+                    with_tex += 1;
+                }
                 if bound != Some(tex) {
+                    if tex.is_some() {
+                        binds += 1;
+                    }
                     match tex.and_then(|t| self.sprites.get(&t.id).map(|e| (e, t))) {
                         Some((entry, t)) => {
                             let detail = t
@@ -1064,6 +1072,14 @@ impl N64Renderer {
             }
         }
         self.charge(t1, |s| &mut s.submit);
+        if option_env!("TRINO_WALK_CPU").is_some() {
+            let us = now_us().wrapping_sub(m0);
+            crate::runtime::log(&alloc::format!(
+                "TRINO_FLUSH: tris={} textured={with_tex} binds={binds} sort={} submit={us}\n",
+                self.pending_tris.len(),
+                m0.wrapping_sub(t0)
+            ));
+        }
         self.pending_tris.clear();
         self.pending_tex.clear();
     }
@@ -1955,6 +1971,21 @@ impl N64Renderer {
             &mut |tri| pending.push(tri),
         );
         tnl_zone.end();
+        if option_env!("TRINO_WALK_CPU").is_some() {
+            let us = now_us().wrapping_sub(t0);
+            let why = match self.rsp_copy(model.0, slot) {
+                None => trino_core::render3d::rsp_mesh_check(&mesh).err(),
+                Some(_) => {
+                    let mv = self.tnl_ctx.projection().0.mul(matrix);
+                    trino_core::render3d::rsp_check_mv(&self.tnl_ctx, &mesh, matrix, &mv, params).err()
+                }
+            };
+            crate::runtime::log(&alloc::format!(
+                "TRINO_CPU: {:08x} sub={} why={why:?} tex={} in={} out={} back={} split={} clip={} culled={} verts={} us={us}\n",
+                model.0, params.submesh, texture.is_some() as u8, tnl.tris_in, tnl.emitted,
+                tnl.backfaced, tnl.splits, tnl.clipped, tnl.culled, tnl.verts
+            ));
+        }
         if !params.uv_scroll.is_none() || params.flags.decal() {
             let offset = params.uv_scroll.offset(self.water_state.time);
             place(&self.caps, params, offset, &mut self.pending_tris[before..]);

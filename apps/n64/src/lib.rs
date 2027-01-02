@@ -39,6 +39,57 @@ mod n64 {
     /// See `trino_rust_main`.
     const RSP_ARENA_BYTES: u32 = 64 * 1024;
 
+    /// MEASUREMENT ONLY (not committed): the replay, each frame timed.
+    #[cfg(feature = "old-street")]
+    fn walk_times(host: &mut trino_platform_n64::N64Host, walk: &mut old_street::OldStreetGame) {
+        let Some(mut s) = host.channel_session(walk) else {
+            return;
+        };
+        let mut i = 0u32;
+        loop {
+            let live = host.poll_players();
+            let Some((players, dt)) = s.input(&live, 1.0 / 60.0) else {
+                break;
+            };
+            host.platform.players.publish_players(&players);
+            N64Assets::pump(&mut host.renderer, &mut host.audio, &mut host.platform);
+            let input = players.players[0];
+            let r = host.measure(walk, 1, dt, |_| input);
+            host.platform.sample_heap();
+            host.platform.tick();
+            runtime::log(&format!(
+                "TRINO_FT:{i} us={} upd={} tnl={} sort={} sub={} spr={} end={} drain={} draws={} rsp={} culled={} d2={}\n",
+                r.avg_us, r.update_us, r.tnl_us, r.sort_us, r.submit_us, r.sprites_us,
+                r.end_us, r.drain_us, r.draws, r.rsp_draws, r.culled, r.draws2d
+            ));
+            let c = trino_platform_n64::prof::window();
+            if c.iter().any(|v| *v != 0) {
+                let mut line = format!("TRINO_CNT:{i}");
+                for (n, v) in trino_platform_n64::prof::NAMES.iter().zip(c) {
+                    line.push_str(&format!(" {n}={v}"));
+                }
+                line.push('\n');
+                runtime::log(&line);
+            }
+            if option_env!("TRINO_WALK_DUMP").is_some() && [120, 300, 500, 700, 880].contains(&i) {
+                host.dump_framebuffer();
+            }
+            s.after(walk, &players, dt);
+            i += 1;
+        }
+        s.finish();
+        runtime::log(&format!(
+            "TRINO_SLACK: heap={:?} stack={} {:?}\n",
+            runtime::heap(),
+            host.stack_used(),
+            trino_core::Platform::memory(&host.platform)
+        ));
+        runtime::log("TRINO_REPLAY_DONE\n");
+        loop {
+            walk.render(&mut host.renderer);
+        }
+    }
+
     #[unsafe(no_mangle)]
     pub extern "C" fn trino_rust_main() {
         runtime::init();
@@ -72,6 +123,7 @@ mod n64 {
                 input,
                 platform,
             };
+            walk_times(&mut host, &mut walk);
             host.run_named(&mut walk, "n64-old-street")
         }
 

@@ -600,11 +600,16 @@ fn run_console(
         if fb.feed(line) {
             if fb.done() {
                 shot_img = fb.image().ok();
+                if let (Ok(dir), Some((w, h, rgba))) = (std::env::var("TRINO_DUMPDIR"), &shot_img) {
+                    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let _ = crate::fbgolden::write_png(std::path::Path::new(&format!("{dir}/dump{n}.png")), *w, *h, rgba);
+                }
                 fb = crate::fbgolden::FbCapture::default();
             }
             return false;
         }
-        if line.contains("TRINO_REPLAY") {
+        if line.contains("TRINO_") {
             println!("[{platform}] {}", line.trim());
         }
         if let Some(v) = parse_verdict(line) {
@@ -613,7 +618,11 @@ fn run_console(
         line.contains("TRINO_REPLAY_DONE")
     };
     match platform {
-        "n64" => crate::n64::boot_for_lines(project, true, &mut on_line)?,
+        "n64" => crate::n64::boot_for_lines(
+            project,
+            std::env::var("TRINO_PAK").map_or(true, |v| v != "0"),
+            &mut on_line,
+        )?,
         _ => crate::n3ds::boot_for_lines(&project.app_3dsx(), &mut on_line)?,
     }
     if let (Some(path), Some((w, h, rgba))) = (shot, shot_img) {

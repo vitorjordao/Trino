@@ -376,6 +376,32 @@ fn a_kits_texel_density_and_trims_are_checked() {
     let good = doorway_kit("texel_density: 256, trims: \"doorway\",");
     assert_eq!(doorway_problems(good.path()), (true, Vec::new()));
 
+    // A relief strip moves points and keeps their UVs: the sheets are held to
+    // the mesh as authored, so a relieved part is told nothing new.
+    let relieved = doorway_kit("texel_density: 256, trims: \"doorway\",");
+    let assets = relieved.path().join("assets");
+    std::fs::create_dir_all(assets.join("shared/sprites")).unwrap();
+    std::fs::copy(
+        root().join("assets/shared/sprites/brick.png"),
+        assets.join("shared/sprites/stone_h.png"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(assets.join("materials")).unwrap();
+    std::fs::write(
+        assets.join("materials/stone.material.ron"),
+        "(version: 1, maps: (height: \"sprites/stone_h\", relief_mm: 60))",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(assets.join("manifest.toml")).unwrap();
+    std::fs::write(
+        assets.join("manifest.toml"),
+        manifest
+            + "relief_edges = { material = \"materials/stone\", width = 0.1, divisions = 4 }\n\
+               [sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n",
+    )
+    .unwrap();
+    assert_eq!(doorway_problems(relieved.path()), (true, Vec::new()));
+
     // Made for a quarter of what its pictures give.
     let dense = doorway_kit("texel_density: 64,");
     let (ok, problems) = doorway_problems(dense.path());

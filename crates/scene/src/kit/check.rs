@@ -8,7 +8,7 @@ use trino_core::math3d::sqrt;
 use trino_core::texel_density;
 use trino_core::{ModelId, Vec3};
 
-use super::geom::{Meshes, PartGeom, Socket, Tri, part_geom};
+use super::geom::{Meshes, PartFace, PartGeom, Socket, Tri, part_geom};
 use super::place::{Placement, is_side, mate, placed};
 use super::{Kit, Part, TOL};
 use crate::trim::{TrimLayout, TrimTriangle, check_faces};
@@ -92,6 +92,10 @@ pub struct Art<'a> {
     pub layout_errors: &'a [String],
     /// `[art] tolerance`.
     pub tolerance: f32,
+    /// A platform's baked model without its relief strip (`relief_edges`),
+    /// where it has one: the strip moves points and keeps their UVs, so the
+    /// sheets are held to the mesh as authored.
+    pub uncut: &'a dyn Fn(Target, ModelId) -> Option<&'a [u8]>,
 }
 
 /// Check `kit` on each of `targets`, the first being the one the messages do
@@ -167,7 +171,11 @@ pub fn check<'m>(
                 density(kit, m, art, &mut report);
             }
             if first && let Some((name, layout)) = layout {
-                sheet_faces += trims(m, name, layout, art, &tag, &mut report);
+                let uncut = part_geom(lib, m.prefab, target, &|id| {
+                    (art.uncut)(target, id).or_else(|| of(id))
+                });
+                let faces = uncut.as_ref().map_or(&m.geom.faces, |g| &g.faces);
+                sheet_faces += trims(m, faces, name, layout, art, &tag, &mut report);
             }
         }
         joins(kit, &made, &tag, &mut report);
@@ -308,15 +316,14 @@ fn density(kit: &Kit, m: &Made, art: &Art, report: &mut Report) {
 /// one strip each (ADR 0125). How many there were.
 fn trims(
     m: &Made,
+    faces_of: &[PartFace],
     name: &str,
     layout: &TrimLayout,
     art: &Art,
     tag: &str,
     report: &mut Report,
 ) -> usize {
-    let faces: Vec<TrimTriangle> = m
-        .geom
-        .faces
+    let faces: Vec<TrimTriangle> = faces_of
         .iter()
         .enumerate()
         .filter(|(_, f)| layout.sheet_of_id(f.texture).is_some())
@@ -337,7 +344,7 @@ fn trims(
             0 => String::new(),
             n => format!(", and {n} more"),
         };
-        let sprite = (art.picture)(m.geom.faces[first.face].texture)
+        let sprite = (art.picture)(faces_of[first.face].texture)
             .map_or_else(String::new, |(s, _)| format!(" ({s})"));
         report.say(
             level,

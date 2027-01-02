@@ -871,6 +871,8 @@ fn a_refused_draw_of_a_released_mesh_asks_for_it() {
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
+    // (Only the GPU path lets a mesh go.)
+    r.set_hw_tnl(true);
     r.set_memory_policy(MemoryPolicy {
         release_meshes: Some(1),
         ..MemoryPolicy::SAVE
@@ -1564,6 +1566,8 @@ fn a_palette_past_the_fade_draws_the_same_without_its_march() {
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
+    // (Only the GPU path cuts a march.)
+    r.set_hw_tnl(true);
     upload_bricks(&mut r);
     let tri = model("models/marched-far");
     // (With its sphere, which a mesh without one is never past.)

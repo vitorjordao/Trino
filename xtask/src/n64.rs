@@ -624,7 +624,21 @@ fn optional_steps(p: &Project) -> Vec<String> {
         .collect()
 }
 
+/// A game of the engine's console images (`TRINO_N64_GAME`, `TRINO_3DS_GAME`):
+/// a misspelled one would silently build castle64.
+pub fn check_console_game(var: &str) -> Result<(), String> {
+    match std::env::var(var) {
+        Ok(v) if !["", "castle64", "old-street"].contains(&v.as_str()) => Err(format!(
+            "{var}={v}: the engine's image plays castle64 or old-street"
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn cargo_build(p: &Project) -> Result<(), String> {
+    if p.is_engine {
+        check_console_game("TRINO_N64_GAME")?;
+    }
     println!("[n64] building Rust ({}, build-std)...", p.nightly);
     let target = p.engine.join(TARGET_JSON);
     let status = Command::new("cargo")

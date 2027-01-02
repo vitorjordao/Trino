@@ -115,7 +115,7 @@ commands:
                        debug log here; --no-build deploys target/'s file,
                        --selftest the self-test build; `run --target n64`
                        also works (docs/HARDWARE.md)
-  headless run [--game castle64|showcase|solid-eleven] [--replay x.trec]
+  headless run [--game castle64|showcase|solid-eleven|old-street] [--replay x.trec]
                [--frames N] [--sim p] [--fps N] [--video out.gif|dir|out.mp4]
                [--audio out.wav] [--shot out.png] [--json]
                        the game on the PC without a window or display,

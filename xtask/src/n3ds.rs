@@ -554,6 +554,9 @@ impl AudioTally {
 }
 
 fn cargo_build(p: &Project, dkp: &Path) -> Result<(), String> {
+    if p.is_engine {
+        crate::n64::check_console_game("TRINO_3DS_GAME")?;
+    }
     println!("[3ds] building Rust ({}, build-std)...", p.nightly);
     // The target's linker is arm-none-eabi-gcc (found via PATH) and its spec
     // already carries -specs=3dsx.specs; we only add the shim + libraries.

@@ -2729,7 +2729,7 @@ cargo xtask scene shot <scene.ron> --view depth [--range 0,20] [--probe x,y].. [
 cargo xtask scene export --platform n64 --bake-grading <scene.ron> <out.rs>   # the scene's colors graded for a console
 env -u DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc   # no window, no display (ADR 0050)
 TRINO_HEADLESS=1 TRINO_REPLAY=x.trec TRINO_CAPTURE_VIDEO=x.gif TRINO_CAPTURE_AUDIO=x.wav cargo run -p trino-app-pc   # frames + mix on disk
-cargo xtask headless run [--game castle64|showcase|solid-eleven] [--replay x.trec] [--frames N] [--sim p] [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot x.png] [--json]
+cargo xtask headless run [--game castle64|showcase|solid-eleven|old-street] [--replay x.trec] [--frames N] [--sim p] [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot x.png] [--json]
 cargo xtask replay dump <file.trec> [--json]                    # a recording's header and frames (issue #67)
 cargo xtask replay run <file.trec> --platform pc|n64|3ds|web [--until-frame N] [--shot x.png] [--window] [--json]
 cargo xtask replay check <file.trec>.. [--platforms pc,n64,3ds,web] [--json]   # every target, one final hash

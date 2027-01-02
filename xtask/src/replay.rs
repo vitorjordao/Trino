@@ -731,17 +731,54 @@ fn run_web(
     })
 }
 
-/// The walk draws the whole street: on an emulator or a software GPU a frame
-/// takes a second or more, so the whole-run limits are raised where the caller
-/// set none. The idle limit stays: on a console the walk's game prints its
-/// progress (`TRINO_PROGRESS`).
-fn patience() {
-    for key in ["TRINO_EMU_TIMEOUT", "TRINO_WEB_TIMEOUT"] {
-        if std::env::var_os(key).is_none() {
-            // SAFETY: xtask is single-threaded here (before the build).
-            unsafe { std::env::set_var(key, "3600") };
+/// Environment variables for the time of one run, as they were after it: a
+/// build and its emulator read them, and the next recording of a `replay
+/// check` must not.
+struct ScopedEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl ScopedEnv {
+    fn set(&mut self, key: &'static str, value: &str) {
+        self.0.push((key, std::env::var_os(key)));
+        // SAFETY: xtask is single-threaded here (before the build).
+        unsafe { std::env::set_var(key, value) };
+    }
+}
+
+impl Drop for ScopedEnv {
+    fn drop(&mut self) {
+        for (key, old) in self.0.drain(..).rev() {
+            // SAFETY: as `set`.
+            unsafe {
+                match old {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
         }
     }
+}
+
+/// What a run of `name`'s recording on `platform` needs of the environment.
+fn run_env(project: &Project, platform: &str, name: &str) -> ScopedEnv {
+    let mut env = ScopedEnv(Vec::new());
+    // The engine's console images are built for one game, whatever the shell
+    // still says.
+    if project.is_engine && matches!(platform, "n64" | "3ds") {
+        env.set("TRINO_N64_GAME", name);
+        env.set("TRINO_3DS_GAME", name);
+    }
+    // The walk draws the whole street: on an emulator or a software GPU a
+    // frame takes a second or more, so the whole-run limits are raised where
+    // the caller set none. The idle limit stays: on a console the walk's game
+    // prints its progress (`TRINO_PROGRESS`).
+    if name == "old-street" {
+        for key in ["TRINO_EMU_TIMEOUT", "TRINO_WEB_TIMEOUT"] {
+            if std::env::var_os(key).is_none() {
+                env.set(key, "3600");
+            }
+        }
+    }
+    env
 }
 
 /// `run` on one platform.
@@ -763,9 +800,7 @@ fn run_on(
             file.display()
         )
     })?;
-    if name == "old-street" {
-        patience();
-    }
+    let _env = run_env(project, platform, &name);
     match platform {
         "pc" if window || shot.is_some() => run_window(project, file, &name, until, shot, !window),
         "pc" => run_headless(&bytes, &name, until),
@@ -775,14 +810,6 @@ fn run_on(
                     "the engine's {platform} image runs castle64 or old-street; replay `{name}` \
                      from its project"
                 ));
-            }
-            // The engine's console images play castle64 unless told otherwise.
-            if project.is_engine && name == "old-street" {
-                // SAFETY: xtask is single-threaded here (before the build).
-                unsafe {
-                    std::env::set_var("TRINO_N64_GAME", &name);
-                    std::env::set_var("TRINO_3DS_GAME", &name);
-                }
             }
             run_console(project, platform, file, until, shot)
         }
@@ -819,6 +846,9 @@ fn run_device(
                 .into(),
         );
     }
+    // For the build of the console's image: the game the recording is of.
+    let name = game_of(&header, project).ok_or("replay run: a game this project doesn't have")?;
+    let _env = run_env(project, platform, &name);
     if !args.contains(&"--no-build") {
         set_stage(Some(&file), until, false, None);
         let built = match platform {
@@ -1104,6 +1134,22 @@ impl Rerecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_leaves_the_environment_as_it_found_it() {
+        let project = Project::engine();
+        let var = |key| std::env::var(key).ok();
+        let before = (var("TRINO_3DS_GAME"), var("TRINO_EMU_TIMEOUT"));
+        {
+            let _walk = run_env(&project, "3ds", "old-street");
+            assert_eq!(var("TRINO_3DS_GAME").as_deref(), Some("old-street"));
+            // The next recording of a `replay check` is castle64's, in the
+            // same process: its image is not the walk's.
+            let _castle = run_env(&project, "3ds", "castle64");
+            assert_eq!(var("TRINO_3DS_GAME").as_deref(), Some("castle64"));
+        }
+        assert_eq!((var("TRINO_3DS_GAME"), var("TRINO_EMU_TIMEOUT")), before);
+    }
 
     #[test]
     fn the_lockstep_line_is_held_to_the_pcs_hash() {

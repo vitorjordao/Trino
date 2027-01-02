@@ -15,6 +15,8 @@ struct ViewTriIn {
     @location(8) tex: vec2<u32>,
     @location(9) tint: vec4<f32>,
     @location(10) eye: vec3<f32>,
+    // A palette draw's number (`debug_view_palette.wgsl`).
+    @location(11) flat: u32,
 };
 
 @vertex

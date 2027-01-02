@@ -530,3 +530,40 @@ fn the_march_is_left_what_the_strip_did_not_move() {
             .has_march_weights()
     );
 }
+
+/// Where the model is too thin for the height's whole depth the strip stops
+/// short, and the march keeps what it did not move: half of it here.
+#[test]
+fn a_capped_strip_leaves_the_march_the_rest() {
+    let dir = project(LINE);
+    // A wall 0.1 m thick under 80 mm of relief: a face sinks 40 mm at most.
+    std::fs::write(
+        dir.path().join("assets/shared/models/block.prim.ron"),
+        BLOCK.replace("(1.0, 1.0, 1.0)", "(1.0, 1.0, 0.1)"),
+    )
+    .unwrap();
+    material(
+        dir.path(),
+        "maps: (height: \"sprites/stone_h\", relief_mm: 80)",
+    );
+    // All of it down, so each face asks for the whole 80 mm.
+    let path = dir.path().join("assets/shared/sprites/stone_h.png");
+    let file = std::fs::File::create(path).unwrap();
+    let mut png = png::Encoder::new(file, 4, 4);
+    png.set_color(png::ColorType::Grayscale);
+    png.set_depth(png::BitDepth::Eight);
+    let mut png = png.write_header().unwrap();
+    png.write_image_data(&[0; 16]).unwrap();
+    png.finish().unwrap();
+    let baked = models(dir.path(), Platform::Pc);
+    let mesh = Mesh::from_tmdl(&baked["models/block"]).unwrap();
+    // The front's and the back's vertices that sank all they may, 40 mm of
+    // the 80 asked. (On an edge or a corner, where the other faces take
+    // their whole depth, the share of them all is in between.)
+    let shares: Vec<u8> = (0..mesh.vertex_count)
+        .filter(|&i| (mesh.position(i).z.abs() - 0.01).abs() < 5e-4)
+        .map(|i| mesh.march_weight(i))
+        .collect();
+    assert!(shares.iter().all(|&w| w >= 40), "{shares:?}");
+    assert!(shares.iter().any(|w| (120..=136).contains(w)), "{shares:?}");
+}

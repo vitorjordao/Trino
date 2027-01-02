@@ -821,6 +821,15 @@ preview's own and is not written to the material.
   2026-10-30). Budget line queries need exact prefixes (`"3DS {tris} tris"`), since the
   texture line also starts with "3DS".
 
+## Surface palettes (issue #367)
+
+- Assets › Materials › surfaces: `panels/palette.rs` shows the file's surfaces (pictures
+  decoded from the baked layers), its tint groups and a ball with every surface
+  (`Thumbnailer::palette`). Read only: the `.palette.ron` is edited as text.
+- Inspector › Model › Palette tints writes `palette_tint` on the entity.
+- A renderer in the editor needs the palettes uploaded (`Project::upload_palettes`): a new
+  view that draws scenes goes through `upload_all` / `upload_some`.
+
 ## Hardware tiers (issue #54, ADR 0020)
 
 - Game view picker: **+Pak** after N64 and **New** after 3DS (accessible names "N64 +
@@ -1133,7 +1142,12 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
 - Add component › Glow; glows draw in both views where the profile has no bloom.
 - Add component › Foliage (rules, area, density, seed; issue #374). The products stage
   makes the plants off the UI thread; the Scene view draws all of them, the Game view
-  thins them by distance as the preset does. They are drawn still (a scene has no wind).
+  thins them by distance as the preset does, and Play here draws them the same way. They move in the scene's wind (Inspector ›
+  scene settings › Wind); a windy scene with plants re-renders every frame.
+- The paint brush (B) on a selected lawn paints its plants (`tools/plant_brush.rs`, under
+  `tools/brush.rs`'s `Brush`): Density, Erase, Smooth, Take out; a lawn that also has a model
+  has a Masks/Plants switch. A stroke is one undo step of `<paint>.plants.ron`
+  (`ViewAction::Paint` with `PaintKind::Plants`). Kittest: `ui_tests_plants` (ignored).
 - The Accessibility tab's Daltonize sets `preview.cvd_filter`, copied to both views'
   `cvd_filter` each frame (`TRINO_EDITOR_ACCESS=cvd=deuteranopia,cvd_filter=on`).
 - Kittest: `post_section_view_modes_glow_and_the_correction_preview`.

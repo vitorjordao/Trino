@@ -708,13 +708,6 @@ license = "CC0-1.0"
 [scenes.showcase]
 file = "scenes/showcase.scene.ron"
 
-# The reference street (issue #361): a game that ships its exported code still needs its
-# decals' meshes, which the bake makes from the scene.
-[scenes.old-street]
-file = "scenes/old-street.scene.ron"
-blob = false
-groups = ["old_street"]
-
 # Portal/cell demo (three rooms); loaded by the console self-tests.
 [scenes.interior]
 file = "scenes/interior.scene.ron"
@@ -1493,6 +1486,13 @@ compression = { pc = "none" }
 # as a player comes to the shut door.
 [groups.old_street_room]
 compression = { pc = "none" }
+
+# The reference street (issue #361): a game that ships its exported code still needs its
+# decals' meshes, which the bake makes from the scene.
+[scenes.old-street]
+file = "scenes/old-street.scene.ron"
+blob = false
+groups = ["old_street"]
 
 [sprites.street_stone]
 file = "old_street/stone_color.png"

@@ -30,8 +30,8 @@ use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CASCADES_VERSION, TSCN_CUTOFF_VERSION,
     TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION,
-    TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
+    TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
+    TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TSCN_WIND_VERSION,
     TscnView,
 };
 use trino_scene::{
@@ -230,6 +230,12 @@ fn cascaded(mut s: Scene) -> Vec<u8> {
     bake(&s)
 }
 
+/// The scene with a wind (v29, ADR 0130), which may hold cascades too.
+fn windy(mut s: Scene) -> Vec<u8> {
+    s.environment.wind = Some(Default::default());
+    bake(&s)
+}
+
 /// `s` with its last node's levels worked out from what the bake made (v27).
 fn bake_auto(mut s: Scene) -> Vec<u8> {
     let mut lib = Library::default();
@@ -401,10 +407,15 @@ fn each_version_loads_and_the_next_is_refused() {
             cascaded(with_fire(with_types(with_light(turned())))),
             TSCN_CASCADES_VERSION,
         ),
+        (windy(turned()), TSCN_WIND_VERSION),
+        (
+            windy(with_fire(with_types(with_light(turned())))),
+            TSCN_WIND_VERSION,
+        ),
     ] {
         assert_eq!(version(&blob), v);
-        // (The versions from the surfaces' to the levels' are other issues' of #381.)
-        for next in [TSCN_SURFACE_VERSION + 1, TSCN_CASCADES_VERSION + 1] {
+        // The one after the newest, and one far past it.
+        for next in [TSCN_WIND_VERSION + 1, u16::MAX] {
             let mut other = blob.clone();
             other[4..6].copy_from_slice(&next.to_le_bytes());
             assert_eq!(

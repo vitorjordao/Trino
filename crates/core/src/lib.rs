@@ -63,6 +63,8 @@ pub mod netpad;
 pub mod options;
 pub mod pad;
 pub mod paint;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod palette;
 pub mod particles;
 pub mod path;
 pub mod perf;
@@ -151,7 +153,7 @@ pub use image::RgbaImage;
 pub use impostor::Impostor;
 pub use input::{Button, Input, InputState, Key, KeySet, PointerButton, PointerLatch};
 pub use lamp_shadow::LightShadow;
-pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
+pub use layers::{LayerBlend, LayersId, Projection, SurfaceLayer, SurfaceLayers};
 pub use light::{
     GroundPool, LightKind, LightList, LightTier, LocalLight, MAX_LOCAL_LIGHTS, MAX_VERTEX_LIGHTS,
     ground_pool,

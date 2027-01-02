@@ -109,7 +109,9 @@ laid on the vertices' normal, which shortens them there, and it steps far across
 
 So the bake writes, per vertex, the share of the parallax's depth left to the march: one minus the
 share of the strip's move. It is none within half the width of a sharp edge, rises to all of it at
-the width, and is all of it past the strip and on locked points. The march multiplies its depth by
+the width, and is all of it past the strip and on locked points. Only what the strip did move is
+taken: where the model's depth caps a sink (§4), where the move is clamped or where the fold check
+takes it back, the march is given that much back. The march multiplies its depth by
 it, and the written depth and the self shadow follow. Near an edge the strip's triangles are the
 relief, in the middle the march is, and across the band between them the two add up.
 
@@ -124,12 +126,23 @@ less to walk), the grazing view 4.26 and 4.03 ms. The same wall flat with the pa
 2.9 ms) and the strip without a parallax (3.46 ms) did not move.
 
 - **Data:** TMDL section `RLFW`, a byte a vertex (255 all), written by the PC and Web bakes of a
-  still model with `relief_edges`. Every other model bakes the bytes it did.
+  still model with `relief_edges` (whether or not the strip's material has a parallax: the draw's
+  material decides). Every other model bakes the bytes it did.
 - **Who reads it:** the march's shader variant alone. The GPU's vertex stream marks such a vertex
   with a joint no skeleton has (255) and carries the share in the second skin word; the CPU path
-  puts it in the paint's alpha, which no layer reads. A surface without a parallax links none of
+  puts it in the paint's alpha, only on a draw whose surface marches (no layer of one reads it;
+  elsewhere it is a painted liquid's border). A surface without a parallax links none of
   it. The core's `march` and `self_shadow` take the share as an argument.
+- **A palette draw and a ground** have that alpha taken (the occlusion, the fourth slot's
+  weight), so neither carries the share there. A ground with a fourth slot does not march. A
+  palette's strip is said per triangle, in bit 23 of its flat number: a triangle whose corners
+  leave the march less than half on average does not march, the others march whole. The ramp
+  across the band is a hard step on a palette model.
 - **The base tier** (one shift) uses it too. The N64 and the 3DS have no march.
+- **Copies of the mesh** keep it: static merging (ADR 0134; a part without it marches whole) and
+  burned or painted decals (ADR 0136). A proxy has no march and leaves it behind.
+- **Another material's parallax** on the same model gets the same share of its own depth: it is
+  right where that depth is the strip material's.
 - **A skinned model** writes none, since that word is its joints', and marches whole: give a
   skinned relieved model a material without `parallax`. Nothing checks it.
 - **The debug views** march the strip whole: their vertex stages have no share.

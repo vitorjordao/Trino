@@ -100,6 +100,7 @@ mod scenes;
 mod selection;
 mod shipping;
 mod story_view;
+mod surface_upload;
 mod texel;
 mod text_watch;
 mod textures;
@@ -147,6 +148,8 @@ mod ui_tests_paint;
 mod ui_tests_paths;
 #[cfg(test)]
 mod ui_tests_picking;
+#[cfg(test)]
+mod ui_tests_plants;
 #[cfg(test)]
 mod ui_tests_play;
 #[cfg(test)]

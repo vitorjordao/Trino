@@ -817,3 +817,68 @@ fn manifest_topology_allow_and_validation_errors_name_the_model() {
         );
     }
 }
+
+#[test]
+fn a_palette_model_lists_its_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = p.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    write(
+        "trino.toml",
+        b"[project]\nname = \"t\"\ntitle = \"T\"\n\n[n64]\npackage = \"t\"\n\n[3ds]\npackage = \"t\"\nbin = \"t\"\n",
+    );
+    // A 4x4 gray PNG, the one texture of every surface.
+    let mut png_bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png_bytes, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[128; 64]).unwrap();
+    writer.finish().unwrap();
+    write("assets/shared/sprites/stone.png", &png_bytes);
+    write(
+        "assets/surfaces/town.palette.ron",
+        b"(version: 1, entries: [(index: 0, name: \"plaster\", color: \"sprites/stone\"),\
+          (index: 2, name: \"brick\", color: \"sprites/stone\")])",
+    );
+    write(
+        "assets/shared/models/sheet.prim.ron",
+        b"(shape: Plane(size: (2.0, 2.0)))",
+    );
+    write(
+        "assets/manifest.toml",
+        b"version = 1\n[sprites.stone]\nfile = \"sprites/stone.png\"\npalette_only = true\n\
+          [palettes.town]\nfile = \"surfaces/town.palette.ron\"\n\
+          [models.sheet]\nfile = \"models/sheet.prim.ron\"\npalette = \"surfaces/town\"\n",
+    );
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["--project", p.to_str().unwrap(), "model", "inspect"])
+            .args(args)
+            .current_dir(root())
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .unwrap()
+    };
+    let o = run(&["models/sheet", "--json"]);
+    let v: Value = serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stdout)));
+    assert_eq!(v["ok"], true, "{v}");
+    let surf = &v["surf"];
+    assert_eq!(surf["palette"], "surfaces/town", "{v}");
+    let vertices = &v["vertices"];
+    assert_eq!(surf["entries"][0]["name"], "plaster", "{v}");
+    assert_eq!(surf["entries"][1]["entry"], 2, "{v}");
+    assert_eq!(surf["entries"][1]["vertices"], 0, "{v}");
+    // A fake object has no surface values: all of it is entry 0.
+    assert_eq!(&surf["entries"][0]["vertices"], vertices, "{v}");
+    assert_eq!(&surf["from"]["none"], vertices, "{v}");
+    assert_eq!(surf["occlusion"]["min"], 255, "{v}");
+    let text = String::from_utf8_lossy(&run(&["models/sheet"]).stdout).to_string();
+    assert!(text.contains("surfaces of `surfaces/town`:"), "{text}");
+    assert!(text.contains("0 `plaster`:"), "{text}");
+}

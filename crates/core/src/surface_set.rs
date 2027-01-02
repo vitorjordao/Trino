@@ -51,7 +51,7 @@
 //! (`render-wgpu`'s `surface.wgsl`): the renderer's tests hold the GPU to it.
 
 use crate::SpriteId;
-use crate::layers::{LayerBlend, MAX_LAYERS, SurfaceLayer, SurfaceLayers};
+use crate::layers::{LayerBlend, MAX_SLOTS, Projection, SurfaceLayer, SurfaceLayers};
 use crate::math::Color;
 use crate::math3d::sqrt;
 use crate::render::{DetailTexture, ModelParams, Renderer};
@@ -283,6 +283,16 @@ impl Surface {
         }
     }
 
+    /// A v23 reader would not draw this set as written
+    /// ([`TSCN_PALETTE_VERSION`](crate::scene::TSCN_PALETTE_VERSION)).
+    pub const fn needs_palette_version(&self) -> bool {
+        let extended = match &self.layers {
+            Some(l) => l.is_extended(),
+            None => false,
+        };
+        self.palette.is_some() || extended
+    }
+
     /// The height's span in world units: the parallax's depth where it
     /// marches, else the layers' relief where they have one, else the maps'
     /// (as the shader reads it).
@@ -298,7 +308,11 @@ impl Surface {
 
     /// Layers at most: what [`crate::Renderer::surface_layers`] draws already.
     pub const fn is_plain(&self) -> bool {
-        self.maps.is_none() && self.parallax.is_none() && self.palette.is_none()
+        let extended = match &self.layers {
+            Some(l) => l.is_extended(),
+            None => false,
+        };
+        self.maps.is_none() && self.parallax.is_none() && self.palette.is_none() && !extended
     }
 
     /// Nothing at all.
@@ -378,10 +392,15 @@ impl Surface {
             put(&mut b, LAYERS_AT, &l.mask.0.to_le_bytes());
             put(&mut b, LAYERS_AT + 4, &l.mask_scale_256.to_le_bytes());
             b[LAYERS_AT + 6] = l.relief_mm;
-            b[LAYERS_AT + 7] = l.untile as u8 | (l.vertex_weights as u8) << 1;
+            b[LAYERS_AT + 7] = l.untile as u8 | (l.vertex_weights as u8) << 1 | (l.wets as u8) << 2;
             let mut i = 0;
-            while i < MAX_LAYERS {
-                if let Some(s) = l.layers[i] {
+            while i < MAX_SLOTS {
+                let slot = if i < l.layers.len() {
+                    l.layers[i]
+                } else {
+                    l.fourth
+                };
+                if let Some(s) = slot {
                     let at = SLOTS_AT + i * SLOT_BYTES;
                     put(&mut b, at, &s.sprite.0.to_le_bytes());
                     put(&mut b, at + 4, &s.scale_256.to_le_bytes());
@@ -390,6 +409,7 @@ impl Surface {
                     if let LayerBlend::Height { sharpness } = s.blend {
                         b[at + 8] = sharpness;
                     }
+                    b[at + 9] = s.projection.code();
                 }
                 i += 1;
             }
@@ -418,6 +438,7 @@ impl Surface {
                 scale_256: u16_at(at + 4),
                 turn_256: b[at + 6],
                 blend,
+                projection: Projection::from_code(b[at + 9]),
             })
         };
         Surface {
@@ -434,6 +455,8 @@ impl Surface {
                 mask: sprite(LAYERS_AT),
                 mask_scale_256: u16_at(LAYERS_AT + 4),
                 layers: core::array::from_fn(slot),
+                fourth: slot(3),
+                wets: b[LAYERS_AT + 7] & 4 != 0,
                 relief_mm: b[LAYERS_AT + 6],
                 untile: b[LAYERS_AT + 7] & 1 != 0,
                 vertex_weights: b[LAYERS_AT + 7] & 2 != 0,

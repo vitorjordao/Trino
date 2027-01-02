@@ -19,7 +19,9 @@ shipping a 3D game first**, then by cost:
   and D"). From its review: many
   separate stones hit the vertex and triangle limits with a message that does not name
   `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
-  editor reads a relieved model's master a second time to count the strip.
+  editor reads a relieved model's master a second time to count the strip. A palette model with
+  `relief_edges` and a parallax has a hard step at the strip (whole triangles march or not, ADR
+  0124 §6): the ramp needs the share in a stream a palette draw leaves free.
 
 - **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
   shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
@@ -61,6 +63,10 @@ shipping a 3D game first**, then by cost:
    Afterwards, every change bumps the version and adds a migration (ADR 0005 §3).
 
 ### P1 — the next quality and reach jump
+
+- **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
+  (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
+  level-of-detail change, editing a palette in the editor.
 
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's
@@ -253,17 +259,23 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
-- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: a host that draws a baked
-  scene's plants for a game (the `FOLI` chunk names them), plants in exported Rust code, the
-  editor's brush, impostors far away, the overdraw view (#362), a sway mask
-  read from `SURF`, wind from the scene's environment, console plants with models of their
-  own, and measured budgets (the triangle ceilings are estimates).
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: the overdraw view (#362),
+  flutter masks painted on the engine's own plants, paint on a prefab part's lawn, console
+  plants with models of their own, measured budgets (the triangle ceilings are estimates), and
+  a cheaper far field: merge far patches or draw a clump per cell (impostors would save under a
+  millisecond, ADR 0130 §13).
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
   - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
     `QualitySettings`, and the presets hold it.
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
+  - Parallax (#366) has its fields in the set and no shader yet.
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
+  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
+  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
+  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
   - Palettes (#367) have their field in the set and no shader yet.
 - **Parallax: what is left** (ADR 0122, GitHub #366):
   - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
@@ -272,6 +284,15 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
+- **The old street on the N64** (M, #361). The walk takes 280 ms a frame in ares against 50. Drawing the
+  world at 1/4 in the walk's N64 host (one constant, the picture within 1/255) gets 94 ms: the textured
+  draws reach the RSP. The rest: geometry crossing the near plane or the clip band (RSP clipping, P0 #1 (b)),
+  the houses' `plain` material (texture coordinates, no texture) and `street_low_5`'s UVs past 32 repeats.
+- **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
+  (`GpuReject::TexturedMesh`): 27.5 ms mean, 33.9 p95 in Azahar, against a 33.3 ms frame.
+- **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
+  356 at p95, against 300, and 17.3 ms at p95 against 16.6 at Medium. Merging static pieces (#378) is
+  the lever.
 - **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
   `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
   not lower it there: a depth prepass or a finer order within a depth octave would pay.
@@ -516,9 +537,9 @@ name the layers the weights are for (#188).
 | The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
 
 Left: no PC view meets 16.6 ms at 1080p High on the reference integrated GPU (63 ms in the street, 30 to 40
-elsewhere), and the time by pass is not measured yet; the N64's and the 3DS's frames of the scene are estimates
-and WebGL2 is not measured (the walk, `examples/old-street`, replays on the consoles but times nothing); a person
-has not compared the targets' pictures. Left by the walk (#361): it walks on its own ground cut from the drawn
+elsewhere), and the time by pass is not measured yet; on the consoles and in the browser the walk
+(`examples/old-street`) is timed since 2027-01-02 (`docs/OLD_STREET.md` › The walk, timed on each target: the N64
+misses 50 ms by far, the 3DS and WebGL2 miss at p95); a person has not compared the targets' pictures. Left by the walk (#361): it walks on its own ground cut from the drawn
 cobbles and walls written beside it, not the scene's colliders, because the street's walls have none; the sun's
 single shadow map leaks at a shut door past 12 m until cascades (#379, the `#[ignore]` test in
 `crates/platform-pc/tests/door_light.rs`); the engine never swings a leaf, each game does; the scene has no

@@ -163,6 +163,8 @@ pub enum AssetSel {
     Particles(String),
     /// A sound or music track (`sounds/x`, `music/x`): the audio inspector.
     Audio(String),
+    /// A surface palette (`surfaces/<name>`, issue #367).
+    Palette(String),
 }
 
 /// Everything panels ask the app to do (applied after the UI pass).
@@ -910,7 +912,15 @@ fn named_by(
         return Ok((owner, None));
     }
     let mut entity = scene.get(&owner).ok_or_else(gone)?.clone();
-    entity.set_paint(&f.owner_name, &f.item, &f.path)?;
+    match f.kind {
+        crate::tools::brush::PaintKind::Mask => {
+            entity.set_paint(&f.owner_name, &f.item, &f.path)?
+        }
+        crate::tools::brush::PaintKind::Plants => match &mut entity.foliage {
+            Some(foliage) => foliage.paint = Some(f.path.clone()),
+            None => return Err(format!("`{}` has no `foliage`", f.item)),
+        },
+    }
     Ok((owner, Some(entity)))
 }
 
@@ -1171,6 +1181,10 @@ pub struct App {
     /// Atlas previews by impostor name, with the project generation they
     /// were made at.
     pub impostor_thumbs: std::collections::HashMap<String, (u64, egui::TextureHandle)>,
+    /// A surface palette's pictures by bake: of a surface, or of its ball
+    /// (`None`).
+    pub palette_pictures:
+        std::collections::HashMap<(String, Option<u8>), (u64, egui::TextureHandle)>,
     /// The Animation tab.
     pub anim: crate::anim_panel::AnimPanel,
     /// Where the Animation tab was last drawn, and in which frame: Delete
@@ -1546,6 +1560,7 @@ impl App {
             "assets/impostors",
             "assets/shared/particles",
             "assets/trims",
+            "assets/surfaces",
             "examples/platformer/src",
         ] {
             // (`scenes::folder_to_watch` reads `watched`: a folder inside
@@ -1553,7 +1568,8 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if (dir.starts_with("examples/") || dir == "stories" || dir == "assets/trims")
+            let kept = dir == "assets/trims" || dir == "assets/surfaces";
+            if (dir.starts_with("examples/") || dir == "stories" || kept)
                 && !Path::new(dir).is_dir()
             {
                 continue;
@@ -1796,6 +1812,7 @@ impl App {
                 .map(|(d, p)| (p, d)),
             impostor_defs: load_impostor_defs(&root.join("assets")),
             impostor_thumbs: Default::default(),
+            palette_pictures: Default::default(),
             anim: crate::anim_panel::AnimPanel::from_env(),
             anim_area: None,
             graph_gen: 0,
@@ -1981,6 +1998,17 @@ impl App {
         let maps = manifest.map(|m| self.project.model_maps(m));
         if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
             self.lib.model_maps = maps;
+        }
+        // And the surface palettes the manifest bakes them with.
+        let palettes = manifest.map(|m| {
+            let named = m
+                .models
+                .iter()
+                .filter_map(|(name, decl)| Some((format!("models/{name}"), decl.palette.clone()?)));
+            named.collect()
+        });
+        if let Some(palettes) = palettes.filter(|p| *p != self.lib.model_palettes) {
+            self.lib.model_palettes = palettes;
         }
     }
 
@@ -2175,8 +2203,15 @@ impl App {
         if self.painted_of != Some(content) {
             self.painted_of = Some(content);
             let paints: Vec<PathBuf> = (self.resolved.items.iter())
-                .filter_map(|i| i.art.as_ref()?.paint.as_ref())
-                .map(|p| PathBuf::from(format!("{p}.tpnt")))
+                .filter_map(|i| i.art.as_ref())
+                .flat_map(|art| {
+                    use crate::tools::brush::PaintKind;
+                    let masks = art.paint.as_ref().map(|p| PaintKind::Mask.file(p));
+                    let plants = art.foliage.as_ref().and_then(|f| f.paint.as_ref());
+                    [masks, plants.map(|p| PaintKind::Plants.file(p))]
+                })
+                .flatten()
+                .map(PathBuf::from)
                 .collect();
             for file in paints {
                 self.follow_folder(&file);
@@ -2579,12 +2614,12 @@ impl App {
             f.owner_name = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
             // Someone else (an agent, `paint fill`) may have written the file
             // since the press: what they wrote is not painted over.
-            let file = self.project.root.join(format!("{}.tpnt", f.path));
-            if std::fs::read(file).ok() != f.was {
+            let file = f.kind.file(&f.path);
+            if std::fs::read(self.project.root.join(&file)).ok() != f.was {
                 let why = format!(
-                    "{}.tpnt changed while you painted: your stroke on `{}` is not written; \
+                    "{file} changed while you painted: your stroke on `{}` is not written; \
                      paint it again",
-                    f.path, f.item
+                    f.item
                 );
                 self.log.toast(Level::Warn, why);
                 refused = true;
@@ -2598,7 +2633,7 @@ impl App {
                     continue;
                 }
             };
-            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+            if let Err(e) = self.write_paint(&file, Some(&f.now)) {
                 let why = format!(
                     "{e}: your stroke on `{}` is not saved. It is kept, and Save tries again",
                     f.item
@@ -2617,9 +2652,9 @@ impl App {
             {
                 *slot = entity;
             }
-            self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
+            self.note_paint(&file, f.was.clone(), Some(f.now.clone()));
             written.push(crate::doc::PaintBeside {
-                path: f.path,
+                path: file,
                 was: f.was,
                 now: Some(f.now),
             });
@@ -2646,12 +2681,13 @@ impl App {
         let kept = std::mem::take(&mut doc.unwritten);
         let (mut written, mut left, mut failed) = (Vec::new(), Vec::new(), None);
         for f in kept {
-            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            let file = f.kind.file(&f.path);
+            let there = std::fs::read(self.project.root.join(&file)).ok();
             // (Undone, or written by someone else since.)
             if there != f.was {
                 let why = format!(
-                    "{}.tpnt changed since: the stroke on `{}` that wasn't saved is dropped",
-                    f.path, f.item
+                    "{file} changed since: the stroke on `{}` that wasn't saved is dropped",
+                    f.item
                 );
                 self.log.toast(Level::Warn, why);
                 continue;
@@ -2669,19 +2705,19 @@ impl App {
                     continue;
                 }
             };
-            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+            if let Err(e) = self.write_paint(&file, Some(&f.now)) {
                 failed.get_or_insert(e);
                 left.push(f);
                 continue;
             }
-            self.note_paint_of(path, &f.path, f.was.clone(), Some(f.now.clone()));
+            self.note_paint_of(path, &file, f.was.clone(), Some(f.now.clone()));
             if let Some(entity) = entity
                 && let Some(slot) = self.open_doc(path)?.scene.get_mut(&owner)
             {
                 *slot = entity;
             }
             written.push(crate::doc::PaintBeside {
-                path: f.path,
+                path: file,
                 was: f.was,
                 now: Some(f.now),
             });
@@ -2705,9 +2741,9 @@ impl App {
     fn turn_paint(&mut self, files: Vec<crate::doc::PaintBeside>) {
         self.scene_view.brush.forget();
         for f in files {
-            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            let there = std::fs::read(self.project.root.join(&f.path)).ok();
             if there != f.now {
-                let why = format!("{}.tpnt changed since: it stays", f.path);
+                let why = format!("{} changed since: it stays", f.path);
                 self.log.toast(Level::Warn, why);
                 continue;
             }
@@ -2751,9 +2787,9 @@ impl App {
             if saved == ours {
                 continue;
             }
-            let there = std::fs::read(self.project.root.join(format!("{path}.tpnt"))).ok();
+            let there = std::fs::read(self.project.root.join(&path)).ok();
             if there != ours {
-                let why = format!("{path}.tpnt changed since: it stays");
+                let why = format!("{path} changed since: it stays");
                 self.log.toast(Level::Warn, why);
                 continue;
             }
@@ -2774,11 +2810,11 @@ impl App {
 
     /// Write (or take away) a paint file of the editor's own: the products
     /// follow it, and its watcher says nothing of it.
-    fn write_paint(&mut self, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
-        crate::tools::brush::write(&self.project.root, path, bytes)?;
-        let file = format!("{path}.tpnt");
-        self.painted.insert(file.clone(), bytes.map(<[u8]>::to_vec));
-        self.follow_folder(Path::new(&file));
+    fn write_paint(&mut self, file: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+        crate::tools::brush::write(&self.project.root, file, bytes)?;
+        self.painted
+            .insert(file.to_string(), bytes.map(<[u8]>::to_vec));
+        self.follow_folder(Path::new(file));
         self.products_rev += 1;
         Ok(())
     }
@@ -2915,6 +2951,21 @@ impl App {
                 lost.len()
             ),
         );
+    }
+
+    /// A content folder made after the watches were set up (`assets/trims`,
+    /// `assets/surfaces`): watch it while it is there.
+    fn follow_late_folder(&mut self, p: &Path) {
+        let p = p.to_path_buf();
+        if !p.is_dir() {
+            self.watched.folders.retain(|f| f != &p);
+            self.watched.trees.retain(|f| f != &p);
+        } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p) {
+            if !(self.watch_folder)(&p, false) {
+                self.log.warn(format!("cannot watch {}", p.display()));
+            }
+            self.watched.folders.push(p);
+        }
     }
 
     /// Follow `folder`'s files, once.
@@ -3105,16 +3156,7 @@ impl App {
                 // A project's first layout brings the folder with it, after
                 // the watches were set up.
                 if s == "assets/trims" {
-                    if !p.is_dir() {
-                        self.watched.folders.retain(|f| f != &p);
-                        self.watched.trees.retain(|f| f != &p);
-                    } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
-                    {
-                        if !(self.watch_folder)(&p, false) {
-                            self.log.warn(format!("cannot watch {}", p.display()));
-                        }
-                        self.watched.folders.push(p.clone());
-                    }
+                    self.follow_late_folder(&p);
                 }
                 self.project.reload_trims();
                 match self.project.trim_errors.first() {
@@ -3351,6 +3393,36 @@ impl App {
                     Ok(None) => {}
                     // (A prefab open here is not what its file has now.)
                     Err(_) if self.doc.holds(&p) => self.external_doc_change(&p),
+                    Err(e) => self.log.toast(Level::Error, e),
+                }
+            } else if s == "assets/surfaces" {
+                // A project's first palette brings the folder with it: watch
+                // it, and take the files already there (their own events came
+                // before the watch).
+                self.follow_late_folder(&p);
+                for file in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                    let file = file.path();
+                    if !file.to_string_lossy().ends_with(".palette.ron") {
+                        continue;
+                    }
+                    match self.lib.reload_file(Path::new(""), &file) {
+                        Ok(Some(_)) => self.project.generation += 1,
+                        Ok(None) => {}
+                        Err(e) => self.log.toast(Level::Error, e),
+                    }
+                }
+            } else if s.ends_with(".palette.ron") {
+                // A palette's entries and tints (issue #367): what is drawn
+                // takes them; the bake of its textures comes on its own.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        self.project.generation += 1;
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
                     Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".scene.ron") {
@@ -4584,7 +4656,19 @@ impl App {
                 }
             }
             Cmd::Export(out) => {
-                let (code, warnings) = trino_scene::codegen::to_rust(&self.doc.flat()?, &self.lib);
+                let flat = self.doc.flat()?;
+                let (code, mut warnings) = trino_scene::codegen::to_rust(&flat, &self.lib);
+                // (Only `scene export` runs the stages that make them.)
+                let resolved = trino_scene::resolve(&flat, &self.lib, 0.0);
+                if resolved
+                    .items
+                    .iter()
+                    .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()))
+                {
+                    warnings.push(
+                        "plants left out: export this scene with `cargo xtask scene export`".into(),
+                    );
+                }
                 for w in warnings {
                     self.log.warn(w);
                 }
@@ -7577,7 +7661,7 @@ impl App {
                         continue;
                     }
                     left.models -= 1;
-                    let img = self.thumbs.model(m);
+                    let img = self.thumbs.model(m, &self.project);
                     let filter = egui::TextureOptions::LINEAR;
                     let tex = ctx.load_texture(format!("thumb:{l}"), img, filter);
                     self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
@@ -7801,6 +7885,7 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
     let Ok(manifest) = pipeline::Manifest::load(&assets.join("manifest.toml")) else {
         return all;
     };
+    let palettes = pipeline::palette::PaletteMemo::default();
     let out = &mut all.bakes;
     for t in [
         Target::Web,
@@ -7830,7 +7915,8 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             let strip = d.relief_edges.is_some();
             if own.is_some() && (own != pc || !d.bakes_for(Target::Pc) || strip) {
                 let made = own.and_then(|src| {
-                    pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
+                    let opts = manifest.model_options(assets, p, name, d, &palettes).ok()?;
+                    pipeline::model::bake_model_measured(&src, &opts).ok()
                 });
                 let (blob, error) = made.unzip();
                 let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
@@ -8127,7 +8213,12 @@ impl eframe::App for App {
         };
         // (A console may show what the PC does not.)
         let of_console = !self.game_is_pc && !self.game_behind;
-        let has_anim = moves(&self.index, &self.kept, &self.resolved)
+        // (Plants move in the scene's wind.)
+        let blows = self.doc.scene.environment.wind.is_some()
+            && (self.resolved.items.iter())
+                .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()));
+        let has_anim = blows
+            || moves(&self.index, &self.kept, &self.resolved)
             || (of_console && moves(&self.index_game, &self.kept_game, &self.resolved_game))
             || !self.ripples.is_empty();
         if self.animate && has_anim {

@@ -174,6 +174,7 @@ pub struct Checker<'a> {
     /// What is wrong in a variant's own file: said there, and not of every
     /// file with an instance of it.
     of_variants: BTreeSet<String>,
+    palette_models: PaletteModels,
     pub report: Report,
 }
 
@@ -433,6 +434,15 @@ fn with_added(
     }
 }
 
+/// Every `"sprites/.."` a RON text names.
+fn sprite_names(ron: &str) -> impl Iterator<Item = String> + '_ {
+    ron.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| s.starts_with("sprites/"))
+        .map(str::to_string)
+}
+
 impl<'a> Checker<'a> {
     /// The project itself: what did not load, and its prefabs.
     pub fn new(root: &'a Path, lib: &'a Library) -> Checker<'a> {
@@ -494,8 +504,31 @@ impl<'a> Checker<'a> {
             checked: HashSet::new(),
             looked: HashMap::new(),
             of_variants: lib.said_of_variants(),
+            palette_models: PaletteModels::new(),
             report,
         };
+        if let Some(manifest) = &check.manifest {
+            for (name, material) in &lib.materials {
+                for sprite in sprite_names(&material.to_ron()) {
+                    if manifest.is_palette_only(&sprite) {
+                        check.report.problems.push(Problem {
+                            level: Level::Error,
+                            file: None,
+                            entity: None,
+                            name: String::new(),
+                            message: format!(
+                                "material `{name}` draws `{sprite}`, which is `palette_only`: it \
+                                 is not baked"
+                            ),
+                            resolved: false,
+                            across: None,
+                            levels: Vec::new(),
+                            shared: false,
+                        });
+                    }
+                }
+            }
+        }
         for (logical, prefab) in &lib.prefabs {
             let file = Library::prefab_file(root, logical);
             // (A variant's own: its base says what is wrong with the base.)
@@ -844,7 +877,21 @@ impl<'a> Checker<'a> {
             product_problems(self.root, manifest, &mut self.meshes, made, lib, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
         }
+        if let Some(manifest) = &self.manifest {
+            palette_problems(
+                self.root,
+                &r.items,
+                manifest,
+                &mut self.palette_models,
+                &mut found,
+            );
+        }
         self.cameras(scene, &r, &mut found);
+        if let Some(wind) = &scene.environment.wind {
+            for problem in wind.problems() {
+                found.say(Level::Error, None, problem);
+            }
+        }
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -854,6 +901,21 @@ impl<'a> Checker<'a> {
             }
             for w in crate::groups::texture_problems(scene, lib, manifest) {
                 found.error(None, w);
+            }
+        }
+        if let Some(manifest) = &self.manifest {
+            for item in &r.items {
+                if let Some(s) = &item.sprite
+                    && manifest.is_palette_only(&s.path)
+                {
+                    found.error(
+                        Some(&item.owner),
+                        format!(
+                            "{}: draws `{}`, which is `palette_only`: it is not baked",
+                            item.name, s.path
+                        ),
+                    );
+                }
             }
         }
         floating(lib, &r, &mut found);
@@ -1241,8 +1303,15 @@ fn unread_maps(
             let has = *uvs.entry(name.to_string()).or_insert_with(|| {
                 let pc = Platform::Pc;
                 let source = crate::resolve_source(&root.join("assets"), pc, &decl.file);
-                let opts = decl.options_for(pc, name);
-                let blob = source.ok().and_then(|s| crate::bake_model(&s, &opts).ok());
+                // With its palette, as the bake has it: a palette model keeps
+                // its UVs without a `texture`.
+                let assets = root.join("assets");
+                let memo = crate::palette::PaletteMemo::default();
+                let opts = manifest.model_options(&assets, pc, name, decl, &memo);
+                let blob = source
+                    .ok()
+                    .zip(opts.ok())
+                    .and_then(|(s, o)| crate::bake_model(&s, &o).ok());
                 let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
                 // (A model that does not bake is the bake's to say.)
                 mesh.is_none_or(|m| m.is_ok_and(|m| m.has_uvs()))
@@ -1256,6 +1325,88 @@ fn unread_maps(
                         item.name
                     ),
                 );
+            }
+        }
+    }
+}
+
+/// What a palette model's bake says, once per model.
+type PaletteModels = HashMap<String, Result<usize, String>>;
+
+/// A surface palette (issue #367) between a model, its manifest and the
+/// materials drawn over it: a palette material on a model without one or with
+/// another one, and vertex entries the palette lacks.
+fn palette_problems(
+    root: &Path,
+    items: &[trino_scene::DrawItem],
+    manifest: &Manifest,
+    baked: &mut PaletteModels,
+    found: &mut FileProblems,
+) {
+    let mut said = HashSet::new();
+    for item in items {
+        let Some((_, path)) = &item.model else {
+            continue;
+        };
+        let name = path.strip_prefix("models/").unwrap_or(path);
+        let Some(decl) = manifest.models.get(name) else {
+            continue;
+        };
+        let mut sets = item.surface.iter().chain(item.sets.iter().flatten());
+        let material = sets.find_map(|s| s.palette.map(|p| p.id));
+        let mut problems = Vec::new();
+        match (&decl.palette, material) {
+            (None, Some(_)) => problems.push((
+                Level::Error,
+                format!(
+                    "a palette material, but [models.{name}] in assets/manifest.toml names no \
+                     palette"
+                ),
+            )),
+            (Some(of_model), Some(of_material))
+                if of_material.0 != trino_core::asset_id(of_model) =>
+            {
+                problems.push((
+                    Level::Error,
+                    format!(
+                        "its material names another palette than [models.{name}], which was \
+                         baked with `{of_model}`"
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        // (The warm-up plans a palette's march by a material that names
+        // the palette.)
+        let unnamed = (item.surface.iter().chain(item.sets.iter().flatten()))
+            .any(|s| s.parallax.is_some() && s.palette.is_none());
+        if decl.palette.is_some() && unnamed {
+            problems.push((
+                Level::Warning,
+                format!(
+                    "its material has a `parallax` and no `palette:`: on a palette model the \
+                     pipeline is built in the frame that first draws it; name the palette of \
+                     [models.{name}]"
+                ),
+            ));
+        }
+        if decl.palette.is_some() {
+            let outcome = baked
+                .entry(name.to_string())
+                .or_insert_with(|| palette_model(root, manifest, name));
+            match outcome {
+                Err(e) => problems.push((Level::Error, format!("`{path}`: {e}"))),
+                Ok(0) => {}
+                Ok(n) => problems.push((
+                    Level::Warning,
+                    format!("`{path}`: {n} vertices have no surface value: they draw as index 0"),
+                )),
+            }
+        }
+        for (level, what) in problems {
+            let message = format!("{}: {what}", item.name);
+            if said.insert((item.owner.clone(), message.clone())) {
+                found.say(level, Some(item.owner.clone()), message);
             }
         }
     }
@@ -1356,6 +1507,19 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
             found.error(Some(&item.owner), message);
         }
     }
+}
+
+/// Bake the palette model `name` as the PC does; how many of its vertices have
+/// no surface value.
+fn palette_model(root: &Path, manifest: &Manifest, name: &str) -> Result<usize, String> {
+    let assets = root.join("assets");
+    let decl = manifest.models.get(name).ok_or("not in the manifest")?;
+    let platform = crate::Platform::Pc;
+    let source = crate::resolve_source(&assets, platform, &decl.file)?;
+    let memo = crate::palette::PaletteMemo::default();
+    let options = manifest.model_options(&assets, platform, name, decl, &memo)?;
+    crate::model::bake_model(&source, &options)?;
+    Ok(crate::model::surf_facts(&source, &options)?.none)
 }
 
 /// A project's own game bakes a scene the manifest does not list from its

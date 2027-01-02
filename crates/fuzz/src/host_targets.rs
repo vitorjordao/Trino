@@ -234,7 +234,19 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    keep(s::palette::PaletteDef::from_ron(t).is_ok());
     keep(s::foliage::FoliageRules::from_ron(t).is_ok());
+    // A lawn's hand paint (issue #374): what it holds answers a probe.
+    if let Ok(paint) = trino_asset_pipeline::plant_paint::PlantPaint::parse(t) {
+        use trino_asset_pipeline::plant_paint::Holes;
+        let holes = Holes::new(&paint);
+        let at = trino_core::Vec3::new(1.5, 0.0, -2.0);
+        keep((
+            paint.share(at.x, at.z),
+            holes.takes(at),
+            paint.write().len(),
+        ));
+    }
     // A kit, and each of its runs along a path with a turn and a climb.
     if let Ok(kit) = s::kit::Kit::from_ron(t) {
         let points = [

@@ -1452,6 +1452,29 @@ fn a_first_trim_layout_reaches_an_open_editor() {
     leave_temp_project(&repo);
 }
 
+/// Issue #367: so does a project's first surface palette.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_first_surface_palette_reaches_an_open_editor() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        let _ = std::fs::remove_dir_all(project.join("assets/surfaces"));
+    };
+    let Some((mut h, tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    let palette = r#"(version: 1,
+        entries: [(index: 0, name: "plaster", color: "sprites/p")], tints: [])"#;
+    let folder = tmp.path().join("assets/surfaces");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("late.palette.ron"), palette).unwrap();
+    let has = |app: &App, name: &str| app.lib.surface_palettes.contains_key(name);
+    wait_for(&mut h, "the new palette", |app| has(app, "surfaces/late"));
+    // And its folder is watched from then on.
+    std::fs::write(folder.join("more.palette.ron"), palette).unwrap();
+    wait_for(&mut h, "a second palette", |app| has(app, "surfaces/more"));
+    leave_temp_project(&repo);
+}
+
 /// Issue #369: a layout broken before the editor opened is said in the
 /// Console, as no event will say it.
 #[test]

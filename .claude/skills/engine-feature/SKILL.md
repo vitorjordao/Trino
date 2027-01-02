@@ -23,6 +23,9 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
 - Data that grows goes in a **new section or field**, never in a changed layout:
   - TMDL: add a tag; unknown tags are skipped (`SUBM`, #177, ADR 0059, is the latest: it
     narrows index ranges of the one mesh, so an old reader draws the model whole).
+    A section the bake writes must also be in `products::merge::MERGEABLE` (merge and
+    proxy leave a model with an unknown one out) and, when a copy of the mesh must keep
+    it, in `MeshData::from_tmdl` (`RLFW`, #368: a burned decal dropped it).
   - Scene RON: add an optional, defaulted field (no version bump). Removing or
     renaming a field needs a version bump plus a migration in `Scene::from_ron`.
   - TSCN: frozen at the first release (BACKLOG P0 #2). After that, every change
@@ -407,6 +410,13 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   runs, `?frames` and the self-test pin a deterministic value (High), never the
   machine's: goldens must not depend on a bench.
 
+- **Content that arrives late must not replay a whole warm-up** (ADR 0123). Asking every
+  earlier request again when the first palette loaded built its pipelines for every setting,
+  about 100 s of frames on a browser's software WebGPU. Build for the settings frames draw
+  with (`PcRenderer::before_palette`, `precompile_plan`); a new request names all it wants.
+- **Two families of one shader share its code in one file** (`surface_common.wgsl`). A
+  function each module copies drifts in a merge with no conflict marker, and only a run
+  that builds every variant sees it (`every_surface_and_palette_variant_builds`).
 - **A new render pipeline on the PC/Web** (issue #101, ADR 0031):
   - **Create it through `renderer::pipes::render(device, desc)`**, never
     `device.create_render_pipeline`. That hands it the persistent pipeline cache and

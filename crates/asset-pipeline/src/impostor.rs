@@ -877,7 +877,16 @@ fn model_of(
         .get(name)
         .ok_or_else(|| format!("model `{model}` is not in the manifest"))?;
     let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-    let tmdl = crate::bake_model(&source, &decl.options_for(platform, name))?;
+    let mut opts = decl.options_for(platform, name);
+    // The software renderer that draws the atlases has no surface shader:
+    // both platforms' pictures take the console's mean colors (issue #367).
+    opts.palette = manifest.palette_bake(
+        assets_root,
+        Platform::N64,
+        decl,
+        &crate::palette::PaletteMemo::default(),
+    )?;
+    let tmdl = crate::bake_model(&source, &opts)?;
     let mesh = Mesh::from_tmdl(&tmdl).map_err(|e| format!("model `{model}`: {e:?}"))?;
     let textures = Textures::load(&mesh, def, &manifest, assets_root, platform)?;
     Ok((tmdl, textures))

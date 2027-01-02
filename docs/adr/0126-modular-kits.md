@@ -65,7 +65,8 @@ Two of the kit's art fields are checked, on the PC's pictures:
   error, a stretched or far-off one a warning; a layout that does not exist or cannot be read is
   an error, and a kit none of whose parts draws its sheets is told.
 
-`palette` is accepted and not checked yet (#367 owns that check).
+`palette` (ADR 0123) is held too: the project has it, a part's or a run's model that
+declares a palette declares this one, and a warning says so when none draws it.
 
 ### 4. `kit stress` is a scene, not a renderer
 

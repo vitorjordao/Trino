@@ -124,8 +124,12 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut palette = None;
     let (path, mut opts, mut topo_cfg) = match declared {
-        Some((p, o, cfg)) => (p, o, cfg),
+        Some(d) => {
+            palette = d.palette;
+            (d.source, d.opts, d.topology)
+        }
         None => {
             let p = if Path::new(file).is_absolute() {
                 Path::new(file).to_path_buf()
@@ -165,6 +169,10 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             }
             if compressed {
                 r.add_compression(&path, &opts);
+            }
+            match &palette {
+                Some(p) => r.add_surf(&path, &opts, p),
+                None => r.add_masks(&path),
             }
             r.add_trim(root, &path, &opts, flag_trim.as_deref());
             r.add_levels(root, file);
@@ -268,13 +276,25 @@ fn texel_json(surfaces: &[ModelSurface]) -> String {
     serde_json::Value::Array(list).to_string()
 }
 
+/// A model the manifest declares, as `model inspect` bakes it.
+struct Declared {
+    source: std::path::PathBuf,
+    opts: ModelOptions,
+    topology: TopologyConfig,
+    palette: Option<DeclaredPalette>,
+}
+
+/// The surface palette a model names: its logical path and entry names.
+struct DeclaredPalette {
+    logical: String,
+    warnings: Vec<String>,
+    entries: Vec<(u8, String)>,
+}
+
 /// `models/<name>` → its master (PC source), manifest bake options and
 /// validated topology config. Returns `Err` when the manifest itself fails to
 /// load/validate (e.g. unknown topology check or missing reason).
-fn declared_model(
-    root: &Path,
-    file: &str,
-) -> Result<Option<(std::path::PathBuf, ModelOptions, TopologyConfig)>, String> {
+fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
     let Some(short) = file.strip_prefix("models/") else {
         return Ok(None);
     };
@@ -296,7 +316,135 @@ fn declared_model(
         &decl.file,
     )?;
     let cfg = decl.topology.config(short)?;
-    Ok(Some((source, decl.options(), cfg)))
+    let mut opts = decl.options();
+    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+    opts.palette =
+        manifest.palette_bake(&assets, trino_asset_pipeline::Platform::Pc, decl, &palettes)?;
+    let palette = decl
+        .palette
+        .as_ref()
+        .map(|logical| {
+            let (def, _) = trino_asset_pipeline::palette::load_def(&assets, &manifest, logical)?;
+            Ok::<_, String>(DeclaredPalette {
+                warnings: trino_asset_pipeline::palette::warnings(&assets, &manifest, logical)?,
+                logical: logical.clone(),
+                entries: def
+                    .by_index()
+                    .iter()
+                    .map(|e| (e.index, e.name.clone()))
+                    .collect(),
+            })
+        })
+        .transpose()?;
+    Ok(Some(Declared {
+        source,
+        opts,
+        topology: cfg,
+        palette,
+    }))
+}
+
+/// A palette model's surface values (`SURF`).
+pub struct SurfReport {
+    /// `None`: the file's masks, which no palette reads (entries by number).
+    pub palette: Option<String>,
+    /// Each surface of the palette, by index, and the vertices that are it.
+    pub entries: Vec<(u8, String, usize)>,
+    /// Least and most dirt, and the vertices with any (bytes).
+    pub dirt: (u8, u8, usize),
+    /// Least and most occlusion (255: none).
+    pub occlusion: (u8, u8),
+    /// Vertices with a free value.
+    pub free: usize,
+    pub facts: trino_asset_pipeline::SurfFacts,
+}
+
+impl SurfReport {
+    /// The counts over `values`. Without a palette, `entries` starts empty and
+    /// gets one for each number the values have.
+    fn of(
+        palette: Option<String>,
+        entries: Vec<(u8, String, usize)>,
+        values: impl Iterator<Item = [u8; 4]>,
+        facts: trino_asset_pipeline::SurfFacts,
+    ) -> SurfReport {
+        let mut out = SurfReport {
+            palette,
+            entries,
+            dirt: (u8::MAX, 0, 0),
+            occlusion: (u8::MAX, 0),
+            free: 0,
+            facts,
+        };
+        for [entry, dirt, occlusion, free] in values {
+            match out.entries.iter_mut().find(|e| e.0 == entry) {
+                Some((.., n)) => *n += 1,
+                None if out.palette.is_none() => out.entries.push((entry, String::new(), 1)),
+                None => {}
+            }
+            out.dirt = (
+                out.dirt.0.min(dirt),
+                out.dirt.1.max(dirt),
+                out.dirt.2 + usize::from(dirt > 0),
+            );
+            out.occlusion = (
+                out.occlusion.0.min(occlusion),
+                out.occlusion.1.max(occlusion),
+            );
+            out.free += usize::from(free > 0);
+        }
+        if out.palette.is_none() {
+            out.entries.sort_by_key(|e| e.0);
+        }
+        out
+    }
+
+    fn json(&self) -> String {
+        let entries: Vec<String> = self
+            .entries
+            .iter()
+            .map(|(i, name, n)| {
+                format!(
+                    "{{\"entry\":{i},\"name\":{},\"vertices\":{n}}}",
+                    quote(name)
+                )
+            })
+            .collect();
+        format!(
+            "{{\"palette\":{},\"entries\":[{}],\"dirt\":{{\"min\":{},\"max\":{},\"vertices\":{}}},\"occlusion\":{{\"min\":{},\"max\":{}}},\"free_vertices\":{},\"from\":{{\"attributes\":{},\"color1\":{},\"none\":{}}},\"fractions\":{}}}",
+            (self.palette.as_deref()).map_or_else(|| "null".to_string(), quote),
+            entries.join(","),
+            self.dirt.0,
+            self.dirt.1,
+            self.dirt.2,
+            self.occlusion.0,
+            self.occlusion.1,
+            self.free,
+            self.facts.attributes,
+            self.facts.color1,
+            self.facts.none,
+            self.facts.fractions,
+        )
+    }
+
+    fn text(&self) -> String {
+        let mut s = match &self.palette {
+            Some(palette) => format!("  surfaces of `{palette}`:\n"),
+            None => "  surface masks (no palette declared):\n".to_string(),
+        };
+        for (i, name, n) in &self.entries {
+            s += &match &self.palette {
+                Some(_) => format!("    {i} `{name}`: {n} vertices\n"),
+                None => format!("    entry {i}: {n} vertices\n"),
+            };
+        }
+        s += &format!(
+            "  dirt {} to {} ({} vertices), occlusion {} to {} (255: none), free value on {} \
+             vertices\n",
+            self.dirt.0, self.dirt.1, self.dirt.2, self.occlusion.0, self.occlusion.1, self.free
+        );
+        s
+    }
 }
 
 pub struct Report {
@@ -315,6 +463,8 @@ pub struct Report {
     /// Vertices per color slot 0..=4 (TMDL `SLOT`, glTF `_SLOT`); `None`
     /// when the model has no slots.
     pub slots: Option<[usize; 5]>,
+    /// A palette model's surfaces (`SURF`, issue #367); `None` without one.
+    pub surf: Option<SurfReport>,
     pub clips: Vec<(String, f32, usize, bool)>,
     pub size: [f32; 3],
     pub min: [f32; 3],
@@ -585,6 +735,56 @@ impl Report {
         match trino_asset_pipeline::compression_report(path, opts, &bounds) {
             Ok(r) => self.compression = Some(r),
             Err(e) => self.warnings.push(format!("compression: {e}")),
+        }
+    }
+
+    /// List a palette model's surfaces, dirt and occlusion.
+    fn add_surf(&mut self, path: &Path, opts: &ModelOptions, palette: &DeclaredPalette) {
+        let read = bake_model(path, opts)
+            .and_then(|blob| Ok((blob, trino_asset_pipeline::surf_facts(path, opts)?)));
+        let (blob, facts) = match read {
+            Ok(r) => r,
+            Err(e) => {
+                self.errors.push(e);
+                return;
+            }
+        };
+        let Ok(mesh) = Mesh::from_tmdl(&blob) else {
+            return;
+        };
+        let entries = (palette.entries.iter())
+            .map(|(i, n)| (*i, n.clone(), 0))
+            .collect();
+        let values = (0..mesh.vertex_count).filter_map(|i| mesh.surf(i));
+        let out = SurfReport::of(Some(palette.logical.clone()), entries, values, facts);
+        self.warnings.extend(palette.warnings.iter().cloned());
+        if facts.none > 0 {
+            self.warnings.push(format!(
+                "{} vertices have no surface value (`_ENTRY`, `_SURF` or `COLOR_1`): entry 0",
+                facts.none
+            ));
+        }
+        if facts.fractions > 0 {
+            self.warnings.push(format!(
+                "{} vertices have a `COLOR_1` green between two surfaces; the fraction is dropped",
+                facts.fractions
+            ));
+        }
+        self.surf = Some(out);
+    }
+
+    /// The surface masks of a glTF that no palette reads.
+    fn add_masks(&mut self, path: &Path) {
+        if !path.extension().is_some_and(|e| e == "glb" || e == "gltf") {
+            return;
+        }
+        match trino_asset_pipeline::file_masks(path) {
+            Ok(Some((values, facts))) => {
+                let values = values.into_iter();
+                self.surf = Some(SurfReport::of(None, Vec::new(), values, facts));
+            }
+            Ok(None) => {}
+            Err(e) => self.warnings.push(format!("surface masks: {e}")),
         }
     }
 
@@ -913,12 +1113,17 @@ impl Report {
                 findings.join(","),
             )
         };
+        // Only for a palette model, like `humanoid`.
+        let surf = self
+            .surf
+            .as_ref()
+            .map_or(String::new(), |s| format!(",\"surf\":{}", s.json()));
         let trim = self.trim_json();
         let texel = self.texel.as_ref().map_or(String::new(), |t| {
             format!("\"texel_density\":{},", texel_json(t))
         });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],{relief}\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid}{surf},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],{relief}\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -988,6 +1193,9 @@ impl Report {
         );
         if let Some(t) = &self.texel {
             s += &texel_text(t);
+            if self.surf.as_ref().is_some_and(|s| s.palette.is_some()) {
+                s += "    palette surfaces: not measured (`span_m` is their size)\n";
+            }
         }
         s += &format!(
             "  topology: {}\n",
@@ -1151,6 +1359,9 @@ impl Report {
                  (recolored per draw by ModelParams::palette)\n",
                 c[0], c[1], c[2], c[3], c[4]
             );
+        }
+        if let Some(surf) = &self.surf {
+            s += &surf.text();
         }
         for (n, d, f, l) in &self.clips {
             s += &format!(
@@ -1363,6 +1574,7 @@ pub fn inspect_with_topology(
             }
             c
         }),
+        surf: None,
         clips,
         markers: mesh
             .markers()
@@ -1698,7 +1910,8 @@ fn shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
                 ));
             }
             let src = trino_asset_pipeline::resolve_source(&assets, platform, &decl.file)?;
-            let mut opts = decl.options_for(platform, short);
+            let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+            let mut opts = m.model_options(&assets, platform, short, decl, &palettes)?;
             opts.grading = m.console_grading(&assets, platform, decl.grading.as_deref())?;
             let blob = bake_model(&src, &opts)?;
             (file.clone(), src, blob, Vec::new())

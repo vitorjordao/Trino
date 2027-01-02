@@ -1543,6 +1543,12 @@ pub trait Renderer {
     /// lights: set it every frame, before the water draws.
     fn set_water(&mut self, _time: f32, _ripples: &[crate::water::Ripple]) {}
 
+    /// The height, in world units, below which this frame's surfaces that
+    /// [`wet`](crate::SurfaceLayers::wets) darken and shine: a tide against
+    /// masonry. `None` is no water. **Cleared at `begin_frame`**; set it every
+    /// frame, before those draws. Only the targets with surface maps show it.
+    fn set_waterline(&mut self, _line: Option<f32>) {}
+
     /// The wind of this frame ([`crate::wind`], issue #374): `time` in
     /// seconds moves its gusts. Draws move only by what
     /// [`set_sway`](Self::set_sway) gives them. **Cleared at `begin_frame`**

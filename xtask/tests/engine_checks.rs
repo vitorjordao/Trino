@@ -389,7 +389,11 @@ fn the_surface_maps_step_probes_the_native_profile_only() {
 /// golden; the console profiles draw no parallax.
 #[test]
 fn the_parallax_step_probes_the_native_profile_only() {
-    use castle64::parallax::{check_parallax, parallax, parallax_frame};
+    use castle64::parallax::{
+        SHARE_MODEL, check_parallax, check_share, parallax, parallax_frame, share_frame,
+        share_model,
+    };
+    type Frame = fn(&mut dyn trino_core::Renderer) -> Result<(), &'static str>;
     let save_dir = tempfile::tempdir().unwrap();
     for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
         let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
@@ -414,6 +418,19 @@ fn the_parallax_step_probes_the_native_profile_only() {
                 trino_golden::Goldens::new(root, "pc")
                     .check("parallax", &(w, h, img))
                     .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+                // The same cards, the marched one from a mesh whose strip
+                // took all of the march (`RLFW`): read flat.
+                renderer.upload_mesh(SHARE_MODEL, share_model());
+                for (shared, frame) in [(true, share_frame as Frame), (false, parallax_frame)] {
+                    frame(&mut renderer).unwrap();
+                    let img = renderer.read_offscreen();
+                    let read = |x: u32, y: u32| {
+                        let i = ((y * w + x) * 4) as usize;
+                        Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                    };
+                    let flat = check_share(&caps, (w, h), read);
+                    assert_eq!(flat.is_ok(), shared, "GPU path {gpu}: {flat:?}");
+                }
             }
         }
     }
@@ -1656,5 +1673,46 @@ fn the_draw_2d_step_probes_the_sprite_filter_where_it_is_on() {
                 "{profile:?} at {w}x{h}"
             );
         }
+    }
+}
+
+/// The `surface palette` step (issue #367, ADR 0123): each square of its two
+/// rows has its entry's color, on both T&L paths.
+#[test]
+fn the_surface_palette_step_reads_every_layer() {
+    use castle64::surface_palette as step;
+    use trino_core::Renderer;
+    use trino_core::palette::PaletteId;
+    use trino_platform_pc::PaletteArray;
+    let save_dir = tempfile::tempdir().unwrap();
+    let Some((mut renderer, _)) = pc_target(SimProfile::Native, save_dir.path()) else {
+        return;
+    };
+    for (name, model, n) in step::PALETTES {
+        let id = PaletteId::from_name(name);
+        renderer
+            .upload_palette(id, &step::table(n))
+            .expect("a table");
+        for (k, which) in [PaletteArray::Color, PaletteArray::Maps]
+            .into_iter()
+            .enumerate()
+        {
+            let layers = trino_core::palette::array_layers(n);
+            let data: Vec<_> = (0..layers).map(|i| step::layer(n, i)[k].clone()).collect();
+            let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
+            let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+            assert!(renderer.upload_palette_layers(id, which, None, &refs));
+        }
+        renderer.upload_mesh(trino_core::ModelId::from_path(model), step::mesh(name, n));
+    }
+    let caps = *renderer.caps();
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    for gpu in [true, false] {
+        renderer.set_hw_tnl(gpu);
+        for _ in 0..2 {
+            step::frame(&mut renderer);
+        }
+        let read = step::check(&caps, size, |x, y| renderer.read_pixel(x, y));
+        assert!(matches!(read, Ok(Some(_))), "GPU path {gpu}: {read:?}");
     }
 }

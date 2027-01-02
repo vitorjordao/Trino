@@ -92,8 +92,12 @@ const PLANAR_ONCE: &str = "planar shadows, 32 bits";
 const LINEAR_SKY: &str = "linear sky";
 /// And cards with normal and packed maps (ADR 0121): a golden too.
 const SURFACE_MAPS: &str = "surface maps";
+const SURFACE_PALETTE: &str = "surface palette";
 /// And cards read by their height (ADR 0122): a golden too.
 const PARALLAX: &str = "parallax";
+/// Probed here: the same cards, the marched one from a mesh whose
+/// `relief_edges` strip takes all of the march (`RLFW`).
+const PARALLAX_SHARE: &str = "parallax share";
 /// And one debug view (ADR 0119), `density`: its shader reads the bound
 /// texture's size and the screen's derivatives.
 const DENSITY_VIEW: &str = "density view";
@@ -1123,6 +1127,14 @@ impl Run {
                             self.failed = Some(e.into());
                         }
                         reads.push((PARALLAX, Some(host.renderer.start_read_offscreen())));
+                        host.renderer.upload_mesh(
+                            castle64::parallax::SHARE_MODEL,
+                            castle64::parallax::share_model(),
+                        );
+                        if let Err(e) = castle64::parallax::share_frame(&mut host.renderer) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((PARALLAX_SHARE, Some(host.renderer.start_read_offscreen())));
                         let began = host.platform.now_micros();
                         match density_view_frame(&mut host.renderer) {
                             Ok(true) => reads
@@ -1132,6 +1144,11 @@ impl Run {
                         }
                         let ms = (host.platform.now_micros() - began) / 1000;
                         js::log(&format!("TRINO_DENSITY_VIEW_MS: {ms}"));
+                        if let Err(e) = upload_palettes(&mut host.renderer) {
+                            self.failed = Some(e);
+                        }
+                        castle64::surface_palette::frame(&mut host.renderer);
+                        reads.push((SURFACE_PALETTE, Some(host.renderer.start_read_offscreen())));
                     }
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
@@ -1198,7 +1215,9 @@ impl Run {
                             LEVEL_FADE,
                             LINEAR_SKY,
                             SURFACE_MAPS,
+                            SURFACE_PALETTE,
                             PARALLAX,
+                            PARALLAX_SHARE,
                             DENSITY_VIEW,
                         ]
                         .contains(name)
@@ -1232,10 +1251,16 @@ impl Run {
                                 js::trino_frame("surface_maps", w, h, &px);
                                 castle64::surface_maps::check_surface_maps(caps, (w, h), pixel)
                                     .map(|worst| worst.is_some())
+                            } else if *name == SURFACE_PALETTE {
+                                castle64::surface_palette::check(caps, (w, h), pixel)
+                                    .map(|worst| worst.is_some())
                             } else if *name == PARALLAX {
                                 js::trino_frame("parallax", w, h, &px);
                                 castle64::parallax::check_parallax(caps, (w, h), pixel)
                                     .map(|moved| moved.is_some())
+                            } else if *name == PARALLAX_SHARE {
+                                castle64::parallax::check_share(caps, (w, h), pixel)
+                                    .map(|spared| spared.is_some())
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);
@@ -1693,4 +1718,34 @@ fn castle_frame(c: &mut CastleRun, host: &mut WebHost, frame_no: &mut u32) -> Re
         _ => {}
     }
     Ok(false)
+}
+
+/// The `surface palette` step's two palettes (issue #367) and their meshes:
+/// six and twelve layers, which GL would read as a cube map without the
+/// padding layer.
+fn upload_palettes(renderer: &mut trino_platform_web::PcRenderer) -> Result<(), String> {
+    use castle64::surface_palette as step;
+    use trino_core::palette::{PaletteId, array_layers};
+    use trino_platform_web::PaletteArray;
+    for (name, model, n) in step::PALETTES {
+        let id = PaletteId::from_name(name);
+        renderer
+            .upload_palette(id, &step::table(n))
+            .map_err(|e| format!("{name}: {e}"))?;
+        for (k, which) in [PaletteArray::Color, PaletteArray::Maps]
+            .into_iter()
+            .enumerate()
+        {
+            let data: Vec<_> = (0..array_layers(n))
+                .map(|i| step::layer(n, i)[k].clone())
+                .collect();
+            let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
+            let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+            if !renderer.upload_palette_layers(id, which, None, &refs) {
+                return Err(format!("{name}: its layers were refused"));
+            }
+        }
+        renderer.upload_mesh(trino_core::ModelId::from_path(model), step::mesh(name, n));
+    }
+    Ok(())
 }

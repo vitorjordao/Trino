@@ -217,6 +217,18 @@ per draw (`ModelParams::palette`).
   the full draw setup (~0.1 ms of CPU, `micro-palette`). Draw a crowd's recolored characters one after
   another (an overlay switch per change of overlay) and budget it with `model inspect`.
 
+### Surface palettes: many surfaces, one material (issue #367)
+
+A model with `palette = "surfaces/<name>"` in the manifest picks a surface per vertex
+(add-asset skill › Surface palettes). Paint it as float attributes on the mesh's points,
+`_ENTRY` (the entry's `index`), `_DIRT`, `_OCCL` (1 = lit) and `_WET`, and export with
+`export_attributes=True` (`export_glb` does). A model that already follows the Witcher 3
+layout keeps its second color set and says `surf = "color1"`: red occlusion, green the
+entry in steps of 16, blue dirt. Paint it as a float color, or use `_ENTRY`: a byte color
+is exported through sRGB to linear, so a painted 128 arrives as 55 and names another
+surface. An entry changes where a vertex changes, so split the
+mesh's edges where two surfaces must meet hard. Check with `model inspect models/<name>`.
+
 ### Character textures (`paint_tools.py`, issue #401)
 
 For PC and Web characters that carry a painted texture (while the N64 and 3DS tiers bake
@@ -422,6 +434,11 @@ The engine's grass, fern, ivy and bush are that script's; a rules file
   thousands. Draw them double-sided.
 - Root at the origin: the wind bends a vertex by its height above it.
 - Custom normals that lean up, so both sides of a blade are lit alike.
+- **Leaf flutter** (PC and Web): a float vertex attribute `_FLUTTER` (point domain, 0..1,
+  exported with `export_attributes=True`) says what shakes: 0 a stiff stem or a fruit, 1 a
+  leaf's tip. It masks the shake only; the lean is still the height's. Without it a vertex
+  shakes by its height (all of it above 25 cm). Paint every part of a model that has it: a
+  part without the attribute shakes fully. Not for skinned models (they don't sway).
 - Ivy and other covers grow flat, their up axis out of the surface (`align: 1`).
 - A closed core under a bush's leaf cards hides the gaps between them.
 - Manifest: `topology = { allow = ["open-borders", "islands"], reason = .. }`, its own

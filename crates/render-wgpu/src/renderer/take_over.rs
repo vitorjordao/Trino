@@ -82,6 +82,7 @@ impl PcRenderer {
             // Looked for again once the new renderer's frames compile.
             follow_ups: _,
             blend_drawn,
+            linear_drawn,
             cascades_asked,
             cascades_lit,
             shadow_pipes: _,
@@ -192,6 +193,10 @@ impl PcRenderer {
             map_world: _,
             water_state: _,
             water_sets: _,
+            waterline: _,
+            // The host uploads the palettes again with its textures.
+            palettes: _,
+            before: _,
             wind: _,
             sway: _,
             post: _,
@@ -224,6 +229,7 @@ impl PcRenderer {
             liquids,
             liquid_slots,
             liquid_warned,
+            palette_misnamed,
             toons,
             toon_slots,
             surfaces,
@@ -290,6 +296,7 @@ impl PcRenderer {
         self.liquids = take(liquids);
         self.liquid_slots = take(liquid_slots);
         self.liquid_warned = *liquid_warned;
+        self.palette_misnamed = *palette_misnamed;
         self.toons = take(toons);
         self.toon_slots = take(toon_slots);
         self.surfaces = take(surfaces);
@@ -382,6 +389,7 @@ impl PcRenderer {
         // frames go on meanwhile.
         self.paced = *paced;
         self.blend_drawn = *blend_drawn;
+        self.linear_drawn = *linear_drawn;
         self.cascades_asked = *cascades_asked;
         self.cascades_lit = *cascades_lit;
         for mut request in take(asked) {

@@ -121,6 +121,10 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
+/// - `FLUT` (issue #374, ADR 0130): per vertex `u8` leaf flutter mask,
+///   0..=254 (0 stiff, 254 shakes fully), glTF attribute `_FLUTTER`. Read on
+///   the PC and the Web, which alone sway; a mesh without it shakes by its
+///   height above the root.
 /// - `SUBM` (issue #177, ADR 0059): the index array split into **submeshes**,
 ///   one per material. `u32 count` (1..=[`MAX_SUBMESHES`]), then per submesh
 ///   [`SUBMESH_BYTES`] bytes: `u32 first_index, u32 index_count` (both
@@ -141,6 +145,11 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   joint that owns vertices, in that joint's space at the bind pose. `u32
 ///   count`, then per entry `u8 joint, min f32*3, max f32*3`
 ///   ([`Mesh::joint_bounds`]). Not read by the T&L.
+/// - `SURF` (issue #367, ADR 0123; PC and Web only): what each vertex of a
+///   model with a surface palette is. `u32 flags` (0), `u32` the palette's
+///   id ([`Mesh::surf_palette`]), then 4 bytes per vertex: entry index
+///   (0..=15), dirt, occlusion (255: none), free ([`Mesh::surf`]). The consoles' bake puts the entries' mean colors in
+///   the vertex colors instead.
 /// - `HLPR` (issue #396, ADR 0114, after `SKEL`): helper joint rules
 ///   (twist and bend correctives) evaluated after clips, layers and foot IK.
 ///   Compiled out of N64 (`target_os = "none"`), skipped by older readers.
@@ -283,6 +292,9 @@ pub struct Mesh<'a> {
     wide: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
+    /// `FLUT`: how much each vertex shakes in the wind, 0..=254.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    flutter: Option<&'a [u8]>,
     /// `SUBM`: the submesh records (empty: one submesh, the whole mesh).
     submeshes: &'a [[u8; SUBMESH_BYTES]],
     /// `MRKR`: the section body, `u32 count` first (empty: no markers),
@@ -298,6 +310,13 @@ pub struct Mesh<'a> {
     /// as raw bytes (PC and Web only).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<&'a [[u8; 3]]>,
+    /// `SURF`: per-vertex surface values of a palette model (PC and Web
+    /// only).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf: Option<&'a [[u8; 4]]>,
+    /// The id of the palette the surface values were baked against.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf_palette: u32,
     /// `RLFW`: what of a parallax's depth the march draws at each vertex
     /// (PC and Web: nothing else marches).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -379,7 +398,13 @@ pub struct MeshLayout {
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf_palette: u32,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     march: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    flutter: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -428,7 +453,13 @@ impl MeshLayout {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: None,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -720,7 +751,13 @@ impl<'a> Mesh<'a> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: true,
@@ -886,6 +923,15 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.slots = Some(&body[..v]);
                 }
+                b"FLUT" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v || body[..v].iter().any(|&f| f > 254) {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.flutter = Some(&body[..v]);
+                    }
+                }
                 b"SUBM" => mesh.submeshes = mesh.parse_submeshes(body)?,
                 b"MRKR" => {
                     if !Self::check_markers(body, mesh.joint_count()) {
@@ -929,6 +975,28 @@ impl<'a> Mesh<'a> {
                         }
                     }
                 }
+                b"SURF" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        let end = v
+                            .checked_mul(4)
+                            .and_then(|b| b.checked_add(8))
+                            .ok_or(MeshError::BadSection)?;
+                        if len < end || rd_u32(body, 0) != 0 {
+                            return Err(MeshError::BadSection);
+                        }
+                        let surf: &[[u8; 4]] = body[8..end].as_chunks().0;
+                        // A shader indexes the palette with it.
+                        if surf
+                            .iter()
+                            .any(|s| s[0] as usize >= crate::palette::MAX_ENTRIES)
+                        {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.surf = Some(surf);
+                        mesh.surf_palette = rd_u32(body, 4);
+                    }
+                }
                 b"RLFW" => {
                     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
                     {
@@ -965,6 +1033,12 @@ impl<'a> Mesh<'a> {
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
+        }
+        // A skinned mesh's spare words are its joints': it marches whole,
+        // and no path reads a share (the bake writes none).
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if mesh.skeleton.is_some() {
+            mesh.march = None;
         }
         // Four weights replace two.
         if mesh.wide.is_some() {
@@ -1005,7 +1079,13 @@ impl<'a> Mesh<'a> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: self.surf.map(|s| span(s.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: self.surf_palette,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: self.march.map(span),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: self.flutter.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -1063,7 +1143,13 @@ impl<'a> Mesh<'a> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: l.surf.map(|s| s.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: l.surf_palette,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: l.march.map(|m| m.get(blob)),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: l.flutter.map(|f| f.get(blob)),
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: l.opaque,
@@ -1128,7 +1214,11 @@ impl<'a> Mesh<'a> {
             wide: self.wide.map(|_| none),
             toon_attrs: self.toon_attrs.map(|_| none),
             toon_normals: self.toon_normals.map(|_| none),
+            surf: self.surf.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: self.march.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: self.flutter.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,
             skeleton,
@@ -1535,6 +1625,21 @@ impl<'a> Mesh<'a> {
         self.slots.map_or(0, |s| s[i])
     }
 
+    /// How much vertex `i` shakes in the wind (`FLUT`, 0..=254); `None`
+    /// when the mesh has no mask, and on the consoles, which don't sway.
+    #[inline]
+    pub fn flutter(&self, i: usize) -> Option<u8> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.flutter.map(|f| f[i])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
+        }
+    }
+
     /// Color slots present (`SLOT`): [`ModelParams::palette`] recolors
     /// this mesh.
     pub fn has_slots(&self) -> bool {
@@ -1550,6 +1655,44 @@ impl<'a> Mesh<'a> {
         #[cfg(any(target_os = "none", target_os = "horizon"))]
         {
             false
+        }
+    }
+
+    /// Per-vertex surface values (`SURF` section: the model names a
+    /// surface palette, issue #367) present. Never on a console.
+    pub fn has_surf(&self) -> bool {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf.is_some()
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            false
+        }
+    }
+
+    /// The palette the surface values index ([`crate::PaletteId`] of its
+    /// logical path), which a material's palette must be; `None` without
+    /// `SURF`.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surf_palette(&self) -> Option<crate::palette::PaletteId> {
+        self.surf
+            .map(|_| crate::palette::PaletteId(self.surf_palette))
+    }
+
+    /// Vertex `i`'s surface values `[entry, dirt, occlusion, free]`: which
+    /// surface of the palette it is (0..=15), how much dirt, how open it is
+    /// (255: not occluded) and one value for the game.
+    #[inline]
+    pub fn surf(&self, i: usize) -> Option<[u8; 4]> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf.map(|s| s[i])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
         }
     }
 
@@ -6487,6 +6630,13 @@ pub(crate) mod tests {
         let mesh = Mesh::from_tmdl(&blob).unwrap();
         assert!(mesh.has_march_weights());
         assert_eq!(mesh.march_weight(n - 1), (n - 1) as u8);
+        // A skinned mesh marches whole.
+        let mut skinned = skinned_cube();
+        let n_skinned = Mesh::from_tmdl(&skinned).unwrap().vertex_count;
+        section(&mut skinned, b"RLFW", &std::vec![0; n_skinned]);
+        let skinned = Mesh::from_tmdl(&skinned).unwrap();
+        assert!(!skinned.has_march_weights());
+        assert_eq!(skinned.march_weight(0), 255);
         let again = Mesh::from_layout(&blob, &mesh.layout(&blob));
         assert_eq!(again.march_weight(1), 1);
         let mut bad = cube_tmdl();

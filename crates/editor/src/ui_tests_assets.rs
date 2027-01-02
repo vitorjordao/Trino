@@ -10,9 +10,10 @@ use eframe::egui::{self, Modifiers, Pos2, Rect, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use crate::app::{App, AssetSel, Cmd};
+use crate::app::{App, AssetSel, Cmd, Tab};
 use crate::large_project::{self, Sizes};
 use crate::panels::assets::{AssetTab, card_id};
+use crate::ui_tests::{evidence, leave_temp_project, temp_project_app_with};
 
 const SIZES: Sizes = Sizes {
     models: 600,
@@ -626,4 +627,78 @@ fn a_project_of_many_groups_still_shows_cards() {
     settle(&mut h);
     assert!(models_with_pictures(&h) > 0, "no card was in view");
     leave();
+}
+
+/// Assets › Surface palette (issue #367): the file's surfaces, their baked
+/// pictures and the ball that shows them all.
+#[test]
+#[ignore = "GPU; run with --ignored --test-threads=1"]
+fn a_surface_palette_is_shown_with_its_surfaces_and_ball() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        let assets = project.join("assets");
+        let mut manifest = std::fs::read_to_string(assets.join("manifest.toml")).unwrap();
+        for (name, color) in [
+            ("test_plaster", [200u8, 180, 160]),
+            ("test_brick", [160, 60, 40]),
+        ] {
+            let file = std::fs::File::create(assets.join(format!("shared/sprites/{name}.png")));
+            let mut png = png::Encoder::new(file.unwrap(), 16, 16);
+            png.set_color(png::ColorType::Rgb);
+            let rgb = color.repeat(16 * 16);
+            png.write_header().unwrap().write_image_data(&rgb).unwrap();
+            manifest += &format!(
+                "\n[sprites.{name}]\nfile = \"sprites/{name}.png\"\npalette_only = true\n"
+            );
+        }
+        manifest += "\n[palettes.town]\nfile = \"surfaces/town.palette.ron\"\n";
+        std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+        std::fs::create_dir_all(assets.join("surfaces")).unwrap();
+        std::fs::write(
+            assets.join("surfaces/town.palette.ron"),
+            r##"(version: 1, entries: [
+                (index: 0, name: "plaster", color: "sprites/test_plaster", tint: "walls"),
+                (index: 3, name: "brick", color: "sprites/test_brick", untile: true),
+            ], tints: [(name: "walls", color: "#e8d9b0")])"##,
+        )
+        .unwrap();
+    };
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    let logical = "surfaces/town".to_string();
+    h.state_mut()
+        .cmds
+        .push(Cmd::SelectAsset(AssetSel::Palette(logical.clone())));
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Inspector));
+    h.run_steps(4);
+    for text in ["0  plaster", "3  brick", "walls, ", "untiled"] {
+        assert!(
+            h.query_all_by_label_contains(text.trim_end_matches(", "))
+                .next()
+                .is_some(),
+            "the inspector says `{text}`"
+        );
+    }
+    let made = &h.state().palette_pictures;
+    for which in [None, Some(0), Some(3)] {
+        assert!(
+            made.contains_key(&(logical.clone(), which)),
+            "picture {which:?}"
+        );
+    }
+    evidence(&mut h, "palette_inspector.png");
+    // Edited outside, as an agent would: the open editor follows.
+    let file = std::path::Path::new("assets/surfaces/town.palette.ron");
+    let text = std::fs::read_to_string(file).unwrap();
+    std::fs::write(file, text.replace("#e8d9b0", "#2040c0")).unwrap();
+    let start = std::time::Instant::now();
+    while h.state().lib.surface_palettes[&logical].tints[0].color != "#2040c0" {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "the edit never reached the editor"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.run_steps(2);
+    }
+    leave_temp_project(&repo);
 }

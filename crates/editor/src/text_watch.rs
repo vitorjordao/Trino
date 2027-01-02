@@ -102,6 +102,9 @@ mod tests {
         // (Nothing of the first write is left to come.)
         while rx.recv_timeout(Duration::from_millis(600)).is_ok() {}
         open.write_all(b" and the rest").unwrap();
+        // (Windows tells of a write when its cache is flushed or the file is
+        // closed, which a writer that ends does.)
+        drop(open);
         reported(&rx, &file);
     }
 }

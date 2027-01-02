@@ -526,6 +526,29 @@ fn with_stops(
     Some(post)
 }
 
+impl ViewInput<'_> {
+    /// Whether the `stand_in` card `item` is to be seen: its portal is
+    /// selected, and its door is not previewed open.
+    fn card_asked_for(&self, item: &trino_scene::DrawItem) -> bool {
+        let own = |path: &[usize]| path == item.owner;
+        let selected = self.selected.is_some_and(own) || self.extra.iter().any(|p| own(p));
+        let open = self.doors.all || self.doors.some.contains(&item.name);
+        selected && !item.from_prefab && !open
+    }
+
+    /// The cards asked for, by item: selecting a door is no edit.
+    fn cards(&self) -> Vec<usize> {
+        if !self.index.has(crate::index::VOLUME) {
+            return Vec::new();
+        }
+        let items = self.resolved.items.iter().enumerate();
+        items
+            .filter(|(_, i)| i.stand_in() && self.card_asked_for(i))
+            .map(|(n, _)| n)
+            .collect()
+    }
+}
+
 /// From where a view looks, for what is drawn of a scene.
 struct Sight {
     /// Where its LOD levels are measured from.
@@ -545,9 +568,11 @@ impl Sight {
     /// the Inspector's preview distance, for the entity being tuned). `None`
     /// is in a cell out of view, or past a camera's `far`.
     fn pick(&self, input: &ViewInput, item: &trino_scene::DrawItem) -> Option<LodPick> {
-        // (A view that culls by cells is the game's: no stand-in.)
+        // A doorway's `stand_in` card is the game's, while the room is not
+        // loaded: a view that culls by cells never draws it, one that shows
+        // everything only for the door that is selected.
         if !trino_core::vis::in_view(item.cell, self.cells)
-            || (self.cells != u64::MAX && item.stand_in())
+            || (item.stand_in() && !(self.cells == u64::MAX && input.card_asked_for(item)))
             || input.doors.hides(input.resolved, item)
         {
             return None;
@@ -592,6 +617,8 @@ struct RenderKey {
     /// The brush's version (issue #372).
     paint: u64,
     doors: crate::interior::DoorPreview,
+    /// The doorway cards the selection asks for.
+    cards: Vec<usize>,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -1216,6 +1243,7 @@ impl Viewport {
         // Water surfaces flow with the preview clock; ripples dropped from
         // the material inspector ring out.
         r.set_water(input.water.0, input.water.1);
+        r.set_wind(input.water.0, env.core_wind().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
         // What the selected camera sees, before any draw of this view.
@@ -1602,7 +1630,7 @@ impl Viewport {
                     ..FoliageView::new(eye)
                 },
             };
-            for blob in &o.foliage {
+            for (_, blob) in &o.foliage {
                 if let Ok(foliage) = Foliage::parse(blob) {
                     foliage.draw_under(r, &view, ortho.then_some(&rc.world));
                 }
@@ -1955,6 +1983,7 @@ impl Viewport {
             products: input.products.map_or(0, |o| o.key),
             paint: self.brush.version,
             doors: input.doors.clone(),
+            cards: input.cards(),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
@@ -1978,6 +2007,8 @@ impl Viewport {
         self.picture = picture_px;
         // The effects play on, wherever this frame is drawn.
         let scale = self.quality_settings().map_or(1.0, |q| q.particle_scale);
+        let quality =
+            (self.quality_settings()).unwrap_or(trino_core::quality::QualitySettings::HIGH);
         let effects = self.play.is_none() && {
             let seen = (self.sight(input).eye, scale);
             self.effects.step(input, self.target(), seen, dt)
@@ -1990,6 +2021,7 @@ impl Viewport {
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
             session.particle_scale = scale;
+            session.quality = quality;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
             self.surface_drawn = self.surface.ask(&mut self.renderer, Space::WORLD);
             self.surface_rendered = self.surface;
@@ -3620,7 +3652,7 @@ impl Viewport {
                             // Paint brush.)
                             if ui.available_width() >= 33.0 {
                                 let on = self.brush.on;
-                                let tip = "Paint brush (B): masks on the selected instances";
+                                let tip = "Paint brush (B): masks on the selected instances, or a lawn's plants";
                                 let r = theme::toggle_icon(ui, on, icon::PAINT_BRUSH, tip);
                                 r.widget_info(|| {
                                     let kind = egui::WidgetType::Checkbox;

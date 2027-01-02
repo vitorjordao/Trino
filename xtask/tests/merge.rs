@@ -395,7 +395,9 @@ fn merged_and_not_draw_the_same_picture() {
             // 3DS's, and one step of the 16-bit picture (8 or 9 of 255) on the
             // N64's; on an edge the other side may show, in a few pixels. The
             // PC is held within 1/255 in the mean, with no more than a few
-            // pixels further apart (on creases between faces).
+            // pixels further apart (on creases between faces): at most 2 on
+            // RADV and lavapipe, 13 on Windows' WARP. (Pieces half a
+            // millimetre aside put 236 to 700 there.)
             let step = match profile {
                 SimProfile::N64 => 9,
                 _ => 1,
@@ -421,7 +423,7 @@ fn merged_and_not_draw_the_same_picture() {
                     w * h
                 ));
                 let failed_it = match profile {
-                    SimProfile::Native => d.mean > 1.0 || d.far > 8,
+                    SimProfile::Native => d.mean > 1.0 || d.far > 16,
                     _ => d.mean > 0.01 || d.shaded > step || d.edges > 16,
                 };
                 if failed_it {

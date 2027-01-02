@@ -50,7 +50,7 @@ use super::cut::Cut;
 use super::debug_view::{self, ViewNote};
 use super::linear;
 use super::see_through::{Other, Reach};
-use super::surface::Relief;
+use super::surface::{Fill, Relief};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -83,10 +83,11 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
     /// Joint, second joint (`SKW2`, `SKW4`), color slot, third joint
     /// (`SKW4`). On a still mesh with `RLFW` the fourth is `MARCH_MARK`
-    /// and `skin2[0]` 255 minus the vertex's march weight.
+    /// and `skin2[1]` 255 minus the vertex's march weight.
     pub skin: [u8; 4],
     /// Fourth joint (`SKW4`), then the second, third and fourth joints'
     /// weights in 1/255 (`SKW2`: only the second; 0 = the first joint only).
+    /// A still mesh's first is its flutter mask (`FLUT`) plus one, 0 without.
     pub skin2: [u8; 4],
 }
 
@@ -216,8 +217,8 @@ impl LitDraw {
     }
 }
 
-/// [`MeshVertex::skin`]'s fourth byte where its `skin2` is the march's
-/// weight and no joint.
+/// [`MeshVertex::skin`]'s fourth byte where its `skin2` has the march's
+/// weight and no joint's.
 pub(crate) const MARCH_MARK: u8 = 255;
 
 const MESH_VERTEX_STRIDE: u64 = core::mem::size_of::<MeshVertex>() as u64;
@@ -249,20 +250,23 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
             let joint = if skinned { mesh.joint_of_vertex(i) } else { 0 } as u8;
             // Four weights: the three extra joints and their bytes; two:
             // the second joint and its byte; else the first joint alone.
+            // A vertex that does not skin has its flutter mask where the
+            // second skin has nothing: 0 none, else the mask plus one.
+            let leaf = || mesh.flutter(i).map_or(0, |f| f.min(254) + 1);
             let (skin, skin2) = if !skinned && mesh.has_march_weights() {
                 // A still mesh with `relief_edges`: what the march leaves
                 // out here, behind a joint no skeleton has (the march's
                 // vertex stage reads it, `surface.rs`; no other does).
                 (
                     [0, 0, mesh.slot(i), MARCH_MARK],
-                    [255 - mesh.march_weight(i), 0, 0, 0],
+                    [leaf(), 255 - mesh.march_weight(i), 0, 0],
                 )
             } else if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
                 ([joint, j1, mesh.slot(i), j2], [j3, w1, w2, w3])
             } else if let Some([j1, w1]) = mesh.blend_raw(i).filter(|b| b[1] != 0) {
                 ([joint, j1, mesh.slot(i), 0], [0, w1, 0, 0])
             } else {
-                ([joint, joint, mesh.slot(i), 0], [0; 4])
+                ([joint, joint, mesh.slot(i), 0], [leaf(), 0, 0, 0])
             };
             out.push(MeshVertex {
                 pos: [p[k].x, p[k].y, p[k].z],
@@ -436,6 +440,13 @@ pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance
     inst
 }
 
+/// The copy of a palette draw: its tint set, in the low bits of the first
+/// color slot (a palette mesh has no slots of its own).
+pub fn tinted_instance(mut inst: GpuInstance, set: u8) -> GpuInstance {
+    inst.palette[0] = (inst.palette[0] & !31) | u32::from(set & 31);
+    inst
+}
+
 /// The copy of a draw that moves with the wind, `steps` of 15
 /// (`trino_core::wind::sway_steps`); 0 leaves it still.
 pub fn swaying_instance(mut inst: GpuInstance, steps: u8) -> GpuInstance {
@@ -588,6 +599,9 @@ struct GpuMesh {
     /// Per-corner toon attributes (`TOON` section, slot 2); `None` for meshes
     /// without a `TOON` section (those bind `GpuTnl::default_toon_buf`).
     toon_buf: Option<wgpu::Buffer>,
+    /// Per-corner palette stream (`palette::SurfVertex`, slot 2); `None` for
+    /// meshes without a `SURF` section.
+    surf_buf: Option<wgpu::Buffer>,
     /// Corners it draws: vertices of `buf`, or indices of `indices`.
     verts: u32,
     /// A dynamic mesh's stream with each vertex once
@@ -912,8 +926,8 @@ pub(super) struct ViewCall {
     /// It writes depth.
     pub opaque: bool,
     pub cutout: bool,
-    /// Its surface has maps.
-    pub maps: bool,
+    /// What its textures are.
+    pub read: super::debug_view::Read,
     /// Its layers' id (a surface's, when it has maps).
     pub layers: u16,
     pub faces: Faces,
@@ -1252,15 +1266,31 @@ impl GpuTnl {
         } else {
             (None, 0)
         };
+        let (surf_buf, surf_bytes) = if mesh.has_surf() {
+            let stream = super::palette::surf_vertices(mesh);
+            let bytes: &[u8] = bytemuck::cast_slice(&stream);
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-tnl-surf"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buf, 0, bytes);
+            self.buffers_created += 1;
+            (Some(buf), bytes.len() as u64)
+        } else {
+            (None, 0)
+        };
         self.meshes.insert(
             model,
             GpuMesh {
                 buf,
                 toon_buf,
+                surf_buf,
                 verts: verts.len() as u32,
                 indices: None,
                 indexed: false,
-                bytes: bytes.len() as u64 + toon_bytes,
+                bytes: bytes.len() as u64 + toon_bytes + surf_bytes,
                 rev: 0,
                 held: 0,
             },
@@ -1449,6 +1479,7 @@ impl GpuTnl {
         let mut m = GpuMesh {
             buf,
             toon_buf: None,
+            surf_buf: None,
             verts: corners as u32,
             indices,
             indexed: shared,
@@ -1748,7 +1779,9 @@ impl GpuTnl {
             && self.view.is_none();
         self.pending.truncate(mark);
         self.pending_inst.truncate(draw.first as usize);
-        let words = words.filter(|_| one)?;
+        // A tint of the draw's own (a palette's mean color, with no light set
+        // left) would be lost: `push_plants` writes each plant's.
+        let words = words.filter(|w| one && w.misc[0] == pack(Color::WHITE))?;
         let words = (words.misc[2], words.misc[3], words.palette);
         Some(Probe { draw, words })
     }
@@ -2125,17 +2158,18 @@ impl GpuTnl {
     }
 
     /// Mark in `needed` the pipelines the draw calls of `range` with a
-    /// surface's maps (`surface.rs`) take: by tier (base, linear) and by
-    /// relief (`relief` of the surface's slot).
+    /// surface's maps or a palette (`surface.rs`) take: by fill, by tier
+    /// (base, linear) and by relief (`kind` of the draw's key).
     pub fn any_surface(
         &self,
         range: Range<u32>,
-        relief: &dyn Fn(u16) -> Relief,
-        needed: &mut [[bool; 3]; 2],
+        kind: &dyn Fn(TexKey) -> (Fill, Relief),
+        needed: &mut [[[bool; 3]; 2]; 3],
     ) {
         for b in self.batches(range) {
             if let Some(t) = b.texture.filter(|t| t.has_maps()) {
-                needed[b.linear.is_some() as usize][relief(t.layers) as usize] = true;
+                let (fill, relief) = kind(t);
+                needed[fill as usize][b.linear.is_some() as usize][relief as usize] = true;
             }
         }
     }
@@ -2158,10 +2192,10 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
-        // A surface's, in the base tier and in the linear one, by relief;
-        // `relief` says which a surface's slot takes.
-        maps: [[Option<&super::surface::SurfacePipes>; 3]; 2],
-        relief: &dyn Fn(u16) -> Relief,
+        // Surfaces' and palettes', by [`Fill`], in the base tier and in the
+        // linear one, by relief; `kind` says which a draw's key takes.
+        maps: [[[Option<&super::surface::SurfacePipes>; 3]; 2]; 3],
+        kind: &dyn Fn(TexKey) -> (Fill, Relief),
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -2211,11 +2245,20 @@ impl GpuTnl {
                     pass.set_bind_group(3, lights, &[]);
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
-            } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
-                let reads = b.texture.map_or(Relief::Flat, |t| relief(t.layers));
-                let Some(pipes) = maps[0][reads as usize] else {
+            } else if let Some(t) = b.texture.filter(|t| t.has_maps())
+                && b.linear.is_none()
+            {
+                let (fill, relief) = kind(t);
+                let Some(pipes) = maps[fill as usize][0][relief as usize] else {
                     continue;
                 };
+                if t.palette != 0 {
+                    // (A palette is only ever named by a mesh with a stream.)
+                    let Some(surf) = &mesh.surf_buf else {
+                        continue;
+                    };
+                    pass.set_vertex_buffer(2, surf.slice(..));
+                }
                 // (The lights are bound below, as any lit draw's.)
                 pass.set_pipeline(pipes.mesh.get(linear_slot(b.pipe as usize)));
             } else if let Some(block) = b.linear {
@@ -2223,10 +2266,19 @@ impl GpuTnl {
                     continue;
                 };
                 let pipes = match b.texture {
-                    Some(t) if t.has_maps() => match maps[1][relief(t.layers) as usize] {
-                        Some(p) => &p.mesh,
-                        None => continue,
-                    },
+                    Some(t) if t.has_maps() => {
+                        if t.palette != 0 {
+                            let Some(surf) = &mesh.surf_buf else {
+                                continue;
+                            };
+                            pass.set_vertex_buffer(2, surf.slice(..));
+                        }
+                        let (fill, relief) = kind(t);
+                        match maps[fill as usize][1][relief as usize] {
+                            Some(p) => &p.mesh,
+                            None => continue,
+                        }
+                    }
                     _ => pipes,
                 };
                 pass.set_pipeline(pipes.get(linear_slot(b.pipe as usize)));
@@ -2302,7 +2354,7 @@ impl GpuTnl {
         Some(ViewCall {
             opaque: pass == MeshPass::Opaque,
             cutout,
-            maps: b.texture.is_some_and(|t| t.has_maps()),
+            read: super::debug_view::Read::of(b.texture),
             layers: b.texture.map_or(0, |t| t.layers),
             faces,
         })
@@ -2322,6 +2374,13 @@ impl GpuTnl {
     ) {
         let b = &self.batches[batch as usize];
         if let Some(mesh) = self.meshes.get(&b.model) {
+            if b.texture.is_some_and(|t| t.palette != 0) {
+                // (A palette is only ever named by a mesh with a stream.)
+                let Some(surf) = &mesh.surf_buf else {
+                    return;
+                };
+                pass.set_vertex_buffer(3, surf.slice(..));
+            }
             pass.set_vertex_buffer(1, self.inst_buf.slice(..));
             self.draw_batch(pass, b, mesh, texture(b.texture));
         }
@@ -2648,13 +2707,15 @@ pub(super) fn surface_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    (vs, fs): (&'static str, [&'static str; 3]),
-    // The entries the opaque passes take instead, writing depth.
-    deep: Option<[&'static str; 2]>,
+    // `deep`: the entries the opaque passes take instead, writing depth.
+    (vs, fs, deep): (&'static str, [&'static str; 3], Option<[&'static str; 2]>),
     samples: u32,
     format: wgpu::TextureFormat,
+    // A palette's draws read their stream in slot 2.
+    palette: bool,
 ) -> Family<LINEAR_MESH_PIPES> {
     let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    let third = if palette { Third::Palette } else { Third::None };
     Family::new(move |slot| {
         let i = LINEAR_PIPES[slot];
         let (pass, _, _, cut) = pipe_kind(i);
@@ -2669,7 +2730,8 @@ pub(super) fn surface_pipelines(
         } else {
             opaque[0]
         };
-        mesh_pipeline(&device, i, (&shader, &layout, vs, fs), samples, format)
+        let entries = (&shader, &layout, vs, fs);
+        mesh_pipeline_impl(&device, i, entries, samples, format, third)
     })
 }
 
@@ -2702,7 +2764,7 @@ pub(super) fn toon_pipelines(
             (&shader, &layout, &vs, fs),
             samples,
             format,
-            true,
+            Third::Toon,
         )
     })
 }
@@ -2847,7 +2909,16 @@ pub(super) fn mesh_pipeline(
     samples: u32,
     format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
-    mesh_pipeline_impl(device, i, (module, layout, vs, fs), samples, format, false)
+    let entries = (module, layout, vs, fs);
+    mesh_pipeline_impl(device, i, entries, samples, format, Third::None)
+}
+
+/// The vertex stream in slot 2, read at location 15.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Third {
+    None,
+    Toon,
+    Palette,
 }
 
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -2908,6 +2979,17 @@ pub(super) const VIEW_BUFFERS: [wgpu::VertexBufferLayout<'static>; 3] = {
     [vertices, instances, misc]
 };
 
+/// [`VIEW_BUFFERS`] and a palette mesh's stream, at location 15.
+pub(super) fn view_palette_buffers() -> [wgpu::VertexBufferLayout<'static>; 4] {
+    let [vertices, instances, misc] = VIEW_BUFFERS;
+    let surfaces = wgpu::VertexBufferLayout {
+        array_stride: super::palette::SURF_VERTEX_STRIDE,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![15 => Uint32x2],
+    };
+    [vertices, instances, misc, surfaces]
+}
+
 /// Front faces are counter-clockwise in the engine's Y-down screen space
 /// (`tessellate_with`'s positive area), which is clockwise in Y-up clip space.
 pub(super) fn primitive(faces: Faces) -> wgpu::PrimitiveState {
@@ -2928,7 +3010,7 @@ fn mesh_pipeline_impl(
     (module, layout, vs, fs): (&wgpu::ShaderModule, &wgpu::PipelineLayout, &str, &str),
     samples: u32,
     format: wgpu::TextureFormat,
-    toon_slot: bool,
+    third: Third,
 ) -> wgpu::RenderPipeline {
     let (pass, faces, lit, _) = pipe_kind(i);
     let toon_attrs = [wgpu::VertexAttribute {
@@ -2938,16 +3020,28 @@ fn mesh_pipeline_impl(
     }];
     let buffers_2 = MESH_BUFFERS;
     let [vertices, instances] = MESH_BUFFERS;
+    let surf_attrs = [wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32x2,
+        offset: 0,
+        shader_location: 15,
+    }];
+    let (stride, attributes) = match third {
+        Third::Palette => (super::palette::SURF_VERTEX_STRIDE, &surf_attrs),
+        _ => (super::toon::TOON_VERTEX_STRIDE, &toon_attrs),
+    };
     let buffers_3 = [
         vertices,
         instances,
         wgpu::VertexBufferLayout {
-            array_stride: super::toon::TOON_VERTEX_STRIDE,
+            array_stride: stride,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &toon_attrs,
+            attributes,
         },
     ];
-    let buffers: &[wgpu::VertexBufferLayout<'_>] = if toon_slot { &buffers_3 } else { &buffers_2 };
+    let buffers: &[wgpu::VertexBufferLayout<'_>] = match third {
+        Third::None => &buffers_2,
+        _ => &buffers_3,
+    };
     crate::renderer::pipes::render(
         device,
         wgpu::RenderPipelineDescriptor {

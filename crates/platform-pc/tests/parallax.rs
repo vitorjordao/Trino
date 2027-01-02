@@ -862,6 +862,41 @@ fn write_depth_moves_what_stands_in_it() {
     }
 }
 
+/// The march reads three slots by the mesh's UVs: over a fourth or a
+/// projected one the surface is drawn without the parallax, byte for byte,
+/// where three slots by UVs are marched.
+#[test]
+fn a_fourth_or_a_projected_slot_is_drawn_without_the_parallax() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    let slot = SurfaceLayer::new(sprite(SOOT), 1.0, LayerBlend::Multiply);
+    let three = SurfaceLayers::new(sprite(MASK), 1.0)
+        .with(0, slot)
+        .with_relief(25);
+    let cases = [
+        ("three slots by UVs", three, true),
+        ("a fourth", three.with(3, slot), false),
+        ("a projected one", three.with(1, slot.world(1.0)), false),
+    ];
+    for (what, layers, marched) in cases {
+        let surface = Surface::NONE.with_layers(layers);
+        let flat = wall(surface);
+        flat.upload(&mut r);
+        let flat = flat.draw(&mut r);
+        let deep = wall(with(surface, parallax(80, 32)));
+        deep.upload(&mut r);
+        let deep = deep.draw(&mut r);
+        let moved = count(&apart(&flat, &deep, 4));
+        match marched {
+            true => assert!(moved > 2_000, "{what}: {moved} pixels moved"),
+            false => assert_eq!(deep, flat, "{what}"),
+        }
+    }
+}
+
 /// The debug views (#362) see what the lit frame shows: what stands in a
 /// surface that writes depth is drawn, counted and read where it shows, and
 /// the depth view reads the point the parallax shows.
@@ -1659,4 +1694,236 @@ fn a_shadow_lands_on_the_surface_the_parallax_shows() {
         assert!(home * 8 < size, "{name}: {home} of {size} off");
         assert!(away > home * 3, "{name}: {away} against {home}");
     }
+}
+
+// --- the march's shares under what a player's settings turn on ---------------
+
+/// `scene`'s first panel as it is, or (`share`) with the strip fixture's
+/// shares: none of the march at one edge, all of it at the other.
+fn with_share(mut scene: RefScene, share: bool, strip: &str) -> RefScene {
+    if share {
+        scene.panels[0].model = model(strip);
+        scene.panels[0].march = [0, 0, 255, 255];
+    }
+    scene
+}
+
+/// `scene`'s first panel with an `RLFW` that leaves the march everything
+/// (which `blob_of` does not write: appended here).
+fn with_whole_shares(r: &mut PcRenderer, mut scene: RefScene, name: &str) -> RefScene {
+    let mut blob = blob_of(std::slice::from_ref(&scene.panels[0]));
+    blob.extend_from_slice(b"RLFW");
+    blob.extend(4u32.to_le_bytes());
+    blob.extend([255u8; 4]);
+    scene.upload(r);
+    scene.panels[0].model = model(name);
+    r.upload_mesh(scene.panels[0].model, blob);
+    scene
+}
+
+/// Pixels that are not the clear color's (a frame of `begin_frame` alone).
+fn drawn(r: &mut PcRenderer, s: &RefScene, frame: &[u8]) -> usize {
+    let clear = s.draw_by(r, |_| {});
+    count(&apart(frame, &clear, 8))
+}
+
+/// Why `a` is not `b` within the file's limit, if it is not: 1/255 mean, and
+/// 0.5 % of the `of` drawn pixels past 2/255 (a cliff's sample, and under
+/// MSAA an edge's coverage, on the other side).
+fn unlike(what: &str, a: &[u8], b: &[u8], of: usize) -> Option<String> {
+    let pixels = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+    let sum: u64 = pixels
+        .flat_map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))))
+        .sum();
+    let mean = sum as f64 / (a.len() / 4 * 3) as f64;
+    let past = count(&apart(a, b, 2));
+    eprintln!("{what}: mean {mean:.3}, {past} of {of} past 2/255");
+    (mean > 1.0 || past * 200 > of).then(|| format!("{what}: mean {mean}, {past} of {of}"))
+}
+
+/// With 4x MSAA, the parallax's own shadow, `write_depth` and all three, a
+/// mesh with march shares is drawn on the GPU path as the CPU path draws it,
+/// as the same mesh without them is. A wall, and a floor with a red sheet
+/// under it (what `write_depth` moves). Shares that leave the march
+/// everything are the mesh without the section, byte for byte.
+#[test]
+fn the_share_holds_under_msaa_self_shadow_and_write_depth() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let cases = [
+        ("msaa", 4, 0),
+        ("self shadow", 1, Parallax::SHADOW),
+        ("write depth", 1, Parallax::WRITE_DEPTH),
+        ("all three", 4, Parallax::SHADOW | Parallax::WRITE_DEPTH),
+    ];
+    let red = |frame: &[u8]| {
+        let (pixels, _) = frame.as_chunks::<4>();
+        pixels.iter().filter(|p| p[0] > 100 && p[1] < 30).count()
+    };
+    let mut failed = Vec::new();
+    for (case, msaa, flags) in cases {
+        r.apply_quality(&QualitySettings {
+            surface: SurfaceSetting::High,
+            msaa,
+            ..QualitySettings::HIGH
+        });
+        assert_eq!(r.msaa(), u32::from(msaa), "{case}");
+        let surface = with(
+            Surface::of(height_only(STEPPED)),
+            Parallax {
+                flags,
+                ..parallax(100, 48)
+            },
+        );
+        for (tier, lit) in [("base", false), ("linear", true)] {
+            // The wall with the shadow flag and without: the flag is on.
+            let mut seen_red = [0; 2];
+            for share in [false, true] {
+                let kind = if share { "shares" } else { "control" };
+                let mut walls = with_share(wall(surface), share, "models/wall-of-a-strip");
+                walls.linear = lit.then(linear);
+                let mut under = with_share(floor(surface), share, "models/floor-of-a-strip");
+                under.linear = lit.then(linear);
+                let under = sheet_under(&under);
+                for (place, s) in [("wall", &walls), ("floor", &under)] {
+                    s.upload(&mut r);
+                    r.set_hw_tnl(false);
+                    let cpu = s.draw(&mut r);
+                    assert_eq!(r.stats().tnl.pc_gpu_draws, 0, "{case}, {place}");
+                    r.set_hw_tnl(true);
+                    let gpu = s.draw(&mut r);
+                    assert!(r.stats().tnl.pc_gpu_draws > 0, "{case}, {place}");
+                    let what = format!("share {case}, {place}, {tier}, {kind}");
+                    save(&what, &gpu);
+                    let of = drawn(&mut r, s, &cpu);
+                    assert!(of > 20_000, "{what}: {of}");
+                    failed.extend(unlike(&what, &gpu, &cpu, of));
+                    if place == "floor" {
+                        seen_red[share as usize] = red(&gpu);
+                    }
+                }
+            }
+            // The sheet shows through only where depth is written, and less
+            // of it where the share leaves the march less depth.
+            if flags & Parallax::WRITE_DEPTH != 0 {
+                let [whole, part] = seen_red;
+                assert!(part > 500 && whole > part + 500, "{case}: {seen_red:?}");
+            } else {
+                assert!(seen_red.iter().all(|&n| n < 50), "{case}: {seen_red:?}");
+            }
+            // Shares are seen; whole shares are no shares.
+            let mut plain = wall(surface);
+            plain.linear = lit.then(linear);
+            let mut strip = with_share(wall(surface), true, "models/wall-of-a-strip");
+            strip.linear = lit.then(linear);
+            let mut whole = wall(surface);
+            whole.linear = lit.then(linear);
+            let whole = with_whole_shares(&mut r, whole, "models/wall-whole");
+            plain.upload(&mut r);
+            strip.upload(&mut r);
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let (a, b) = (plain.draw(&mut r), whole.draw(&mut r));
+                assert!(
+                    a == b,
+                    "{case}, {tier}, gpu {hw}: whole shares moved pixels"
+                );
+                let moved = count(&apart(&a, &strip.draw(&mut r), 8));
+                assert!(moved > 2_000, "{case}, {tier}, gpu {hw}: {moved}");
+            }
+        }
+        if flags & Parallax::SHADOW != 0 {
+            let s = with_share(wall(surface), true, "models/wall-of-a-strip");
+            let mut off = surface;
+            off.parallax.as_mut().unwrap().flags &= !Parallax::SHADOW;
+            let plain = with_share(wall(off), true, "models/wall-of-a-strip");
+            r.set_hw_tnl(true);
+            plain.upload(&mut r);
+            let a = plain.draw(&mut r);
+            s.upload(&mut r);
+            let moved = count(&apart(&a, &s.draw(&mut r), 8));
+            assert!(moved > 200, "{case}: the shadow shades {moved} pixels");
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The Low and the Medium presets: a mesh with march shares draws, and a
+/// share moves no pixel where no march runs (the Low preset, a surface with
+/// no parallax or no depth, a wall past the fade), byte for byte, on both
+/// paths. The Medium preset marches one shift: the GPU path is the CPU's.
+#[test]
+fn at_low_and_medium_a_share_is_nothing_without_a_march() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let heights = Surface::of(height_only(STEPPED));
+    let deep = parallax(100, 48);
+    let surfaces = [
+        ("marched", with(heights, deep)),
+        ("no parallax", heights),
+        (
+            "no depth",
+            with(
+                heights,
+                Parallax {
+                    depth_mm: 0,
+                    ..deep
+                },
+            ),
+        ),
+        (
+            "past the fade",
+            with(
+                heights,
+                Parallax {
+                    fade_dm: [1, 2],
+                    ..deep
+                },
+            ),
+        ),
+    ];
+    let presets = [QualitySettings::LOW, QualitySettings::MEDIUM];
+    let mut failed = Vec::new();
+    for preset in presets {
+        r.apply_quality(&QualitySettings {
+            // A scale that follows the frame's time is not two equal frames.
+            dynamic_resolution: None,
+            ..preset
+        });
+        let key = preset.surface.key();
+        for (name, surface) in surfaces {
+            let marches = name == "marched" && preset.surface != SurfaceSetting::Off;
+            for (tier, lit) in [("base", false), ("linear", true)] {
+                let mut plain = wall(surface);
+                plain.linear = lit.then(linear);
+                let mut strip = with_share(wall(surface), true, "models/wall-of-a-strip");
+                strip.linear = lit.then(linear);
+                plain.upload(&mut r);
+                strip.upload(&mut r);
+                let mut of_paths = Vec::new();
+                for hw in [false, true] {
+                    r.set_hw_tnl(hw);
+                    let (a, b) = (plain.draw(&mut r), strip.draw(&mut r));
+                    let what = format!("surface {key}, {name}, {tier}, gpu {hw}");
+                    save(&format!("share {what}"), &b);
+                    let of = drawn(&mut r, &strip, &b);
+                    assert!(of > 20_000, "{what}: {of}");
+                    let moved = count(&apart(&a, &b, 8));
+                    if marches {
+                        assert!(moved > 500, "{what}: the share moved {moved}");
+                    } else if a != b {
+                        failed.push(format!("{what}: the share moved pixels ({moved} past 8)"));
+                    }
+                    of_paths.push((b, of));
+                }
+                let what = format!("surface {key}, {name}, {tier}, paths");
+                failed.extend(unlike(&what, &of_paths[1].0, &of_paths[0].0, of_paths[0].1));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

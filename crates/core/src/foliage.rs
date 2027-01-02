@@ -21,6 +21,7 @@
 //!                      u8 tint[3], u8 rank
 //! ```
 
+use crate::BlobId;
 use crate::math::Color;
 use crate::math3d::{self, Quat, to_i32};
 use crate::render::{Instance, ModelId, ModelParams, Renderer};
@@ -581,13 +582,88 @@ pub const CASTING_PARAMS: ModelParams = ModelParams {
     ..PLANT_PARAMS
 };
 
+/// A scene's plants as exported code names them (`scene export`'s `PLANTS`):
+/// what [`draw_plants`] draws.
+#[derive(Clone, Copy, Debug)]
+pub struct PlantList<'a> {
+    /// The `TFOL` blobs of its areas.
+    pub blobs: &'a [BlobId],
+    /// The exterior room's cell, where plants grow
+    /// ([`NO_CELL`](crate::vis::NO_CELL) in a scene without rooms).
+    pub cell: u8,
+}
+
+/// Draw the plants of an exported scene as `view` sees them, after its nodes:
+/// `blob` answers a blob's bytes (from `Platform::blob` for boot's, from
+/// `Platform::group_blob`, which covers boot too, for a scene in an asset
+/// group: copy what `render` needs once the group is loaded), and `visible` is the
+/// cells drawn ([`Visibility::visible`](crate::vis::Visibility::visible); all
+/// of them: `u64::MAX`). Returns the plants sent; allocates nothing.
+///
+/// The consoles' plants are merged patches, which are nodes of the scene:
+/// there this does nothing.
+pub fn draw_plants<'a, R: Renderer + ?Sized>(
+    renderer: &mut R,
+    view: &FoliageView,
+    plants: &PlantList,
+    visible: u64,
+    blob: impl FnMut(BlobId) -> Option<&'a [u8]>,
+) -> u32 {
+    let ids = plants.blobs.iter().copied();
+    draw_blobs(renderer, view, ids, plants.cell, visible, blob)
+}
+
+/// The plants of the blobs `ids`, which grow in `cell`.
+fn draw_blobs<'a, R: Renderer + ?Sized>(
+    renderer: &mut R,
+    view: &FoliageView,
+    ids: impl Iterator<Item = BlobId>,
+    cell: u8,
+    visible: u64,
+    mut blob: impl FnMut(BlobId) -> Option<&'a [u8]>,
+) -> u32 {
+    // (Keep the instancing of plants out of the consoles' images.)
+    if cfg!(any(target_os = "none", target_os = "horizon")) || !crate::vis::in_view(cell, visible) {
+        return 0;
+    }
+    ids.filter_map(|id| Foliage::parse(blob(id)?).ok())
+        .map(|plants| plants.draw(renderer, view))
+        .sum()
+}
+
+impl crate::scene::BakedScene {
+    /// [`draw_plants`] of a baked scene: the blobs its `FOLI` chunk names,
+    /// in its exterior room.
+    pub fn draw_plants<'a, R: Renderer + ?Sized>(
+        &self,
+        renderer: &mut R,
+        view: &FoliageView,
+        visible: u64,
+        blob: impl FnMut(BlobId) -> Option<&'a [u8]>,
+    ) -> u32 {
+        // (As in `draw_blobs`: no walk of the nodes either.)
+        if cfg!(any(target_os = "none", target_os = "horizon")) {
+            return 0;
+        }
+        let Some(ids) = self.chunk(FOLI_TAG).and_then(foli_ids) else {
+            return 0;
+        };
+        let exterior = (self.nodes())
+            .find(|n| {
+                n.vis
+                    .is_some_and(|v| v.flags().has(crate::vis::VisFlags::EXTERIOR))
+            })
+            .map_or(crate::vis::NO_CELL, |n| n.cell);
+        draw_blobs(renderer, view, ids.map(BlobId), exterior, visible, blob)
+    }
+}
+
 /// The tag of the TSCN chunk that names a scene's foliage blobs.
 pub const FOLI_TAG: [u8; 4] = *b"FOLI";
 
 /// The blob ids a `FOLI` chunk names: `u32 count`, then that many `u32`.
 /// `None` when its size and count disagree. A game draws a baked scene's
-/// plants from them: `scene.chunk(FOLI_TAG)`, then for each id
-/// [`Foliage::parse`] of `platform.blob(id)` and [`Foliage::draw`].
+/// plants with [`BakedScene::draw_plants`](crate::scene::BakedScene::draw_plants).
 pub fn foli_ids(chunk: &[u8]) -> Option<impl Iterator<Item = u32> + '_> {
     let (count, ids) = chunk.split_first_chunk::<4>()?;
     let count = u32::from_le_bytes(*count) as usize;

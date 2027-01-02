@@ -152,6 +152,17 @@ pub struct MaterialDef {
         serialize_with = "crate::anim::bare_ser"
     )]
     pub layers: Option<crate::LayersDef>,
+    /// The surface palette the model's `SURF` picks from
+    /// (`palette: (set: "surfaces/old_town")`, issue #367, ADR 0123): PC and
+    /// Web draw its surfaces over the material's maps; the consoles have the
+    /// mean colors their bake wrote.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub palette: Option<crate::PaletteUse>,
     /// The pictures are read where the view ray meets the height
     /// (`parallax: (depth_mm: 40)` over `maps.height` or `layers`, issue
     /// #366, ADR 0122). PC and Web only.
@@ -192,6 +203,36 @@ pub struct MaterialDef {
         serialize_with = "crate::anim::bare_ser"
     )]
     pub alpha_cutoff: Option<f32>,
+    /// The draw's place in its batch, -8 to 7 (`order: 1`; 0 unless set,
+    /// [`ModelParams::with_order`]). Lower is drawn first. Among opaque draws
+    /// it changes the cost and not the picture: give 1 to what surrounds the
+    /// camera and is mostly hidden (a sky, a far ring, the ground), so that
+    /// it is shaded only where nothing covers it. Translucent and additive
+    /// draws go by it before their distance. The PC's native picture and the
+    /// Web; the consoles ignore it ([`trino_core::Caps::draw_order`]). A
+    /// whole model's: ignored on a submesh and on water.
+    #[serde(
+        default,
+        skip_serializing_if = "is_unordered",
+        deserialize_with = "order_in_range"
+    )]
+    pub order: i8,
+}
+
+fn is_unordered(v: &i8) -> bool {
+    *v == 0
+}
+
+fn order_in_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i8, D::Error> {
+    let v = i64::deserialize(d)?;
+    let (lo, hi) = MaterialDef::ORDER_RANGE;
+    if (i64::from(lo)..=i64::from(hi)).contains(&v) {
+        Ok(v as i8)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "`order` {v} is outside {lo}..={hi}"
+        )))
+    }
 }
 
 fn is_still(v: &(f32, f32)) -> bool {
@@ -415,12 +456,14 @@ impl Default for MaterialDef {
             outline: None,
             maps: None,
             layers: None,
+            palette: None,
             parallax: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
             decal: false,
             alpha_cutoff: None,
+            order: 0,
         }
     }
 }
@@ -441,6 +484,11 @@ impl MaterialDef {
 
     /// The strongest `emissive_strength`.
     pub const STRENGTH_MAX: f32 = trino_core::EmissiveStrength::MAX.get();
+    /// What `order` takes: (min, max).
+    pub const ORDER_RANGE: (i8, i8) = (
+        trino_core::DrawFlags::ORDER_MIN,
+        trino_core::DrawFlags::ORDER_MAX,
+    );
     /// The fastest `uv_scroll`, repeats per second.
     pub const SCROLL_MAX: f32 = trino_core::UvScroll::MAX;
 
@@ -483,8 +531,21 @@ impl MaterialDef {
         if let Some(p) = &self.parallax {
             out.extend(p.problems());
             let height = self.maps.as_ref().is_some_and(|m| !m.height.is_empty());
-            if !height && self.layers.is_none() {
+            // (A palette's surfaces bring their own height.)
+            if !height && self.layers.is_none() && self.palette.is_none() {
                 out.push("parallax without maps.height or layers: nothing to march".into());
+            }
+            // The march reads three slots by the mesh's UVs.
+            let slots = self.layers.iter().flat_map(|l| l.slots.iter().enumerate());
+            if slots
+                .filter(|(_, s)| !s.texture.is_empty())
+                .any(|(i, s)| i >= 3 || !s.projection.is_uv())
+            {
+                out.push(
+                    "parallax with a fourth or a projected layer slot: it is drawn without \
+                     the parallax (keep three slots by UVs, or drop parallax)"
+                        .into(),
+                );
             }
         }
         if self.maps.is_some() || self.layers.is_some() || self.parallax.is_some() {
@@ -502,6 +563,35 @@ impl MaterialDef {
             if self.parallax.is_some() && self.shading == ShadingDef::Unlit {
                 out.push("parallax does nothing under shading Unlit".into());
             }
+        }
+        if let Some(p) = &self.palette {
+            out.extend(p.problem());
+            let other = [
+                (self.liquid.is_some(), "a liquid"),
+                (self.water.is_some(), "a water surface"),
+                (self.toon_surface().is_some(), "a toon material"),
+            ];
+            for (_, what) in other.iter().filter(|(is, _)| *is) {
+                out.push(format!("palette does nothing on {what}"));
+            }
+            if self.detail.is_some() || self.alpha_cutoff.is_some() || self.emissive != [0; 3] {
+                out.push(
+                    "palette with detail, alpha_cutoff or emissive: a palette draw has none".into(),
+                );
+            }
+            if self.maps.is_some() || self.layers.is_some() || self.gloss != 0 {
+                out.push(
+                    "palette with maps, layers or gloss: the palette's surfaces bring their own"
+                        .into(),
+                );
+            }
+        }
+        let (lo, hi) = Self::ORDER_RANGE;
+        if !(lo..=hi).contains(&self.order) {
+            out.push(format!("order {} is outside {lo}..={hi}", self.order));
+        }
+        if self.order != 0 && self.water.is_some() {
+            out.push("order does nothing on a water surface".into());
         }
         let s = self.emissive_strength;
         // (A NaN is in no range.)
@@ -603,6 +693,7 @@ impl MaterialDef {
                 .as_ref()
                 .map_or(trino_core::SurfaceMaps::NONE, crate::MapsDef::core),
             layers: self.layers.as_ref().map(crate::LayersDef::core),
+            palette: self.palette.as_ref().map(crate::PaletteUse::core),
             parallax: self.parallax.as_ref().map(crate::ParallaxDef::core),
             ..Surface::NONE
         };
@@ -669,7 +760,8 @@ impl MaterialDef {
             blend: self.blend.core(),
             flags: trino_core::DrawFlags::NONE
                 .when(self.decal, trino_core::DrawFlags::DECAL)
-                .when(self.wrap == WrapDef::Clamp, trino_core::DrawFlags::CLAMP),
+                .when(self.wrap == WrapDef::Clamp, trino_core::DrawFlags::CLAMP)
+                .with_order(self.order),
             uv_scroll: trino_core::UvScroll::new(self.uv_scroll.0, self.uv_scroll.1),
             ..ModelParams::DEFAULT
         }
@@ -697,6 +789,38 @@ mod tests {
                 .unwrap_err()
                 .contains("update")
         );
+    }
+
+    /// `order` written bare, left out at 0, refused outside -8..=7.
+    #[test]
+    fn order_round_trips_bare_and_keeps_its_range() {
+        for order in [-8, -1, 1, 7] {
+            let m = MaterialDef {
+                order,
+                decal: true,
+                ..MaterialDef::default()
+            };
+            let text = m.to_ron();
+            assert!(text.contains(&format!("order: {order}")), "{text}");
+            let back = MaterialDef::from_ron(&text).unwrap();
+            assert_eq!(back, m);
+            assert_eq!(back.params(None).order(), order);
+            assert!(back.params(None).flags.decal(), "the marks stay");
+        }
+        let plain = MaterialDef::from_ron("(version: 1, order: 0)").unwrap();
+        assert_eq!(plain, MaterialDef::default());
+        assert!(!plain.to_ron().contains("order"), "{}", plain.to_ron());
+        assert_eq!(plain.params(None), MaterialDef::default().params(None));
+        for bad in ["8", "-9", "200"] {
+            let text = format!("(version: 1, order: {bad})");
+            let err = MaterialDef::from_ron(&text).unwrap_err();
+            assert!(
+                err.contains(&format!("`order` {bad} is outside -8..=7")),
+                "{err}"
+            );
+        }
+        let wet = MaterialDef::from_ron("(version: 1, order: 1, water: Some(()))").unwrap();
+        assert_eq!(wet.problems(), ["order does nothing on a water surface"]);
     }
 
     #[test]

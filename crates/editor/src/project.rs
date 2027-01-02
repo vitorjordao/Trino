@@ -192,6 +192,9 @@ pub struct Project {
     /// The grading LUTs (`luts/x` -> (id, TLUT), issue #64), and the scene
     /// files the consoles' bake grades (`bake_grading` on `[scenes.*]`).
     pub luts: BTreeMap<String, (u32, Vec<u8>)>,
+    /// The surface palettes' tables and textures (issue #367), by logical
+    /// path.
+    pub palette_blobs: BTreeMap<String, (u32, Vec<u8>)>,
     pub bake_grading: Vec<String>,
     /// Baked collision meshes (`TCOL`, issue #66) by blob id
     /// (`collision/<name>`; `Shape::Mesh::mesh`).
@@ -219,6 +222,7 @@ impl Project {
             tmem: BTreeMap::new(),
             n64_formats: BTreeMap::new(),
             luts: BTreeMap::new(),
+            palette_blobs: BTreeMap::new(),
             bake_grading: Vec::new(),
             collision: BTreeMap::new(),
             trims: Default::default(),
@@ -532,7 +536,12 @@ impl Project {
             self.fonts.insert(f.logical, (f.id, f.table));
         }
         for b in assets.blobs {
-            if b.bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
+            if b.bytes.starts_with(&trino_core::palette::PALETTE_MAGIC)
+                || b.bytes.starts_with(b"TBCS")
+            {
+                n += 1;
+                self.palette_blobs.insert(b.logical, (b.id, b.bytes));
+            } else if b.bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
                 n += 1;
                 self.luts.insert(b.logical, (b.id, b.bytes));
             } else if b.bytes.starts_with(trino_core::physics::TCOL_MAGIC) {
@@ -580,6 +589,17 @@ impl Project {
         for (id, lut) in self.luts.values() {
             r.take_lut_blob(*id, lut);
         }
+        let ids: Vec<u32> = self.palette_blobs.values().map(|(id, _)| *id).collect();
+        self.upload_palettes(r, &ids);
+    }
+
+    pub(crate) fn upload_palettes(&self, r: &mut PcRenderer, ids: &[u32]) {
+        let blob = |id| {
+            let mut all = self.palette_blobs.values();
+            all.find(|(b, _)| *b == id)
+                .map(|(_, bytes)| bytes.as_slice())
+        };
+        crate::surface_upload::upload_palettes(r, blob, ids);
     }
 
     /// The `TLUT` blob of `logical` (`luts/x`), when the bake has it.
@@ -631,6 +651,8 @@ impl Project {
 
     /// Upload only the given logical paths.
     pub fn upload_some(&self, r: &mut PcRenderer, logicals: &[String]) {
+        let palettes = logicals.iter().filter_map(|l| self.palette_blobs.get(l));
+        self.upload_palettes(r, &palettes.map(|(id, _)| *id).collect::<Vec<_>>());
         for l in logicals {
             if let Some(s) = self.sprites.get(l) {
                 let format = self.n64_formats.get(&s.id).copied();
@@ -661,6 +683,12 @@ impl Project {
                 .values()
                 .filter(|m| ids.contains(&m.id))
                 .map(|m| m.logical.clone()),
+        );
+        out.extend(
+            self.palette_blobs
+                .iter()
+                .filter(|(_, (id, _))| ids.contains(id))
+                .map(|(l, _)| l.clone()),
         );
         out.extend(
             self.luts
@@ -1111,8 +1139,16 @@ impl Thumbnailer {
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
     }
 
-    pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
+    /// The palette a model is drawn with, if any (issue #367).
+    fn dress(&mut self, tmdl: &[u8], project: &Project) {
+        if let Some(id) = Mesh::from_tmdl(tmdl).ok().and_then(|m| m.surf_palette()) {
+            project.upload_palettes(self.renderer(), &[id.0]);
+        }
+    }
+
+    pub fn model(&mut self, m: &ModelAsset, project: &Project) -> egui::ColorImage {
         let id = ModelId(m.id);
+        self.dress(&m.tmdl, project);
         self.renderer().upload_mesh(id, m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
         let picture = self.render(id, c, m.radius.max(0.01), &ModelParams::DEFAULT);
@@ -1144,6 +1180,9 @@ impl Thumbnailer {
         items: &[trino_scene::DrawItem],
         project: &Project,
     ) -> egui::ColorImage {
+        // A doorway's `stand_in` card is the game's, while its room is not
+        // loaded: the picture is of what is there.
+        let items: &Vec<_> = &items.iter().filter(|i| !i.stand_in()).collect();
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for item in items {
@@ -1166,6 +1205,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
+            self.dress(&m.tmdl, project);
             self.renderer().upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {
@@ -1207,6 +1247,28 @@ impl Thumbnailer {
             }
         }
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
+    }
+
+    /// A surface palette's ball (`mesh` has its `SURF`), in its own tints.
+    pub fn palette(
+        &mut self,
+        project: &Project,
+        palette: u32,
+        mesh: Vec<u8>,
+        tints: [Color; 4],
+    ) -> egui::ColorImage {
+        let id = ModelId(trino_core::asset_id("__editor/palette"));
+        let r = self.renderer();
+        project.upload_palettes(r, &[palette]);
+        r.upload_mesh(id, mesh);
+        let params = ModelParams {
+            palette: Some(tints),
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        let picture = self.render(id, Vec3::ZERO, 1.0, &params);
+        self.renderer().remove_mesh(id);
+        picture
     }
 
     pub fn material(&mut self, params: &ModelParams) -> egui::ColorImage {

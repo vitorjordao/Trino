@@ -520,6 +520,7 @@ impl GroupLoader {
                 self.uploaded(key, bytes, platform);
             }
         }
+        let blob_ids: Vec<u32> = assets.blobs.iter().map(|b| b.id).collect();
         for b in assets.blobs {
             let key = (Kind::Blob, b.id);
             if self.hold(g, key) {
@@ -529,6 +530,8 @@ impl GroupLoader {
                 self.uploaded(key, bytes, platform);
             }
         }
+        let blob = |id| trino_core::Platform::group_blob(platform, BlobId(id));
+        crate::upload_palettes(renderer, blob, &blob_ids);
         Ok(())
     }
 

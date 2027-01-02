@@ -24,6 +24,8 @@ struct Bakes {
     manifest: Arc<Manifest>,
     /// Per model of the manifest, once asked for.
     models: BTreeMap<String, OnceLock<Baked>>,
+    /// One read of each surface palette, however many models name it.
+    palettes: crate::palette::PaletteMemo,
 }
 
 /// The meshes `target` draws: its platform's bakes, less the models the
@@ -47,6 +49,7 @@ impl SourceMeshes {
             platform: Platform::of(target),
             manifest,
             models,
+            palettes: crate::palette::PaletteMemo::default(),
         };
         SourceMeshes {
             bakes: Arc::new(bakes),
@@ -104,7 +107,12 @@ impl Bakes {
     /// (Why is the model checks' to say.)
     fn bake(&self, name: &str, decl: &crate::manifest::ModelDecl) -> Baked {
         let source = crate::resolve_source(&self.assets, self.platform, &decl.file).ok()?;
-        let mut opts = decl.options_for(self.platform, name);
+        // (With the model's palette: a mesh without its surfaces would draw
+        // white.)
+        let mut opts = self
+            .manifest
+            .model_options(&self.assets, self.platform, name, decl, &self.palettes)
+            .ok()?;
         opts.grading = self
             .manifest
             .console_grading(&self.assets, self.platform, decl.grading.as_deref())

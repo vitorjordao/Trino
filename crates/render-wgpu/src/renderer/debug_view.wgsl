@@ -55,6 +55,10 @@ struct ViewRead {
     stretch: f32,
     // The samples a parallax's march took.
     steps: u32,
+    // The base texture's step in texels per pixel (xy along x, zw along y),
+    // and whether there is a texture (a white stand-in of one texel is none).
+    grid: vec4<f32>,
+    textured: bool,
 };
 
 // The surface at a pixel: what the views choose from.
@@ -109,12 +113,11 @@ fn view_surface(in: ViewVary) -> ViewSurface {
     let along_y = dpdy(in.uv);
     // `texel_density::triangle`: how many texels a pixel's step covers over
     // how many meters. Both are linear in the surface, so perspective drops
-    // out. A white stand-in of one texel is no texture, and a card none.
-    let texels = vec2<f32>(textureDimensions(t_sprite));
-    let tx = dpdx(in.uv * texels);
-    let ty = dpdy(in.uv * texels);
+    // out. A card has no texture here.
+    let tx = r.grid.xy;
+    let ty = r.grid.zw;
     let meters2 = length(cross(dpdx(in.world), dpdy(in.world)));
-    let textured = texels.x * texels.y > 1.5 && (mode & 4u) == 0u;
+    let textured = r.textured && (mode & 4u) == 0u;
     // An edge 1.25 pixels wide at each side, whatever the triangle's size.
     let wide = max(fwidth(in.corner), vec3<f32>(1e-6));
     let off = in.corner / wide;

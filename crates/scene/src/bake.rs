@@ -9,11 +9,12 @@ use trino_core::scene::{
     TSCN_CASCADES_VERSION, TSCN_CELL_ENV_TAG, TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION,
     TSCN_DOORS_TAG, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
     TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES,
-    TSCN_FOLIAGE_VERSION, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION,
-    TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
-    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid,
-    node_surface, node_surfaces, node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
+    TSCN_ENV_WIND_AT, TSCN_FOLIAGE_VERSION, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION,
+    TSCN_LODS_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION,
+    TSCN_PALETTE_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION,
+    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
+    TSCN_WIND_VERSION, has_material, node_cutoff, node_liquid, node_surface, node_surfaces,
+    node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -220,7 +221,8 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         || cutoff
         || toon
         || sets.is_some()
-        || lods;
+        || lods
+        || scene.environment.wind.is_some();
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -277,8 +279,10 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let lights_at = out.len();
     // (v25 to v27 have v23's pointers, at length 0 without a set; v23 has
     // v22's, at length 0 without a chunk.)
+    // Plants (v26) sit on v23's layout too.
     let plants = chunks.get(trino_core::foliage::FOLI_TAG).is_some();
-    let v23 = sets.is_some() || painted || lods || plants || cascades.is_some();
+    let wind = env.core_wind();
+    let v23 = sets.is_some() || painted || lods || plants || cascades.is_some() || wind.is_some();
     let v22 = chunked || v23;
     let v19 = tables || cutoff || toon || v22;
     if lights.is_some() || blocks || types || v19 {
@@ -295,6 +299,16 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let sets_at = out.len();
     if v23 {
         out.extend_from_slice(&[0; TSCN_ENV_SETS_BYTES]);
+    }
+    // The wind (v29), behind everything before it.
+    if let Some(w) = wind {
+        debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_WIND_AT);
+        let (x, y) = (w.direction.x, w.direction.y);
+        let len = trino_core::math3d::sqrt(x * x + y * y);
+        let axis = |v: f32| (v / len.max(1e-6) * 32767.0).round() as i16;
+        out.extend_from_slice(&axis(w.direction.x).to_le_bytes());
+        out.extend_from_slice(&axis(w.direction.y).to_le_bytes());
+        f32s(&mut out, &[w.strength, w.gust]);
     }
 
     let mut strings = Vec::new();
@@ -628,7 +642,13 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         out[chunks_at + 4..chunks_at + 8].copy_from_slice(&len.to_le_bytes());
     }
     if let Some(section) = &sets {
-        version = TSCN_SURFACE_VERSION;
+        version = match set_table
+            .iter()
+            .any(trino_core::Surface::needs_palette_version)
+        {
+            true => TSCN_PALETTE_VERSION,
+            false => TSCN_SURFACE_VERSION,
+        };
         let at = strings.len() as u32;
         strings.extend_from_slice(section);
         out[sets_at..sets_at + 4].copy_from_slice(&at.to_le_bytes());
@@ -646,6 +666,10 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     }
     if cascades.is_some() {
         version = TSCN_CASCADES_VERSION;
+    }
+    // The last: a v29 blob may hold everything before it (a `CASC` chunk too).
+    if wind.is_some() {
+        version = TSCN_WIND_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
@@ -934,6 +958,54 @@ mod tests {
         // The editor-side resolve agrees.
         let item = &crate::resolve(&scene, &Library::default(), 0.0).items[0];
         assert_eq!(item.model_from(eye(20.0)), Some(id("models/tree-far")));
+    }
+
+    /// A material's `order` is the draw's on every way a scene is drawn:
+    /// resolved, exported as code and baked. Without one, the same bytes.
+    #[test]
+    fn a_materials_order_reaches_every_way_a_scene_is_drawn() {
+        let library = |order: i8| {
+            let mut lib = Library::default();
+            lib.materials.insert(
+                "materials/late".into(),
+                crate::MaterialDef {
+                    order,
+                    ..crate::MaterialDef::default()
+                },
+            );
+            lib
+        };
+        let mut scene = Scene::new("t");
+        for name in ["sky", "rock"] {
+            let material = (name == "sky").then(|| "materials/late".to_string());
+            scene
+                .entities
+                .push(Entity::new(name).with_model(ModelComponent {
+                    material,
+                    ..ModelComponent::new("models/rock")
+                }));
+        }
+        let lib = library(3);
+        let orders: Vec<i8> = crate::resolve(&scene, &lib, 0.0)
+            .items
+            .iter()
+            .map(|i| i.params.order())
+            .collect();
+        assert_eq!(orders, [3, 0]);
+        let (blob, _) = to_tscn(&scene, &lib);
+        let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+        assert_eq!(baked.find("sky").unwrap().params.order(), 3);
+        assert_eq!(baked.find("rock").unwrap().params.order(), 0);
+        let flags = |code: &str, n: u8| code.matches(&format!("flags: DrawFlags({n})")).count();
+        let (code, _) = crate::codegen::to_rust(&scene, &lib);
+        assert_eq!((flags(&code, 3 << 4), flags(&code, 0)), (1, 1), "{code}");
+        // An order of 0 is no order: the bytes of a material without one.
+        let (plain, _) = crate::codegen::to_rust(&scene, &library(0));
+        assert_eq!(flags(&plain, 0), 2, "{plain}");
+        let mut bare = scene.clone();
+        bare.entities[0].model.as_mut().unwrap().material = None;
+        let (without, _) = to_tscn(&bare, &lib);
+        assert_eq!(to_tscn(&scene, &library(0)).0, without);
     }
 
     #[test]

@@ -719,6 +719,19 @@ pub fn upload_sprite(r: &mut PcRenderer, s: &trino_asset_pipeline::LoadedSprite)
     }
 }
 
+/// What a bake's blobs give a renderer: its grading tables and its surface
+/// palettes, as a game's host does it.
+pub(crate) fn upload_blobs(
+    r: &mut PcRenderer,
+    blobs: &[trino_asset_pipeline::LoadedBlob],
+) -> Result<(), String> {
+    for b in blobs {
+        r.take_lut_blob(b.id, &b.bytes);
+    }
+    let by_id = blobs.iter().map(|b| (b.id, b.bytes.as_slice())).collect();
+    crate::ui_render::upload_palettes(r, &by_id)
+}
+
 /// Render one or more in-memory scenes through the exact `scene shot`
 /// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
 /// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
@@ -788,9 +801,7 @@ pub fn shot_scenes(
             base_graded_models += (graded && matches!(family, Family::N64 | Family::N3ds)) as u32;
             r.upload_mesh(ModelId(model.id), model.tmdl);
         }
-        for b in assets.blobs {
-            r.take_lut_blob(b.id, &b.bytes);
-        }
+        upload_blobs(&mut r, &assets.blobs)?;
         let mut lib = trino_scene::Library::load(root);
         trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
         lib.impostors = trino_asset_pipeline::impostor::baked(&root.join("assets"));
@@ -885,6 +896,7 @@ pub fn shot_scenes(
             r.set_shadows(resolved.shadows.as_ref());
             r.set_shadow_receivers(&resolved.receivers());
             r.set_post(resolved.post.as_ref());
+            r.set_wind(time, env.core_wind().as_ref());
             lamps.apply(&mut r);
             if resolved.items.iter().any(|i| i.liquid.is_some()) {
                 r.set_water(time, &[]);

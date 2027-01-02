@@ -1037,7 +1037,6 @@ impl<'a> Strip<'a> {
             if share <= 0.0 {
                 continue;
             }
-            self.share[p] = share;
             // The faces here, by the way they look: each asks to sink by the
             // height under it.
             let mut faces: Vec<Face> = Vec::new();
@@ -1059,9 +1058,15 @@ impl<'a> Strip<'a> {
             // its own.
             let mut m = [[HOLD, 0.0, 0.0], [0.0, HOLD, 0.0], [0.0, 0.0, HOLD]];
             let mut want = [0.0; 3];
+            // What the heights ask here, and what the model's depth lets it.
+            let (mut asked, mut held) = (0.0, 0.0);
             for f in &faces {
                 // Never most of the way to the face behind it.
-                let sink = (f.down / f.count).min(THICK * self.behind(p, f.look)) * share;
+                let full = f.down / f.count;
+                let sink = full.min(THICK * self.behind(p, f.look));
+                asked += full;
+                held += sink;
+                let sink = sink * share;
                 for r in 0..3 {
                     for c in 0..3 {
                         m[r][c] += f.look[r] * f.look[c];
@@ -1077,15 +1082,23 @@ impl<'a> Strip<'a> {
             let mut v = [0, 1, 2].map(|k| (x[k] * want[0] + y[k] * want[1] + z[k] * want[2]) / det);
             // (A blade's two faces would meet far inside it.)
             let len = dot(v, v).sqrt();
+            let mut took = if asked > 0.0 { held / asked } else { 1.0 };
             if len > 2.0 * span {
                 v = scale(v, 2.0 * span / len);
+                took *= 2.0 * span / len;
             }
             if dot(v, v) > 1e-14 {
                 moved[p] = v;
+            } else if asked > 0.0 {
+                took = 0.0;
             }
+            // The march is left what this point does not move by.
+            self.share[p] = share * took;
         }
         self.squeeze(&mut moved, &around, span);
-        self.unfold(&mut moved)?;
+        let mut share = std::mem::take(&mut self.share);
+        self.unfold(&mut moved, &mut share)?;
+        self.share = share;
         stats.moved_points = moved.iter().filter(|m| **m != [0.0; 3]).count();
         stats.largest = moved.iter().map(|&m| dot(m, m)).fold(0.0, f64::max).sqrt() as f32;
         self.moved = moved;
@@ -1230,8 +1243,9 @@ impl<'a> Strip<'a> {
     /// What two noisy edges of a corner can still fold: move the points of a
     /// triangle that turned its back, or nearly closed, half as far, then not
     /// at all, until none is left. A sliver that faced backwards before
-    /// anything moved is left as it is.
-    fn unfold(&self, moved: &mut [V3]) -> Result<(), String> {
+    /// anything moved is left as it is. A move taken back takes its `share`
+    /// of the relief with it: the march draws it.
+    fn unfold(&self, moved: &mut [V3], share: &mut [f64]) -> Result<(), String> {
         let mut bad = vec![false; moved.len()];
         for round in 0..ROUNDS {
             for t in self.tris.iter().filter(|t| t.alive && t.normal != [0.0; 3]) {
@@ -1247,9 +1261,10 @@ impl<'a> Strip<'a> {
                 return Ok(());
             }
             let keep = if round < 4 { 0.5 } else { 0.0 };
-            for (m, bad) in moved.iter_mut().zip(&mut bad) {
+            for ((m, s), bad) in moved.iter_mut().zip(share.iter_mut()).zip(&mut bad) {
                 if std::mem::take(bad) {
                     *m = scale(*m, keep);
+                    *s *= keep;
                 }
             }
         }
@@ -1418,6 +1433,14 @@ fn between(mesh: &mut MeshData, a: usize, b: usize, t: f32) {
     // (A slot names a color: there is none halfway.)
     if mesh.slots.len() == n {
         mesh.slots.push(mesh.slots[a.min(b)]);
+    }
+    // (An entry names a surface, and there is none halfway either; its dirt,
+    // occlusion and wet are amounts.)
+    if mesh.surf.len() == n {
+        let (x, y) = (mesh.surf[a], mesh.surf[b]);
+        let entry = mesh.surf[a.min(b)][0];
+        mesh.surf
+            .push([entry, byte(x[1], y[1]), byte(x[2], y[2]), byte(x[3], y[3])]);
     }
     if mesh.toon_attrs.len() == n {
         let (x, y) = (mesh.toon_attrs[a], mesh.toon_attrs[b]);
@@ -1913,6 +1936,7 @@ mod tests {
         let mut m = wall(0.0);
         let n = m.positions.len();
         m.slots = vec![2; n];
+        m.surf = vec![[3, 40, 80, 120]; n];
         m.toon_attrs = vec![[40, 80]; n];
         m.toon_normals = vec![[0, 0, 127]; n];
         m.lod_priority = vec![0.5; n];
@@ -1931,6 +1955,7 @@ mod tests {
             m.colors.len(),
             m.uvs.len(),
             m.slots.len(),
+            m.surf.len(),
             m.toon_attrs.len(),
             m.toon_normals.len(),
             m.lod_priority.len(),
@@ -1940,6 +1965,7 @@ mod tests {
             assert_eq!(len, n);
         }
         assert!(m.slots.iter().all(|&s| s == 2));
+        assert!(m.surf.iter().all(|&s| s == [3, 40, 80, 120]));
         assert!(m.toon_attrs.iter().all(|&a| a == [40, 80]));
         assert!(skeleton.joint_of_vertex.iter().all(|&j| j == 3));
         assert!(m.blend.iter().all(|&b| b == [5, 100]), "{:?}", m.blend);

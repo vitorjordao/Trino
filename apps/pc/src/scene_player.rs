@@ -161,6 +161,7 @@ fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     let folders = [
         "prefabs",
         "assets/materials",
+        "assets/surfaces",
         "assets/anim",
         "assets/foliage",
         "paint",
@@ -585,6 +586,7 @@ impl ScenePlayer {
         // Stereo 3D (the 3DS profile's preview, TRINO_STEREO): before any
         // top-screen draw.
         r.set_stereo(env.core_stereo().as_ref());
+        r.set_wind(self.time, env.core_wind().as_ref());
         let cp = self.pitch.cos();
         let camera = Camera3 {
             eye: self.target
@@ -676,11 +678,11 @@ impl ScenePlayer {
         let fades = r.set_lod_fade(None);
         let fresh = trino_core::LodState::NEW;
         self.levels.resize(resolved.items.len(), fresh);
-        for (i, (item, level)) in resolved.items.iter().zip(&mut self.levels).enumerate() {
+        for (index, (item, level)) in resolved.items.iter().zip(&mut self.levels).enumerate() {
             // A doorway's `stand_in` shows while its door is covered.
             let covered = || {
                 let mut doors = resolved.doors.iter().zip(&self.doors.played);
-                doors.any(|(d, p)| d.item as usize == i && p.door.covered())
+                doors.any(|(d, p)| d.item as usize == index && p.door.covered())
             };
             let open_leaf = resolved
                 .leaf_of(item)
@@ -701,7 +703,7 @@ impl ScenePlayer {
             let params = item.params_for(&access);
             // (The mask has a part for each mesh the item draws, its levels of
             // detail too.)
-            r.set_draw_mask(masks.get(i).copied().flatten());
+            r.set_draw_mask(masks.get(index).copied().flatten());
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             r.set_draw_mask(None);
             if let Some(g) = &item.glow {
@@ -1491,6 +1493,7 @@ mod tests {
             "paint/a.tpnt",
             "kits/a.kit.ron",
             "assets/foliage/a.foliage.ron",
+            "assets/surfaces/town.palette.ron",
         ] {
             let before = stamp();
             let path = dir.path().join(file);

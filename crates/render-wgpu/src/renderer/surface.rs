@@ -45,6 +45,9 @@ const WGSL: &str = concat!(
 /// A ground's slots (#188), appended to [`WGSL`].
 const GROUND_WGSL: &str = include_str!("surface_ground.wgsl");
 
+/// A decal over a marched surface, appended to [`WGSL`] (ADR 0129 §8).
+const UNDER_WGSL: &str = include_str!("surface_under.wgsl");
+
 /// A palette's surfaces and what reads them.
 pub(super) const PALETTE_WGSL: &str = concat!(
     include_str!("surface_common.wgsl"),
@@ -61,10 +64,13 @@ pub(crate) enum Fill {
     Ground,
     /// A palette's surfaces (`palette.wgsl`).
     Palette,
+    /// A decal over a marched surface (`Parallax::UNDER`): its maps, and the
+    /// march over the height under it (`surface_under.wgsl`).
+    Under,
 }
 
 impl Fill {
-    pub(crate) const ALL: [Fill; 3] = [Fill::Maps, Fill::Ground, Fill::Palette];
+    pub(crate) const ALL: [Fill; 4] = [Fill::Maps, Fill::Ground, Fill::Palette, Fill::Under];
 
     /// What is appended to each module.
     fn wgsl(self) -> String {
@@ -72,6 +78,7 @@ impl Fill {
             Fill::Maps => WGSL.to_string(),
             Fill::Ground => ground_wgsl(),
             Fill::Palette => PALETTE_WGSL.to_string(),
+            Fill::Under => under_wgsl(),
         }
     }
 
@@ -81,7 +88,7 @@ impl Fill {
     fn pixel(self, [lit_by, eye, to_sun, flat]: [&str; 4]) -> String {
         let maps = format!("surf_pixel(in.uv, in.world, in.normal, in.weights, {eye}, {to_sun})");
         let call = match self {
-            Fill::Maps => maps,
+            Fill::Maps | Fill::Under => maps,
             // (The fourth weight, past the three the maps take.)
             Fill::Ground => {
                 return format!(
@@ -100,7 +107,9 @@ impl Fill {
     /// What stands for the detail layer's sample: a palette draw has none.
     fn detail(self, scale: &str) -> String {
         match self {
-            Fill::Maps | Fill::Ground => format!("surf_detail(sp.uv, in.uv, {scale})"),
+            Fill::Maps | Fill::Ground | Fill::Under => {
+                format!("surf_detail(sp.uv, in.uv, {scale})")
+            }
             Fill::Palette => "vec4<f32>(1.0)".to_string(),
         }
     }
@@ -153,11 +162,68 @@ pub(super) fn ground_wgsl() -> String {
     )
 }
 
+/// [`WGSL`] for a decal over a marched surface: the march is over the height
+/// under it, by the coordinate in `weights.xy`, read through the layers'
+/// repeating sampler (the decal's own is clamped). The march moves the
+/// decal's coordinate, and what is read of the height is read where the
+/// surface's ray ended: `at_uv`.
+fn under_wgsl() -> String {
+    let source = patched(
+        WGSL,
+        "surf_height_at",
+        &[(
+            "textureSampleLevel(t_surf_height, s_surf, uv, lod).r",
+            "textureSampleLevel(t_surf_height, s_layer, uv, lod).r",
+        )],
+    );
+    let source = patched(
+        &source,
+        "surf_pixel",
+        &[
+            (
+                "var heights: SurfHeights;",
+                "var heights: SurfHeights;
+    var at_uv = paint.xy;
+    let du = vec4<f32>(dpdx(paint.xy), dpdy(paint.xy));",
+            ),
+            (
+                "if (maps & SURF_PARALLAX) != 0u {
+        faded = surf_fade(length(eye - world));
+        if faded < 1.0 {
+            heights = surf_heights(uv, dx, dy, weights);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun, paint.a);
+        }
+    }",
+                "if (maps & SURF_UNDER) != 0u {
+        faded = surf_fade(length(eye - world));
+        surf_under_march(&p, &at_uv, du, vec4<f32>(dx, dy), dpx, dpy, n, eye, to_sun);
+    }",
+            ),
+            (
+                "p.surf.w = textureSampleGrad(t_surf_height, s_surf, p.uv, dx, dy).r;",
+                "p.surf.w = textureSampleGrad(t_surf_height, s_layer, at_uv, du.xy, du.zw).r;",
+            ),
+            (
+                "let at = surf_height_at(heights, p.uv, dx, dy);
+        let own = (vec2<f32>(surf_height_at(heights, p.uv + dx, dx, dy), surf_height_at(heights, p.uv + dy, dx, dy)) - at) * surf_params.relief.x;",
+                "let at = surf_height_at(heights, at_uv, du.xy, du.zw);
+        let own = (vec2<f32>(surf_height_at(heights, at_uv + du.xy, du.xy, du.zw), surf_height_at(heights, at_uv + du.zw, du.xy, du.zw)) - at) * surf_params.relief.x;",
+            ),
+        ],
+    );
+    source + UNDER_WGSL
+}
+
+/// A vertex function's line for [`Fill::Under`]: the weights are the
+/// coordinate of the surface under the decal.
+const UNDER_TRI: &str = "out.weights = surf_under_tri(in.weights);";
+const UNDER_MESH: &str = "out.weights = surf_under_mesh(v.skin, v.skin2);";
+
 /// What counts a CPU path's surface pipeline among the pass's switches: one
 /// number per (`fill`, `rung`, `relief`, `slot`), from [`TRI_KEYS`] up.
 pub(super) fn tri_key(fill: Fill, rung: usize, relief: Relief, slot: usize) -> u8 {
     let kind = 6 * fill as usize + 3 * rung + relief as usize;
-    // (The largest is `TRI_KEYS + 5 * 17 + 4`.)
+    // (The largest is `TRI_KEYS + 5 * 23 + 4`.)
     TRI_KEYS + (5 * kind + slot) as u8
 }
 
@@ -255,7 +321,7 @@ fn linear_patched(source: &str, fill: Fill) -> String {
     // A palette draw's number is where the gloss and the detail's scale are.
     let scale = "let detail_scale = f32((packed >> 8u) & 31u);";
     let source = match fill {
-        Fill::Maps | Fill::Ground => source.to_string(),
+        Fill::Maps | Fill::Ground | Fill::Under => source.to_string(),
         Fill::Palette => patched(
             &palette_cut(source),
             "linear_color",
@@ -375,6 +441,14 @@ pub(crate) fn tri_base_wgsl(webgl2: bool, fill: Fill) -> String {
     ]);
     let pixel = format!("{pixel}\n    {PIXEL_BASE}");
     let detail = fill.detail("in.tex.y");
+    let scene = match fill {
+        Fill::Under => patched(
+            &scene,
+            "vs_tri_lit",
+            &[("out.weights = in.weights;", UNDER_TRI)],
+        ),
+        _ => scene,
+    };
     let lit = patched(
         &scene,
         "tri_lit_color",
@@ -423,6 +497,11 @@ pub(crate) fn mesh_base_wgsl(fill: Fill) -> String {
     let source = gpu_tnl::MESH_WGSL;
     let source = match fill {
         Fill::Maps | Fill::Ground => source.to_string(),
+        Fill::Under => patched(
+            source,
+            "vs_mesh_lit",
+            &[("out.weights = m.weights;", UNDER_MESH)],
+        ),
         Fill::Palette => palette_vertex(
             source,
             "vs_mesh_lit",
@@ -483,6 +562,10 @@ pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, maps: Maps, fill: Fill
             ],
         );
     }
+    if fill == Fill::Under {
+        let from = "out.weights = in.weights;";
+        source = patched(&source, "vs_tri_linear", &[(from, UNDER_TRI)]);
+    }
     linear_patched(&source, fill) + &fill.wgsl()
 }
 
@@ -499,6 +582,10 @@ pub(crate) fn mesh_linear_wgsl(terms: Terms, maps: Maps, fill: Fill) -> String {
                 "pal_flat(corner.x, inst.palette.x) + pal_share(mesh_cut(inst)),",
             )],
         );
+    }
+    if fill == Fill::Under {
+        let from = "out.weights = m.weights;";
+        source = patched(&source, "vs_mesh_linear", &[(from, UNDER_MESH)]);
     }
     linear_patched(&source, fill) + &fill.wgsl()
 }
@@ -519,6 +606,9 @@ const ORM: u32 = 2;
 const HEIGHT: u32 = 4;
 const PARALLAX: u32 = 8;
 const SHADOW: u32 = 16;
+/// The map's height is the surface's under a decal (`surface_under.wgsl`):
+/// not [`PARALLAX`], so that the debug views read the decal flat.
+const UNDER: u32 = 128;
 
 impl SurfUniform {
     pub(super) const SIZE: u64 = core::mem::size_of::<SurfUniform>() as u64;
@@ -542,6 +632,9 @@ impl SurfUniform {
             };
             p.depth_mm > 0 && level != SurfaceSetting::Off && heights
         });
+        // Under a decal the height is another surface's: marched, and
+        // nothing else of the decal's is read from it.
+        let under = surface.parallax.is_some_and(|p| p.is_under());
         // One relief at a time: the layers' blended height stands for the
         // whole surface, and a normal map holds its height's slopes already.
         // A marched height tilts the light by the depth it is marched by.
@@ -556,7 +649,10 @@ impl SurfUniform {
         let maps = NORMAL * there(m.normal) as u32
             + ORM * there(m.orm) as u32
             + HEIGHT * reads_height as u32
-            + parallax_bits(march, level);
+            + match parallax_bits(march, level) {
+                bits if under && bits & PARALLAX != 0 => bits - PARALLAX + UNDER,
+                bits => bits,
+            };
         let (relief, march) = parallax_terms(march, level);
         let height = size(m.height).unwrap_or((1, 1));
         SurfUniform {
@@ -741,6 +837,8 @@ const TIERS: usize = 1 + Maps::ALL.len() * Terms::COUNT;
 
 impl Variant {
     pub(crate) const COUNT: usize = TIERS * 24 * Fill::ALL.len();
+    /// The slots of one tier.
+    const PER_TIER: usize = 24 * Fill::ALL.len();
 
     fn tier(linear: Option<(Terms, Maps)>) -> usize {
         match linear {
@@ -750,7 +848,7 @@ impl Variant {
     }
 
     pub(crate) fn slot(self) -> usize {
-        Self::tier(self.linear) * 72
+        Self::tier(self.linear) * Self::PER_TIER
             + self.fill as usize * 24
             + self.relief as usize * 8
             + self.blend as usize * 4
@@ -761,8 +859,8 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            fill: Fill::ALL[(i / 24) % 3],
-            linear: (i / 72).checked_sub(1).map(|t| {
+            fill: Fill::ALL[(i / 24) % Fill::ALL.len()],
+            linear: (i / Self::PER_TIER).checked_sub(1).map(|t| {
                 let sets = Maps::ALL.len();
                 (Terms::ALL[t / sets], Maps::ALL[t % sets])
             }),
@@ -862,7 +960,8 @@ fn surface_wgsl(
         Some(_) => ("vs_mesh_linear", "out.weights = m.weights;"),
     };
     let mesh = match fill {
-        Fill::Palette => mesh,
+        // (A decal's weights are the coordinate under it.)
+        Fill::Palette | Fill::Under => mesh,
         Fill::Maps | Fill::Ground => patched(&mesh, entry, &[(entry_of, MARCH_WEIGHT)]),
     };
     match linear {
@@ -969,8 +1068,12 @@ impl SurfaceSource {
         } else if depth {
             fs_tri = ["fs_linear_depth", "fs_linear_cut_depth", "fs_linear_mul"];
         }
-        // (A blended draw writes none.)
+        // (A blended draw writes none; a decal over a surface that writes
+        // depth is tested where that surface is, so its blended draws give
+        // the depth of what they show too.)
+        let under = depth && v.fill == Fill::Under;
         let flat = match v.linear {
+            _ if under => fs_tri[0],
             None => "fs_tri_lit",
             Some(_) => "fs_linear",
         };
@@ -1004,7 +1107,7 @@ impl SurfaceSource {
             (vs_mesh, fs_mesh, deep),
             samples,
             format,
-            palette,
+            (palette, under),
         );
         SurfacePipes { tri, mesh }
     }
@@ -1205,7 +1308,9 @@ mod tests {
                 .1
         };
         let (own, end) = match fill {
-            Fill::Maps | Fill::Ground => (include_str!("surface.wgsl"), "fn surf_pixel("),
+            Fill::Maps | Fill::Ground | Fill::Under => {
+                (include_str!("surface.wgsl"), "fn surf_pixel(")
+            }
             Fill::Palette => (include_str!("palette.wgsl"), "fn pal_turn("),
         };
         let own = part(own).split_once(end).expect("what follows it").0;
@@ -1225,7 +1330,7 @@ mod tests {
         for fill in Fill::ALL {
             let march = march_functions(fill);
             let (pixel, heights) = match fill {
-                Fill::Maps | Fill::Ground => ("surf_pixel", "surf_heights"),
+                Fill::Maps | Fill::Ground | Fill::Under => ("surf_pixel", "surf_heights"),
                 Fill::Palette => ("pal_pixel", "pal_heights"),
             };
             for name in [heights, "surf_height_at", "surf_march", "surf_depth"] {

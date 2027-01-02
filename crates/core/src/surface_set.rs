@@ -182,6 +182,10 @@ impl Parallax {
     pub const SHADOW: u8 = 1;
     /// The draw writes the depth of what it shows, not of its flat face.
     pub const WRITE_DEPTH: u8 = 2;
+    /// The height marched is not this surface's own: a projected decal's,
+    /// over the surface it was cut from (ADR 0129). The mesh carries that
+    /// surface's coordinates in `UV2 `.
+    pub const UNDER: u8 = 4;
     /// The fewest and the most samples a march takes.
     pub const MIN_STEPS: u8 = 4;
     pub const MAX_STEPS: u8 = 64;
@@ -209,6 +213,10 @@ impl Parallax {
 
     pub const fn casts_shadow(&self) -> bool {
         self.flags & Self::SHADOW != 0
+    }
+
+    pub const fn is_under(&self) -> bool {
+        self.flags & Self::UNDER != 0
     }
 
     pub const fn writes_depth(&self) -> bool {

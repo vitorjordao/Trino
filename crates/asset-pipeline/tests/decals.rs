@@ -1451,8 +1451,102 @@ fn a_burned_copy_of_a_relieved_wall_keeps_its_march_shares() {
     assert_eq!(shares(&painted, "the painted copy"), source);
 }
 
-/// A mark over a wall whose material marches a parallax lies on the flat face:
-/// `scene check` says so (issue #366), on the platforms that march.
+/// [`ROOM`] with its `wall` of `materials/deep`, and a mark on it.
+fn over_the_wall(mark: &str) -> String {
+    let room = ROOM.replacen(
+        "path: \"models/wall\"",
+        "path: \"models/wall\", material: Some(\"materials/deep\")",
+        1,
+    );
+    format!("{room}{mark}")
+}
+
+fn warned(m: &Made) -> Vec<&str> {
+    m.out.warnings.iter().map(|w| w.message.as_str()).collect()
+}
+
+/// A mark over a wall that marches its one height map takes the wall's
+/// coordinates and its march (issue #366), on the platforms that march.
+#[test]
+fn a_decal_over_a_marched_wall_carries_its_march() {
+    let dir = project();
+    write(
+        dir.path(),
+        "assets/materials/deep.material.ron",
+        "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
+    );
+    // (A model keeps its coordinates only when something samples them.)
+    let manifest = dir.path().join("assets/manifest.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap().replace(
+        "file = \"wall.prim.ron\"\n",
+        "file = \"wall.prim.ron\"\ntexture = \"sprites/red\"\n",
+    );
+    std::fs::write(&manifest, declared).unwrap();
+    let text = over_the_wall(&decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.5, 0.5, 0.6],
+        "",
+    ));
+    for target in [Target::Pc, Target::Web] {
+        let m = made_for(dir.path(), &text, target);
+        assert_eq!((said(&m), warned(&m)), (vec![], vec![]), "{target:?}");
+        let [model] = decals(&m.out)[..] else {
+            panic!("one mesh");
+        };
+        let node = &m.out.nodes[0];
+        let surface = node.surface.expect("a surface");
+        let parallax = surface.parallax.expect("a march");
+        assert!(parallax.is_under() && parallax.depth_mm == 40);
+        let red = trino_core::SpriteId::from_path("sprites/red");
+        assert_eq!(surface.maps.height, red);
+        // The wall's coordinates, corner by corner: its front face is 4 by 3
+        // from (0, 0), one picture over it.
+        let mesh = placed(&m, model);
+        assert_eq!(mesh.uv2.len(), mesh.positions.len());
+        assert_eq!(mesh.uvs.len(), mesh.positions.len());
+        let wall = MeshData::from_tmdl(&m.meshes.tmdl("models/wall").unwrap()).unwrap();
+        let front: Vec<usize> = (0..wall.positions.len())
+            .filter(|&i| wall.normals[i][2] > 0.9)
+            .collect();
+        // (A box's face is flat: its coordinates are affine in the place.)
+        let of = |x: f32, y: f32, k: usize| {
+            let at = |i: usize| (wall.positions[i], wall.uvs[i][k]);
+            let (p0, v0) = at(front[0]);
+            let mut v = v0;
+            for axis in [0, 1] {
+                let other = front
+                    .iter()
+                    .map(|&i| at(i))
+                    .find(|(p, _)| p[axis] != p0[axis] && p[1 - axis] == p0[1 - axis]);
+                let (p1, v1) = other.unwrap();
+                let here = [x, y][axis];
+                v += (v1 - v0) * (here - p0[axis]) / (p1[axis] - p0[axis]);
+            }
+            v
+        };
+        for (p, uv) in mesh.positions.iter().zip(&mesh.uv2) {
+            let (x, y) = (p[0] - 2.0, p[1] - 1.5);
+            for k in 0..2 {
+                assert!((uv[k] - of(x, y, k)).abs() < 1e-4, "{p:?} {uv:?}");
+            }
+        }
+    }
+    // A console draws the wall flat: no march, and the bytes of a plain mark.
+    let m = made_for(dir.path(), &text, Target::N64);
+    assert_eq!(warned(&m), [""; 0]);
+    assert!(m.out.nodes[0].surface.is_none());
+    assert!(
+        MeshData::from_tmdl(&decals(&m.out)[0].tmdl)
+            .unwrap()
+            .uv2
+            .is_empty()
+    );
+}
+
+/// What a decal cannot march, `scene check` says: an unlit material, and a
+/// height that is layers'.
 #[test]
 fn a_decal_over_a_parallax_it_does_not_march_is_said() {
     let dir = project();
@@ -1461,27 +1555,31 @@ fn a_decal_over_a_parallax_it_does_not_march_is_said() {
         "assets/materials/deep.material.ron",
         "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
     );
-    let room = ROOM.replacen(
-        "path: \"models/wall\"",
-        "path: \"models/wall\", material: Some(\"materials/deep\")",
-        1,
+    write(
+        dir.path(),
+        "assets/materials/mark.material.ron",
+        "(version: 1, shading: Unlit)",
     );
-    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
-    let said_of = |target| {
-        let m = made_for(dir.path(), &format!("{room}{mark}"), target);
-        assert_eq!(said(&m), [""; 0]);
-        let warnings = m.out.warnings.iter();
-        warnings.map(|w| w.message.clone()).collect::<Vec<_>>()
+    let text = over_the_wall(&decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.5, 0.5, 0.6],
+        "",
+    ));
+    let m = made(dir.path(), &text);
+    assert_eq!(said(&m), [""; 0]);
+    let [warning] = warned(&m)[..] else {
+        panic!("{:?}", warned(&m));
     };
-    for target in [Target::Pc, Target::Web] {
-        let [warning] = &said_of(target)[..] else {
-            panic!("{target:?}: {:?}", said_of(target));
-        };
-        assert!(
-            warning.starts_with("mark: `wall` has a parallax: the decal is not marched"),
-            "{warning}"
-        );
-    }
-    // A console draws the wall flat: nothing floats.
-    assert_eq!(said_of(Target::N64), [""; 0]);
+    assert!(
+        warning.starts_with("mark: `wall` has a parallax the decal does not march"),
+        "{warning}"
+    );
+    assert!(
+        MeshData::from_tmdl(&decals(&m.out)[0].tmdl)
+            .unwrap()
+            .uv2
+            .is_empty()
+    );
 }

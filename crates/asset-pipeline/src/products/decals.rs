@@ -47,12 +47,16 @@ pub struct Cut {
     pub cells: Vec<u8>,
     /// Per triangle, the item of the receiver it lies on.
     pub receivers: Vec<u32>,
-    /// The receivers it is cut from where their material marches a parallax
-    /// (issue #366): the mark lies on the flat face, over the relief.
-    pub marched: Vec<u32>,
     /// The receivers that are not `static` it would lie on, ascending: they
     /// move away from under it, and nothing of them is cut.
     pub loose: Vec<u32>,
+    /// Per triangle, the marched surface under it, where the decal can march
+    /// it too ([`Under`], issue #366): its coordinates are `mesh.uv2`.
+    pub under: Vec<Option<Under>>,
+    /// The receivers it is cut from where their material marches a parallax
+    /// the decal cannot follow: the mark lies on the flat face, over the
+    /// relief.
+    pub marched: Vec<u32>,
     /// The receivers it lies on that have levels of detail, ascending: it
     /// is cut from their full meshes.
     pub levelled: Vec<u32>,
@@ -62,6 +66,45 @@ impl Cut {
     pub fn tris(&self) -> usize {
         self.mesh.indices.len() / 3
     }
+}
+
+/// The march of a surface under a decal: its height map and its parallax
+/// (depth in millimetres, steps, fade, flags).
+pub type Under = (u32, u16, u8, [u16; 2], u8);
+
+/// What of `surface` a decal on it marches too: a parallax over one height
+/// map. The height of layers or of a palette is a blend the decal's draw does
+/// not have.
+fn marched_alike(surface: &trino_core::Surface) -> Option<Under> {
+    let p = surface.parallax.filter(|p| p.depth_mm > 0)?;
+    let height = surface.maps.height;
+    (surface.layers.is_none() && surface.palette.is_none() && height != trino_core::NO_MAP)
+        .then_some((height.0, p.depth_mm, p.steps, p.fade_dm, p.flags))
+}
+
+/// Whether a decal of `material` can march what is under it: lit, and with no
+/// layers or palette of its own.
+fn can_march(material: &trino_scene::MaterialDef) -> bool {
+    let own = material.surface().unwrap_or(trino_core::Surface::NONE);
+    own.layers.is_none()
+        && own.palette.is_none()
+        && material.shading != trino_scene::ShadingDef::Unlit
+}
+
+/// The surface of a decal of `material` over `under`: its own maps, and the
+/// march of the height under it (`Parallax::UNDER`).
+fn over(material: &trino_scene::MaterialDef, under: Under) -> trino_core::Surface {
+    let (height, depth_mm, steps, fade_dm, flags) = under;
+    let mut surface = material.surface().unwrap_or(trino_core::Surface::NONE);
+    surface.maps.height = SpriteId(height);
+    surface.maps.relief_mm = 0;
+    surface.parallax = Some(trino_core::Parallax {
+        depth_mm,
+        steps,
+        fade_dm,
+        flags: flags | trino_core::Parallax::UNDER,
+    });
+    surface
 }
 
 /// The box of a projector in its own space, and the way to it.
@@ -164,6 +207,8 @@ struct Corner {
     at: Vec3,
     normal: Vec3,
     color: [f32; 4],
+    /// The receiver's texture coordinate.
+    under: [f32; 2],
 }
 
 fn between(a: &Corner, b: &Corner, t: f32) -> Corner {
@@ -174,6 +219,7 @@ fn between(a: &Corner, b: &Corner, t: f32) -> Corner {
         at: three(a.at, b.at),
         normal: three(a.normal, b.normal),
         color: std::array::from_fn(|i| mix(a.color[i], b.color[i])),
+        under: std::array::from_fn(|i| mix(a.under[i], b.under[i])),
     }
 }
 
@@ -221,7 +267,7 @@ struct Weld {
     /// [`WELD`], less for a small box (a world drawn at 1/64).
     within: f32,
     points: BTreeMap<[i32; 3], Vec<Vec3>>,
-    vertices: BTreeMap<[u32; 9], u32>,
+    vertices: BTreeMap<[u32; 11], u32>,
 }
 
 impl Weld {
@@ -275,7 +321,7 @@ impl Weld {
         p: Vec3,
         n: Vec3,
         color: [u8; 4],
-        uv: [f32; 2],
+        (uv, under): ([f32; 2], [f32; 2]),
     ) -> u32 {
         let near = |v: f32| (v * 256.0) as i32 as u32;
         let id = [
@@ -288,12 +334,15 @@ impl Weld {
             u32::from_le_bytes(color),
             uv[0].to_bits(),
             uv[1].to_bits(),
+            under[0].to_bits(),
+            under[1].to_bits(),
         ];
         *self.vertices.entry(id).or_insert_with(|| {
             mesh.positions.push([p.x, p.y, p.z]);
             mesh.normals.push([n.x, n.y, n.z]);
             mesh.colors.push(color);
             mesh.uvs.push(uv);
+            mesh.uv2.push(under);
             mesh.positions.len() as u32 - 1
         })
     }
@@ -348,7 +397,7 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
         let cell = world.resolved().items[item as usize].cell;
         let mut hit = false;
         let mut marched = false;
-        world.triangles(item, &mut |p, n, c, sub| {
+        world.triangles_mapped(item, &mut |p, n, c, uv, sub| {
             let face = (p[1] - p[0]).cross(p[2] - p[0]).normalized();
             if face.dot(at.from) < at.least {
                 return;
@@ -359,6 +408,7 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                 at: p[i],
                 normal: n[i],
                 color: c[i].map(f32::from),
+                under: uv[i],
             }));
             for (axis, &half) in at.half.iter().enumerate() {
                 for sign in [1.0, -1.0] {
@@ -369,6 +419,10 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                     }
                 }
             }
+            let surface = surface_of(&world.resolved().items[item as usize], sub);
+            let under = surface.and_then(marched_alike);
+            let flat = under.is_none()
+                && surface.is_some_and(|s| s.parallax.is_some_and(|p| p.depth_mm > 0));
             let mut pieces = vec![poly.clone()];
             for z in at.bends() {
                 split(&mut pieces, z);
@@ -397,14 +451,18 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                             let mut color = v.color.map(|c| (c + 0.5) as u8);
                             color[3] = (v.color[3] * at.faded(v.local) + 0.5) as u8;
                             let normal = v.normal.normalized();
-                            weld.vertex(&mut out.mesh, points[k], normal, color, at.uv(v.local))
+                            // (No march, no coordinate of it: equal
+                            // corners stay one.)
+                            let sheet = under.map_or([0.0; 2], |_| v.under);
+                            let uvs = (at.uv(v.local), sheet);
+                            weld.vertex(&mut out.mesh, points[k], normal, color, uvs)
                         });
                         out.mesh.indices.push(id);
                     }
                     out.cells.push(cell);
                     out.receivers.push(item);
-                    marched |= surface_of(&world.resolved().items[item as usize], sub)
-                        .is_some_and(|s| s.parallax.is_some());
+                    out.under.push(under);
+                    marched |= flat;
                 }
             }
         });
@@ -429,20 +487,27 @@ fn surface_of(item: &DrawItem, sub: u8) -> Option<&trino_core::Surface> {
     }
 }
 
+/// Where a triangle of a decal is drawn: its receiver's cell, the proxy
+/// that stands for it and the march under it.
+type Place = (u8, Option<u32>, Option<Under>);
+
+/// What one decal mesh holds: its `order`, material, place, cell and march.
+type GroupKey<'a> = (i8, &'a str, u8, Option<u32>, Option<Under>);
+
 impl Cut {
     /// The mesh in one part per place of what it lies on, its cell and the
     /// proxy that stands for it (`leaves`, by receiver): a decal is drawn,
     /// loaded and leaves with its receiver and not with its projector.
-    fn by_place(self, leaves: &BTreeMap<u32, u32>) -> BTreeMap<(u8, Option<u32>), MeshData> {
-        let places: Vec<(u8, Option<u32>)> = (self.cells.iter().zip(&self.receivers))
-            .map(|(&c, r)| (c, leaves.get(r).copied()))
+    fn by_place(self, leaves: &BTreeMap<u32, u32>) -> BTreeMap<Place, MeshData> {
+        let places: Vec<Place> = (self.cells.iter().zip(&self.receivers).zip(&self.under))
+            .map(|((&c, r), &under)| (c, leaves.get(r).copied(), under))
             .collect();
-        let found: BTreeSet<(u8, Option<u32>)> = places.iter().copied().collect();
+        let found: BTreeSet<Place> = places.iter().copied().collect();
         if found.len() < 2 {
             return found.into_iter().map(|p| (p, self.mesh.clone())).collect();
         }
         let from = &self.mesh;
-        let part = |place: (u8, Option<u32>)| {
+        let part = |place: Place| {
             let mut to = MeshData::default();
             let mut moved = vec![None; from.positions.len()];
             let tris = from.indices.chunks(3).zip(&places);
@@ -454,6 +519,7 @@ impl Cut {
                         to.normals.push(from.normals[i]);
                         to.colors.push(from.colors[i]);
                         to.uvs.push(from.uvs[i]);
+                        to.uv2.push(from.uv2[i]);
                         to.positions.len() as u32 - 1
                     });
                     to.indices.push(id);
@@ -584,6 +650,7 @@ fn joined(parts: Vec<MeshData>) -> Vec<MeshData> {
         mesh.normals.extend(part.normals);
         mesh.colors.extend(part.colors);
         mesh.uvs.extend(part.uvs);
+        mesh.uv2.extend(part.uv2);
         mesh.indices.extend(part.indices.iter().map(|i| i + base));
     }
     out
@@ -644,7 +711,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
     let mut burns = Burns::new();
     // (By order first: the higher are added later, and drawn later where the
     // painter's sort has nothing else to go by.)
-    let mut groups: BTreeMap<(i8, &str, u8, Option<u32>), Group> = BTreeMap::new();
+    let mut groups: BTreeMap<GroupKey, Group> = BTreeMap::new();
     // (A mark on what a proxy stands for leaves with it.)
     let leaves = match input.req.stages.has(Stages::PROXIES) {
         true => proxy::stood_for(input.proxies()),
@@ -741,7 +808,16 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             }
             continue;
         }
-        let cut = cut(input.world, &item.matrix, decal, layers);
+        let mut cut = cut(input.world, &item.matrix, decal, layers);
+        // (Only a lit material of maps alone marches; and only where
+        // surfaces are drawn.)
+        if !can_march(material) {
+            for (under, &receiver) in cut.under.iter_mut().zip(&cut.receivers) {
+                if under.take().is_some() {
+                    cut.marched.push(receiver);
+                }
+            }
+        }
         // (What is not static is skipped. With nothing else under it the
         // decal shows nothing, and that is refused.)
         let loose = cut
@@ -773,8 +849,9 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             out.warnings.push(Problem {
                 owner: item.owner.clone(),
                 message: format!(
-                    "{}: `{other}` has a parallax: the decal is not marched, and floats over \
-                     its relief by up to the parallax's depth",
+                    "{}: `{other}` has a parallax the decal does not march (it marches a lit \
+                     surface's one height map, with a lit material of maps alone): it lies on \
+                     the flat face, over the relief by up to the parallax's depth",
                     item.name
                 ),
             });
@@ -810,16 +887,16 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 ),
             });
         }
-        for ((cell, root), mesh) in cut.by_place(&leaves) {
+        for ((cell, root, under), mesh) in cut.by_place(&leaves) {
             let group = groups
-                .entry((decal.order, decal.material.as_str(), cell, root))
+                .entry((decal.order, decal.material.as_str(), cell, root, under))
                 .or_default();
             group.parts.push(mesh);
             group.decals += 1;
         }
     }
     let (mut tris, mut bytes) = (0, 0);
-    for ((order, path, cell, root), group) in groups {
+    for ((order, path, cell, root, under), group) in groups {
         let Some(material) = req.lib.materials.get(path) else {
             continue;
         };
@@ -839,6 +916,9 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
         if let Some(root) = root {
             identity = format!("{identity}|{}", root_name(&input.resolved.items, root));
         }
+        if let Some(under) = under {
+            identity = format!("{identity}|over {under:?}");
+        }
         let groups_of = super::groups_for(
             req.manifest,
             &format!("scenes/{}", req.scene),
@@ -853,8 +933,13 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             let name = gen_name(req.scene, Kind::Decal, &identity);
             let at = centred(&mut mesh);
             mesh.texture = texture;
-            if texture.is_none() {
+            // (A march turns by both coordinates' change across the screen.)
+            mesh.keep_uvs = under.is_some();
+            if texture.is_none() && under.is_none() {
                 mesh.uvs.clear();
+            }
+            if under.is_none() {
+                mesh.uv2.clear();
             }
             let tmdl = match mesh.encode() {
                 Ok(tmdl) => tmdl,
@@ -880,7 +965,10 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 material: Some(path.to_string()),
                 params,
                 // (No console draws a surface with maps.)
-                surface: material.surface().filter(|_| maps),
+                surface: match under {
+                    None => material.surface().filter(|_| maps),
+                    Some(under) => Some(over(material, under)),
+                },
                 lod: Vec::new(),
                 blob: None,
                 alpha_cutoff: None,

@@ -432,8 +432,10 @@ shipping a 3D game first**, then by cost:
   behind the box (about 21 ms of job on 10,000 entities).
 - Overlapping decals of different `order` can swap on the painter-sorted targets.
 - A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
-- A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
-  parallax (nothing warns of the last).
+- A decal does not follow its receiver's LODs or carry its receiver's surface maps.
+- A decal marches a parallax over one height map alone (M, ADR 0129 §8): under layers or a
+  palette it would need the mask, the slots and the vertex weights of the receiver, which its
+  draw neither binds nor carries.
 - A project's own game on a scene the manifest does not list shows no decals or plants (M):
   the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
   products, upload their meshes and hand over their blobs.

@@ -79,8 +79,9 @@ Web) is not burned, and `scene check` warns.
 Refused: a decal that touches nothing; one with nothing under it but what is not `static`;
 one that cuts more than the limit; a water or liquid material; a `Burn` that colors no
 vertex or cannot read the texture. Warned: a part of it over something not `static`; a
-receiver with levels of detail; a receiver in another cell than the projector's. Each is
-judged per platform, from that platform's own meshes.
+receiver with levels of detail; a receiver in another cell than the projector's; a receiver
+whose parallax the decal does not march (§8). Each is judged per platform, from that
+platform's own meshes.
 
 The textures a decal samples count among a scene's assets: one in a group the scene does not
 require (or stream by a cell) is an error of `scene check` and `assets check`, since the mark
@@ -123,12 +124,60 @@ the N64 is alpha tested, not blended, so the marks have hard dithered edges ther
 `sprites/decals` (64 × 64, `tools/decal_sheet.py`, material `materials/grime`) stays as the
 self-test's sheet. Its step (`decals`, every target) draws the corner of two walls and a
 sill with one mark over all three (`scenes/selftest-decals`) and probes each face; ares and
-the browsers keep the frame as a golden, `decals_corner`.
+the browsers keep the frame as a golden, `decals_corner`. Azahar runs the step and its probes
+but keeps no picture of it: the 3DS host was never told to dump that frame. No flicker over small camera moves at 1, 10
+and 50 m is `crates/platform-pc/tests/decal_corner.rs`.
+
+### 8. Over a parallax (issue #366)
+
+On the PC and the Web a decal over a receiver that marches one height map (`maps.height`
+with a `parallax`, no layers, no palette, lit) marches it too, when the decal's material is
+lit and has no layers or palette of its own. The decal takes the receiver's height, depth,
+steps, fade, self shadow and `write_depth`, and stays on the stones as the camera moves.
+
+- **Data.** The decal's mesh carries the receiver's coordinates as well as its own (TMDL
+  section `UV2 `, two `f32` a vertex, parsed on the PC and the Web), and its node a surface
+  whose height map is the receiver's and whose parallax has `Parallax::UNDER`. Neither the
+  surface's packed bytes, TSCN nor the scene codegen changed. Decals over different marched
+  surfaces, or over none, are different meshes, so a decal over no parallax is the same
+  bytes under the same name as before (`PRODUCTS_VERSION` 8 rebakes them).
+- **No vertex attribute was free** on the GPU path: a still mesh's joint bytes hold the
+  second coordinate (12 fraction bits, ±2048 repeats), the color slot and the flutter
+  byte staying 0. The CPU path carries it in the triangle's layer weights (4.12 over the
+  triangle's whole tile, 1/4096 of a repeat), since a decal has no layers to weigh. In both
+  the vertex stage puts it in the `weights` varying.
+- **The shader** is a fill of its own (`Fill::Under`, `surface_under.wgsl` over
+  `surface.wgsl`), so no other draw's code moved: the receiver's march at its coordinate,
+  the offset in it turned into an offset of the decal's by the two coordinates' change
+  from pixel to pixel, and the height's tilt of the light read where the ray ended. It
+  reads the height through the layers' repeating sampler, since the decal's own is
+  clamped, so it needs no binding and no sampler of its own (WebGL2).
+- **Depth.** With `write_depth` the decal's blended pipelines give the depth of the point
+  they show too, so the decal is tested where the receiver is, with its bias in front.
+- **Draw order.** A marched mark is another pipeline with other maps than the marks beside
+  it, and in depth order among them the CPU path's stream would take a draw call at each
+  switch (the old street went from 286 to 560 calls in its widest view). So it is drawn
+  before everything else that blends, by its `order`, then grouped by surface and texture.
+  It lies on an opaque surface, so what blends in front of it still comes over it. Two
+  overlapping marks of the same `order`, one marched and one not, show the unmarched one
+  over.
+- **Quality.** `surface` off: the decal is a plain flat draw, as its receiver is. Low to
+  High: the receiver's level.
+- **Consoles** march nothing: no `UV2 `, no surface, the same bytes and pipelines. The
+  base N64 takes no code (everything is compiled for the PC and the Web alone).
+
+Not marched, and `scene check` says so: a receiver whose height is layers' or a palette's
+(their height is a blend of up to four pictures by a mask and vertex weights, which the
+decal's draw can't bind or carry), and a decal with an unlit, layered or palette material.
+Not carried: `relief_edges`' strip (the decal marches it whole), the receiver's normal map,
+and a receiver's `uv_scroll`. A decal's picture shifts inside its mesh, so one that is
+opaque at its `rect`'s edge shows some centimetres of the sheet beside it at a grazing
+angle: marks need a clear border, as the starter's have.
 
 ## What doesn't work
 
 - **Order between decals that overlap** is their `order`, on the PC's native picture and
-  the Web. The consoles and the PC's console profiles sort blended triangles by their
+  the Web (marched marks of one `order`: §8). The consoles and the PC's console profiles sort blended triangles by their
   farthest corner, so two overlapping decals can come out the other way there.
 - **A receiver with LODs**: the decal is cut from the base mesh, so it floats or sinks at
   a lighter level and stays when the receiver is culled. `scene check` says so.
@@ -136,8 +185,8 @@ the browsers keep the frame as a golden, `decals_corner`.
 - **Soft edges on the N64**: `fade` and a translucent tint don't blend there.
 - **The receiver's surface maps** (#365): the decal's mesh carries its own material's maps and
   layers (PC, Web), not the receiver's, so a normal map under a decal is not seen through it.
-- **Parallax** (#366): the decal is not marched. A flat decal over a marched surface
-  floats by up to its depth, and nothing says so.
+- **Parallax** (#366): only a single height map is marched under a decal (§8). Over layers
+  or a palette a decal floats by up to the depth, and `scene check` says so.
 - **Burn** needs vertices where the mark is.
 - Decals born at run time are not part of this.
 - **A project's own game on a scene its manifest does not list** (Play from the editor,
@@ -203,3 +252,23 @@ manifest by its own key, 324 and 324 ms after. At 1,102 items the budgets were a
 made by a thread, so the change shows only in scenes of 200 items or fewer and in the
 manifest's reread. The same street with no decal drags at 301 ms a frame. The thread's
 budgets take 1.1 s with the 100 decals and 0.1 s without.
+
+**A decal over a marched wall (§8)**, 2027-01-02, on a laptop (AMD Radeon integrated, RADV
+RENOIR, Vulkan), release build, 1920 × 1080, 4× MSAA, the mark covering 37% of the frame
+(`tests/parallax.rs::cost_of_a_decal_over_parallax_at_1080p`, 24 alternated pairs of the
+same frame with the mark flat and marched, over a marched wall both times). The card's
+clock read between blocks was 400 MHz, its lowest step.
+
+| Level | flat mark | marched mark | difference |
+|---|---|---|---|
+| one shift (Low) | 3.18 ms | 3.56 ms | 0.45 ms |
+| march (Medium) | 3.83 ms | 4.37 ms | 0.66 ms |
+| march and shadow (High) | 4.69 ms | 5.55 ms | 0.90 ms |
+
+(The difference is the median of the pairs' differences.) On the same machine, at a 360 ×
+240 picture, a marched mark differs from its wall alone in at most 376 of about 60,000
+pixels by more than 2/255 and in at most 8 by more than 24/255, over three camera moves,
+three levels, both tiers and both T&L paths, with and without `write_depth`
+(`a_decal_over_a_marched_wall_stays_on_its_stones`). The corner's mark loses no pixel to
+its wall at 1, 10 and 50 m, native and the N64 and 3DS profiles; without the decal's bias
+it loses 64,306, 94,804 and 95,062 pixel samples over the same moves (`decal_corner.rs`).

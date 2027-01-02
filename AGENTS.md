@@ -2474,7 +2474,10 @@ since #122.
   strip each (`assets/trims/decals.trim.ron`, `tools/decal_marks.py`, materials
   `decal-{leak,damp,soot,crack,moss,wear}`, group `decal_marks`; a dropped one takes its
   strip), with small console copies in the same arrangement; self-test step `decals`
-  (`sprites/decals`). The Inspector's platform budgets cut the decals. Not done: run-time decals, characters,
+  (`sprites/decals`). The Inspector's platform budgets cut the decals. Over a receiver that marches one
+  height map (PC, Web; #366, ADR 0129 §8) the decal marches it too: TMDL `UV2 ` holds the
+  receiver's coordinates and the node's surface its height and parallax (`Parallax::UNDER`,
+  `surface::Fill::Under`). Not done: run-time decals, characters, a march under layers or palettes,
   receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
   Web, through `GenNode::surface`).
 - **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
@@ -3469,6 +3472,11 @@ cargo test --workspace
   toon-outline draws stand. A new vertex path on the PC (its own WGSL vertex stage, as
   `toon_outline.wgsl` has) or a new CPU displacement must take the sway too, or shadows
   and plants part.
+- **A blended draw with a pipeline or maps of its own cuts the sorted stream.** The CPU
+  path's blended triangles go in depth order, a draw call at each change of state: marched
+  decals among plain ones took the old street from 286 to 560 calls (ADR 0129 §8). Group
+  what can be grouped without changing the picture (`batch_keys`), and run
+  `old_street_shots`, whose draw budget sees it.
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
   through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
   array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,

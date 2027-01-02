@@ -121,6 +121,9 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
+/// - `UV2 ` (issue #366, ADR 0129): per vertex a second texture coordinate,
+///   `f32 u, f32 v`: of a projected decal over a marched surface, that
+///   surface's. Read on the PC and the Web, which alone march.
 /// - `FLUT` (issue #374, ADR 0130): per vertex `u8` leaf flutter mask,
 ///   0..=254 (0 stiff, 254 shakes fully), glTF attribute `_FLUTTER`. Read on
 ///   the PC and the Web, which alone sway; a mesh without it shakes by its
@@ -321,6 +324,10 @@ pub struct Mesh<'a> {
     /// (PC and Web: nothing else marches).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     march: Option<&'a [u8]>,
+    /// `UV2 `: a second texture coordinate, two `f32` a vertex. A decal over
+    /// a marched surface holds that surface's (PC and Web).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    uv2: Option<&'a [[u8; 8]]>,
     /// `SPRG` (issue #399): spring joint chains and body colliders (empty:
     /// none baked), checked once at parse. Compiled out of N64.
     #[cfg(not(target_os = "none"))]
@@ -404,6 +411,8 @@ pub struct MeshLayout {
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     march: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    uv2: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     flutter: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
@@ -458,6 +467,8 @@ impl MeshLayout {
             surf_palette: 0,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             flutter: None,
             slots: None,
@@ -757,6 +768,8 @@ impl<'a> Mesh<'a> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             flutter: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
@@ -1006,6 +1019,15 @@ impl<'a> Mesh<'a> {
                         mesh.march = Some(&body[..v]);
                     }
                 }
+                b"UV2 " => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v * 8 {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.uv2 = Some(body[..v * 8].as_chunks().0);
+                    }
+                }
                 b"HLPR" => {
                     #[cfg(not(target_os = "none"))]
                     {
@@ -1085,6 +1107,8 @@ impl<'a> Mesh<'a> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: self.march.map(span),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: self.uv2.map(|u| span(u.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             flutter: self.flutter.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
@@ -1148,6 +1172,8 @@ impl<'a> Mesh<'a> {
             surf_palette: l.surf_palette,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: l.march.map(|m| m.get(blob)),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: l.uv2.map(|u| u.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             flutter: l.flutter.map(|f| f.get(blob)),
             #[cfg(not(target_os = "none"))]
@@ -1217,6 +1243,8 @@ impl<'a> Mesh<'a> {
             surf: self.surf.map(|_| none),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: self.march.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: self.uv2.map(|_| none),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             flutter: self.flutter.map(|_| none),
             slots: self.slots.map(|_| none),
@@ -1723,6 +1751,15 @@ impl<'a> Mesh<'a> {
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     pub fn has_march_weights(&self) -> bool {
         self.march.is_some()
+    }
+
+    /// Vertex `i`'s second texture coordinate (`UV2 `), `None` without one.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[inline]
+    pub fn uv2(&self, i: usize) -> Option<Vec2> {
+        let c = &self.uv2?[i];
+        let at = |b: usize| le_f32([c[b], c[b + 1], c[b + 2], c[b + 3]]);
+        Some(Vec2::new(at(0), at(4)))
     }
 
     /// Per-vertex ramp threshold bias byte (`128` = no shift; `0` = always
@@ -6625,6 +6662,26 @@ pub(crate) mod tests {
         }
         section(&mut bad, b"SKW2", &b);
         assert_eq!(Mesh::from_tmdl(&bad).unwrap_err(), MeshError::BadSection);
+    }
+
+    #[test]
+    fn a_second_coordinate_is_two_numbers_a_vertex() {
+        let mut blob = cube_tmdl();
+        let n = Mesh::from_tmdl(&blob).unwrap().vertex_count;
+        assert_eq!(Mesh::from_tmdl(&blob).unwrap().uv2(0), None);
+        let pairs: std::vec::Vec<u8> = (0..n)
+            .flat_map(|i| [i as f32, -(i as f32) * 0.5])
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        section(&mut blob, b"UV2 ", &pairs);
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        let last = (n - 1) as f32;
+        assert_eq!(mesh.uv2(n - 1), Some(Vec2::new(last, -last * 0.5)));
+        let again = Mesh::from_layout(&blob, &mesh.layout(&blob));
+        assert_eq!(again.uv2(2), Some(Vec2::new(2.0, -1.0)));
+        let mut short = cube_tmdl();
+        section(&mut short, b"UV2 ", &pairs[..n * 8 - 4]);
+        assert!(Mesh::from_tmdl(&short).is_err());
     }
 
     #[test]

@@ -63,15 +63,43 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     ) {
         h.u32(trino_core::perf::N64_COST.us_per_rsp_draw.to_bits());
     }
-    // And its budget: a console's `[products] merge_kb`.
+    // And its budget, `[products] merge_kb`: what is wrong with it too.
     let merging = req.stages.has(Stages::MERGE);
+    if merging || req.stages.has(Stages::PROXIES) {
+        let _ = write!(h, "{:?}", merge::merge_kb(req.meshes, req.target));
+    }
+    // A console's clusters keep out of the reach of every light.
+    if merging && merge::lights_matter(req.target) {
+        for item in &resolved.items {
+            if let Some(light) = &item.light {
+                let lamp = light.at(&item.matrix);
+                for v in [lamp.pos.x, lamp.pos.y, lamp.pos.z, lamp.radius] {
+                    h.u32(v.to_bits());
+                }
+            }
+        }
+    }
+    // The PC and the Web count the calls of all that is drawn, and the PC
+    // leaves a graded model apart.
     if merging
-        && matches!(
+        && !matches!(
             req.target.base(),
             trino_scene::Target::N64 | trino_scene::Target::N3ds
         )
     {
-        let _ = write!(h, "{:?}", merge::merge_kb(req.meshes, req.target));
+        for item in &resolved.items {
+            if let Some((_, model)) = &item.model {
+                h.str(model);
+                let declared = model
+                    .strip_prefix("models/")
+                    .and_then(|name| req.manifest.models.get(name));
+                h.bytes(&[declared.is_some_and(|d| d.grading.is_some()) as u8]);
+                let _ = write!(h, "{:?}", (item.params.texture, item.params.submesh));
+                for surface in item.surfaces.iter() {
+                    let _ = write!(h, "{:?}", surface.texture);
+                }
+            }
+        }
     }
     // Where a product goes (`groups_for`).
     let _ = write!(

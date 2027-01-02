@@ -228,6 +228,29 @@ impl PaletteDef {
         Ok(def)
     }
 
+    /// The file's text, as a tool writes it.
+    pub fn to_ron(&self) -> String {
+        let options = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
+        options
+            .to_string_pretty(self, crate::pretty_config().struct_names(false))
+            .expect("serialization cannot fail")
+    }
+
+    /// [`to_ron`](Self::to_ron) over `disk`, the file as it is: its comments
+    /// and layout are kept around what changed. A file that does not read, or
+    /// that the change can't be spliced into, is written whole
+    /// ([`crate::lost_comments`] names what that loses).
+    pub fn to_ron_over(&self, disk: &str) -> String {
+        crate::rewrite(
+            disk,
+            PALETTE_FILE_VERSION..=PALETTE_FILE_VERSION,
+            self,
+            PaletteDef::from_ron,
+            PaletteDef::to_ron,
+        )
+    }
+
     /// Everything wrong with the values, each naming its field.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -443,6 +466,40 @@ mod tests {
         let tints = def.default_tints();
         assert_eq!(tints[0], Color::rgb(0x10, 0x20, 0x30));
         assert_eq!(tints[1], Color::WHITE);
+    }
+
+    #[test]
+    fn a_change_is_written_over_the_files_own_text() {
+        let disk = r##"// The town.
+(
+    version: 1,
+    entries: [
+        // Lime, old.
+        (index: 0, name: "plaster", color: "sprites/a", tint: "walls"), // front
+        (index: 3, name: "brick", color: "sprites/b"),
+    ],
+    tints: [(name: "walls", color: "#102030")],
+)
+"##;
+        let mut def = PaletteDef::from_ron(disk).unwrap();
+        assert_eq!(PaletteDef::from_ron(&def.to_ron()).unwrap(), def);
+        assert_eq!(def.to_ron_over(disk), disk);
+        def.entries[0].uv_scale = 2.0;
+        def.entries[1].maps = Some("sprites/c".into());
+        def.blend = 0.5;
+        let text = def.to_ron_over(disk);
+        assert_eq!(PaletteDef::from_ron(&text).unwrap(), def);
+        assert!(crate::lost_comments(disk, &text).is_empty(), "{text}");
+        assert!(
+            text.contains(r#"maps: "sprites/c""#),
+            "bare, as typed: {text}"
+        );
+        // A surface removed takes its line with it, and no other's comment.
+        def.entries.remove(1);
+        let text = def.to_ron_over(disk);
+        assert_eq!(PaletteDef::from_ron(&text).unwrap(), def);
+        assert!(text.contains("// Lime, old.") && text.contains("// front"));
+        assert!(!text.contains("brick"), "{text}");
     }
 
     #[test]

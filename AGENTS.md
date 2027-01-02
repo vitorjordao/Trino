@@ -2356,7 +2356,8 @@ since #122.
   - **#188:** a fourth slot, world and triplanar slots, `waterline: true` +
     `Renderer::set_waterline`; `layers::shade` is the reference.
   - **Tools:** `cargo xtask palette check|inspect|list [--json]`, `model inspect`, `scene check`,
-    Assets › Materials (a palette's surfaces and ball), Inspector › Model › Palette tints.
+    Assets › Materials (a palette's surfaces and ball, every field editable and written back
+    over the file's comments, `surface_palette.rs`), Inspector › Model › Palette tints.
   - Tests: `crates/platform-pc/tests/{palette,layers2}.rs`, `crates/core/tests/palette.rs`,
     `crates/asset-pipeline/tests/palette_bake.rs`, the `surface palette` self-test step.
 - **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
@@ -3259,6 +3260,11 @@ cargo test --workspace
   deleted right after its save (#373). The text files go through `text_watch` instead,
   which pairs no events. The Game view also glows the selected entity when it first
   shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
+- **A panel does not read its file on every frame.** A tool that truncates and then writes is
+  caught half way: the empty text counts as an outside edit, and the next good read drops the
+  change in the panel and its history. Read on open and on the text watcher's report (before
+  the skip of the editor's own writes), and keep the last good text while the file does not
+  read (`surface_palette.rs`).
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and

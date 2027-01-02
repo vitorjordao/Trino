@@ -379,6 +379,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   color-vision icon of a `palette_only` sprite, which is never drawn as one.
   `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
   masks of a glTF that names no palette.
+  The editor edits the file too (Assets › Materials): surfaces added, removed and retextured by picker or
+  drag, their numbers and tint groups, with undo and redo. It writes over the file's own text, comments
+  kept, and not while the file's validation refuses the change.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`. They are in the shaders of the materials that use them alone: other
   surfaces compile to what they did.

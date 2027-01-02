@@ -149,6 +149,20 @@ entries of `surfaces/selftest-console`; the N64 and 3DS self-tests draw it in th
 mean colors, probe each square (`castle64::palette_mean::picture`) and keep the
 frame as `tests/golden/{n64,3ds}/palette_mean.png`.
 
+### 6. The editor writes the same file
+
+The palette panel (Assets › Materials) edits the fields of `*.palette.ron`; there is no
+second store. A change is written when the interaction ends, over the file's own text
+(`PaletteDef::to_ron_over`), so comments and layout stay; a comment that can't be kept is
+named in the Console. Three rules keep it from destroying work: nothing is written over text
+the panel has not read, over a file that does not parse, or while the file's own validation
+refuses the change (it is said beside the field). An edit from outside is taken as it is and
+clears the panel's undo history. Undo and redo are the panel's, apart from the scene's.
+
+A tint group renamed in the panel renames the entries that name it; a scene's
+`palette_tint` is another file and is left to `scene check`. A surface's `index` is shown
+and not edited: it is what every painted vertex holds.
+
 ## Ground layers (#188)
 
 - A fourth slot, weighed by the control's alpha (1 where `untile` takes it, or without a
@@ -266,6 +280,12 @@ for the cut; in the linear tier the share rides over the triangle's flat number 
 - A palette draw the renderer cannot shade (a toon ramp or a liquid over it, or no light
   set left in the frame) is drawn with its own texture in the mean of its surfaces' mean
   colors: one color for the whole model, where a console has one per surface.
+- The editor's panel does not renumber a surface (`index` is what the vertices hold; the
+  file does it), does not follow a tint group's rename or removal into a scene's
+  `palette_tint` (`scene check` names those), and drops a change its validation still
+  refuses when the editor closes (the panel says it is not saved). The format has no
+  normal-strength or roughness number: roughness is the ORM texture's, and `gloss` is the
+  one number per surface.
 
 
 ## What was rejected

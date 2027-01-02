@@ -62,6 +62,10 @@ shipping a 3D game first**, then by cost:
 ### P1 — the next quality and reach jump
 
 - **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
+  (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
+  level-of-detail change. In the editor's palette panel: renumbering a surface's `index` (the
+  file does that), and a warning when a scene's `palette_tint` names a tint group renamed or
+  removed there (`scene check` says it).
   (they are in `boot` only), the entry index in the `masks` debug view (ADR 0119), editing a
   palette in the editor.
 

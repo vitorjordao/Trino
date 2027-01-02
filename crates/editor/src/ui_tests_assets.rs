@@ -671,11 +671,9 @@ fn a_surface_palette_is_shown_with_its_surfaces_and_ball() {
         .push(Cmd::SelectAsset(AssetSel::Palette(logical.clone())));
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Inspector));
     h.run_steps(4);
-    for text in ["0  plaster", "3  brick", "walls, ", "untiled"] {
+    for text in ["0  plaster", "3  brick", "walls", "Untiled"] {
         assert!(
-            h.query_all_by_label_contains(text.trim_end_matches(", "))
-                .next()
-                .is_some(),
+            h.query_all_by_label_contains(text).next().is_some(),
             "the inspector says `{text}`"
         );
     }

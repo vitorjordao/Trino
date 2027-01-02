@@ -834,9 +834,25 @@ preview's own and is not written to the material.
 
 ## Surface palettes (issue #367)
 
-- Assets › Materials › surfaces: `panels/palette.rs` shows the file's surfaces (pictures
-  decoded from the baked layers), its tint groups and a ball with every surface
-  (`Thumbnailer::palette`). Read only: the `.palette.ron` is edited as text.
+- Assets › Materials › surfaces: `panels/palette.rs` edits every field of the file: each
+  surface's name, textures (picker, or a sprite dragged from Assets), tint group, `uv_scale`,
+  `gloss`, `untile`, `project`; surfaces and tint groups added and removed; the palette's
+  numbers, dirt and color format. Pictures are decoded from the baked layers, and a ball shows
+  every surface (`Thumbnailer::palette`).
+  - `surface_palette.rs` owns the file: an edit is written once the interaction settles
+    (`flush_pending`), over the file's own text (`PaletteDef::to_ron_over`, comments kept, a
+    lost one is warned), never over text it has not read, and not while the file's validation
+    refuses it (said beside the field). An outside edit clears the undo history.
+  - The file is read when the palette is opened and when the text watcher reports it
+    (`file_changed`, before the echo skip), never per frame. A file gone or half written
+    keeps the last good text, the change and the history. Undo writes the old text back,
+    comments included.
+  - Undo / Redo are in the panel, and Ctrl+Z / Ctrl+Y with the pointer over it; elsewhere
+    they stay the scene's.
+  - A tint group renamed there renames what names it in the palette, not a scene's
+    `palette_tint`: `scene check` names those.
+  - `palette_only` sprites are not in the Assets panel: pick them in the field.
+  - Tests: `ui_tests_palette.rs` (`--ignored --test-threads=1`).
 - Inspector › Model › Palette tints writes `palette_tint` on the entity.
 - A renderer in the editor needs the palettes uploaded (`Project::upload_palettes`): a new
   view that draws scenes goes through `upload_all` / `upload_some`.

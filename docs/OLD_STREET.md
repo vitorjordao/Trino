@@ -54,8 +54,8 @@ The left stick (WASD) walks, the right stick or L and R turn the camera, A (Z) o
 A's door from near it. `examples/old-street` is the game; it depends on `trino-core` only.
 
 - **What is simulated** is in the crate, so a recording ends on one hash on every target, with or
-  without assets: the walk's colliders (`scenes/walk-street.scene.ron`, exported to
-  `src/walk_gen.rs`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
+  without assets: the walk's colliders (`scenes/walk-street.scene.ron`, baked to
+  `src/walk.tscn`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
   `tests/ground.rs` rewrites it), the door (`Door::step`) and a `CharacterController`.
 - **Two floors.** The scene has colliders of its own (the `walk-ground` mesh and the room's
   `floor-solid`) for physics queries. The walk does not stand on them: it keeps its floor compiled

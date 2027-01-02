@@ -21,7 +21,11 @@ and the runs. Parts are prefabs, so materials, colliders, LOD and per-console va
 they already are. Nothing of a kit reaches a console: a scene holds ordinary instances (or a run
 entity the resolve expands on the host), so the consoles' image, frame and formats are unchanged.
 A kit whose consoles draw something else (the old street's light houses, ADR 0118) says
-`platforms: ["pc", "web"]`: `kit check` judges and budgets those builds only.
+`platforms: ["pc", "web"]`: `kit check` judges and budgets those builds only. Two original kits
+ship: `kits/old_town.kit.ron` meets the 12-to-20-part bar (18 parts, assembled in
+`scenes/old_town_kit.scene.ron`), while the showcase street (#361) uses `kits/old_street.kit.ron`
+(25 parts: stone and timber storeys, the roof with its edges, chimney, stair, kerb and piers),
+which also passes `kit check`.
 
 ### 2. Sockets are glTF empties `snap.<type>`, read as markers
 

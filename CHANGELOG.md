@@ -367,6 +367,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
   A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
   list|inspect|check`. A model without a palette bakes byte for byte as before.
+  `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
+  masks of a glTF that names no palette.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`. They are in the shaders of the materials that use them alone: other
   surfaces compile to what they did.
@@ -396,7 +398,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
   bytes. Its material may have a `parallax` for the
   middle: on the PC and the Web the bake leaves the march only what the strip did not move
-  (TMDL's new `RLFW` section; not on skinned models), and `SurfaceVert` gained a `march` field.
+  (TMDL's new `RLFW` section; not on skinned models; merged clusters and burned decals keep it),
+  and `SurfaceVert` gained a `march` field.
   Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).
 - **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),

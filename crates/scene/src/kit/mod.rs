@@ -75,7 +75,8 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub hide: Option<f32>,
-    /// The kit's surface palette (#367); not checked yet.
+    /// The kit's surface palette (#367, `surfaces/<name>`): `kit check` holds
+    /// the parts' palette models to it.
     #[serde(
         default,
         deserialize_with = "bare",

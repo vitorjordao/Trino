@@ -2930,6 +2930,13 @@ cargo test --workspace
   colors old. Get a model's options from `Manifest::model_options` (one `PaletteMemo` per run), never
   `ModelDecl::options_for` alone, wherever a model is baked (xtask's N64
   and 3DS stagers, `model inspect`, `face`): a miss bakes a console model with no colors.
+- **An opaque mesh whose bounding sphere holds the eye is drawn among the first** (epic
+  #381): opaque draws sort by the sphere center's view depth clamped to near, then by
+  state. A far ring, a sky dome or a terrain in one mesh is shaded, then painted over (the
+  old street's `threshold`: 3.0 fragments a pixel, 2.4 with the far ring in 80 m tiles).
+  Cut big surroundings in a grid, not in sectors around the viewer: each sector still holds
+  the eye. A renderer rule that drew holders last was measured and refused: a house holds
+  the eye too and is an occluder (+2 ms), and any change of order changes depth ties.
 - **A proxy is a node with no model until its level** (ADR 0134): a loop over `DrawItem`s or
   nodes that skips `model.is_none()` also skips the building seen from afar. Skip only when
   `lod` is empty too.
@@ -4573,7 +4580,10 @@ cargo test --workspace
   shears a piece with a collider (a run on a slope) must give physics an upright, turned box
   of its own.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
-  add data as a new section instead of changing the base layout.
+  add data as a new section instead of changing the base layout. A new section the bake
+  writes goes into `products::merge::MERGEABLE` too, or every model that has it is left out
+  of static merging and proxies (`RLFW` did), and into `MeshData::from_tmdl`, or merged
+  clusters and burned decals drop it.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web
   (`MAX_JOINTS_WIDE`; `POSE_JOINTS` is the size of the stack arrays of the build you are in),
   parents before children, one skin per file, heaviest weight wins.
@@ -4693,3 +4703,10 @@ cargo test --workspace
   with mip chains): uploading 512² RGBA8 without mips made the march cost three times as much
   and hid where the time went (#366). Alternate the two binaries run by run, and drop runs
   taken while the clock was climbing (`pp_dpm_sclk`).
+- **A doorway's `stand_in` card is the game's alone** (#381): it covers a room that is not
+  loaded, so a view that shows everything draws a shut door as a black hole. The editor draws
+  it only while its portal is selected (`ViewInput::card_asked_for`); a picture or a
+  thumbnail of a scene or prefab leaves it out, and a new view does the same.
+- **A Console error about a console belongs only to a project that ships on it** (#381): ask
+  `App::ships` before a toast. A PC game opened a sprite and was told it had no N64 format.
+  The panel still shows every platform's column.

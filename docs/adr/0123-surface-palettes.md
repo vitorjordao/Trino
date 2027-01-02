@@ -190,12 +190,28 @@ Ten houses with ten tints, against ten materials:
   palette, 360 once a palette is loaded; drawing it then builds none
   (`a_palettes_pipelines_are_built_once_one_is_loaded`).
 
+Shader statistics (RADV Renoir, `RADV_DEBUG=shaderstats`, env/wave4-next `e4a95e78` against
+env/wave5 `6b14696c`). The plain mapped surface did not grow: one frame of the street builds it
+at 1330 instructions, 6940 B, 64 VGPRs and 4 waves on both, and the other surface variants are
+the same on both too. The palette's own variants, which only a palette draw builds:
+
+| Fragment shader | instructions | bytes | VGPRs | waves |
+|---|---|---|---|---|
+| the plain mapped surface, for scale | 1330 | 6 940 | 64 | 4 |
+| palette, no march, base tier | 1102 / 1147 | 5 672 / 5 984 | 84 / 116 | 3 / 2 |
+| palette, marched, base tier | 3012 / 3077 | 15 824 / 16 192 | 124 / 120 | 2 |
+| palette, no march, linear tier | 1503 / 1521 | 7 728 / 7 860 | 84 / 116 | 3 / 2 |
+
+(Two numbers: the two entries each is built with.) The marched palette is the heavy one: 2
+waves, and 2.7 times the instructions of the unmarched.
+
 ## Changes of level
 
 A palette draw dissolves in a change of level of detail as any opaque draw does (ADR 0132),
 whatever the other level is. The GPU path and the base tier's CPU path have their own place
 for the cut; in the linear tier the share rides over the triangle's flat number (bits 17 to
-22, `pal_share`), which the surfaces (bits 0 to 11) and the tint set (12 to 16) leave free.
+22, `pal_share`), which the surfaces (bits 0 to 11) and the tint set (12 to 16) leave free; bit
+23 says a triangle of `relief_edges`' strip (ADR 0124 §6).
 
 ## Limits
 

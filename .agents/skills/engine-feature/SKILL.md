@@ -23,6 +23,9 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
 - Data that grows goes in a **new section or field**, never in a changed layout:
   - TMDL: add a tag; unknown tags are skipped (`SUBM`, #177, ADR 0059, is the latest: it
     narrows index ranges of the one mesh, so an old reader draws the model whole).
+    A section the bake writes must also be in `products::merge::MERGEABLE` (merge and
+    proxy leave a model with an unknown one out) and, when a copy of the mesh must keep
+    it, in `MeshData::from_tmdl` (`RLFW`, #368: a burned decal dropped it).
   - Scene RON: add an optional, defaulted field (no version bump). Removing or
     renaming a field needs a version bump plus a migration in `Scene::from_ron`.
   - TSCN: frozen at the first release (BACKLOG P0 #2). After that, every change

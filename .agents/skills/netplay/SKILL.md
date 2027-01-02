@@ -124,9 +124,12 @@ A game crate's own walk-through recording: a waypoint bot over the simulation al
 (`examples/old-street/src/bot.rs`), recorded and replayed by the crate's test
 (`TRINO_BLESS=1 cargo test -p old-street --test walk` rewrites `walk.trec`). Keep the simulation
 off assets and platform state, and the recording ends on the same hash everywhere.
-A console replay prints `TRINO_PROGRESS: replay frame N` every 60 frames: a hang reads as
-silence (`TRINO_EMU_IDLE`), a slow game only needs a longer `TRINO_EMU_TIMEOUT`. A console game of
-its own is a build of the engine's app (`TRINO_N64_GAME` / `TRINO_3DS_GAME`), not a self-test step.
+A console game of its own is a build of the engine's app (`TRINO_N64_GAME` /
+`TRINO_3DS_GAME`), not a self-test step. A console replay that is slow and silent trips the
+emulator's idle limit (`TRINO_EMU_IDLE`): have the game log a line every few seconds from
+`update_with` (old-street's `TRINO_PROGRESS`, ~0 bytes for the other ROMs; the same line in the
+engine's replay session cost 1.1 KB of the base N64's heap), and raise only the whole-run
+`TRINO_EMU_TIMEOUT`.
 
 ## Netplay (`trino-net`)
 

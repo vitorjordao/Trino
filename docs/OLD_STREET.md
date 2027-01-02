@@ -88,9 +88,9 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
   has no heap for the street. `TRINO_N64_GAME=old-street cargo xtask build n64` (and
   `TRINO_3DS_GAME=old-street ... build 3ds`) makes it. In ares the recording ends on the PC's hash
   (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is slow there
-  (about 260 ms estimated), so the replay prints `TRINO_PROGRESS` every 60 frames (a hang still reads
-  as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes the
-  mesh-floor fix (576 bytes of code) and the progress line.
+  (about 260 ms estimated), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
+  as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes only
+  the mesh-floor fix (576 bytes of code).
 
 ## Pictures
 

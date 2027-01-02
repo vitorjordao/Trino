@@ -11,6 +11,16 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
+- **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
+  bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
+  the march of parallax faded on the strip (a per-vertex weight); the shell on edges and
+  screen-space displacement prototypes, measured against the strip. From its review: many
+  separate stones hit the vertex and triangle limits with a message that does not name
+  `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
+  editor reads a relieved model's master a second time to count the strip.
+
+- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
+  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
 - **Texel density left-overs (S, #363, ADR 0120):** the `density` view in a console's
   look and its per-model targets (ADR 0119 §3), layers
   named by materials so scenes can have them (#188), trim strip names (#369).
@@ -417,6 +427,18 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
+
+The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
+painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
+
+- The masks as a second vertex stream on the GPU (needs the palette's shader, #367): until
+  then a painted instance is a draw of its own on the CPU T&L.
+- A palette entry painted on a vertex changes no color without a palette.
+- The PC and Web draws of a painted instance under a material that weighs surface layers by
+  vertex color show no paint: a second stream would let both.
+- A stroke over hundreds of instances at once builds each reached mask on the UI thread
+  each frame; split it over workers if a scene needs it.
 ## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
 
 The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,

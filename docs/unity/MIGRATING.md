@@ -311,6 +311,7 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
 | Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
 | Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map; `parallax: (depth_mm: 40)` reads the textures where the view meets the height (URP's Parallax node, HDRP's per-pixel displacement) | **Today** (PC and Web) |
+| Displacement or tessellation on a stone or brick surface | `relief_edges` on the model: the bake cuts its sharp edges and pushes them in by the height ([ADR 0124](../adr/0124-relief-that-breaks-the-outline.md)); the middle of a face stays flat | **Today** for edges (a bake, not a shader) |
 | Detail maps | `detail` (a color, multiplied); layers in the file (`layers: (slots: [..])`) | **Today**; no detail normal map |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
 | Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |
@@ -336,6 +337,11 @@ Then take each custom shader and ask, in this order:
 3. **Does the result depend only on where the piece sits?** Then bake it: compute the
    shader's UVs and masks once per placed piece and write them into the mesh and a
    texture ([#191](https://github.com/vitorjordao/Trino/issues/191)).
+
+Vertex painting on placed objects (Polybrush, a paint tool writing per instance) is the
+editor's brush (B in the Scene view) or `cargo xtask paint fill`: dirt, occlusion, wet and
+a palette entry per vertex of each placed instance, over the automatic masks
+(`auto_masks`), with the mesh shared (ADR 0128).
 
 In the study 8 of 16 shaders fell in the first group, 6 in the second and 2 in the third.
 

@@ -155,6 +155,8 @@ struct SurfaceHit<'a> {
 
 pub struct ViewInput<'a> {
     pub scene: &'a Scene,
+    /// The strokes no paint file holds yet (issue #372).
+    pub kept: &'a [crate::tools::brush::PaintedFile],
     pub resolved: &'a Resolved,
     /// The scene's products (issue #381), drawn over `resolved`.
     pub products: Option<&'a crate::products::Overlay>,
@@ -283,6 +285,9 @@ pub enum ViewAction {
     SetTransforms(Vec<(Vec<usize>, Transform)>),
     /// The same, of a collider, a light, a prop or the sun (the Shape tool).
     SetShape(knobs::Edit),
+    /// A brush stroke ended: its paint files, and the scene's `paint:` lines,
+    /// as one undo step (issue #372).
+    Paint(Vec<crate::tools::brush::PaintedFile>),
     /// The session's snap steps become the project's (`assets/editor.ron`).
     SaveSnapSteps,
     Drop(AssetPayload, Vec3),
@@ -426,6 +431,8 @@ pub struct Viewport {
     uploaded_gen: u64,
     /// The key of the products whose meshes the renderer holds.
     uploaded_products: u64,
+    /// The masks it holds, the products' and the brush's.
+    masks: Vec<u32>,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
     /// Why the last frame was drawn, for a test that expected none.
@@ -448,6 +455,8 @@ pub struct Viewport {
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
+    /// The paint brush (issue #372); the Scene view's.
+    pub brush: Box<crate::tools::brush::Brush>,
     /// The frame it was last drawn in.
     drawn: u64,
     /// Delete is held on after it took a point of a path out.
@@ -580,6 +589,8 @@ struct RenderKey {
     lod_preview: Option<(Vec<usize>, f32)>,
     /// The key of the products drawn (issue #381).
     products: u64,
+    /// The brush's version (issue #372).
+    paint: u64,
     doors: crate::interior::DoorPreview,
 }
 
@@ -740,6 +751,7 @@ impl Viewport {
             wire_lines: 0,
             uploaded_gen: u64::MAX,
             uploaded_products: 0,
+            masks: Vec::new(),
             rendered: None,
             flash: None,
             #[cfg(test)]
@@ -766,6 +778,7 @@ impl Viewport {
             hovered_by: None,
             camera_was: None,
             box_start: None,
+            brush: Default::default(),
             drawn: 0,
             deleting: false,
             deleted_at: None,
@@ -808,6 +821,7 @@ impl Viewport {
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));
             self.uploaded_gen = project.generation;
             self.uploaded_products = 0;
+            self.brush.forget();
             self.profile = profile;
             self.quality_applied = None;
             self.reregister();
@@ -1389,10 +1403,20 @@ impl Viewport {
         };
     }
 
+    /// The bytes of the painted masks on the renderer, for tests.
+    #[cfg(test)]
+    pub fn mask_bytes(&self) -> u64 {
+        self.renderer.mask_bytes()
+    }
+
     /// Play `session` here, with the meshes its scene's products made.
     pub fn play_here(&mut self, session: PlaySession) {
         for m in &session.models {
             self.renderer.upload_mesh(m.id, m.tmdl.clone());
+        }
+        for (id, blob) in &session.masks {
+            self.renderer.upload_mask(*id, blob);
+            self.masks.push(*id);
         }
         // (The view's own are uploaded again when it draws the scene.)
         self.uploaded_products = 0;
@@ -1410,7 +1434,30 @@ impl Viewport {
             for m in &o.models {
                 self.renderer.upload_mesh(m.id, m.tmdl.clone());
             }
+            for (id, blob) in &o.mask_blobs {
+                self.renderer.upload_mask(*id, blob);
+                self.masks.push(*id);
+            }
             self.uploaded_products = o.key;
+        }
+        // The brush's masks go over the products' until those have the paint.
+        self.brush.products(input.products.map(|o| o.key));
+        for (id, blob) in self.brush.uploads() {
+            self.renderer.upload_mask(id, &blob);
+            self.masks.push(id);
+        }
+        // Those nothing names any more go (a stroke's, an older scene's).
+        if let Some(o) = input.products {
+            self.masks.sort_unstable();
+            self.masks.dedup();
+            let (renderer, brush) = (&mut self.renderer, &self.brush);
+            self.masks.retain(|&id| {
+                let named = brush.shows(id) || o.mask_blobs.iter().any(|(m, _)| *m == id);
+                if !named {
+                    renderer.remove_mask(id);
+                }
+                named
+            });
         }
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
@@ -1438,11 +1485,27 @@ impl Viewport {
         let lod = &mut drew.lod;
         let overlay = input.products;
         let shown = input.resolved.items.iter().enumerate();
+        // Each item with the painted mask it draws (issue #372).
+        let brush = &self.brush;
+        // (While the brush paints an item that a copy stands for, a burn's,
+        // the item itself draws with the brush's mask, and its copy waits.)
+        let painting =
+            |i: usize| brush.mask(i).is_some() && overlay.is_some_and(|o| o.copies.contains(&i));
         let shown = shown
-            .filter(|(i, _)| !overlay.is_some_and(|o| o.hidden.contains(i)))
-            .map(|(_, item)| item)
-            .chain(overlay.into_iter().flat_map(|o| &o.extra));
-        for item in shown.filter(|_| *look == Look::Shaded) {
+            .filter(|(i, _)| painting(*i) || !overlay.is_some_and(|o| o.hidden.contains(i)))
+            .map(|(i, item)| {
+                let mask = brush.mask(i);
+                let mask = mask.or_else(|| overlay.and_then(|o| o.masks.get(&i).copied()));
+                (mask, item)
+            })
+            .chain(overlay.into_iter().flat_map(|o| {
+                let masks = o.extra_masks.iter().copied().chain(std::iter::repeat(None));
+                let extra = masks.zip(&o.extra).enumerate();
+                extra
+                    .filter(move |(n, _)| !o.copies.get(*n).is_some_and(|&i| painting(i)))
+                    .map(|(_, drawn)| drawn)
+            }));
+        for (mask, item) in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
             };
@@ -1507,7 +1570,9 @@ impl Viewport {
                 ..trino_core::scene::NodeAccess::NONE
             };
             let item = flashing.as_ref().unwrap_or(item);
+            r.set_draw_mask(mask);
             item.draw_with(r, *id, &place(&item.matrix), &params, &access);
+            r.set_draw_mask(None);
         }
         // The scene's plants (issue #374): thinned with distance in the Game
         // view, as a game draws them; whole in the Scene view.
@@ -1878,6 +1943,7 @@ impl Viewport {
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
             products: input.products.map_or(0, |o| o.key),
+            paint: self.brush.version,
             doors: input.doors.clone(),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
@@ -2064,9 +2130,11 @@ impl Viewport {
         let busy = self.tools.busy();
         let mode = busy.unwrap_or(self.gizmo);
         let hand = self.hand && busy.is_none();
-        let shaping = mode == GizmoMode::Shape;
+        // The brush has the left button while it is on (issue #372).
+        let brushing = self.brush.on && editing && !input.prefab && self.play.is_none() && !hand;
+        let shaping = mode == GizmoMode::Shape && !brushing;
         // A part picked in the Kit tab takes the pointer: no handles to hit.
-        let placing = input.kit.is_some() && editing && !hand && self.play.is_none();
+        let placing = input.kit.is_some() && editing && !hand && !brushing && self.play.is_none();
         if placing {
             if let Some(m) = mouse {
                 let (from, dir) = proj.ray(m);
@@ -2080,7 +2148,7 @@ impl Viewport {
                 actions.push(ViewAction::KitPlace(from, dir));
             }
         }
-        let gizmo = if hand || sel_item.is_none() || !editing || shaping || placing {
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping || brushing || placing {
             None
         } else {
             self.tools.gizmo(mode, &proj, input)
@@ -2158,6 +2226,11 @@ impl Viewport {
         }
         if self.tools.dragging() && !ui.input(|i| i.pointer.primary_down()) {
             self.tools.end();
+        }
+
+        let painting = brushing && self.brush.input(ui, &response, &proj, input, &mut actions);
+        if !brushing && self.brush.painting() {
+            self.brush.forget();
         }
 
         // ---- camera controls (Unity's Scene view) -----------------------
@@ -2268,6 +2341,7 @@ impl Viewport {
             if response.drag_started_by(egui::PointerButton::Primary)
                 && !alt
                 && !self.hand
+                && !painting
                 && press_handle.is_none()
                 && !on_dot
             {
@@ -2367,6 +2441,7 @@ impl Viewport {
             None => None,
         };
         if response.clicked_by(egui::PointerButton::Primary)
+            && !painting
             && !on_dot
             && !placing
             && !(self.hand && self.kind == ViewKind::Scene)
@@ -2569,6 +2644,10 @@ impl Viewport {
         if let Some(dots) = &dots {
             let at = ui.input(|i| i.pointer.interact_pos());
             self.tools.draw_shape(&painter, &proj, dots, at);
+        }
+        if brushing {
+            self.brush.draw(&painter, &proj, mouse);
+            self.brush.panel(ui, image_rect);
         }
 
         if placing && let Some(lines) = input.kit {
@@ -3429,7 +3508,7 @@ impl Viewport {
                             ] {
                                 if theme::toggle_icon(
                                     ui,
-                                    !self.hand && self.gizmo == mode,
+                                    !self.hand && !self.brush.on && self.gizmo == mode,
                                     glyph,
                                     tip,
                                 )
@@ -3437,12 +3516,13 @@ impl Viewport {
                                 {
                                     self.gizmo = mode;
                                     self.hand = false;
+                                    self.brush.on = false;
                                 }
                             }
                             ui.separator();
                             // (Before the grid, the colliders, the clips, the
                             // effects.)
-                            if self.tools.toolbar(ui, self.gizmo, 4) {
+                            if self.tools.toolbar(ui, self.gizmo, 5) {
                                 actions.push(ViewAction::SaveSnapSteps);
                             }
                             if theme::toggle_icon(ui, self.show_grid, icon::GRID_FOUR, "Grid (G)")
@@ -3515,6 +3595,21 @@ impl Viewport {
                                 }
                                 if !input.animate {
                                     actions.push(ViewAction::ToggleAnimate);
+                                }
+                            }
+                            // (No room for it in a narrow window: B, or View ›
+                            // Paint brush.)
+                            if ui.available_width() >= 33.0 {
+                                let on = self.brush.on;
+                                let tip = "Paint brush (B): masks on the selected instances";
+                                let r = theme::toggle_icon(ui, on, icon::PAINT_BRUSH, tip);
+                                r.widget_info(|| {
+                                    let kind = egui::WidgetType::Checkbox;
+                                    egui::WidgetInfo::selected(kind, true, on, "Paint brush")
+                                });
+                                if r.clicked() {
+                                    self.brush.on = !on;
+                                    self.hand = false;
                                 }
                             }
                             // The AO menu, when the toolbar has room for it and

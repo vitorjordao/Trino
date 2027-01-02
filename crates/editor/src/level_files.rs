@@ -672,7 +672,8 @@ impl Doc {
     pub(crate) fn has_own_work(&self) -> bool {
         let gone = |now: &Now| matches!(now.what, What::Gone(_));
         self.dirty()
-            && (self.files.now.values().any(gone)
+            && (!self.unwritten.is_empty()
+                || self.files.now.values().any(gone)
                 || self.level_files().iter().any(|name| self.edited(name)))
     }
 

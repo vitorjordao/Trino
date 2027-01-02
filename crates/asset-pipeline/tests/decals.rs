@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use trino_asset_pipeline::model::MeshData;
+use trino_asset_pipeline::model::{MeshData, ModelOptions, bake_model};
+use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::products::{
     self, Edit, GenModel, Kind, Products, Request, SourceMeshes, Stages, World,
 };
@@ -415,7 +416,8 @@ fn a_baked_scene_keeps_the_order_of_its_decals() {
 }
 
 /// A projector leaves the scene, so every item after it moves down: a door
-/// still names its portal.
+/// still names its portal, and a painted mask its node, with a part the
+/// platform leaves out between them.
 #[test]
 fn a_door_after_a_decal_is_still_its_portal() {
     let dir = project();
@@ -425,13 +427,17 @@ fn a_door_after_a_decal_is_still_its_portal() {
              scale: (1.0, 1.0, 1.0))"
         )
     };
+    let (room, _) = painted_room(dir.path());
     let entities = format!(
         "(name: \"street\", {}, vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
-         {}{ROOM}
+         (name: \"ghost\", {}, model: Some((path: \"models/post\")),
+             platforms: (pc: Some((disabled: true)))),
+         {}{room}
          (name: \"hall\", {}, vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
          (name: \"front\", {}, vis: Some(Portal(size: (1.2, 2.0, 0.2), a: \"hall\",
              b: \"street\", open: false))),",
         at(0.0, 40.0, 0.0),
+        at(5.0, 0.0, 5.0),
         corner(),
         at(20.0, 1.5, 0.0),
         at(20.0, 1.0, 2.0),
@@ -439,7 +445,8 @@ fn a_door_after_a_decal_is_still_its_portal() {
     let mut m = made(dir.path(), &entities);
     assert_eq!(said(&m), [""; 0]);
     assert_eq!(decals(&m.out).len(), 1);
-    products::apply(&mut m.resolved, &m.out);
+    let chunks = products::apply_chunked(&mut m.resolved, &m.out);
+    assert!(m.resolved.items.iter().all(|i| i.name != "ghost"));
     let [door] = m.resolved.doors[..] else {
         panic!("one door: {:?}", m.resolved.doors);
     };
@@ -447,13 +454,15 @@ fn a_door_after_a_decal_is_still_its_portal() {
 
     let scene = format!("(version: 18, name: \"s\", entities: [{entities}])");
     let scene = Scene::from_ron(&scene).unwrap();
-    let (blob, warnings) = trino_scene::bake::to_tscn_of(&scene, &m.resolved, &m.out.chunks);
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(&scene, &m.resolved, &chunks);
     assert_eq!(warnings, [""; 0]);
     let baked = trino_core::scene::BakedScene::parse(blob.leak()).unwrap();
     let [door] = baked.doors().collect::<Vec<_>>()[..] else {
         panic!("one baked door");
     };
     assert_eq!(baked.node(door.item as usize).name, "front");
+    let painted = baked.nodes().filter(|n| n.mask.is_some());
+    assert_eq!(painted.map(|n| n.name).collect::<Vec<_>>(), ["side"]);
 }
 
 #[test]
@@ -841,6 +850,137 @@ fn a_burned_decal_colors_the_receivers_and_makes_no_mesh() {
     assert_ne!(
         n64.out.key,
         made_for(dir.path(), &scene, Target::N64).out.key
+    );
+}
+
+/// The colors of the one copy a console draws instead of the side's model.
+fn side_copy(m: &Made) -> Vec<[u8; 4]> {
+    let copies: Vec<&GenModel> = (m.out.edits.iter())
+        .filter_map(|(i, e)| match e {
+            Edit::Model { model, .. } if m.resolved.items[*i as usize].name == "side" => {
+                Some(&m.out.models[*model])
+            }
+            _ => None,
+        })
+        .collect();
+    let [copy] = copies[..] else {
+        panic!("one copy of the side, not {}", copies.len());
+    };
+    MeshData::from_tmdl(&copy.tmdl).unwrap().colors
+}
+
+/// `ROOM` with the side painted all over, and the side's colors unpainted.
+fn painted_room(root: &Path) -> (String, Vec<[u8; 4]>) {
+    let model = root.join("assets/shared/side.prim.ron");
+    let tmdl = bake_model(&model, &ModelOptions::default()).unwrap();
+    let mesh = PaintMesh::from_tmdl(&tmdl).unwrap();
+    let mut paint = Paint::new(&mesh);
+    let dirt = Texel {
+        value: 128,
+        cover: 255,
+    };
+    let all = Where::parse("y > -100.0").unwrap();
+    assert!(fill(&mut paint, &mesh, Channel::Dirt, dirt, Some(&all)) > 0);
+    std::fs::create_dir_all(root.join("paint")).unwrap();
+    std::fs::write(root.join("paint/side.tpnt"), paint.write()).unwrap();
+    let side = "model: Some((path: \"models/side\"))";
+    let room = ROOM.replace(side, &format!("paint: Some(\"paint/side\"), {side}"));
+    assert_ne!(room, ROOM);
+    (room, MeshData::from_tmdl(&tmdl).unwrap().colors)
+}
+
+/// Issues #372 and #373: a burn's copy is what the paint goes over.
+#[test]
+fn a_model_with_a_burn_and_paint_shows_both_on_a_console() {
+    let dir = project();
+    let (room, plain) = painted_room(dir.path());
+    let mark = "(name: \"mark\", static: true, transform: (pos: (0.0, 0.0, 2.0), \
+                rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/red\", \
+                size: (5.0, 0.5, 0.4))), platforms: (n64: Some((decal: Some(Burn))))),";
+    let of = |entities: String| {
+        let m = made_for(dir.path(), &entities, Target::N64);
+        assert_eq!(said(&m), [""; 0]);
+        side_copy(&m)
+    };
+    let burned = of(format!("{ROOM}{mark}"));
+    let painted = of(room.clone());
+    let both = of(format!("{room}{mark}"));
+    let marked: Vec<usize> = (0..plain.len())
+        .filter(|&v| burned[v] != plain[v])
+        .collect();
+    assert_eq!(marked.len(), 2);
+    for v in 0..plain.len() {
+        if marked.contains(&v) {
+            assert_ne!(both[v], burned[v], "vertex {v}: no paint over the burn");
+            assert_ne!(both[v], painted[v], "vertex {v}: no burn under the paint");
+        } else {
+            assert_eq!(both[v], painted[v], "vertex {v}");
+        }
+    }
+}
+
+/// On the PC a painted model keeps its mesh and draws a mask: a decal on it
+/// is the same mesh at the same place, and draws none.
+#[test]
+fn a_decal_over_a_painted_model_takes_no_mask() {
+    let dir = project();
+    let (room, _) = painted_room(dir.path());
+    let mark = decal("mark", [0.0, 1.5, 2.0], [0.0, 90.0], [1.0, 1.0, 0.4], "");
+    let plain = made(dir.path(), &format!("{ROOM}{mark}"));
+    let painted = made(dir.path(), &format!("{room}{mark}"));
+    assert_eq!(said(&painted), [""; 0]);
+    let cut = |m: &Made| -> Vec<(Vec<u8>, [[f32; 4]; 3])> {
+        (m.out.nodes.iter())
+            .map(|n| (m.out.models[n.model].tmdl.clone(), n.matrix.m))
+            .collect()
+    };
+    assert!(!cut(&painted).is_empty());
+    assert_eq!(cut(&painted), cut(&plain));
+
+    let mut resolved = painted.resolved.clone();
+    let masks = products::apply_with_masks(&mut resolved, &painted.out);
+    assert_eq!(masks.len(), resolved.items.len());
+    // (The nodes are the last items: the projector itself is dropped.)
+    let decals = masks.len() - painted.out.nodes.len();
+    let side = resolved
+        .items
+        .iter()
+        .position(|i| i.name == "side")
+        .unwrap();
+    assert!(masks[side].is_some(), "the side is painted");
+    assert!(masks[decals..].iter().all(Option::is_none));
+}
+
+/// A burn leaves a surface whose vertex colors weigh its layers, and says so.
+/// (On a console no layers are drawn, and the colors are a look.)
+#[test]
+fn a_burn_leaves_layer_weights_alone() {
+    let dir = project();
+    write(
+        dir.path(),
+        "assets/materials/weighted.material.ron",
+        "(version: 1, texture: Some(\"sprites/red\"), layers: (mask: \"sprites/red\", \
+         vertex_weights: true, slots: [(texture: \"sprites/red\")]))",
+    );
+    let mark = "(name: \"mark\", static: true, transform: (pos: (0.0, 0.0, 2.0), \
+                rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/red\", \
+                size: (5.0, 0.5, 0.4))), platforms: (web: Some((decal: Some(Burn))))),";
+    let side = "model: Some((path: \"models/side\"";
+    let room = ROOM.replace(
+        side,
+        &format!("{side}, material: Some(\"materials/weighted\")"),
+    );
+    assert_ne!(room, ROOM);
+    let m = made_for(dir.path(), &format!("{room}{mark}"), Target::Web);
+    // (A warning, not a problem: the scene bakes.)
+    assert_eq!(said(&m), [""; 0]);
+    // (The one edit drops the projector.)
+    let colored = |(_, e): &(u32, Edit)| matches!(e, Edit::Model { .. });
+    assert!(!m.out.edits.iter().any(colored), "the side's colors stay");
+    assert!(
+        (m.out.warnings.iter()).any(|w| w.message.contains("`side` blends layers")),
+        "{:?}",
+        m.out.warnings
     );
 }
 

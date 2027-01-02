@@ -118,11 +118,21 @@ fn find(root: &Path, arg: &str) -> Result<(String, Kit), String> {
 }
 
 /// The models a kit's parts draw, baked as each target bakes them.
-pub struct Baked(HashMap<Target, HashMap<u32, Vec<u8>>>);
+pub struct Baked {
+    meshes: Meshes,
+    /// Those with a relief strip once more, without it: what `trims` reads.
+    uncut: Meshes,
+}
+
+type Meshes = HashMap<Target, HashMap<u32, Vec<u8>>>;
 
 impl Baked {
     pub fn get(&self, target: Target, id: ModelId) -> Option<&[u8]> {
-        self.0.get(&target)?.get(&id.0).map(Vec::as_slice)
+        self.meshes.get(&target)?.get(&id.0).map(Vec::as_slice)
+    }
+
+    fn uncut(&self, target: Target, id: ModelId) -> Option<&[u8]> {
+        self.uncut.get(&target)?.get(&id.0).map(Vec::as_slice)
     }
 }
 
@@ -130,7 +140,8 @@ pub fn bake(root: &Path, lib: &Library, kit: &Kit, targets: &[Target]) -> Result
     let assets = root.join("assets");
     let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml"))
         .map_err(|e| e.to_string())?;
-    let mut out = HashMap::new();
+    let mut out = Meshes::new();
+    let mut uncut = Meshes::new();
     for &target in targets {
         let platform = trino_asset_pipeline::Platform::of(target);
         let meshes: &mut HashMap<u32, Vec<u8>> = out.entry(target).or_default();
@@ -145,18 +156,22 @@ pub fn bake(root: &Path, lib: &Library, kit: &Kit, targets: &[Target]) -> Result
                 let Some(decl) = manifest.models.get(name).filter(|d| d.bakes_for(target)) else {
                     continue;
                 };
-                let blob = trino_asset_pipeline::resolve_source(&assets, platform, &decl.file)
-                    .map_err(|e| e.to_string())
-                    .and_then(|src| {
-                        trino_asset_pipeline::bake_model(&src, &decl.options_for(platform, name))
-                            .map_err(|e| e.to_string())
-                    })
-                    .map_err(|e| format!("model `{path}` ({}): {e}", target.key()))?;
-                meshes.insert(id.0, blob);
+                let said = |e: String| format!("model `{path}` ({}): {e}", target.key());
+                let src = trino_asset_pipeline::resolve_source(&assets, platform, &decl.file)
+                    .map_err(|e| said(e.to_string()))?;
+                let mut options = decl.options_for(platform, name);
+                let bake = |options: &_| {
+                    trino_asset_pipeline::bake_model(&src, options).map_err(|e| said(e.to_string()))
+                };
+                meshes.insert(id.0, bake(&options)?);
+                if options.relief.take().is_some() {
+                    let flat = uncut.entry(target).or_default();
+                    flat.insert(id.0, bake(&options)?);
+                }
             }
         }
     }
-    Ok(Baked(out))
+    Ok(Baked { meshes: out, uncut })
 }
 
 /// `kit` of the project at `root` held to what `kit check` asks, on `targets`.
@@ -180,6 +195,7 @@ fn checked(root: &Path, kit: &Kit, targets: &[Target]) -> Result<Report, String>
             .art
             .as_ref()
             .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance),
+        uncut: &|t, id| baked.uncut(t, id),
     };
     Ok(check(kit, &lib, targets, &|t, id| baked.get(t, id), &art))
 }

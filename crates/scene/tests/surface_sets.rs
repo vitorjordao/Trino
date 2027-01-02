@@ -194,7 +194,11 @@ fn what_is_wrong_is_said_by_its_name() {
         height: "sprites/h".into(),
         ..of.clone()
     };
-    says(&maps(both), "maps.relief_mm does nothing with maps.normal");
+    // Not the material's to say: a model's `relief_edges` may read that
+    // relief (`scene check` asks the manifest).
+    let both = maps(both);
+    assert!(both.problems().is_empty(), "{:?}", both.problems());
+    assert!(both.maps.unwrap().relief_beside_normal());
     let unlit = MaterialDef {
         shading: ShadingDef::Unlit,
         ..maps(of.clone())
@@ -459,7 +463,8 @@ fn a_chunk_lives_beside_the_sets() {
     chunks.insert(*b"PNTM", vec![7, 8, 9]);
     let (blob, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    // The painted masks' chunk is their own version.
+    assert_eq!(version(&blob), trino_core::scene::TSCN_PAINT_VERSION);
     let scene = BakedScene::parse(leak(blob)).unwrap();
     assert_eq!(scene.chunk(*b"PNTM"), Some(&[7, 8, 9][..]));
     assert_eq!(scene.validate_surface_sets(), Ok(()));

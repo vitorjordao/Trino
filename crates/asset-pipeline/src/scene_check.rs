@@ -11,7 +11,7 @@ use trino_scene::level::real_file;
 use trino_scene::prefab::Prefab;
 use trino_scene::props::KindTypes;
 use trino_scene::{
-    Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
+    Entity, Library, MapsDef, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
 use crate::products::{MeshSource, SourceMeshes};
@@ -451,7 +451,6 @@ impl<'a> Checker<'a> {
             });
         };
         let mut project = |message: String| say(Level::Error, message);
-        lib.errors.iter().cloned().for_each(&mut project);
         // A project may have no manifest yet; one that doesn't load is an
         // error (every check below that needs it would pass unseen).
         let path = root.join("assets/manifest.toml");
@@ -464,6 +463,10 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        lib.errors.iter().cloned().for_each(&mut project);
+        relief_problems(root, lib, manifest.as_deref())
+            .into_iter()
+            .for_each(&mut project);
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
             model_map_problems(root, m)
@@ -877,6 +880,34 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// A `relief_mm` beside a normal map that no model's `relief_edges` reads
+/// (issue #368): it does nothing.
+fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> Vec<String> {
+    // A manifest that does not load says so itself, and then nobody knows
+    // which materials a strip reads.
+    let Some(manifest) = manifest else {
+        return Vec::new();
+    };
+    let read = |logical: &str| {
+        manifest.models.values().any(|d| {
+            let edges = d.relief_edges.as_ref();
+            edges.is_some_and(|r| {
+                Library::material_file(root, &r.material) == Library::material_file(root, logical)
+            })
+        })
+    };
+    lib.materials
+        .iter()
+        .filter(|(logical, def)| {
+            def.maps.as_ref().is_some_and(MapsDef::relief_beside_normal) && !read(logical)
+        })
+        .map(|(logical, _)| {
+            let file = Library::material_file(root, logical);
+            format!("{}: {}", file.display(), MapsDef::RELIEF_BESIDE_NORMAL)
+        })
+        .collect()
 }
 
 /// The shell of a house with an interior (issue #377, ADR 0133), checked in
@@ -1460,6 +1491,8 @@ fn product_problems(
     let file = file.to_string_lossy().into_owned();
     let assets = root.join("assets");
     let mut said = HashSet::new();
+    // The consoles that hold painted copies of models.
+    let mut painted = Vec::new();
     for (target, resolved) in made {
         let meshes = meshes
             .entry(Platform::of(target).key())
@@ -1475,6 +1508,9 @@ fn product_problems(
             cancel: None,
         };
         let made = products::generate(&resolved, &req);
+        if made.models.iter().any(|m| m.kind == products::Kind::Paint) {
+            painted.push(target);
+        }
         let refused = made.problems.into_iter().map(|p| (Level::Error, p));
         let warned = made.warnings.into_iter().map(|p| (Level::Warning, p));
         for (level, p) in refused.chain(warned) {
@@ -1482,6 +1518,24 @@ fn product_problems(
                 let at = (!p.owner.is_empty()).then(|| p.owner.clone());
                 found.say(level, at, format!("[{}] {}", target.key(), p.message));
             }
+        }
+    }
+    // A copy per painted instance is RAM (issue #372): past the tier's
+    // budget the scene fails here, as it would at load.
+    let groups = crate::groups::scene_groups(found.scene);
+    let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+    for target in painted {
+        let platform = Platform::of(target);
+        // (A scene that does not bake is said by what refuses it.)
+        let Ok((plan, _)) = crate::memory::plan_of_the_rest(&assets, platform, target.hw_tier())
+        else {
+            continue;
+        };
+        if let Err(why) = plan.check(&groups) {
+            found.error(
+                None,
+                format!("[{}] with its painted copies: {why}", target.key()),
+            );
         }
     }
 }

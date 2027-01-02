@@ -447,6 +447,15 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `paths` is read from cargo's configuration files too (#250, `record/config.rs`); given only as
   `--config 'paths=..'` it can be missed: `--full` after each edit there, or `[patch]`.
 
+- **Relief edges (2027-01-01, ADR 0124, GitHub #368):** `[models.x] relief_edges = {
+  material, width, divisions, angle, lock }` has the bake cut the sharp edges
+  (`asset-pipeline/src/relief.rs`, longest-edge bisection, welded points, least-squares move
+  inward by `surface_set::below_face`) and push them by the material's height over
+  `Surface::height_span`. Levels of detail are cut without it; the consoles have none unless
+  `divisions` names them; `lock = "borders"` keeps open edges and `snap.*` outlines. A PC
+  development bake writes the console's mesh as a twin (`graded`, `graded_3ds`), which the
+  console profiles draw. Counted by `model inspect` and the editor (Model › Relief edges).
+
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
 measurement on real hardware (ares doesn't time the RDP). Palettes are on the overlay
@@ -2845,6 +2854,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A file the editor writes at a gesture, beside a document saved later, needs its undo at
+  discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
+  (`App::unsaved_paint`), and a file written since the gesture started is never written over.
+- **A path made from names is not one owner's** (#372): duplicates, renames and `a/b` versus
+  `a.b` share it. Check who else names a file before writing to it (`paint::instance_path`).
+
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
@@ -2925,6 +2940,25 @@ cargo test --workspace
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge
   per-part materials there.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
+  `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
+  instance, the mesh shared.
+  - **Data:** `paint/<scene>/<entity>.tpnt` named by the entity's `paint:` line, tied to
+    the mesh by a hash; a changed model takes its paint by nearest point and says what was
+    lost. `auto_masks: [Ground(..), Occlusion(..), Wet(..), Moss(..)]` come from the placed
+    scene at the bake; paint goes over them.
+  - **Targets:** PC/Web a `TPNM` mask per instance (`PNTM`, TSCN v25,
+    `Renderer::set_draw_mask`); consoles a recolored copy of the model per distinct mask,
+    counted by `scene check`.
+  - **Tools:** `cargo xtask paint fill|info|transfer [--json]`; the editor's brush (B in
+    the Scene view: one undo step a stroke, every selected instance, `doc::Beside::Paint`).
+  - **Tests:** `crates/asset-pipeline/tests/paint{,_stage}.rs`, the editor's
+    `ui_tests_paint`, the `painted masks` self-test step (`scenes/selftest-paint`).
+  - The mask rides on `SceneNode`/`Entity` (a host-only field, `mask`): code that exports
+    scenes is written again (`cargo xtask scene export`).
 - **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
   below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
   models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
@@ -2936,6 +2970,12 @@ cargo test --workspace
   `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
   (#365–#377) updates the skill's "What Trino does today" table in the same PR.
 
+- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
+  pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L
+  (`PcGpuReject::Painted`) until the palette's shader binds the second stream.
+- **Paint files are tied to the baked mesh's vertex order.** A bake change that reorders
+  vertices moves every file through the transfer by place; a lossy one fails the PC bake
+  until `cargo xtask paint transfer`.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.
@@ -3065,6 +3105,12 @@ cargo test --workspace
   Unity 6 API (`Rigidbody.linearDamping`), and the first draft said `2022.3`. A package
   added by path also writes its `dependencies` into the project's `packages-lock.json`:
   run Unity once after changing them and commit the fixture's lock.
+- **A model bake that reads more than the model needs it in three places** (#368): the
+  unit's `inputs` (`bake.rs`, or an incremental bake keeps the old bytes), the start
+  stamp (`stamp.rs` walks `materials/` only with scenes or `relief_edges`) and the watcher
+  (`watch.rs` skips a materials change with no scene).
+- **`ModelSources` shares one mesh between a model and its levels:** anything `full_mesh`
+  does only for one of them goes in its cache key (`relief` is left out of the levels).
 - **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
   ("could not determine which binary to run"): a game's desktop crate often holds its
   tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,
@@ -3101,6 +3147,11 @@ cargo test --workspace
   undo step from before it, or a save inside the half second between two polls) and
   over a file left unparsable. `GraphEdit::write_def` compares the disk with what it
   last read or wrote and refuses; an outside reload clears the undo history.
+- **`notify-debouncer-full` drops a file made and removed within its window**, and an
+  atomic save (a rename into place) counts as made: the editor never heard of a level
+  deleted right after its save (#373). The text files go through `text_watch` instead,
+  which pairs no events. The Game view also glows the selected entity when it first
+  shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and
@@ -4472,10 +4523,15 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A shader pays for all it links, taken or not, and a uniform branch does not help** (ADR 0122,
+  #381): the parallax march behind one took every mapped surface from 1330 to 4474 instructions and
+  cost a wave per SIMD (4 to 3): 2 ms of an iGPU's frame. What a surface doesn't use goes in
+  another variant (`surface::Relief`, `//#march`); compare `RADV_DEBUG=shaderstats` of a scene that
+  doesn't use a feature.
 - **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
   can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
-  parallax depth variants). Draw without the feature while the job is still to come, and test
-  it with the ask made late, under `hold_precompile`.
+  parallax depth variants). Draw without the feature while the job is still to come, if what it
+  falls back to is built, and test it with the ask made late, under `hold_precompile`.
 - **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
   `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
   on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same

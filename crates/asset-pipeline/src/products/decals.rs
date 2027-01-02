@@ -480,13 +480,19 @@ fn burn(
     picture: Option<&Picture>,
     tint: [u8; 4],
     burns: &mut Burns,
-) -> (usize, Option<u32>) {
+) -> (usize, Option<u32>, Option<u32>) {
     let at = Projector::new(matrix, decal);
     let mut changed = 0;
-    let mut levelled = None;
+    let (mut levelled, mut weighed) = (None, None);
     for item in receivers(world, &at, &decal.on, layers) {
         let it = &world.resolved().items[item as usize];
         if !fixed(it) {
+            continue;
+        }
+        // (Its colors are layer weights: a burn would change the layers, not
+        // the look.)
+        if it.colors_weigh_layers() {
+            weighed = weighed.or(Some(item));
             continue;
         }
         let Some(mesh) = world.mesh(item) else {
@@ -524,7 +530,7 @@ fn burn(
             }
         }
     }
-    (changed, levelled)
+    (changed, levelled, weighed)
 }
 
 /// The meshes of one node.
@@ -663,7 +669,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 continue;
             }
             let tint = material.tint;
-            let (changed, levelled) = burn(
+            let (changed, levelled, weighed) = burn(
                 input.world,
                 &item.matrix,
                 decal,
@@ -672,12 +678,22 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 tint,
                 &mut burns,
             );
-            if changed == 0 {
+            if changed == 0 && weighed.is_none() {
                 say(
                     "`Burn` colors no vertex: the static surfaces have none in the box \
                      (subdivide them, or say `Cut`)"
                         .into(),
                 );
+            }
+            if let Some(i) = weighed {
+                let other = &input.resolved.items[i as usize].name;
+                out.warnings.push(Problem {
+                    owner: item.owner.clone(),
+                    message: format!(
+                        "{}: `{other}` blends layers by vertex color: `Burn` leaves it as it is",
+                        item.name
+                    ),
+                });
             }
             if let Some(i) = levelled {
                 let other = &input.resolved.items[i as usize].name;

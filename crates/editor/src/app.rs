@@ -254,6 +254,8 @@ pub enum Cmd {
     /// The levels of detail the bake makes of a model (`[models.*] lods`), or
     /// none. Name without `models/`.
     SetModelLods(String, Option<pipeline::simplify::LodGenDecl>),
+    /// The strip along a model's sharp edges (`relief_edges`), or none.
+    SetModelRelief(String, Option<Box<pipeline::relief::ReliefEdgesDecl>>),
     /// A texture's manifest `formats` entry for one platform (`None`: the
     /// platform's default).
     SetTextureFormat(String, pipeline::Platform, Option<String>),
@@ -895,6 +897,27 @@ pub struct Tally {
 /// The manifest the budgets cut decals with, by what the assets were.
 type ManifestKept = ((u64, u64), Option<std::sync::Arc<pipeline::Manifest>>);
 
+/// Where a stroke's entity is, and that entity with its `paint:` line (`None`
+/// when the scene names the file already). An error when no entity has its name
+/// any more, or the line has no place in the scene.
+fn named_by(
+    scene: &trino_scene::Scene,
+    f: &crate::tools::brush::PaintedFile,
+) -> Result<(Vec<usize>, Option<trino_scene::Entity>), String> {
+    let gone = || format!("`{}` is not in the scene (renamed or deleted?)", f.item);
+    let owner = f.owner_in(scene).ok_or_else(gone)?;
+    if f.named {
+        return Ok((owner, None));
+    }
+    let mut entity = scene.get(&owner).ok_or_else(gone)?.clone();
+    entity.set_paint(&f.owner_name, &f.item, &f.path)?;
+    Ok((owner, Some(entity)))
+}
+
+/// A paint file written since a document's last save: what the save left and
+/// what the editor wrote since (`None`: no file).
+type Unsaved = (Option<Vec<u8>>, Option<Vec<u8>>);
+
 /// What the Story tab's check reads besides `stories/`, and whether with
 /// its subfolders.
 const STORY_SOURCES: [(&str, bool); 3] = [
@@ -1093,6 +1116,13 @@ pub struct App {
     /// Last known text per watched file — our own writes and what we
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
+    /// What the brush last wrote in each paint file, by its path from the
+    /// project (`None`: taken away), and the content whose paint folders are
+    /// followed.
+    painted: std::collections::HashMap<String, Option<Vec<u8>>>,
+    /// Per document, the paint files written since its last save.
+    unsaved_paint: BTreeMap<PathBuf, BTreeMap<String, Unsaved>>,
+    painted_of: Option<crate::kept::Content>,
     /// The window was asked for the clipboard: what for, and in which pass.
     pasting: Option<(PasteTo, u64)>,
     /// What the Inspector keeps of the whole selection.
@@ -1490,32 +1520,17 @@ impl App {
         // Text sources: scenes, prefabs, materials, the platformer level.
         let (ftx, file_events) = std::sync::mpsc::channel();
         let wake = ctx.clone();
-        let mut file_watcher = notify_debouncer_full::new_debouncer(
-            std::time::Duration::from_millis(200),
-            None,
-            move |result: notify_debouncer_full::DebounceEventResult| {
-                if let Ok(events) = result {
-                    // Reading a file emits inotify *access* events; reacting to
-                    // those would make every reload trigger the next one.
-                    use notify_debouncer_full::notify::EventKind;
-                    let paths: Vec<PathBuf> = events
-                        .into_iter()
-                        .filter(|e| !matches!(e.event.kind, EventKind::Access(_)))
-                        .flat_map(|e| e.event.paths.clone())
-                        .collect();
-                    if !paths.is_empty() {
-                        let _ = ftx.send(paths);
-                        wake.request_repaint();
-                    }
-                }
-            },
-        )
-        .expect("failed to start file watcher");
-        use notify_debouncer_full::notify::RecursiveMode;
+        let mut file_watcher =
+            crate::text_watch::watch(std::time::Duration::from_millis(200), move |paths| {
+                let _ = ftx.send(paths);
+                wake.request_repaint();
+            })
+            .expect("failed to start file watcher");
+        use notify_debouncer_full::notify::{RecursiveMode, Watcher as _};
         // The project mix (`assets/audio.toml`): the assets folder itself,
         // not its subfolders (the pipeline watcher has those).
         let mut watched = crate::scenes::Watched::default();
-        if let Err(e) = file_watcher.watch(project.assets_dir(), RecursiveMode::NonRecursive) {
+        if let Err(e) = file_watcher.watch(&project.assets_dir(), RecursiveMode::NonRecursive) {
             log.warn(format!("cannot watch the assets folder: {e}"));
         }
         watched.folders.push(project.assets_dir());
@@ -1702,6 +1717,9 @@ impl App {
             }),
             watched,
             written: Default::default(),
+            painted: Default::default(),
+            unsaved_paint: Default::default(),
+            painted_of: None,
             pasting: None,
             watch: Default::default(),
             frames: 0,
@@ -1866,6 +1884,7 @@ impl App {
     pub fn view_input(&self) -> ViewInput<'_> {
         ViewInput {
             scene: &self.doc.scene,
+            kept: &self.doc.unwritten,
             resolved: &self.resolved,
             products: self.products[0].overlay(),
             project: &self.project,
@@ -2115,30 +2134,53 @@ impl App {
         self.sources_rev += 1;
     }
 
+    /// What the Scene view draws of the products, for tests.
+    #[cfg(test)]
+    pub fn scene_overlay(&self) -> Option<&crate::products::Overlay> {
+        self.products[0].overlay()
+    }
+
+    /// A file the products read beside the scene changed, as a paint file
+    /// written does.
+    #[cfg(test)]
+    pub fn side_files_changed(&mut self) {
+        self.products_rev += 1;
+    }
+
     /// The budgets are the scene's as it is, and no thread works on more.
     #[cfg(test)]
     pub fn all_made(&self, unasked: bool) -> bool {
         let of = self.budgets.as_ref().map(|b| b.0);
-        of == Some(self.content()) && self.budget_job.idle() && (unasked || self.groups.idle())
+        of == Some(self.budget_key()) && self.budget_job.idle() && (unasked || self.groups.idle())
     }
 
     /// The products (issue #381) `kind`'s view draws, made for what it shows.
     pub(crate) fn keep_products(&mut self, ctx: &egui::Context, kind: ViewKind) {
-        let (i, target, content, resolved) = match kind {
-            ViewKind::Scene => (
-                0,
-                trino_scene::Target::Pc,
-                self.kept.content(),
-                &self.resolved,
-            ),
+        let (i, target, content) = match kind {
+            ViewKind::Scene => (0, trino_scene::Target::Pc, self.kept.content()),
             ViewKind::Game => {
                 let kept = match self.game_is_pc {
                     true => &self.kept,
                     false => &self.kept_game,
                 };
-                let target = self.game_view.target();
-                (1, target, kept.content(), &self.resolved_game)
+                (1, self.game_view.target(), kept.content())
             }
+        };
+        // A paint folder made while the editor is open (`xtask paint`, an
+        // agent) is followed from the scene that names it.
+        if self.painted_of != Some(content) {
+            self.painted_of = Some(content);
+            let paints: Vec<PathBuf> = (self.resolved.items.iter())
+                .filter_map(|i| i.art.as_ref()?.paint.as_ref())
+                .map(|p| PathBuf::from(format!("{p}.tpnt")))
+                .collect();
+            for file in paints {
+                self.follow_folder(&file);
+            }
+        }
+        let resolved = match kind {
+            ViewKind::Scene => &self.resolved,
+            ViewKind::Game => &self.resolved_game,
         };
         let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
         let sources = &mut self.product_sources;
@@ -2153,13 +2195,22 @@ impl App {
         }
     }
 
+    /// What the budgets are made of: the content, and the files beside the
+    /// scene the products read (a paint file written changes nothing else).
+    /// (Both only grow, so their sum names one state.)
+    pub fn budget_key(&self) -> crate::kept::Content {
+        let (doc, lib, assets) = self.content();
+        (doc, lib, assets.wrapping_add(self.products_rev))
+    }
+
     /// `budgets` for the scene as it is, or on their way for a large one.
-    fn keep_budgets(&mut self, ctx: &egui::Context, content: crate::kept::Content) {
+    fn keep_budgets(&mut self, ctx: &egui::Context) {
         // (Before the small scenes' way out: going back to a large one from a
         // small one is another document as well.)
         if self.budget_job.turn_to(self.doc.id()) {
             self.budgets = None;
         }
+        let content = self.budget_key();
         let mut have = self.budgets.as_ref().map(|b| b.0);
         // The manifest is read once per state of the assets, and budgets made
         // with the one before are made again.
@@ -2173,13 +2224,11 @@ impl App {
                 budgets.0 = (u64::MAX, u64::MAX, u64::MAX);
             }
         }
-        // A scene with decals cuts each platform's meshes: never in the frame
-        // a projector is dragged in.
+        // A scene with decals or paint makes each platform's meshes: never in
+        // the frame a projector is dragged in.
         let items = &self.resolved.items;
-        let in_frame = items.len() <= crate::later::IN_FRAME
-            && !items
-                .iter()
-                .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()));
+        let in_frame =
+            items.len() <= crate::later::IN_FRAME && !crate::budget::makes_products(items);
         if in_frame {
             if have != Some(content) {
                 #[cfg(test)]
@@ -2437,13 +2486,14 @@ impl App {
             self.log.warn(gone);
         }
         let now = std::fs::read_to_string(&file).ok();
-        self.doc.commit_with(crate::doc::Beside {
-            logical: logical.clone(),
-            file,
-            was,
-            now,
-            known: known.map(Box::new),
-        });
+        self.doc
+            .commit_with(crate::doc::Beside::Prefab(crate::doc::PrefabBeside {
+                logical: logical.clone(),
+                file,
+                was,
+                now,
+                known: known.map(Box::new),
+            }));
         for s in given.stale {
             self.log.warn(format!("dropped stale override `{s}`"));
         }
@@ -2473,8 +2523,10 @@ impl App {
         // (The step brought its own selection: the parts it names are those at
         // its paths.)
         self.parts.forget_names(self.doc.id());
-        let Some(beside) = self.doc.take_asked() else {
-            return;
+        let beside = match self.doc.take_asked() {
+            Some(crate::doc::Beside::Prefab(beside)) => beside,
+            Some(crate::doc::Beside::Paint(files)) => return self.turn_paint(files),
+            None => return,
         };
         let logical = beside.logical;
         let file = beside.file.clone();
@@ -2509,6 +2561,222 @@ impl App {
                 format!("{logical} stays as it is, only the scene changed: {why}"),
             ),
         }
+    }
+
+    /// A brush stroke (issue #372): its files written and its entities named
+    /// in the scene, as one step of undo.
+    fn paint(&mut self, files: Vec<crate::tools::brush::PaintedFile>) {
+        // An edit in flight is its own step.
+        self.doc.commit(true);
+        let mut written = Vec::new();
+        let mut refused = false;
+        for mut f in files {
+            // (The scene is the one painted: a changed one drops the stroke.)
+            f.owner_name = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
+            // Someone else (an agent, `paint fill`) may have written the file
+            // since the press: what they wrote is not painted over.
+            let file = self.project.root.join(format!("{}.tpnt", f.path));
+            if std::fs::read(file).ok() != f.was {
+                let why = format!(
+                    "{}.tpnt changed while you painted: your stroke on `{}` is not written; \
+                     paint it again",
+                    f.path, f.item
+                );
+                self.log.toast(Level::Warn, why);
+                refused = true;
+                continue;
+            }
+            let (owner, named) = match named_by(&self.doc.scene, &f) {
+                Ok(found) => found,
+                Err(e) => {
+                    self.log.toast(Level::Error, e);
+                    refused = true;
+                    continue;
+                }
+            };
+            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+                let why = format!(
+                    "{e}: your stroke on `{}` is not saved. It is kept, and Save tries again",
+                    f.item
+                );
+                self.log.toast(Level::Error, why);
+                // (It was painted over the one kept before, so it holds that
+                // one too.)
+                self.doc.unwritten.retain(|k| !k.same_instance(&f));
+                self.doc.unwritten.push(f);
+                refused = true;
+                continue;
+            }
+            self.doc.unwritten.retain(|k| !k.same_instance(&f));
+            if let Some(entity) = named
+                && let Some(slot) = self.doc.scene.get_mut(&owner)
+            {
+                *slot = entity;
+            }
+            self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
+            written.push(crate::doc::PaintBeside {
+                path: f.path,
+                was: f.was,
+                now: Some(f.now),
+            });
+        }
+        if !written.is_empty() {
+            self.doc.commit_beside(crate::doc::Beside::Paint(written));
+        }
+        if refused {
+            // The view shows what the file has, not the stroke.
+            self.scene_view.brush.forget();
+            self.products_rev += 1;
+        }
+    }
+
+    /// Write the strokes of the document at `path` that a write refused, each
+    /// before its entity names it: a step of the document like a stroke. The
+    /// first error of those that stay kept.
+    fn write_kept_paint(&mut self, path: &Path) -> Option<String> {
+        let doc = self.open_doc(path)?;
+        if doc.unwritten.is_empty() {
+            return None;
+        }
+        doc.commit(true);
+        let kept = std::mem::take(&mut doc.unwritten);
+        let (mut written, mut left, mut failed) = (Vec::new(), Vec::new(), None);
+        for f in kept {
+            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            // (Undone, or written by someone else since.)
+            if there != f.was {
+                let why = format!(
+                    "{}.tpnt changed since: the stroke on `{}` that wasn't saved is dropped",
+                    f.path, f.item
+                );
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
+            // (From the scene with the names given so far: parts of one
+            // instance are named on one entity.)
+            let (owner, entity) = match named_by(&self.open_doc(path)?.scene, &f) {
+                Ok(found) => found,
+                Err(e) => {
+                    failed.get_or_insert(format!(
+                        "{e}: the stroke that wasn't saved is kept. Undo that, or Revert to \
+                         drop it"
+                    ));
+                    left.push(f);
+                    continue;
+                }
+            };
+            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+                failed.get_or_insert(e);
+                left.push(f);
+                continue;
+            }
+            self.note_paint_of(path, &f.path, f.was.clone(), Some(f.now.clone()));
+            if let Some(entity) = entity
+                && let Some(slot) = self.open_doc(path)?.scene.get_mut(&owner)
+            {
+                *slot = entity;
+            }
+            written.push(crate::doc::PaintBeside {
+                path: f.path,
+                was: f.was,
+                now: Some(f.now),
+            });
+        }
+        let doc = self.open_doc(path)?;
+        if !written.is_empty() {
+            doc.commit_beside(crate::doc::Beside::Paint(written));
+        }
+        doc.unwritten = left;
+        failed
+    }
+
+    /// The open document at `path`, in front or not.
+    fn open_doc(&mut self, path: &Path) -> Option<&mut Doc> {
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        let mut open = std::iter::once(&mut self.doc).chain(others);
+        open.find(|d| d.path == path)
+    }
+
+    /// An undone or redone stroke: its files as they were.
+    fn turn_paint(&mut self, files: Vec<crate::doc::PaintBeside>) {
+        self.scene_view.brush.forget();
+        for f in files {
+            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            if there != f.now {
+                let why = format!("{}.tpnt changed since: it stays", f.path);
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
+            match self.write_paint(&f.path, f.was.as_deref()) {
+                Ok(()) => self.note_paint(&f.path, f.now, f.was),
+                Err(e) => self.log.toast(Level::Error, e),
+            }
+        }
+    }
+
+    /// The document in front wrote a paint file: `before` is what its last
+    /// save left there, unless it wrote the file already.
+    fn note_paint(&mut self, path: &str, before: Option<Vec<u8>>, now: Option<Vec<u8>>) {
+        let doc = self.doc.path.clone();
+        self.note_paint_of(&doc, path, before, now);
+    }
+
+    /// [`note_paint`](Self::note_paint) for the document at `doc`.
+    fn note_paint_of(
+        &mut self,
+        doc: &Path,
+        path: &str,
+        before: Option<Vec<u8>>,
+        now: Option<Vec<u8>>,
+    ) {
+        let of = self.unsaved_paint.entry(doc.to_path_buf()).or_default();
+        let entry = of.entry(path.to_string());
+        entry.or_insert((before, None)).1 = now;
+    }
+
+    /// The paint files of the document at `doc` go back to what its last save
+    /// left, each that still has what the editor wrote. The ones that moved.
+    fn discard_paint(&mut self, doc: &Path) -> Vec<crate::doc::PaintBeside> {
+        let mut moved = Vec::new();
+        // What never got written goes too.
+        if let Some(d) = self.open_doc(doc) {
+            d.unwritten.clear();
+        }
+        let files = self.unsaved_paint.remove(doc).unwrap_or_default();
+        for (path, (saved, ours)) in files {
+            if saved == ours {
+                continue;
+            }
+            let there = std::fs::read(self.project.root.join(format!("{path}.tpnt"))).ok();
+            if there != ours {
+                let why = format!("{path}.tpnt changed since: it stays");
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
+            match self.write_paint(&path, saved.as_deref()) {
+                Ok(()) => moved.push(crate::doc::PaintBeside {
+                    path,
+                    was: ours,
+                    now: saved,
+                }),
+                Err(e) => self.log.toast(Level::Error, e),
+            }
+        }
+        if !moved.is_empty() {
+            self.scene_view.brush.forget();
+        }
+        moved
+    }
+
+    /// Write (or take away) a paint file of the editor's own: the products
+    /// follow it, and its watcher says nothing of it.
+    fn write_paint(&mut self, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+        crate::tools::brush::write(&self.project.root, path, bytes)?;
+        let file = format!("{path}.tpnt");
+        self.painted.insert(file.clone(), bytes.map(<[u8]>::to_vec));
+        self.follow_folder(Path::new(&file));
+        self.products_rev += 1;
+        Ok(())
     }
 
     /// The logical path of a new prefab called `name`.
@@ -2645,6 +2913,26 @@ impl App {
         );
     }
 
+    /// Follow `folder`'s files, once.
+    fn watch_dir(&mut self, folder: PathBuf) {
+        if self.watched.folders.contains(&folder) {
+            return;
+        }
+        if !(self.watch_folder)(&folder, false) {
+            self.log.warn(format!("cannot watch {}", folder.display()));
+        }
+        self.watched.folders.push(folder);
+    }
+
+    /// Follow the folder `file` is in, if it is there and not followed.
+    fn follow_folder(&mut self, file: &Path) {
+        if let Some(folder) = crate::scenes::folder_to_watch(file, &self.watched)
+            && folder.is_dir()
+        {
+            self.watch_dir(folder);
+        }
+    }
+
     fn sync_files(&mut self) {
         // A scene opened from outside `scenes/` (found by Open Scene in
         // `docs/`, say) follows its file like any other.
@@ -2655,13 +2943,7 @@ impl App {
             .filter_map(|p| crate::scenes::folder_to_watch(p, &self.watched))
             .collect();
         for folder in folders {
-            if self.watched.folders.contains(&folder) {
-                continue;
-            }
-            if !(self.watch_folder)(&folder, false) {
-                self.log.warn(format!("cannot watch {}", folder.display()));
-            }
-            self.watched.folders.push(folder);
+            self.watch_dir(folder);
         }
         // A project's first story: there was no `stories/` to watch at the
         // start (a game project gets no stray folder).
@@ -2777,6 +3059,13 @@ impl App {
         let mut level_checked = false;
         for abs in paths {
             let p = relative_to(&abs, &cwd, &cwd_canon);
+            // (The brush's own paint, which the products follow already.)
+            let file = p.to_string_lossy().replace('\\', "/");
+            if let Some(wrote) = self.painted.get(&file)
+                && *wrote == std::fs::read(&p).ok()
+            {
+                continue;
+            }
             let text = std::fs::read_to_string(&p).ok();
             if let Some(t) = &text
                 && self.written.get(&p) == Some(t)
@@ -3928,6 +4217,20 @@ impl App {
                     },
                 );
             }
+            Cmd::SetModelRelief(name, edges) => {
+                self.project
+                    .set_model_relief_edges(&name, edges.as_deref())?;
+                if let Some(m) = self.project.models.get_mut(&format!("models/{name}")) {
+                    m.relief = edges.as_deref().cloned();
+                }
+                self.log.toast(
+                    Level::Ok,
+                    match edges {
+                        Some(_) => format!("models/{name}: cutting the relief of its edges"),
+                        None => format!("models/{name}: relief edges removed"),
+                    },
+                );
+            }
             Cmd::SetModelLods(name, lods) => {
                 self.project.set_model_lods(&name, lods.as_ref())?;
                 self.follow_lods();
@@ -4089,15 +4392,22 @@ impl App {
                 let old = self.doc.path.clone();
                 self.doc.is_at(path.clone());
                 let named = std::mem::replace(&mut self.doc.scene.name, name);
-                if let Err(e) = self.save_doc(Saving::Asked) {
-                    self.doc.scene.name = named;
-                    self.doc.is_at(old);
-                    return Err(e);
-                }
+                let kept = match self.save_front(Saving::Asked, &mut Vec::new()) {
+                    Ok(kept) => kept,
+                    Err(e) => {
+                        self.doc.scene.name = named;
+                        self.doc.is_at(old);
+                        return Err(e);
+                    }
+                };
                 if let Some(cam) = self.scene_cams.remove(&old) {
                     self.scene_cams.insert(path.clone(), cam);
                 }
                 crate::scenes::remember(&self.project.root, &path);
+                // (The copy is written; a paint file is not.)
+                if let Some(e) = kept {
+                    return Err(e);
+                }
             }
             Cmd::Revert => {
                 let path = self.doc.path.clone();
@@ -4107,6 +4417,12 @@ impl App {
                     .revert(text.clone())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.written.insert(path.clone(), text);
+                // The strokes since the save go with the edits, and come back
+                // with them.
+                let strokes = self.discard_paint(&path);
+                if !strokes.is_empty() {
+                    self.doc.amend_beside(crate::doc::Beside::Paint(strokes));
+                }
                 for why in self.doc.broken_parts() {
                     self.log.toast(Level::Error, why);
                 }
@@ -4434,6 +4750,7 @@ impl App {
     /// Bring `doc` to front: the scene that was there stays open in its
     /// tab, with its edits and its Scene view.
     pub(crate) fn show_scene(&mut self, doc: Doc) {
+        self.unsaved_paint.remove(&doc.path);
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -4506,14 +4823,20 @@ impl App {
                     did
                 }
             };
-            match did {
-                Ok(()) => saved.push(path),
-                Err(e) => {
-                    if let Some(e) = failed.replace(e) {
-                        self.log.toast(Level::Error, e);
-                    }
-                }
+            // (A scene is saved even when a paint file of it is not.)
+            let did = did.and_then(|kept| {
+                saved.push(path);
+                kept.map_or(Ok(()), Err)
+            });
+            if let Err(e) = did
+                && let Some(e) = failed.replace(e)
+            {
+                self.log.toast(Level::Error, e);
             }
+        }
+        if failed.is_none() {
+            // (A stroke on an entity the scene names leaves it clean.)
+            self.unsaved_paint.clear();
         }
         if !saved.is_empty() {
             self.check_files(saved);
@@ -4537,13 +4860,16 @@ impl App {
 
     /// Save the open document at `path`, in front or not, with all that goes
     /// with it wherever it is. The files written go in `wrote`, those of a
-    /// save that ended in the middle too.
+    /// save that ended in the middle too. `Ok(Some(why))`: saved, but for a
+    /// paint file.
     fn save_open(
         &mut self,
         path: &Path,
         by: Saving,
         wrote: &mut Vec<PathBuf>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
+        let kept = self.write_kept_paint(path);
+        // (Not `open_doc`: the library is written while the document is read.)
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         let mut open = std::iter::once(&mut self.doc).chain(others);
         let doc = open.find(|d| d.path == path);
@@ -4570,33 +4896,49 @@ impl App {
         }
         wrote.extend(written.iter().map(|w| w.file.clone()));
         self.note_written(written);
-        Ok(())
+        self.unsaved_paint.remove(path);
+        Ok(kept)
     }
 
     /// Save the document in front.
     pub fn save_doc(&mut self, by: Saving) -> Result<(), String> {
-        self.save_front(by, &mut Vec::new())
+        let kept = self.save_front(by, &mut Vec::new())?;
+        kept.map_or(Ok(()), Err)
+    }
+
+    /// [`save_doc`](Self::save_doc) for a step that needs the scene's file and
+    /// no paint: a paint file that stays unwritten is only said.
+    fn save_scene(&mut self, by: Saving) -> Result<(), String> {
+        if let Some(why) = self.save_front(by, &mut Vec::new())? {
+            self.log.toast(Level::Error, why);
+        }
+        Ok(())
     }
 
     /// [`save_doc`](Self::save_doc), the files written going in `wrote`.
-    fn save_front(&mut self, by: Saving, wrote: &mut Vec<PathBuf>) -> Result<(), String> {
+    fn save_front(
+        &mut self,
+        by: Saving,
+        wrote: &mut Vec<PathBuf>,
+    ) -> Result<Option<String>, String> {
         let path = self.doc.path.clone();
-        self.save_open(&path, by, wrote)?;
+        let kept = self.save_open(&path, by, wrote)?;
         let files: Vec<String> = wrote.iter().map(|f| f.display().to_string()).collect();
-        self.log.toast(
-            Level::Ok,
-            match files.is_empty() {
-                true => format!(
-                    "{} {} has nothing to save",
-                    icon::FLOPPY_DISK,
-                    self.doc.title()
-                ),
-                false => format!("{} saved {}", icon::FLOPPY_DISK, files.join(", ")),
-            },
-        );
+        let said = match files.is_empty() {
+            true if kept.is_some() => None,
+            true => Some(format!(
+                "{} {} has nothing to save",
+                icon::FLOPPY_DISK,
+                self.doc.title()
+            )),
+            false => Some(format!("{} saved {}", icon::FLOPPY_DISK, files.join(", "))),
+        };
+        if let Some(said) = said {
+            self.log.toast(Level::Ok, said);
+        }
         self.check_saved();
         self.keep_unsaved();
-        Ok(())
+        Ok(kept)
     }
 
     /// Keep the edits no file has, now (a save has just made them fewer, a
@@ -5189,6 +5531,12 @@ impl App {
                     egui::Checkbox::new(&mut self.effects, "Preview particle effects"),
                 );
                 ui.checkbox(&mut self.scene_view.cam.ortho, "Orthographic (5)");
+                if ui
+                    .checkbox(&mut self.scene_view.brush.on, "Paint brush (B)")
+                    .clicked()
+                {
+                    self.scene_view.hand = false;
+                }
                 if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
                     self.save_snap_steps();
                 }
@@ -6449,7 +6797,7 @@ impl App {
         if mode == PlayMode::Scene || on_disk {
             let ready = self.doc.may_write(Saving::OnTheWay);
             let ready = ready.and_then(|()| match self.doc.dirty() {
-                true => self.save_doc(Saving::OnTheWay),
+                true => self.save_scene(Saving::OnTheWay),
                 false => Ok(()),
             });
             if let Err(e) = ready {
@@ -6464,7 +6812,14 @@ impl App {
             let (path, dirty) = (d.path.clone(), d.dirty());
             let ready = d.may_write(Saving::OnTheWay);
             let ready = ready.and_then(|()| match dirty {
-                true => self.save_open(&path, Saving::OnTheWay, &mut Vec::new()),
+                true => {
+                    let kept = self.save_open(&path, Saving::OnTheWay, &mut Vec::new());
+                    kept.map(|kept| {
+                        if let Some(why) = kept {
+                            self.log.toast(Level::Error, why);
+                        }
+                    })
+                }
                 false => Ok(()),
             });
             if let Err(e) = ready {
@@ -6723,7 +7078,8 @@ impl App {
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
                 let path = app.open_docs[i].path.clone();
-                app.save_open(&path, Saving::Asked, &mut Vec::new())
+                let kept = app.save_open(&path, Saving::Asked, &mut Vec::new());
+                kept.and_then(|kept| kept.map_or(Ok(()), Err))
             }
             (Leave::Tab, None) => Ok(()),
             _ => app.save_all(),
@@ -6737,7 +7093,19 @@ impl App {
                     self.log.toast(Level::Error, e);
                 }
             },
-            Some(false) => self.leave_now(ctx, to),
+            Some(false) => {
+                let discarded: Vec<PathBuf> = match (to, tab) {
+                    (Leave::Tab, Some(i)) => vec![self.open_docs[i].path.clone()],
+                    _ => {
+                        let unsaved = self.docs().filter(|d| d.dirty());
+                        unsaved.map(|d| d.path.clone()).collect()
+                    }
+                };
+                for doc in discarded {
+                    self.discard_paint(&doc);
+                }
+                self.leave_now(ctx, to)
+            }
             None if cancel => {
                 self.closing = None;
                 self.closing_tab = None;
@@ -6974,7 +7342,12 @@ impl App {
                 if plain(key) {
                     self.scene_view.gizmo = mode;
                     self.scene_view.hand = false;
+                    self.scene_view.brush.on = false;
                 }
+            }
+            if plain(Key::B) {
+                self.scene_view.brush.on = !self.scene_view.brush.on;
+                self.scene_view.hand = false;
             }
             // Unity's: the pivot, and what the axes are.
             if plain(Key::Z) {
@@ -7449,7 +7822,9 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             let own = pipeline::resolve_source(assets, p, &d.file).ok();
             // Its own source there, or a model the PC doesn't bake at all
             // (a console's or a tier's only: the editor has no bake of it).
-            if own.is_some() && (own != pc || !d.bakes_for(Target::Pc)) {
+            // A relief strip is each console's own too (issue #368).
+            let strip = d.relief_edges.is_some();
+            if own.is_some() && (own != pc || !d.bakes_for(Target::Pc) || strip) {
                 let made = own.and_then(|src| {
                     pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
                 });
@@ -7729,7 +8104,7 @@ impl eframe::App for App {
         }
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
-        self.keep_budgets(&ctx, content);
+        self.keep_budgets(&ctx);
         crate::kit::read(self, &ctx);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
@@ -8165,6 +8540,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     };
     let input = ViewInput {
         scene: &app.doc.scene,
+        kept: &app.doc.unwritten,
         resolved,
         products: app.products[(kind == ViewKind::Game) as usize].overlay(),
         project: &app.project,
@@ -8239,6 +8615,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
                 }
             }
             ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
+            ViewAction::Paint(files) => app.paint(files),
             ViewAction::SaveSnapSteps => app.save_snap_steps(),
             ViewAction::Drop(payload, at) => app.cmds.push(Cmd::AddAsset(payload, Some(at))),
             ViewAction::KitPointer(from, dir) => {
@@ -8267,6 +8644,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::SaveRecording(bytes) => app.save_recording(&bytes),
             ViewAction::ReplayFile(path) => app.replay_here(&path),
         }
+    }
+    for said in std::mem::take(&mut app.scene_view.brush.said) {
+        app.log.toast(Level::Warn, said);
     }
 }
 
@@ -8567,6 +8947,49 @@ mod tests {
         assert!(!m.contains_key(&(Target::Web, pc_only)));
         assert_eq!(m[&(Target::Web, new_only)], None);
         assert_eq!(m.len(), 11);
+    }
+
+    /// The consoles' budgets count their own strip (issue #368): none on the
+    /// N64 unless named, the 3DS's cuts on the 3DS.
+    #[test]
+    fn console_models_count_each_consoles_relief_strip() {
+        use trino_scene::Target;
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        for d in ["shared/models", "shared/sprites", "materials"] {
+            std::fs::create_dir_all(assets.join(d)).unwrap();
+        }
+        std::fs::write(
+            assets.join("shared/models/block.prim.ron"),
+            "(shape: Box(size: (1.0, 1.0, 1.0)), color: (180, 170, 160, 255), pivot: Bottom)",
+        )
+        .unwrap();
+        // Any picture does for a height.
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/sprites/brick.png"),
+            assets.join("shared/sprites/stone_h.png"),
+        )
+        .unwrap();
+        std::fs::write(
+            assets.join("materials/stone.material.ron"),
+            "(version: 1, maps: (height: \"sprites/stone_h\", relief_mm: 40))",
+        )
+        .unwrap();
+        std::fs::write(
+            assets.join("manifest.toml"),
+            "version = 1\n[sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n\
+             [models.block]\nfile = \"models/block.prim.ron\"\n\
+             relief_edges = { material = \"materials/stone\", divisions = { pc = 6, 3ds = 2 } }\n",
+        )
+        .unwrap();
+        let m = console_models(&assets);
+        let block = trino_core::asset_id("models/block");
+        let tris = |t| {
+            let blob = m[&(t, block)].as_deref().expect("its own strip");
+            trino_core::Mesh::from_tmdl(blob).unwrap().index_count / 3
+        };
+        assert_eq!(tris(Target::N64), 12);
+        assert!(tris(Target::N3ds) > 100);
     }
 
     /// A level starts on a platform with a master of its own by how far it is

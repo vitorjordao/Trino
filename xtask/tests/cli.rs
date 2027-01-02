@@ -482,6 +482,9 @@ fn assets_pc_bakes_the_repo_manifest() {
     assert!(graphs >= 2, "the strider's and the robots' graphs");
     // Faces (`assets/art/*.face.ron`, issue #397): `face/<name>`.
     let faces = files("assets/art", ".face.ron");
+    // Painted masks (issue #372): one blob per painted instance, each with its
+    // own `.tpnt`.
+    let masks = files("assets/paint", ".tpnt");
     // Story scenes (issue #380): `stories/<name>`.
     let stories = files("stories", ".story.ron");
     // Collision (issue #66): `collision/<name>` per model with a
@@ -507,6 +510,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + graphs
             + faces
             + collision
+            + masks
             + products
             + stories,
         "every manifest entry is baked"
@@ -530,6 +534,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + graphs
             + faces
             + collision
+            + masks
             + stories
     );
     assert_eq!(

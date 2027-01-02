@@ -369,6 +369,13 @@ pub struct ModelDecl {
     /// keeps the bake record via constant `Debug` output).
     #[serde(default)]
     pub bend: crate::bend::InspectBend,
+    /// A strip along the sharp edges, cut and moved by a material's height
+    /// (`crate::relief`, issue #368): none on a console unless asked.
+    #[serde(default)]
+    pub relief_edges: Option<crate::relief::ReliefEdgesDecl>,
+    /// `relief_edges`' material, read with the manifest.
+    #[serde(skip)]
+    pub relief_source: Option<crate::relief::ReliefSource>,
     /// Where this model came from (`crate::origin`, issue #403). Read by tools
     /// only: never affects baked bytes or the bake record.
     #[serde(default)]
@@ -484,7 +491,14 @@ impl ModelDecl {
         opts.outline_hull = self.outline_hull.filter(|_| !pc_web);
         opts.bake_helpers = matches!(platform, Platform::Pc | Platform::Web);
         opts.bake_springs = platform != Platform::N64;
+        opts.relief = self.relief_on(platform);
         opts
+    }
+
+    /// The relief strip of a bake on `platform` (`relief_edges`).
+    pub(crate) fn relief_on(&self, platform: Platform) -> Option<crate::relief::ReliefBake> {
+        let decl = self.relief_edges.as_ref()?;
+        crate::relief::ReliefBake::new(decl, self.relief_source.as_ref(), platform)
     }
 
     pub fn options(&self) -> crate::model::ModelOptions {
@@ -513,6 +527,7 @@ impl ModelDecl {
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();
         opts.keep_uvs = !self.maps.is_empty();
+        opts.relief = self.relief_on(Platform::Pc);
         opts.joint_bounds = self.joint_bounds;
         opts.outline_normals = self.outline_normals;
         opts.events = self
@@ -776,6 +791,9 @@ impl Manifest {
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         crate::simplify::expand(&mut manifest).map_err(|e| format!("{}: {e}", path.display()))?;
+        manifest
+            .read_reliefs(path.parent().unwrap_or(Path::new("")))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {
             return Err(format!(
                 "{}: unsupported manifest version {} (expected 1)",
@@ -1435,6 +1453,17 @@ pub mod edit {
     /// ambient occlusion (`crate::ao`). Keeps every other line.
     pub fn set_model_ao(text: &str, name: &str, value: Option<&str>) -> Result<String, String> {
         set_key(text, "models", name, "ao", value)
+    }
+
+    /// Set (`Some(value)`, [`ReliefEdgesDecl::to_toml`](crate::relief::ReliefEdgesDecl::to_toml))
+    /// or remove (`None`) the `relief_edges` key of `[models.<name>]`: the
+    /// strip along its sharp edges (`crate::relief`). Keeps every other line.
+    pub fn set_model_relief_edges(
+        text: &str,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<String, String> {
+        set_key(text, "models", name, "relief_edges", value)
     }
 
     /// Set (`Some(value)`, [`LodGenDecl::to_toml`](crate::simplify::LodGenDecl::to_toml))

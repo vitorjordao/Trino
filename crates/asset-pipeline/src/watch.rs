@@ -107,6 +107,7 @@ impl Seen {
                 e.compressed.as_ref(),
                 e.ktx2.as_ref(),
                 e.graded.as_ref(),
+                e.graded_3ds.as_ref(),
             ]
             .into_iter()
             .flatten()
@@ -244,6 +245,12 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         }
     };
 
+    // A model's relief edges bake from a material.
+    let relieved = {
+        let manifest = watched_root.join("manifest.toml");
+        move || crate::Manifest::load(&manifest).is_ok_and(|m| m.has_relief_edges())
+    };
+
     let also_watched = also.clone();
     let also_names: Vec<PathBuf> = also_watched
         .iter()
@@ -296,7 +303,7 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     if also.iter().any(|d| p.starts_with(d)) && !under(&bakes) {
                         return rel.as_ref().is_some_and(|r| scenes().contains(r));
                     }
-                    !under(&scene_inputs) || !scenes().is_empty()
+                    !under(&scene_inputs) || !scenes().is_empty() || relieved()
                 }) {
                     // The stamp follows every rebake, so the next start of a
                     // tool that asks (`bake_if_stale`) finds the baked folder

@@ -225,6 +225,16 @@ impl DrawItem {
         Some(out)
     }
 
+    /// Whether its material, whole or a submesh's, blends layers by the
+    /// mesh's colors (`vertex_weights`): those colors are no look, so a painted
+    /// mask recolors nothing there on the PC and the Web.
+    pub fn colors_weigh_layers(&self) -> bool {
+        let weighs = |s: &Option<trino_core::Surface>| {
+            (s.as_ref().and_then(|s| s.layers.as_ref())).is_some_and(|l| l.vertex_weights)
+        };
+        weighs(&self.surface) || self.sets.iter().any(weighs)
+    }
+
     /// A doorway's `stand_in` model: the game draws it while the door is
     /// covered, not with the scene.
     pub fn stand_in(&self) -> bool {

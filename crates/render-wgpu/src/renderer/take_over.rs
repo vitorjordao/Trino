@@ -227,6 +227,7 @@ impl PcRenderer {
             dyn_limit,
             kept,
             fonts,
+            masks,
             last_stats,
             last_pc_gpu_off,
             draw_report,
@@ -311,6 +312,9 @@ impl PcRenderer {
             }
         }
         self.fonts = take(fonts);
+        // A mask lies over its mesh: it comes along with it.
+        self.masks = take(masks);
+        self.masks.current = None;
         self.texture_formats = take(texture_formats);
 
         self.strict = *strict;

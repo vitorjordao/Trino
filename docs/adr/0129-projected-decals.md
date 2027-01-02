@@ -70,6 +70,9 @@ into the receiver's colors, and a painted copy of the receiver is written. It co
 and no texture, and its detail is the receiver's vertices: a wall of four corners shows
 nothing. `scene check` says so when no vertex changes. A receiver's levels of detail keep
 their own colors, so the burn goes at a lighter level: `scene check` warns.
+Painted masks ([ADR 0128](0128-painted-masks-per-instance.md)) go over the burn, in the same
+copy. A receiver whose vertex colors weigh surface layers (`vertex_weights`: the PC and the
+Web) is not burned, and `scene check` warns.
 
 ### 5. What `scene check` says
 

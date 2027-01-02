@@ -649,7 +649,7 @@ fn the_budgets_of_a_large_scene_come_when_it_is_still() {
     h.run_steps(2);
     let text = |b: &crate::budget::Budgets| format!("{b:?}");
     let come = |h: &mut Harness<'static, App>| {
-        let content = h.state().content();
+        let content = h.state().budget_key();
         for _ in 0..1_000 {
             if h.state().budgets.as_ref().is_some_and(|b| b.0 == content) {
                 break;
@@ -743,6 +743,46 @@ fn the_budgets_of_a_scene_with_a_decal_come_from_a_thread() {
         h.step();
     }
     assert!(h.state().all_made(true), "the budgets never came");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A painted scene's budgets make copies and masks: never in the frame, and
+/// made again when a paint file is written (issue #372).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_budgets_of_a_painted_scene_follow_its_files() {
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = crate::ui_tests::temp_project_app(size) else {
+        return;
+    };
+    h.state_mut()
+        .cmds
+        .push(Cmd::OpenScene("scenes/selftest-paint.scene.ron".into()));
+    h.run_steps(30);
+    for i in 0..5 {
+        let eye = &mut h.state_mut().doc.scene.environment_mut().camera.eye;
+        eye[0] += 0.01 * (i + 1) as f32;
+        h.step();
+        assert_eq!(h.state().tally.budgets, 0, "made in the frame");
+    }
+    let come = |h: &mut Harness<'static, App>| {
+        for _ in 0..1_000 {
+            if h.state().all_made(true) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.step();
+        }
+        panic!("the budgets never came");
+    };
+    come(&mut h);
+    h.state_mut().side_files_changed();
+    assert!(
+        !h.state().all_made(true),
+        "a paint file changes the budgets"
+    );
+    come(&mut h);
     drop(h);
     leave_temp_project(&repo);
 }

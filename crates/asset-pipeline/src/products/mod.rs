@@ -21,7 +21,7 @@ mod console;
 mod decals;
 pub(crate) mod foliage;
 mod key;
-mod masks;
+pub mod masks;
 mod merge;
 mod proxy;
 mod source;
@@ -50,9 +50,11 @@ pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
 ///
-/// 2: a stored node's level of detail has its reach (issue #376, env/lods);
-/// 3: a stored node has its surface (issue #373).
-pub const PRODUCTS_VERSION: u32 = 3;
+/// 2: a stored node's level of detail has its reach (issue #376);
+/// 3: a stored node has its surface (issue #373);
+/// 5: painted instances have masks (issue #372; 4 is the merge lane's);
+/// 6: both, a burned decal's copy painted over.
+pub const PRODUCTS_VERSION: u32 = 6;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -362,6 +364,14 @@ pub(crate) struct Input<'w, 'r> {
     pub resolved: &'w Resolved,
     pub req: &'w Request<'r>,
     pub world: &'w World<'w>,
+}
+
+impl Input<'_, '_> {
+    /// Whether [`Request::cancel`] was set: what a stage still makes is thrown
+    /// away.
+    pub(crate) fn stopped(&self) -> bool {
+        self.req.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+    }
 }
 
 /// A product's logical path, `scenes/<scene>/gen/<kind>-<8 hex>`: the hex is
@@ -681,10 +691,7 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
             !dropped[i - 1]
         });
     }
-    for node in &products.nodes {
-        let Some(m) = products.models.get(node.model) else {
-            continue;
-        };
+    for (node, m) in drawn(products) {
         let lod = node
             .lod
             .iter()
@@ -701,6 +708,13 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
             .items
             .push(generated(node, (m.id, m.name.clone()), lod));
     }
+}
+
+/// The generated nodes that become draw items, each with its model: what
+/// [`apply`] appends and [`apply_with_masks`] counts. A node neither draws is
+/// skipped here, once.
+fn drawn(products: &Products) -> impl Iterator<Item = (&GenNode, &GenModel)> {
+    (products.nodes.iter()).filter_map(|n| Some((n, products.models.get(n.model)?)))
 }
 
 fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
@@ -810,6 +824,61 @@ pub(crate) fn resolve_scene(
     Ok((scene, resolved))
 }
 
+/// [`apply`], and what each item of the result draws as its mask: the id of
+/// a `TPNM` blob of the products (PC, Web), for
+/// [`Renderer::set_draw_mask`](trino_core::Renderer::set_draw_mask).
+pub fn apply_with_masks(resolved: &mut Resolved, products: &Products) -> Vec<Option<u32>> {
+    let mask =
+        |blob: usize| (products.blobs.get(blob)).and_then(|b| (b.format == "TPNM").then_some(b.id));
+    // By item, as the items are now.
+    let mut masks = vec![None; resolved.items.len()];
+    let mut dropped = vec![false; resolved.items.len()];
+    for (index, edit) in &products.edits {
+        let i = *index as usize;
+        match edit {
+            Edit::Mask { blob } if i < masks.len() => masks[i] = mask(*blob),
+            Edit::Drop if i < dropped.len() => dropped[i] = true,
+            _ => {}
+        }
+    }
+    let mut gone = dropped.iter();
+    masks.retain(|_| gone.next() != Some(&true));
+    apply(resolved, products);
+    // The generated nodes follow the items, as `apply` appended them.
+    masks.extend(drawn(products).map(|(n, _)| n.blob.and_then(mask)));
+    masks
+}
+
+/// The `PNTM` chunk: (node, mask blob) of every painted node, ascending by
+/// node.
+fn mask_chunk(resolved: &Resolved, masks: &[Option<u32>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let exported = resolved
+        .items
+        .iter()
+        .zip(masks)
+        .filter(|(i, _)| i.exported());
+    for (node, (_, mask)) in exported.enumerate() {
+        if let Some(blob) = mask {
+            out.extend_from_slice(&(node as u32).to_le_bytes());
+            out.extend_from_slice(&blob.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// [`apply`], and the chunks its TSCN takes with it: the products' own, and
+/// `PNTM` where a node is painted.
+pub fn apply_chunked(resolved: &mut Resolved, products: &Products) -> Chunks {
+    let mut chunks = products.chunks.clone();
+    let masks = apply_with_masks(resolved, products);
+    let painted = mask_chunk(resolved, &masks);
+    if !painted.is_empty() {
+        chunks.insert(*b"PNTM", painted);
+    }
+    chunks
+}
+
 /// Apply the products and write the TSCN of a [`resolve_scene`].
 pub(crate) fn write_tscn(
     file: &str,
@@ -820,8 +889,8 @@ pub(crate) fn write_tscn(
     if let Some(p) = products.problems.first() {
         return Err(format!("scene `{file}`: {}", p.message));
     }
-    apply(resolved, products);
-    let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, resolved, &products.chunks);
+    let chunks = apply_chunked(resolved, products);
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, resolved, &chunks);
     match warnings.first() {
         Some(w) => Err(format!("scene `{file}`: {w}")),
         None => Ok(blob),

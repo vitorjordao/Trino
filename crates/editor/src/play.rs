@@ -301,6 +301,8 @@ pub struct PlaySession {
     pub left_out: usize,
     /// The meshes the scene's products made (issue #381), to upload.
     pub models: Vec<GenModel>,
+    /// The painted masks of its items (`TPNM`, issue #372), to upload.
+    pub masks: Vec<(u32, Vec<u8>)>,
     /// The `TFOL` blobs of its plants, which no entity draws.
     foliage: Vec<Vec<u8>>,
 }
@@ -348,8 +350,9 @@ impl PlaySession {
             _ => None,
         };
         let made = made.unwrap_or_else(Products::default);
-        products::apply(&mut resolved, &made);
-        let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, &resolved, &made.chunks);
+        // (With `PNTM`, so the entities of painted items name their masks.)
+        let chunks = products::apply_chunked(&mut resolved, &made);
+        let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, &resolved, &chunks);
         if let Some(w) = warnings.first() {
             return Err(format!("cannot play: {w}"));
         }
@@ -390,6 +393,10 @@ impl PlaySession {
             scene_name: scene.name.clone(),
             left_out,
             models: made.models,
+            masks: (made.blobs.iter())
+                .filter(|b| b.format == "TPNM")
+                .map(|b| (b.id, b.bytes.clone()))
+                .collect(),
             foliage: made
                 .blobs
                 .into_iter()

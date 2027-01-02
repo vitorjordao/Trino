@@ -2905,3 +2905,105 @@ topology = { allow = ["open-borders", "islands"], reason = "a doorway against a 
 [models.trim_doorway.origin]
 kind = "original"
 source = "built by tools/blender/trim_doorway.py"
+
+# ---- the candle maker's house (trial 3, tools/blender/candle_house.py) ----
+
+[models.candle_ground]
+file = "models/candle_house/candle_ground.glb"
+mirror_x = true
+submeshes = true
+textures = { stone = "sprites/street_stone", dressed = "sprites/street_dressed", timber = "sprites/street_timber" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, dressed = { normal = "sprites/trim_doorway_n" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { error = [0.012] }
+platforms = ["pc", "web"]
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_ground.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+[models.candle_upper]
+file = "models/candle_house/candle_upper.glb"
+mirror_x = true
+submeshes = true
+textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { error = [0.012] }
+platforms = ["pc", "web"]
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_upper.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+[models.candle_roof]
+file = "models/candle_house/candle_roof.glb"
+mirror_x = true
+submeshes = true
+textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+platforms = ["pc", "web"]
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_roof.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+[models.candle_door]
+file = "models/candle_house/candle_door.glb"
+mirror_x = true
+submeshes = true
+textures = { planks = "sprites/street_planks" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" } }
+platforms = ["pc", "web"]
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_door.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+[models.candle_room]
+file = "models/candle_house/candle_room.glb"
+mirror_x = true
+submeshes = true
+textures = { stone = "sprites/street_stone", plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+platforms = ["pc", "web"]
+groups = ["old_street_room"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_room.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+[models.candle_low]
+file = "models/candle_house/candle_low.glb"
+mirror_x = true
+submeshes = true
+textures = { stone = "sprites/street_stone", plaster = "sprites/street_plaster", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
+platforms = ["n64", "3ds"]
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_low.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+[models.candle_room_low]
+file = "models/candle_house/candle_room_low.glb"
+mirror_x = true
+submeshes = true
+textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks" }
+platforms = ["n64", "3ds"]
+groups = ["old_street_room"]
+topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }
+
+[models.candle_room_low.origin]
+kind = "original"
+tool = "tools/blender/candle_house.py"
+
+# ---- end of the candle maker's house ----

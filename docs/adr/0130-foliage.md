@@ -295,6 +295,9 @@ drawn) and 5.72 ms from the middle (12 362 drawn), the frame with plants less th
 | Raster and shading at one sample | 0.96 | 0.86 |
 | 4x MSAA on top | 3.91 | 3.34 |
 
+(§13's 1.6 ms is the same lawn without MSAA from another camera, so the two agree: the plants
+are cheap and the four samples are not.)
+
 Overdraw is low (1.54 and 2.07 shaded fragments per covered pixel with the plants) and the
 plants have no alpha test. `xtask --test foliage_bench` measures it.
 

@@ -20,9 +20,11 @@
 //! Above the Low preset a map that **movers** cast into (casters that changed
 //! in the last [`SETTLE`] frames) keeps the depth of the still ones in a
 //! texture of its own. A frame in which only movers changed copies the
-//! rectangles they touched now and last frame back into the atlas and draws
-//! the movers over them, whichever map it is; only a new box or a change
-//! among the still ones draws the still ones again.
+//! rectangles they touched now and last frame back into the atlas (the whole
+//! map, once, when they add up to as much) and draws the movers over them,
+//! whichever map it is; only a new box or a change among the still ones draws
+//! the still ones again, and a mover that reaches past the box's near side
+//! gets a new box at once.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -253,6 +255,24 @@ pub(super) fn casts_into(fit: &ShadowMapFit, (p, pr): (Vec3, f32)) -> bool {
     m.x.abs() <= 1.0 + k && m.y.abs() <= 1.0 + k && m.z - pr / fit.depth <= 1.0
 }
 
+/// Whether a caster over the box `fit` reaches past its near side, where the
+/// map's pass clips it off.
+fn clipped_near(fit: &ShadowMapFit, (p, r): (Vec3, f32)) -> bool {
+    casts_into(fit, (p, r)) && fit.matrix.transform_point(p).z < r / fit.depth
+}
+
+/// What to copy for the rectangles `rects` of a map whose tile is `whole`:
+/// them, or the tile once where they add up to as much.
+fn capped<'a>(rects: impl Iterator<Item = &'a Rect>, whole: Rect) -> Vec<Rect> {
+    let rects: Vec<Rect> = rects.copied().collect();
+    let texels = |r: &Rect| u64::from(r[2]) * u64::from(r[3]);
+    if rects.iter().map(texels).sum::<u64>() >= texels(&whole) {
+        vec![whole]
+    } else {
+        rects
+    }
+}
+
 /// The casters over `fit` that `which` takes: a sum of their states
 /// (whatever their order) and how many there are.
 fn casters_over(fit: &ShadowMapFit, seen: &[Seen], which: impl Fn(u64) -> bool) -> (u64, u32) {
@@ -307,7 +327,7 @@ impl Cache {
 
     /// Whether the caster of `state` is drawn over the still layers.
     pub fn is_mover(&self, state: u64) -> bool {
-        self.young.contains_key(&state)
+        self.key.is_some_and(|k| k.layers) && self.young.contains_key(&state)
     }
 
     /// What this frame copies from map `i`'s still layer into the atlas.
@@ -338,29 +358,37 @@ impl Cache {
         now.sort_unstable_by_key(|s| s.state);
         let (left, mut came) = changes(&self.last, &now);
         // Another level of the same pieces pairs up: most of what stood still
-        // leaving tells it from a crowd that walks.
+        // leaving tells it from a crowd that walks. Only casters that had
+        // settled count: ones that change every second frame (a 60 Hz
+        // simulation on a 120 Hz screen) are not another level each time.
         let stood = left
             .iter()
             .filter(|s| self.still.binary_search(&s.state).is_ok())
             .count();
-        let stayed = now
-            .iter()
-            .map(|s| s.state)
-            .filter(|state| came.binary_search_by_key(state, |c| c.state).is_err())
-            .collect();
-        let still = std::mem::replace(&mut self.still, stayed);
         // The movers: what came since the last plan (all of a first plan
         // stands still until it changes).
-        if key.layers && !self.last.is_empty() {
+        if !self.last.is_empty() {
             self.young.extend(came.iter().map(|s| (s.state, 0)));
         }
         self.young.retain(|state, age| {
             *age += 1;
             *age <= SETTLE && now.binary_search_by_key(state, |s| s.state).is_ok()
         });
+        let settled = now
+            .iter()
+            .map(|s| s.state)
+            .filter(|state| !self.young.contains_key(state))
+            .filter(|state| came.binary_search_by_key(state, |c| c.state).is_err())
+            .collect();
+        let still = std::mem::replace(&mut self.still, settled);
         let (gone, new) = unpaired(&left, &mut came);
-        if 2 * stood > still.len() || 2 * gone.max(new) > self.last.len().max(now.len()) {
+        let replaced = 2 * gone.max(new) > self.last.len().max(now.len());
+        if replaced || 2 * stood > still.len() {
             self.kept = [None; MAX_CASCADES];
+        }
+        // (Casters that went without a successor are another level, and what
+        // came with it is not moving. Ones that only stepped may be.)
+        if replaced {
             self.young.clear();
         }
         self.last = now;
@@ -390,9 +418,9 @@ impl Cache {
             };
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
-            let young = &self.young;
-            let casters = casters_over(&k.fit, seen, |s| !young.contains_key(&s));
-            let movers = casters_over(&k.fit, seen, |s| young.contains_key(&s));
+            let mover = |s: u64| key.layers && self.young.contains_key(&s);
+            let casters = casters_over(&k.fit, seen, |s| !mover(s));
+            let movers = casters_over(&k.fit, seen, mover);
             // (Movers came over a map drawn without a layer: it needs one.)
             let bare = movers.1 > 0 && !k.layered;
             if spent > 1.0 || turned > TURN_LOST {
@@ -403,6 +431,15 @@ impl Cache {
                 continue;
             }
             if key.layers {
+                // A mover past the box's near side would be clipped off its
+                // own map: a new box.
+                let clipped = seen
+                    .iter()
+                    .any(|s| mover(s.state) && clipped_near(&k.fit, s.sphere));
+                if clipped {
+                    redraw |= 1 << i;
+                    continue;
+                }
                 if i <= 1 && (casters != k.casters || bare) {
                     redraw |= 1 << i;
                     continue;
@@ -454,6 +491,7 @@ impl Cache {
                 .filter_map(|s| rect(fit, key.tile, s.sphere, pad))
                 .collect()
         };
+        let whole = [0, 0, key.tile, key.tile];
         for (i, fit) in fits.iter_mut().enumerate().take(key.count) {
             self.copies[i].clear();
             if redraw & (1 << i) == 0 {
@@ -464,7 +502,7 @@ impl Cache {
                     let young = &self.young;
                     k.movers = casters_over(&k.fit, seen, |s| young.contains_key(&s));
                     let now = movers_of(&k.fit, young);
-                    self.copies[i] = self.rects[i].iter().chain(&now).copied().collect();
+                    self.copies[i] = capped(self.rects[i].iter().chain(&now), whole);
                     self.rects[i] = now;
                     layered |= 1 << i;
                 }
@@ -478,21 +516,21 @@ impl Cache {
                 key.tile as u16,
                 &spheres,
             );
-            let young = &self.young;
-            let movers = casters_over(&drawn, seen, |s| young.contains_key(&s));
+            let mover = |s: u64| key.layers && self.young.contains_key(&s);
+            let movers = casters_over(&drawn, seen, mover);
             let with_layer = movers.1 > 0;
             self.rects[i] = if with_layer {
                 layered |= 1 << i;
                 statics |= 1 << i;
-                self.copies[i].push([0, 0, key.tile, key.tile]);
-                movers_of(&drawn, young)
+                self.copies[i].push(whole);
+                movers_of(&drawn, &self.young)
             } else {
                 Vec::new()
             };
             self.kept[i] = Some(Kept {
                 fit: drawn,
                 light: forward,
-                casters: casters_over(&drawn, seen, |s| !young.contains_key(&s)),
+                casters: casters_over(&drawn, seen, |s| !mover(s)),
                 movers,
                 layered: with_layer,
                 drawn: self.frame,
@@ -579,7 +617,7 @@ impl PcRenderer {
             return None;
         };
         frame.paint = self.shadow_view == super::ShadowView::Debug;
-        atlas.ensure_layers(&self.device, frame.layered);
+        self.memory.grown |= atlas.ensure_layers(&self.device, frame.layered);
         let movers: Vec<bool> = seen.iter().map(|s| atlas.cache.is_mover(s.state)).collect();
         let mut sun = std::mem::take(&mut self.sun_casters);
         let mut world = std::mem::take(&mut self.map_world);
@@ -955,11 +993,13 @@ impl Atlas {
         map.chain(layers).map(super::memory::view_bytes).sum()
     }
 
-    /// A still layer for each map of `mask` that has none.
-    fn ensure_layers(&mut self, device: &wgpu::Device, mask: u8) {
+    /// A still layer for each map of `mask` that has none. Whether one was
+    /// made.
+    fn ensure_layers(&mut self, device: &wgpu::Device, mask: u8) -> bool {
         let Some(((tile, _), _)) = self.map else {
-            return;
+            return false;
         };
+        let mut made = false;
         for (i, layer) in self.layers.iter_mut().enumerate() {
             if mask & (1 << i) == 0 || layer.is_some() {
                 continue;
@@ -980,7 +1020,9 @@ impl Atlas {
                 ],
             });
             *layer = Some((view, group));
+            made = true;
         }
+        made
     }
 
     /// The planned maps were not drawn: the next plan draws them all.
@@ -1172,6 +1214,94 @@ mod tests {
         }
         assert_eq!(last.map(|l| l.0), Some(0), "drawn whole once it settled");
         assert!(idle > SETTLE / 2, "{idle} frames drew nothing");
+    }
+
+    #[test]
+    fn a_mover_above_the_kept_box_gets_a_new_one() {
+        let mut cache = Cache::default();
+        let post = caster(3.0, 30.0, 1);
+        // A character that idles: a mover with a still layer under it.
+        let idle = |f: u64| Seen {
+            model: 1,
+            sphere: (Vec3::new(0.0, 1.0, 6.0), 1.0),
+            state: 100 + f,
+        };
+        for f in 1..6 {
+            layered(&mut cache, &[post, idle(f)], f);
+        }
+        let low = layered(&mut cache, &[post, idle(6)], 6);
+        assert_eq!((low.redraw & 1, low.statics & 1), (1, 0), "{low:?}");
+        // A bird comes in, high up: the box reaches up to it.
+        let bird = Seen {
+            model: 2,
+            // (On the light's ray down to the character's feet.)
+            sphere: (Vec3::new(-13.1, 30.0, -10.9), 0.5),
+            state: 900,
+        };
+        let frame = layered(&mut cache, &[post, idle(7), bird], 7);
+        assert_eq!((frame.redraw & 1, frame.statics & 1), (1, 1), "{frame:?}");
+        assert!(!clipped_near(&frame.fits[0], bird.sphere));
+    }
+
+    #[test]
+    fn casters_that_step_every_second_frame_are_not_another_level() {
+        for layers in [false, true] {
+            let mut cache = Cache::default();
+            let key = Key { layers, ..key(3) };
+            // Five characters, over a ground that casts nothing.
+            let five = |f: u64| -> Vec<Seen> {
+                (0..5)
+                    .map(|i| Seen {
+                        sphere: (Vec3::new(i as f32 - 2.0, 1.0, 6.0), 0.5),
+                        model: 1,
+                        state: 100 * (f / 2) + i,
+                    })
+                    .collect()
+            };
+            for f in 1..24 {
+                let plan = cache.plan(key, &camera(0.0, 0.0), LIGHT, &five(f), f);
+                let plan = plan.unwrap();
+                if f > 4 {
+                    assert_ne!(plan.redraw, 0b111, "{layers} {f}: {plan:?}");
+                    assert_eq!(plan.statics, 0, "{layers} {f}: {plan:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn many_movers_copy_the_tile_once() {
+        let mut cache = Cache::default();
+        let post = caster(3.0, 30.0, 1);
+        let bushes = |f: u64| -> Vec<Seen> {
+            (0..300)
+                .map(|i| Seen {
+                    sphere: (
+                        Vec3::new(
+                            (i % 20) as f32 * 0.5 - 5.0,
+                            0.5,
+                            2.0 + (i / 20) as f32 * 0.5,
+                        ),
+                        1.0,
+                    ),
+                    model: 1,
+                    state: 1000 * f + i,
+                })
+                .chain([post])
+                .collect()
+        };
+        for f in 1..6 {
+            layered(&mut cache, &bushes(f), f);
+        }
+        let area: u64 = cache.copies(0).iter().map(|r| u64::from(r[2] * r[3])).sum();
+        assert_eq!(cache.copies(0), [[0, 0, 1024, 1024]], "{area}");
+        // A few movers keep their rectangles.
+        let few = [post, caster(0.0, 8.0, 7)];
+        let mut cache = Cache::default();
+        layered(&mut cache, &few, 1);
+        layered(&mut cache, &[post, caster(0.0, 8.0, 8)], 2);
+        layered(&mut cache, &[post, caster(0.1, 8.0, 9)], 3);
+        assert_eq!(cache.copies(0).len(), 2);
     }
 
     fn caster(x: f32, z: f32, state: u64) -> Seen {

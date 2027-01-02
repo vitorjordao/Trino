@@ -1325,6 +1325,55 @@ fn movers_over_the_still_ones(normal_bias: f32) {
     assert!(layers > 0 && layers % (1024 * 1024 * 4) == 0, "{layers}");
 }
 
+/// A bird that comes in high over a character that idles, the camera still:
+/// it is past the near side of the kept box, which is fitted again, so its
+/// shadow is where maps drawn anew have it.
+#[test]
+fn a_mover_that_enters_high_up_casts() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    let mut blocks = street();
+    let home = ([-1.0, 0.9, 5.0], [0.6, 1.8, 0.6]);
+    // 45 degrees down from 30 m up: its shadow lands 30 m ahead of it.
+    let high = ([1.0, 30.0, -25.0], [1.6, 0.2, 1.6]);
+    let first = blocks.len();
+    for (at, size) in [home, high] {
+        blocks.push(Block::new(at, size, STONE, true));
+    }
+    for r in [&mut kept, &mut fresh] {
+        r.set_internal_size(960, 540);
+        upload(r, &blocks);
+    }
+    let (sin, cos) = 45f32.to_radians().sin_cos();
+    let mut worst = 0;
+    for f in 0..12u32 {
+        let from = Block::new(home.0, home.1, STONE, true);
+        let d = Vec3::new((f % 2) as f32 * 0.02, 0.0, 0.0);
+        (blocks[first].min, blocks[first].max) = (from.min + d, from.max + d);
+        blocks[first + 1].casts = f >= 6;
+        let shot = |shadows| Shot {
+            sun: [0.0, -sin, cos],
+            ..Shot::with(shadows)
+        };
+        let a = frame(&mut kept, &blocks, shot(Some(&s)));
+        frame(&mut fresh, &blocks, shot(Some(&one)));
+        let b = frame(&mut fresh, &blocks, shot(Some(&s)));
+        worst = worst.max(past_8(&a, &b));
+        if f == 9 {
+            shot_out(&kept, &a, "cascades_bird_enters");
+        }
+    }
+    eprintln!("bird entering: worst {worst} pixels past 8/255");
+    assert!(worst <= 20, "{worst} pixels differ");
+}
+
 /// The atlas is counted once, is at most the preset's maps, and goes when the
 /// shadows do.
 #[test]

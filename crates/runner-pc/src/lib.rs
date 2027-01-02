@@ -1976,7 +1976,10 @@ mod warm_tests {
     #[test]
     fn warm_cascades_is_asked_at_boot() {
         let mut cfg = RunConfig::new("Demo", "/work/demo");
-        assert_eq!(boot_request(&cfg), trino_core::PrecompileRequest::EVERYTHING);
+        assert_eq!(
+            boot_request(&cfg),
+            trino_core::PrecompileRequest::EVERYTHING
+        );
         cfg.warm_cascades = true;
         assert_eq!(
             boot_request(&cfg),

@@ -135,6 +135,21 @@ goes, and it shrinks to nothing rather than popping. The quality preset's `folia
 (Low 0.4, Medium 0.7, High and Ultra 1) and `lod_bias` scale it. The editor's Scene view
 draws every plant; the Game view thins as the preset does.
 
+The PC and the Web keep each patch's run of a species in an instance buffer of its own
+(`Renderer::draw_plant_runs`), written once and dropped after 240 frames unused. A run's
+plants are in the order they thin away, so a distance is a prefix: one instanced draw of
+`0..n`, and presence, widening and the view matrix are the vertex shader's
+(`shaders_tnl.wgsl`), measured from `FoliageView::eye`. A buffer is keyed by the run's plants
+and by what the draw writes into every instance (light set, shadow receiving, palette): one
+drawn into a render target and on the screen has two, each written once. Where a game gives
+draws lights of their own (`set_light` per character, linear light), draw the garden before
+them: each light state numbered ahead of it makes one more copy. The buffers count in the
+video memory and in the mesh upload budget, of which they take at most half (a mesh has no
+other way to be drawn), and they are written again after the GPU refused an allocation
+(`forget_gpu_meshes`). Sent plant by plant: casting species, a species with a skeleton or
+submeshes, the runs a per-pixel lamp reaches (the others stay kept), stereo, a debug view, a
+painted mask set, a blob drawn under a matrix, and what the upload budget holds back.
+
 **Shadows** are a species option, `shadow: true`, off by default:
 
 | Tier | A casting species |
@@ -163,10 +178,41 @@ A game sets the wind. The scene player and the editor draw the plants still: a s
   bare corners.
 - Only a surface 2 cm to 1 m above a mesh area counts as cover: a lawn grows through a rug or
   a road laid 1 cm over it unless that is tagged.
-- A casting species (`shadow: true`) out of view is drawn plant by plant up to `far`.
+- A casting species (`shadow: true`) is sent plant by plant, out of view too, up to `far`.
 - A patch is culled whole: a patch partly in view sends all its plants.
 - A game host draws no baked scene's plants yet (the `FOLI` chunk names the blobs).
 - The PC and Web rows of `scene budget` do not count the plants' triangles.
+
+## The 3 ms budget is not met
+
+**Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms, and it is not met:** 6.98
+and 5.72 ms measured, more than half of it MSAA. On a Renoir iGPU (RADV,
+low-power adapter) the engine's lawn (23 318 plants) costs 6.98 ms seen from an edge (16 885
+drawn) and 5.72 ms from the middle (12 362 drawn), the frame with plants less the frame without:
+
+| Part | Edge ms | Middle ms |
+|---|---|---|
+| CPU: one draw call a patch and species | 0.91 | 0.61 |
+| Vertex work (453 366 / 332 334 triangles) | 1.21 | 0.92 |
+| Raster and shading at one sample | 0.96 | 0.86 |
+| 4x MSAA on top | 3.91 | 3.34 |
+
+Overdraw is low (1.54 and 2.07 shaded fragments per covered pixel with the plants) and the
+plants have no alpha test. `xtask --test foliage_bench` measures it.
+
+What would meet it, or come near, is a choice for the project's owner, as each changes the
+look. High's preset is left as it is.
+
+| Choice | Edge / middle ms |
+|---|---|
+| High without MSAA | 3.04 / 2.33 |
+| Half the plants, to 30 m, with MSAA | 3.31 / 2.85 |
+
+The lever to pull first is the second row: fewer plants, and none past 30 m, which keeps the
+edges smooth. It comes within 0.31 ms from the edge and meets 3 ms from the middle. Plants to
+30 m alone give 5.26 / 5.04 and half the plants alone 4.40 / 3.34, so it takes both. MSAA is
+the largest single part (3.91 of the 6.98 ms) but is a quality preset's choice for the whole
+picture, not the foliage's.
 
 ## Rejected
 

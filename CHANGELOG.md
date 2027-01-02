@@ -435,6 +435,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
   working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
   until your own `unload_group`, even after `CellGroups` that streamed it lets go.
+- **The old street after the environment art** (GitHub #361): surface maps, levels of detail, trims,
+  kit runs, projected marks and house A's broken corners, cascades, AO Low and a warmer ground.
+  [docs/OLD_STREET.md](docs/OLD_STREET.md) has the baseline beside it, what each feature costs and
+  what is still over 16.6 ms at 1080p High.
 - **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;

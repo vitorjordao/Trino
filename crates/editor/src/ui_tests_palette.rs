@@ -77,8 +77,14 @@ fn table(h: &Harness<'static, App>) -> Vec<u8> {
     h.state().project.palette_blobs["surfaces/town"].1.clone()
 }
 
-/// The field showing `value`, emptied and typed over, then left with Enter.
-fn retype(h: &mut Harness<'static, App>, value: &str, typed: &str) {
+/// One surface's baked color layer.
+fn layer(h: &Harness<'static, App>, index: u8) -> Vec<u8> {
+    let name = format!("surfaces/town/color/{index}");
+    h.state().project.palette_blobs[&name].1.clone()
+}
+
+/// The text field showing `value`, focused and typed over, not left.
+fn type_over(h: &mut Harness<'static, App>, value: &str, typed: &str) {
     let field = h
         .get_all_by_role(Role::TextInput)
         .find(|n| n.value().as_deref() == Some(value))
@@ -94,6 +100,11 @@ fn retype(h: &mut Harness<'static, App>, value: &str, typed: &str) {
     h.run_steps(1);
     h.event(egui::Event::Text(typed.into()));
     h.run_steps(2);
+}
+
+/// [`type_over`], then the field left with Enter.
+fn retype(h: &mut Harness<'static, App>, value: &str, typed: &str) {
+    type_over(h, value, typed);
     h.key_press(Key::Enter);
     h.run_steps(4);
 }
@@ -136,15 +147,24 @@ fn a_surface_palette_edit_is_written_over_the_file_and_undone() {
     let one_change = text();
 
     // A texture: by the picker, and by a drag from the Assets panel.
+    let brick = layer(&h, 3);
     pick(&mut h, "Color of surface 3", "sprites/test_stone");
     wait_for(&mut h, "the picked sprite", |_| {
         file().by_index()[1].color == "sprites/test_stone"
     });
+    // Each bake is waited for: its toast, arriving later, would cover the
+    // drop for the one frame egui takes to size it.
+    wait_for(&mut h, "the bake of the pick", |a| {
+        a.project.palette_blobs["surfaces/town/color/3"].1 != brick
+    });
     press(&mut h, Role::Button, "Undo");
     wait_for(&mut h, "the undo", |_| text() == one_change);
+    wait_for(&mut h, "the bake of the undo", |a| {
+        a.project.palette_blobs["surfaces/town/color/3"].1 == brick
+    });
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Assets));
     h.state_mut().assets_tab = AssetTab::Sprites;
-    h.run_steps(4);
+    crate::layout_audit::settle(&mut h);
     let field = h.get_by_label("Color of surface 0").rect().center();
     drag_tile(&mut h, "test_stone", field, Modifiers::NONE);
     wait_for(&mut h, "the dropped sprite", |_| {
@@ -209,6 +229,39 @@ fn a_surface_palette_edit_is_written_over_the_file_and_undone() {
     h.run_steps(4);
     assert!(h.query_by_label_contains("does not read").is_some());
     assert_eq!(text(), "(version: 1, entries: [");
+    leave_temp_project(&repo);
+}
+
+#[test]
+#[ignore = "GPU; run with --ignored --test-threads=1"]
+fn a_palette_name_still_being_typed_is_saved_when_the_window_closes() {
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    select(&mut h);
+    type_over(&mut h, "walls", "house");
+    assert_eq!(text(), TEXT, "not while it is typed");
+    eframe::App::on_exit(h.state_mut());
+    assert_eq!(file().tints[0].name, "house");
+    assert_eq!(file().by_index()[0].tint.as_deref(), Some("house"));
+    leave_temp_project(&repo);
+}
+
+#[test]
+#[ignore = "GPU; run with --ignored --test-threads=1"]
+fn a_palette_deleted_while_it_is_typed_in_is_not_put_back() {
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    select(&mut h);
+    type_over(&mut h, "plaster", "stucco");
+    // Deleted and gone from the library, as the watcher leaves it, with the
+    // write coming before the panel hears of it.
+    std::fs::remove_file(FILE).unwrap();
+    h.state_mut().lib.surface_palettes.remove("surfaces/town");
+    eframe::App::on_exit(h.state_mut());
+    assert!(!h.state().lib.surface_palettes.contains_key("surfaces/town"));
+    assert!(!std::path::Path::new(FILE).exists());
     leave_temp_project(&repo);
 }
 

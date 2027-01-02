@@ -24,7 +24,8 @@ const SWATCH: f32 = 40.0;
 const OPEN: usize = 3;
 
 pub fn asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
-    if edits::open(app, logical).is_none() {
+    let frame = ui.ctx().cumulative_frame_nr();
+    if edits::open(app, logical, frame).is_none() {
         theme::empty_state(ui, icon::SWATCHES, "Palette not found", logical);
         return;
     }

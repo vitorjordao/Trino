@@ -3126,6 +3126,7 @@ impl App {
         let mut level_checked = false;
         for abs in paths {
             let p = relative_to(&abs, &cwd, &cwd_canon);
+            crate::surface_palette::file_changed(self, &p);
             // (The brush's own paint, which the products follow already.)
             let file = p.to_string_lossy().replace('\\', "/");
             if let Some(wrote) = self.painted.get(&file)

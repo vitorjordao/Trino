@@ -843,6 +843,10 @@ preview's own and is not written to the material.
     (`flush_pending`), over the file's own text (`PaletteDef::to_ron_over`, comments kept, a
     lost one is warned), never over text it has not read, and not while the file's validation
     refuses it (said beside the field). An outside edit clears the undo history.
+  - The file is read when the palette is opened and when the text watcher reports it
+    (`file_changed`, before the echo skip), never per frame. A file gone or half written
+    keeps the last good text, the change and the history. Undo writes the old text back,
+    comments included.
   - Undo / Redo are in the panel, and Ctrl+Z / Ctrl+Y with the pointer over it; elsewhere
     they stay the scene's.
   - A tint group renamed there renames what names it in the palette, not a scene's

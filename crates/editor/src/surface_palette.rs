@@ -22,7 +22,7 @@ pub struct PaletteEdit {
     /// `surfaces/<name>`.
     pub logical: String,
     file: PathBuf,
-    /// The file as last read or written.
+    /// The file as last read well or written.
     text: String,
     /// What that text holds.
     saved: PaletteDef,
@@ -34,8 +34,9 @@ pub struct PaletteEdit {
     pub note: Option<String>,
     /// A write that failed is not tried again until something else changes.
     failed: Option<PaletteDef>,
-    undo: Vec<PaletteDef>,
-    redo: Vec<PaletteDef>,
+    /// Each step with its text: a step back brings the comments back too.
+    undo: Vec<(PaletteDef, String)>,
+    redo: Vec<(PaletteDef, String)>,
     /// Where the panel was last drawn, and in which frame: Ctrl+Z over it
     /// undoes the palette, not the scene.
     pub area: Option<(u64, egui::Rect)>,
@@ -89,10 +90,12 @@ impl PaletteEdit {
                 return false;
             }
         };
-        if text == self.text {
-            // (It may have been gone for a moment.)
-            if self.broken.is_some() && PaletteDef::from_ron(&text).is_ok() {
-                self.broken = None;
+        // The text already read: still there, or back after the file was gone
+        // or half written for a moment. What was not saved can be now.
+        if !self.text.is_empty() && text == self.text {
+            if self.broken.take().is_some() {
+                self.failed = None;
+                self.note = None;
             }
             return false;
         }
@@ -116,7 +119,6 @@ impl PaletteEdit {
                 true
             }
             Err(e) => {
-                self.text = text;
                 self.broken = Some(e);
                 false
             }
@@ -144,11 +146,13 @@ impl PaletteEdit {
         self.broken.is_none() && !self.unsaved() && !self.redo.is_empty()
     }
 
-    /// Put `def` in the file through `write`. The history is the caller's.
-    /// `Ok` is the comments the write could not keep.
+    /// Put `def` in the file through `write`: as `text`, else over the
+    /// file's own. The history is the caller's. `Ok` is the comments the
+    /// write did not keep.
     fn put(
         &mut self,
         def: PaletteDef,
+        text: Option<String>,
         write: impl FnOnce(PathBuf, String) -> Result<(), String>,
     ) -> Result<Vec<String>, String> {
         if let Some(why) = def.problems().first() {
@@ -163,7 +167,7 @@ impl PaletteEdit {
                 None => "the file changed on disk: it was reloaded, nothing was written".into(),
             });
         }
-        let text = def.to_ron_over(&self.text);
+        let text = text.unwrap_or_else(|| def.to_ron_over(&self.text));
         // Never write what would not read back.
         if PaletteDef::from_ron(&text).as_ref() != Ok(&def) {
             return Err("the palette does not read back from its own text".into());
@@ -178,6 +182,13 @@ impl PaletteEdit {
         Ok(lost)
     }
 
+    /// A tint group's name typed in a field that was not left.
+    pub fn apply_renaming(&mut self) {
+        if let Some((i, name)) = self.renaming.take() {
+            rename_tint(&mut self.def, i, &name);
+        }
+    }
+
     /// Write what the panel shows, as one undo step.
     pub fn commit(
         &mut self,
@@ -186,8 +197,8 @@ impl PaletteEdit {
         if !self.unsaved() {
             return Ok(Vec::new());
         }
-        let before = self.saved.clone();
-        match self.put(self.def.clone(), write) {
+        let before = (self.saved.clone(), self.text.clone());
+        match self.put(self.def.clone(), None, write) {
             Ok(lost) => {
                 self.undo.push(before);
                 self.redo.clear();
@@ -213,19 +224,19 @@ impl PaletteEdit {
             self.failed = None;
             return Ok(Vec::new());
         }
-        let Some(before) = self.undo.pop() else {
+        let Some((def, text)) = self.undo.pop() else {
             return Ok(Vec::new());
         };
-        let now = self.saved.clone();
-        match self.put(before.clone(), write) {
+        let now = (self.saved.clone(), self.text.clone());
+        match self.put(def.clone(), Some(text.clone()), write) {
             Ok(lost) => {
                 self.redo.push(now);
                 Ok(lost)
             }
             Err(e) => {
                 // (A reload has cleared the history: the step goes with it.)
-                if !self.undo.is_empty() || self.saved == now {
-                    self.undo.push(before);
+                if self.saved == now.0 {
+                    self.undo.push((def, text));
                 }
                 Err(e)
             }
@@ -241,18 +252,18 @@ impl PaletteEdit {
         }
         self.renaming = None;
         self.removing = None;
-        let Some(next) = self.redo.pop() else {
+        let Some((def, text)) = self.redo.pop() else {
             return Ok(Vec::new());
         };
-        let now = self.saved.clone();
-        match self.put(next.clone(), write) {
+        let now = (self.saved.clone(), self.text.clone());
+        match self.put(def.clone(), Some(text.clone()), write) {
             Ok(lost) => {
                 self.undo.push(now);
                 Ok(lost)
             }
             Err(e) => {
-                if self.saved == now {
-                    self.redo.push(next);
+                if self.saved == now.0 {
+                    self.redo.push((def, text));
                 }
                 Err(e)
             }
@@ -440,9 +451,10 @@ impl Sprites {
 
 // ------------------------------------------------------------- editor ----
 
-/// Show the palette `logical` in the panel: the one being edited, as its file
-/// is now. `None`: the library has no such palette.
-pub fn open(app: &mut App, logical: &str) -> Option<()> {
+/// Show the palette `logical` in the panel, which is drawn in frame `frame`:
+/// its file is read when it is opened, and after that when the watcher reports
+/// it ([`file_changed`]). `None`: the library has no such palette.
+pub fn open(app: &mut App, logical: &str, frame: u64) -> Option<()> {
     let known = app.lib.surface_palettes.get(logical)?.clone();
     if app
         .palette_edit
@@ -459,15 +471,30 @@ pub fn open(app: &mut App, logical: &str) -> Option<()> {
             ));
         }
         app.palette_edit = Some(Box::new(PaletteEdit::open(logical, &known)));
-    } else if app.palette_edit.as_mut().is_some_and(|e| e.reload()) {
+    } else if app.palette_edit.as_mut().is_some_and(|e| {
+        let closed = e.area.is_none_or(|(last, _)| frame > last + 1);
+        closed && e.reload()
+    }) {
         follow(app);
     }
     Some(())
 }
 
+/// The text watcher reports `path`, the editor's own writes included.
+pub fn file_changed(app: &mut App, path: &Path) {
+    let edit = app.palette_edit.as_mut().filter(|e| e.file == path);
+    if edit.is_some_and(|e| e.reload()) {
+        follow(app);
+    }
+}
+
 /// The views draw what the file now holds.
 fn follow(app: &mut App) {
     let Some(e) = &app.palette_edit else { return };
+    // A file that does not read, or is gone, is the library's to say.
+    if e.broken.is_some() {
+        return;
+    }
     if app.lib.surface_palettes.get(&e.logical) != Some(&e.saved) {
         let (logical, def) = (e.logical.clone(), e.saved.clone());
         app.lib.surface_palettes.insert(logical, def);
@@ -506,6 +533,9 @@ fn run(
 
 /// Write the change the panel holds, if it can be written.
 pub fn commit(app: &mut App) {
+    if let Some(e) = &mut app.palette_edit {
+        e.apply_renaming();
+    }
     if app.palette_edit.as_ref().is_some_and(|e| e.pending()) {
         run(app, |e, write| e.commit(write));
     }
@@ -567,10 +597,7 @@ mod tests {
         assert!(changed.contains("uv_scale: 2.0"), "{changed}");
         assert!(changed.contains("// The town.") && changed.contains("// Lime."));
         assert_eq!(e.undo(write), Ok(Vec::new()));
-        // The values and the comments are back; a field once written stays
-        // written.
-        assert_eq!(PaletteDef::from_ron(&disk(&e)), PaletteDef::from_ron(FILE));
-        assert!(disk(&e).contains("// The town.") && disk(&e).contains("// Lime."));
+        assert_eq!(disk(&e), FILE);
         assert!(e.can_redo());
         assert_eq!(e.redo(write), Ok(Vec::new()));
         assert_eq!(disk(&e), changed);
@@ -630,6 +657,52 @@ mod tests {
         assert!(e.unsaved() && !e.pending() && e.def.blend == 0.5);
         e.def.blend = 0.6;
         assert!(e.pending());
+    }
+
+    #[test]
+    fn undoing_a_removed_surface_brings_its_comments_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = edit(dir.path());
+        let text = FILE.replace(
+            r#"name: "brick","#,
+            "name: \"brick\", // Fired.\n           ",
+        );
+        std::fs::write(&e.file, &text).unwrap();
+        e.reload();
+        e.def.entries.remove(1);
+        let lost = e.commit(write).unwrap();
+        assert!(lost.iter().any(|c| c.contains("Fired")), "{lost:?}");
+        assert!(!disk(&e).contains("Fired"));
+        e.undo(write).unwrap();
+        assert_eq!(disk(&e), text);
+        e.redo(write).unwrap();
+        assert!(!disk(&e).contains("Fired"));
+    }
+
+    #[test]
+    fn a_file_gone_or_half_written_for_a_moment_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = edit(dir.path());
+        e.def.blend = 0.5;
+        e.commit(write).unwrap();
+        let good = disk(&e);
+        // Truncated, not yet written again.
+        e.def.blend = 0.9;
+        std::fs::write(&e.file, "").unwrap();
+        assert!(!e.reload() && e.broken.is_some() && !e.pending());
+        std::fs::write(&e.file, &good).unwrap();
+        assert!(!e.reload());
+        assert!(e.broken.is_none() && e.def.blend == 0.9);
+        assert!(e.pending());
+        assert!(!e.undo.is_empty(), "the history is kept");
+        // Gone when the write came: it is tried again once it is back.
+        std::fs::remove_file(&e.file).unwrap();
+        assert!(e.commit(write).is_err());
+        std::fs::write(&e.file, &good).unwrap();
+        e.reload();
+        assert!(e.pending());
+        e.commit(write).unwrap();
+        assert!(disk(&e).contains("0.9"));
     }
 
     #[test]

@@ -26,6 +26,7 @@ use trino_core::{Mat34, ModelId, Vec3, asset_id};
 use trino_scene::Resolved;
 use trino_scene::art::AutoMask;
 
+use super::plant_brush;
 use crate::gizmo::Proj;
 use crate::viewport::{ViewAction, ViewInput};
 
@@ -45,6 +46,10 @@ pub struct Settings {
     pub falloff: f32,
     /// Also the sides turned away from the eye.
     pub through: bool,
+    /// On a lawn that has a model too, paint its plants, not its masks.
+    pub on_plants: bool,
+    /// What it does to a lawn's plants.
+    pub plants: plant_brush::Settings,
 }
 
 impl Default for Settings {
@@ -58,6 +63,8 @@ impl Default for Settings {
             strength: 1.0,
             falloff: 0.5,
             through: false,
+            on_plants: true,
+            plants: Default::default(),
         }
     }
 }
@@ -105,7 +112,7 @@ struct Loading {
 }
 
 /// The other scenes and prefabs of the project, which may name a paint file.
-fn other_scenes(root: &Path, scene_path: &Path, scenes: &[PathBuf]) -> Vec<String> {
+pub(super) fn other_scenes(root: &Path, scene_path: &Path, scenes: &[PathBuf]) -> Vec<String> {
     // The document's own files: the scene's, and its parts'.
     let mut own = vec![scene_path.to_path_buf()];
     if let Ok(text) = std::fs::read_to_string(scene_path)
@@ -149,6 +156,28 @@ struct Instance {
     stale: bool,
 }
 
+/// What a painted file holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaintKind {
+    /// Masks of a model's vertices (`.tpnt`).
+    #[default]
+    Mask,
+    /// A lawn's density and taken out plants (`.plants.ron`, issue #374).
+    Plants,
+}
+
+impl PaintKind {
+    /// The file of the `paint:` path.
+    pub fn file(self, path: &str) -> String {
+        match self {
+            PaintKind::Mask => format!("{path}.tpnt"),
+            PaintKind::Plants => {
+                format!("{path}{}", trino_asset_pipeline::plant_paint::PLANTS_SUFFIX)
+            }
+        }
+    }
+}
+
 /// One painted file of a finished stroke.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintedFile {
@@ -161,6 +190,7 @@ pub struct PaintedFile {
     pub named: bool,
     pub was: Option<Vec<u8>>,
     pub now: Vec<u8>,
+    pub kind: PaintKind,
 }
 
 /// The mask an instance shows while it is painted, and until the products
@@ -193,6 +223,10 @@ pub struct Brush {
     pub fill: bool,
     /// Where the panel was drawn: a press there is the panel's.
     panel: egui::Rect,
+    /// The brush on a lawn (issue #374).
+    pub lawn: Box<plant_brush::PlantBrush>,
+    /// Whether the selection is a lawn, and one with a model too.
+    over_lawn: Option<bool>,
     /// Raised by every change of what the view draws.
     pub version: u64,
     /// What to tell the person, once.
@@ -214,6 +248,8 @@ impl Default for Brush {
             loading: None,
             fill: false,
             panel: egui::Rect::NOTHING,
+            lawn: Default::default(),
+            over_lawn: None,
             version: 0,
             said: Vec::new(),
         }
@@ -234,7 +270,7 @@ impl Brush {
     }
 
     pub fn painting(&self) -> bool {
-        !self.stroke.is_empty() || self.loading.is_some()
+        !self.stroke.is_empty() || self.loading.is_some() || self.lawn.painting()
     }
 
     /// Whether the stroke's instances are here, for tests.
@@ -257,6 +293,7 @@ impl Brush {
 
     /// The renderer lost what it held (another profile): send it again.
     pub fn forget(&mut self) {
+        self.lawn.forget();
         self.stroke.clear();
         self.loading = None;
         self.coming = None;
@@ -537,6 +574,7 @@ impl Brush {
                 named: i.named,
                 was: i.was.clone(),
                 now,
+                kind: PaintKind::Mask,
             })
             .collect();
         (!files.is_empty()).then_some(ViewAction::Paint(files))
@@ -571,6 +609,21 @@ impl Brush {
         input: &ViewInput<'_>,
         actions: &mut Vec<ViewAction>,
     ) -> bool {
+        // A lawn's plants are painted on the ground under it (issue #374).
+        let lawn = plant_brush::Lawn::of(input);
+        self.over_lawn = lawn
+            .as_ref()
+            .map(|l| !Self::chosen(input).is_empty() && !l.name.is_empty());
+        let on_plants = lawn.filter(|_| self.over_lawn != Some(true) || self.settings.on_plants);
+        if let Some(lawn) = on_plants {
+            self.fill = false;
+            let s = self.settings;
+            let used = self
+                .lawn
+                .input(ui, response, proj, input, &lawn, &s, s.plants, actions);
+            self.said.append(&mut self.lawn.said);
+            return used;
+        }
         if std::mem::take(&mut self.fill) && !self.painting() {
             if input.selected.is_none() {
                 self.said.push("select what to fill".to_string());
@@ -682,6 +735,10 @@ impl Brush {
     /// The ring where the brush would paint.
     pub fn draw(&self, painter: &egui::Painter, proj: &Proj, hover: Option<Pos2>) {
         let s = self.settings;
+        if self.on_lawn() {
+            self.lawn.draw(painter, proj, &s, s.plants, hover);
+            return;
+        }
         let right = Vec3::new(proj.view.m[0][0], proj.view.m[0][1], proj.view.m[0][2]);
         let (center, radius) = match self.at.and_then(|at| Some((at, proj.project(at)?))) {
             Some((at, center)) => {
@@ -704,6 +761,12 @@ impl Brush {
         }
     }
 
+    /// Whether the brush paints plants now.
+    fn on_lawn(&self) -> bool {
+        self.over_lawn
+            .is_some_and(|model| !model || self.settings.on_plants)
+    }
+
     /// The brush's settings, over the view's lower left corner.
     pub fn panel(&mut self, ui: &mut egui::Ui, view: egui::Rect) {
         const WIDTH: f32 = 220.0;
@@ -722,7 +785,21 @@ impl Brush {
             .inner_margin(egui::Margin::same(8))
             .show(&mut child, |ui| {
                 ui.set_width(WIDTH - 18.0);
+                let lawn = self.on_lawn();
+                if self.over_lawn == Some(true) {
+                    ui.horizontal(|ui| {
+                        let on = &mut self.settings.on_plants;
+                        ui.selectable_value(on, false, "Masks");
+                        ui.selectable_value(on, true, "Plants");
+                    });
+                }
                 let s = &mut self.settings;
+                if lawn {
+                    let mut plants = s.plants;
+                    plant_brush::PlantBrush::rows(ui, s, &mut plants);
+                    s.plants = plants;
+                    return;
+                }
                 ui.horizontal(|ui| {
                     for (tool, name) in [
                         (Tool::Paint, "Paint"),
@@ -772,6 +849,7 @@ impl Brush {
                 }
             });
         self.panel = shown.response.rect;
+        self.lawn.panel_at(Some(self.panel));
     }
 }
 
@@ -915,7 +993,7 @@ fn corners(matrix: &Mat34, lo: [f32; 3], hi: [f32; 3]) -> impl Iterator<Item = V
 }
 
 /// The box around `points`, empty (`lo` above `hi`) of none.
-fn box_of(points: impl Iterator<Item = Vec3>) -> ([f32; 3], [f32; 3]) {
+pub(super) fn box_of(points: impl Iterator<Item = Vec3>) -> ([f32; 3], [f32; 3]) {
     let none = ([f32::MAX; 3], [f32::MIN; 3]);
     points.map(array).fold(none, |(lo, hi), p| {
         (
@@ -927,7 +1005,7 @@ fn box_of(points: impl Iterator<Item = Vec3>) -> ([f32; 3], [f32; 3]) {
 
 /// How far along `dir` the ray enters the box, 0 from inside it. A flat box
 /// (a plane's) has a millimeter of thickness.
-fn ray_box(from: Vec3, dir: Vec3, lo: [f32; 3], hi: [f32; 3]) -> Option<f32> {
+pub(super) fn ray_box(from: Vec3, dir: Vec3, lo: [f32; 3], hi: [f32; 3]) -> Option<f32> {
     let (from, dir) = (array(from), array(dir));
     let (mut near, mut far) = (0.0f32, f32::MAX);
     for k in 0..3 {
@@ -952,7 +1030,7 @@ fn box_distance(p: Vec3, lo: [f32; 3], hi: [f32; 3]) -> f32 {
     vec(d).dot(vec(d)).sqrt()
 }
 
-fn vec([x, y, z]: [f32; 3]) -> Vec3 {
+pub(super) fn vec([x, y, z]: [f32; 3]) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
@@ -961,7 +1039,7 @@ fn array(v: Vec3) -> [f32; 3] {
 }
 
 /// How far along `dir` the ray meets the triangle, from either side.
-fn ray_triangle(from: Vec3, dir: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+pub(super) fn ray_triangle(from: Vec3, dir: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     let (e1, e2) = (b - a, c - a);
     let p = dir.cross(e2);
     let det = e1.dot(p);
@@ -976,9 +1054,10 @@ fn ray_triangle(from: Vec3, dir: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0).then_some(t)
 }
 
-/// A stroke's files as the project keeps them, for a step of undo.
-pub fn write(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<PathBuf, String> {
-    let file = root.join(format!("{path}.tpnt"));
+/// A stroke's files as the project keeps them, for a step of undo. `file` is
+/// from the project's folder.
+pub fn write(root: &Path, file: &str, bytes: Option<&[u8]>) -> Result<PathBuf, String> {
+    let file = root.join(file);
     match bytes {
         Some(bytes) => {
             if let Some(dir) = file.parent() {

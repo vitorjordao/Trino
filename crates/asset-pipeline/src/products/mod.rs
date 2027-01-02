@@ -407,6 +407,9 @@ fn side_files(art: &ArtItem) -> Vec<String> {
         if let FoliageArea::Map { file, .. } = &f.area {
             files.push(format!("assets/foliage/{file}"));
         }
+        if let Some(paint) = &f.paint {
+            files.push(format!("{paint}{}", crate::plant_paint::PLANTS_SUFFIX));
+        }
     }
     files
 }

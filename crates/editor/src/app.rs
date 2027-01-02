@@ -2049,8 +2049,15 @@ impl App {
         if self.painted_of != Some(content) {
             self.painted_of = Some(content);
             let paints: Vec<PathBuf> = (self.resolved.items.iter())
-                .filter_map(|i| i.art.as_ref()?.paint.as_ref())
-                .map(|p| PathBuf::from(format!("{p}.tpnt")))
+                .filter_map(|i| i.art.as_ref())
+                .flat_map(|art| {
+                    use crate::tools::brush::PaintKind;
+                    let masks = art.paint.as_ref().map(|p| PaintKind::Mask.file(p));
+                    let plants = art.foliage.as_ref().and_then(|f| f.paint.as_ref());
+                    [masks, plants.map(|p| PaintKind::Plants.file(p))]
+                })
+                .flatten()
+                .map(PathBuf::from)
                 .collect();
             for file in paints {
                 self.follow_folder(&file);
@@ -2424,12 +2431,12 @@ impl App {
         for f in files {
             // Someone else (an agent, `paint fill`) may have written the file
             // since the press: what they wrote is not painted over.
-            let file = self.project.root.join(format!("{}.tpnt", f.path));
-            if std::fs::read(file).ok() != f.was {
+            let file = f.kind.file(&f.path);
+            if std::fs::read(self.project.root.join(&file)).ok() != f.was {
                 let why = format!(
-                    "{}.tpnt changed while you painted: your stroke on `{}` is not written; \
+                    "{file} changed while you painted: your stroke on `{}` is not written; \
                      paint it again",
-                    f.path, f.item
+                    f.item
                 );
                 self.log.toast(Level::Warn, why);
                 refused = true;
@@ -2438,7 +2445,18 @@ impl App {
             if !f.named {
                 let owner = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
                 let named = match self.doc.scene.get_mut(&f.owner) {
-                    Some(entity) => entity.set_paint(&owner, &f.item, &f.path),
+                    Some(entity) => match f.kind {
+                        crate::tools::brush::PaintKind::Mask => {
+                            entity.set_paint(&owner, &f.item, &f.path)
+                        }
+                        crate::tools::brush::PaintKind::Plants => match &mut entity.foliage {
+                            Some(foliage) => {
+                                foliage.paint = Some(f.path.clone());
+                                Ok(())
+                            }
+                            None => Err(format!("`{}` has no `foliage`", f.item)),
+                        },
+                    },
                     None => Err(format!("`{}` is no entity of this scene", f.item)),
                 };
                 if let Err(e) = named {
@@ -2446,13 +2464,13 @@ impl App {
                     continue;
                 }
             }
-            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+            if let Err(e) = self.write_paint(&file, Some(&f.now)) {
                 self.log.toast(Level::Error, e);
                 continue;
             }
-            self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
+            self.note_paint(&file, f.was.clone(), Some(f.now.clone()));
             written.push(crate::doc::PaintBeside {
-                path: f.path,
+                path: file,
                 was: f.was,
                 now: Some(f.now),
             });
@@ -2473,9 +2491,9 @@ impl App {
     fn turn_paint(&mut self, files: Vec<crate::doc::PaintBeside>) {
         self.scene_view.brush.forget();
         for f in files {
-            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            let there = std::fs::read(self.project.root.join(&f.path)).ok();
             if there != f.now {
-                let why = format!("{}.tpnt changed since: it stays", f.path);
+                let why = format!("{} changed since: it stays", f.path);
                 self.log.toast(Level::Warn, why);
                 continue;
             }
@@ -2503,9 +2521,9 @@ impl App {
             if saved == ours {
                 continue;
             }
-            let there = std::fs::read(self.project.root.join(format!("{path}.tpnt"))).ok();
+            let there = std::fs::read(self.project.root.join(&path)).ok();
             if there != ours {
-                let why = format!("{path}.tpnt changed since: it stays");
+                let why = format!("{path} changed since: it stays");
                 self.log.toast(Level::Warn, why);
                 continue;
             }
@@ -2526,11 +2544,11 @@ impl App {
 
     /// Write (or take away) a paint file of the editor's own: the products
     /// follow it, and its watcher says nothing of it.
-    fn write_paint(&mut self, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
-        crate::tools::brush::write(&self.project.root, path, bytes)?;
-        let file = format!("{path}.tpnt");
-        self.painted.insert(file.clone(), bytes.map(<[u8]>::to_vec));
-        self.follow_folder(Path::new(&file));
+    fn write_paint(&mut self, file: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+        crate::tools::brush::write(&self.project.root, file, bytes)?;
+        self.painted
+            .insert(file.to_string(), bytes.map(<[u8]>::to_vec));
+        self.follow_folder(Path::new(file));
         for shown in &mut self.products {
             shown.stale();
         }

@@ -243,6 +243,10 @@ pub struct FoliageDef {
     pub density: f32,
     #[serde(default)]
     pub seed: Option<u32>,
+    /// `paint/<scene>/<entity>`: the density painted over the area and the
+    /// plants taken out by hand, `<this>.plants.ron`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<String>,
 }
 
 /// Levels made by the engine.
@@ -674,6 +678,20 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
         };
         if !size.iter().all(|v| positive(*v)) {
             say(format!("`foliage` area {size:?} has a side not above 0"));
+        }
+        if let Some(path) = &f.paint {
+            if path.is_empty() {
+                say("`foliage` `paint` names no file".into());
+            } else if path.ends_with(".ron") {
+                say(format!(
+                    "`foliage` `paint` is written without `.plants.ron`: `{path}`"
+                ));
+            } else if !["paint/", "assets/"].iter().any(|d| path.starts_with(d)) {
+                say(format!(
+                    "`foliage` `paint` is not under `paint/` or `assets/`, which the bake \
+                     watches: `{path}`"
+                ));
+            }
         }
     }
     if e.ground.as_ref().is_some_and(String::is_empty) {

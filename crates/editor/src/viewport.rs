@@ -3350,7 +3350,7 @@ impl Viewport {
                                 ui,
                                 self.brush.on,
                                 icon::PAINT_BRUSH,
-                                "Paint brush (B): masks on the selected instances",
+                                "Paint brush (B): masks on the selected instances, or a lawn's plants",
                             )
                             .clicked()
                             {

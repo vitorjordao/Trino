@@ -1413,6 +1413,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         area: trino_scene::art::FoliageArea::Box(crate::multi::FOLIAGE_BOX),
                         density: 1.0,
                         seed: None,
+                        paint: None,
                     });
                 }
                 if e.light.is_none()

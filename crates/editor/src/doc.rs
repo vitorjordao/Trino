@@ -145,8 +145,8 @@ pub struct PrefabBeside {
     pub known: Option<Box<Prefab>>,
 }
 
-/// A `.tpnt` file: its `paint:` path, and what it held and holds (`None`:
-/// there was no file).
+/// A paint file (`.tpnt` or `.plants.ron`): its path from the project, and
+/// what it held and holds (`None`: there was no file).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintBeside {
     pub path: String,

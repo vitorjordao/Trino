@@ -321,6 +321,8 @@ commands:
   impostor bake <name>.. | --all
                        pre-render a model from N yaws into a billboard atlas
                        (PC/3DS RGBA + N64 CI4 within TMEM) + its TIMP table
+  foliage paint|take|info <scene.ron> [entity] [--at \"x,z; x,z\"] [--value V] [--radius R] [--json]
+                       paint a lawn's density, take single plants out
   foliage check [file.foliage.ron ..] [--json]
                        scatter rules (assets/foliage/): parse, ranges and the
                        models the manifest declares

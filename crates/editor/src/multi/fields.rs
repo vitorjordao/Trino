@@ -202,7 +202,7 @@ fields! {
     DecalDef { material, size, angle, fade, order, on }
     RunDef { kit, name, points, seed, ground }
     LoosenDef { seed, turn, offset, scale }
-    FoliageDef { rules, area, density, seed }
+    FoliageDef { rules, area, density, seed, paint }
     CurveProp { pre, post, keys }
     KeyDef { time, value, in_tangent, out }
 }

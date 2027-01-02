@@ -52,6 +52,7 @@ pub mod origin;
 pub mod paint;
 pub mod par;
 pub mod particles;
+pub mod plant_paint;
 pub mod primitive;
 pub mod products;
 pub mod profile;

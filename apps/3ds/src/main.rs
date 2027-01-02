@@ -676,7 +676,7 @@ mod n3ds {
         // parsed at runtime, must equal the exported code and play through.
         {
             let mut n = 0u32;
-            let result = showcase::check_baked(platform, |g, input| {
+            let result = showcase::check_baked_in(platform, &mut boxed_showcase(), |g, input| {
                 g.update(input, audio, 1.0 / 60.0);
                 // Physics every frame; render 1:32 — the emulators run the
                 // full-scene software T&L well below real time.

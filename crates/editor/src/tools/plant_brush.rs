@@ -16,8 +16,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{PaintMesh, Tool, instance_path, named_paths};
 use trino_asset_pipeline::plant_paint::{
-    Local, PLANTS_SUFFIX, PlantPaint, PlantStroke, pick_plant,
+    Local, MAX_CELLS, MAX_OUT, PLANTS_SUFFIX, PlantPaint, PlantStroke, pick_plant,
 };
+use trino_asset_pipeline::products::{self, Kind, foliage_identity};
 use trino_core::{Mat34, Vec3};
 use trino_scene::art::{FoliageArea, FoliageDef};
 
@@ -59,7 +60,7 @@ impl PlantTool {
         (
             PlantTool::Take,
             "Take out",
-            "Take single plants out, the one nearest the cursor",
+            "Take single plants out: a click takes the one nearest the cursor",
         ),
     ];
 }
@@ -78,6 +79,8 @@ pub struct Settings {
 pub struct Lawn {
     pub owner: Vec<usize>,
     pub name: String,
+    /// What its products are named by ([`foliage_identity`]).
+    identity: String,
     pub matrix: Mat34,
     pub def: FoliageDef,
     /// Where the area reaches, in the entity's XZ.
@@ -89,8 +92,8 @@ impl Lawn {
     pub fn of(input: &ViewInput<'_>) -> Option<Lawn> {
         let path = input.selected?;
         let written = input.scene.get(path)?.foliage.is_some();
-        let item = (input.resolved.items.iter())
-            .find(|i| i.owner == path && !i.from_prefab)
+        let (index, item) = (input.resolved.items.iter().enumerate())
+            .find(|(_, i)| i.owner == path && !i.from_prefab)
             .filter(|_| written)?;
         let def = item.art.as_ref()?.foliage.clone()?;
         let half = match &def.area {
@@ -109,6 +112,7 @@ impl Lawn {
         Some(Lawn {
             owner: path.to_vec(),
             name: item.name.clone(),
+            identity: foliage_identity(&input.resolved.items, index),
             matrix: item.matrix,
             def,
             half,
@@ -154,7 +158,8 @@ struct Loaded {
     plants: Vec<Vec3>,
     /// The ground's height at painted cells.
     heights: HashMap<(i32, i32), f32>,
-    said: Vec<String>,
+    /// Why its file is not painted over.
+    refused: Option<String>,
 }
 
 impl Loaded {
@@ -239,18 +244,15 @@ struct Job {
     scene_path: PathBuf,
     /// The project's scenes, relative to its root.
     scenes: Vec<PathBuf>,
-    /// The `paint:` lines of the scene's own entities, with their owners.
-    lines: Vec<(Vec<usize>, String)>,
-    /// The other lawns' paint, and their owners.
+    /// The paint of the scene's lawns, with their owners.
     lawns: Vec<(Vec<usize>, String)>,
     /// The meshes under the lawn: where each stands and its TMDL.
     ground: Vec<(Mat34, Arc<Vec<u8>>)>,
     /// The scene's `TFOL` blobs: where plants stand now.
-    plants: Vec<Vec<u8>>,
+    plants: Vec<(String, Arc<Vec<u8>>)>,
 }
 
 fn read(job: Job) -> Loaded {
-    let mut said = Vec::new();
     let mut ground = Vec::new();
     for (matrix, tmdl) in &job.ground {
         if let Ok(mesh) = PaintMesh::from_tmdl(tmdl) {
@@ -259,8 +261,16 @@ fn read(job: Job) -> Loaded {
             ground.push((world, lo, hi));
         }
     }
+    // This lawn's own: a plant of another is not its to take.
+    let manifest = trino_asset_pipeline::Manifest::load(&job.root.join("assets/manifest.toml"));
+    let relative = (job.scene_path.strip_prefix(&job.root)).unwrap_or(&job.scene_path);
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    let own = manifest.ok().map(|m| {
+        let scene = products::scene_name(&m, &relative);
+        products::gen_name(scene, Kind::Foliage, &job.lawn.identity)
+    });
     let mut plants = Vec::new();
-    for blob in &job.plants {
+    for (_, blob) in (job.plants.iter()).filter(|(name, _)| own.as_ref() == Some(name)) {
         let Ok(foliage) = trino_core::foliage::Foliage::parse(blob) else {
             continue;
         };
@@ -270,39 +280,41 @@ fn read(job: Job) -> Loaded {
             }
         }
     }
-    // Which file: its own, as the command line picks it.
+    // Which file: its own, as the command line picks it. A lawn that shares
+    // one (a duplicate, a scene saved under another name) starts from what
+    // it holds and writes a file of its own.
     let named = job.lawn.def.paint.clone();
-    let path = named.clone().unwrap_or_else(|| {
-        let scene = (job.scene_path.file_name().and_then(|n| n.to_str()))
-            .map_or("scene", |n| n.trim_end_matches(".scene.ron"));
-        let wanted = format!("paint/{scene}/{}", job.lawn.name.replace('/', "."));
-        let others = other_scenes(&job.root, &job.scene_path, &job.scenes);
-        let others = named_paths(&others);
-        let mine = |(owner, _): &&(Vec<usize>, String)| *owner != job.lawn.owner;
-        let lines: HashSet<&str> = (job.lines.iter().chain(&job.lawns))
-            .filter(mine)
-            .map(|(_, p)| p.as_str())
-            .collect();
-        let taken = |p: &str| lines.contains(p) || others.contains(p);
-        let exists = |p: &str| job.root.join(format!("{p}{PLANTS_SUFFIX}")).exists();
-        instance_path(None, &wanted, taken, exists)
-    });
-    let file = job.root.join(format!("{path}{PLANTS_SUFFIX}"));
-    let was = std::fs::read(&file).ok();
+    let scene = (job.scene_path.file_name().and_then(|n| n.to_str()))
+        .map_or("scene", |n| n.trim_end_matches(".scene.ron"));
+    let wanted = format!("paint/{scene}/{}", job.lawn.name.replace('/', "."));
+    let others = other_scenes(&job.root, &job.scene_path, &job.scenes);
+    let others = named_paths(&others);
+    let lawns: HashSet<&str> = (job.lawns.iter())
+        .filter(|(owner, _)| *owner != job.lawn.owner)
+        .map(|(_, p)| p.as_str())
+        .collect();
+    let taken = |p: &str| lawns.contains(p) || others.contains(p);
+    let file = |p: &str| job.root.join(format!("{p}{PLANTS_SUFFIX}"));
+    let path = instance_path(named.as_deref(), &wanted, taken, |p| file(p).exists());
+    let kept = named.as_deref() == Some(path.as_str());
+    let shows = named.as_deref().unwrap_or(&path);
+    let shown = std::fs::read(file(shows)).ok();
     let mut paint = PlantPaint::default();
-    if let Some(bytes) = &was {
+    let mut refused = None;
+    if let Some(bytes) = &shown {
         match std::str::from_utf8(bytes)
             .map_err(|_| "not UTF-8".to_string())
             .and_then(PlantPaint::parse)
         {
             Ok(p) => paint = p,
-            Err(e) => said.push(format!("{path}{PLANTS_SUFFIX}: {e}: not painting over it")),
+            Err(e) => refused = Some(format!("{shows}{PLANTS_SUFFIX}: {e}: not painting over it")),
         }
     }
+    let was = shown.filter(|_| kept);
     let local = Local::new(&job.lawn.matrix);
     let mut loaded = Loaded {
         lawn: job.lawn,
-        named: named.is_some(),
+        named: kept,
         path,
         was,
         paint,
@@ -310,10 +322,27 @@ fn read(job: Job) -> Loaded {
         ground,
         plants,
         heights: HashMap::new(),
-        said,
+        refused,
     };
     loaded.measure();
     loaded
+}
+
+/// The paint of every lawn of the scene, with who names it: those written in
+/// it (hidden on this platform too) and its prefabs' parts.
+fn lawn_paints(input: &ViewInput<'_>) -> Vec<(Vec<usize>, String)> {
+    let mut paints: Vec<(Vec<usize>, String)> = (input.resolved.items.iter())
+        .filter_map(|i| {
+            let paint = i.art.as_ref()?.foliage.as_ref()?.paint.clone()?;
+            Some((i.owner.clone(), paint))
+        })
+        .collect();
+    input.scene.walk(|owner, e| {
+        if let Some(paint) = e.foliage.as_ref().and_then(|f| f.paint.clone()) {
+            paints.push((owner.to_vec(), paint));
+        }
+    });
+    paints
 }
 
 /// A stroke going on.
@@ -323,6 +352,10 @@ struct Going {
     before: PlantPaint,
     changed: bool,
     last: Option<Pos2>,
+    /// The plant this press took: one a press, and Esc stands it again.
+    took: Option<Vec3>,
+    /// The file could not hold more of the stroke.
+    full: bool,
 }
 
 /// A press whose lawn is not read yet.
@@ -343,6 +376,12 @@ pub struct PlantBrush {
     pub said: Vec<String>,
     /// Where the panel was drawn: a press there is the panel's.
     panel: Option<egui::Rect>,
+    /// The read whose file does not parse, and why: not read again until
+    /// something moves.
+    refused: Option<(Key, String)>,
+    /// A read on its way is left there, for tests.
+    #[cfg(test)]
+    pub hold: bool,
 }
 
 impl PlantBrush {
@@ -354,6 +393,12 @@ impl PlantBrush {
     #[cfg(test)]
     pub fn ready(&self) -> bool {
         self.loaded.is_some() && self.coming.is_none()
+    }
+
+    /// Whether a read is on its way, for tests.
+    #[cfg(test)]
+    pub fn reading(&self) -> bool {
+        self.coming.is_some()
     }
 
     /// The plants standing within `r` metres of `(x, z)`, for tests.
@@ -388,6 +433,7 @@ impl PlantBrush {
         let key = Self::key(lawn, input);
         if self.loaded.as_ref().is_some_and(|(k, _)| *k == key)
             || self.coming.as_ref().is_some_and(|(k, _)| *k == key)
+            || self.refused.as_ref().is_some_and(|(k, _)| *k == key)
         {
             return;
         }
@@ -431,15 +477,7 @@ impl PlantBrush {
             root: input.project.root.clone(),
             scene_path: input.scene_path.to_path_buf(),
             scenes: crate::scenes::list_cached(&input.project.root).to_vec(),
-            lines: (input.scene.paint_lines().into_iter())
-                .map(|(owner, path)| (owner, path.to_string()))
-                .collect(),
-            lawns: (input.resolved.items.iter())
-                .filter_map(|i| {
-                    let paint = i.art.as_ref()?.foliage.as_ref()?.paint.clone()?;
-                    Some((i.owner.clone(), paint))
-                })
-                .collect(),
+            lawns: lawn_paints(input),
             ground,
             plants: input.products.map_or_else(Vec::new, |o| o.foliage.clone()),
         };
@@ -454,6 +492,14 @@ impl PlantBrush {
     }
 
     fn take_loaded(&mut self) {
+        // A stroke keeps what it started on: what came waits for its end.
+        if self.going.is_some() {
+            return;
+        }
+        #[cfg(test)]
+        if self.hold {
+            return;
+        }
         let Some((key, rx)) = &self.coming else {
             return;
         };
@@ -461,14 +507,10 @@ impl PlantBrush {
             Ok(mut loaded) => {
                 let key = key.clone();
                 self.coming = None;
-                self.said.append(&mut loaded.said);
                 // A file it could not read is not painted over.
-                if loaded.was.is_some()
-                    && std::str::from_utf8(loaded.was.as_deref().unwrap_or_default())
-                        .ok()
-                        .and_then(|t| PlantPaint::parse(t).ok())
-                        .is_none()
-                {
+                if let Some(why) = loaded.refused.take() {
+                    self.said.push(why.clone());
+                    self.refused = Some((key, why));
                     self.pressed = None;
                     self.loaded = None;
                     return;
@@ -498,8 +540,16 @@ impl PlantBrush {
         };
         let local = loaded.local.point(center);
         if plants.tool == PlantTool::Take {
+            // A hand that moves is not a second click.
             let within = brush.radius.min(0.5);
-            if let Some((plant, r)) = pick_plant(&loaded.plants, center.x, center.z, within) {
+            if going.took.is_none()
+                && let Some((plant, r)) = pick_plant(&loaded.plants, center.x, center.z, within)
+            {
+                if loaded.paint.out_full() {
+                    going.full = true;
+                    return;
+                }
+                going.took = Some(plant);
                 loaded.plants.retain(|&p| p != plant);
                 let at = loaded.local.point(plant);
                 going.changed |= loaded.paint.take(at, loaded.local.length(r));
@@ -507,22 +557,24 @@ impl PlantBrush {
             return;
         }
         let radius = loaded.local.length(brush.radius);
-        if going.stroke.dab(
+        let changed = going.stroke.dab(
             &mut loaded.paint,
             local,
             radius,
             brush.falloff,
             brush.strength * pressure,
-        ) {
+        );
+        going.full |= going.stroke.full;
+        if changed {
             going.changed = true;
             // New cells take the dab's height.
             let cell = loaded.paint.cell;
-            for (x, z, _) in loaded.paint.cells() {
-                let (cx, cz) = ((x as f32 + 0.5) * cell, (z as f32 + 0.5) * cell);
-                let d2 = (cx - local.x) * (cx - local.x) + (cz - local.z) * (cz - local.z);
-                if d2 <= (radius + cell) * (radius + cell) {
-                    loaded.heights.entry((x, z)).or_insert(center.y);
-                }
+            let at = |v: f32| (v / cell).floor() as i32;
+            let reach = radius + cell;
+            let x = at(local.x - reach)..=at(local.x + reach);
+            let z = at(local.z - reach)..=at(local.z + reach);
+            for new in loaded.paint.cells_in(x, z) {
+                loaded.heights.entry(new).or_insert(center.y);
             }
         }
     }
@@ -574,6 +626,8 @@ impl PlantBrush {
             before: loaded.paint.clone(),
             changed: false,
             last: None,
+            took: None,
+            full: false,
         });
     }
 
@@ -581,10 +635,18 @@ impl PlantBrush {
     fn end(&mut self) -> Option<ViewAction> {
         let going = self.going.take()?;
         let (_, loaded) = self.loaded.as_mut()?;
+        if going.full {
+            self.said.push(format!(
+                "{}: its paint file is full ({MAX_CELLS} painted cells, {MAX_OUT} plants out): \
+                 nothing more goes in",
+                loaded.lawn.name
+            ));
+        }
         if !going.changed || loaded.paint == going.before {
             return None;
         }
-        loaded.measure();
+        // A read on its way took the file before this stroke.
+        self.coming = None;
         let now = loaded.paint.write().into_bytes();
         let was = loaded.was.replace(now.clone());
         let named = std::mem::replace(&mut loaded.named, true);
@@ -615,6 +677,7 @@ impl PlantBrush {
     ) -> bool {
         self.keep(ui.ctx(), lawn, input);
         self.take_loaded();
+        let key = Self::key(lawn, input);
         let (pos, down, alt, escape, away) = ui.input(|i| {
             (
                 i.pointer.interact_pos(),
@@ -646,6 +709,7 @@ impl PlantBrush {
         if self.painting() && (escape || away || moved) {
             if let (Some(going), Some((_, loaded))) = (self.going.take(), &mut self.loaded) {
                 loaded.paint = going.before;
+                loaded.plants.extend(going.took);
             }
             self.pressed = None;
             return true;
@@ -666,6 +730,10 @@ impl PlantBrush {
             {
                 return false;
             }
+            if let Some((_, why)) = self.refused.as_ref().filter(|(k, _)| *k == key) {
+                self.said.push(why.clone());
+                return true;
+            }
             self.pressed = Some(Pressed {
                 path: vec![(start, pressure)],
                 released: false,
@@ -680,7 +748,12 @@ impl PlantBrush {
                 }
                 press.released = !down;
             }
-            if self.loaded.is_none() {
+            // Wait for the lawn as the scene has it now: a stroke over an
+            // older read is dropped, or writes over what came since.
+            let current = self.loaded.as_ref().is_some_and(|(k, _)| {
+                k.scene == key.scene && k.owner == key.owner && k.rev == key.rev
+            });
+            if !current {
                 ui.ctx().request_repaint();
                 return true;
             }

@@ -39,20 +39,27 @@ struct Asked<'a> {
     identity: String,
 }
 
+/// What the products of the area `items[at]` are named by, `<name>|<which of
+/// that name>`: with [`gen_name`](super::gen_name), the area's own `TFOL`.
+pub fn identity(items: &[DrawItem], at: usize) -> String {
+    let grows = |i: &&DrawItem| i.art.as_ref().is_some_and(|a| a.foliage.is_some());
+    let name = &items[at].name;
+    let before = (items[..at].iter())
+        .filter(grows)
+        .filter(|i| i.name == *name);
+    format!("{name}|{}", before.count())
+}
+
 pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
-    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
     let mut areas = Vec::new();
     for (i, item) in input.resolved.items.iter().enumerate() {
         let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
             continue;
         };
-        let nth = seen.entry(&item.name).or_default();
-        let identity = format!("{}|{nth}", item.name);
-        *nth += 1;
         areas.push(Asked {
             item: i,
             def,
-            identity,
+            identity: identity(&input.resolved.items, i),
         });
     }
     if areas.is_empty() {

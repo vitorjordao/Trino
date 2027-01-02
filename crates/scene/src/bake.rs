@@ -295,7 +295,8 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     // The wind (v29), behind everything before it.
     if let Some(w) = wind {
         debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_WIND_AT);
-        let len = w.direction.x.hypot(w.direction.y);
+        let (x, y) = (w.direction.x, w.direction.y);
+        let len = trino_core::math3d::sqrt(x * x + y * y);
         let axis = |v: f32| (v / len.max(1e-6) * 32767.0).round() as i16;
         out.extend_from_slice(&axis(w.direction.x).to_le_bytes());
         out.extend_from_slice(&axis(w.direction.y).to_le_bytes());

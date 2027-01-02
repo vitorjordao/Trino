@@ -13,7 +13,7 @@ use trino_core::debug_view::DebugView;
 use trino_core::foliage::{CASTING_PARAMS, Foliage, FoliageView, PLANT_PARAMS};
 use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
-use trino_core::shadow::ShadowSettings;
+use trino_core::shadow::{ShadowCast, ShadowSettings};
 use trino_core::wind::Wind;
 use trino_core::{
     Color, DynVertex, DynamicMesh, Instance, Mat34, Material, ModelId, ModelParams, Renderer, Vec3,
@@ -595,7 +595,9 @@ fn a_casting_species_keeps_its_shadows_from_behind_the_camera() {
 
 /// Issue #374, impostors far away: what the far plants of a lawn cost, beside
 /// the same copies as two triangles each (the least an impostor could draw,
-/// without its atlas) and beside none. Numbers in ADR 0130 §13.
+/// without its atlas) and beside none. Numbers in ADR 0130 §13. Then what
+/// casting bushes cost: the same lawn under a sun map with one caster, with
+/// and without the bushes casting (ADR 0130 §8).
 #[test]
 #[ignore = "a benchmark: --release --ignored --nocapture"]
 fn the_cost_of_the_far_lawn() {
@@ -609,6 +611,12 @@ fn the_cost_of_the_far_lawn() {
     let got = scatter(&rules, &area, 1.0, None, &Flat, usize::MAX).unwrap();
     let blob = encode(&rules, &got.plants, &[]);
     let foliage = Foliage::parse(&blob).unwrap();
+    let mut casting = rules.clone();
+    for s in &mut casting.species {
+        s.shadow = s.model.ends_with("bush");
+    }
+    let blob_casting = encode(&casting, &got.plants, &[]);
+    let casting = Foliage::parse(&blob_casting).unwrap();
     let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).expect("a GPU");
     r.set_internal_size(1920, 1080);
     let assets = root().join("assets");
@@ -625,13 +633,22 @@ fn the_cost_of_the_far_lawn() {
         mesh.write_tmdl(&mut b).unwrap();
         b
     };
+    let post = ModelId::from_path("models/bench_post");
+    r.upload_mesh(post, card.clone());
     // (Three rounds: the first of a process is slower than the rest.)
     let round = [
         ("plants", false, true),
         ("cards", true, true),
         ("none", false, false),
+        ("one post casting", false, true),
+        ("the bushes casting", false, true),
     ];
-    for (what, cards, draw) in round.into_iter().cycle().take(9) {
+    for (what, cards, draw) in round.into_iter().cycle().take(15) {
+        let shadows = what.ends_with("casting");
+        let lawn = match what {
+            "the bushes casting" => &casting,
+            _ => &foliage,
+        };
         for id in foliage.models() {
             let decl = manifest
                 .models
@@ -652,8 +669,16 @@ fn the_cost_of_the_far_lawn() {
                 ..Camera3::DEFAULT
             });
             r.set_light(&Light::DEFAULT);
+            if shadows {
+                r.set_shadows(Some(&ShadowSettings::default()));
+                let params = ModelParams {
+                    shadow: ShadowCast::Mesh,
+                    ..ModelParams::DEFAULT
+                };
+                r.draw_model_instances(post, &[Instance::new(Mat34::IDENTITY)], &params);
+            }
             if draw {
-                plants = foliage.draw(r, &FoliageView::new(eye));
+                plants = lawn.draw(r, &FoliageView::new(eye));
             }
             r.end_frame();
             tris = r.stats().tnl.pc_gpu_tris;

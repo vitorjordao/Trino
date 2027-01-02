@@ -9,8 +9,9 @@ use std::process::Command;
 
 use trino_core::foliage::{FoliageView, draw_plants};
 use trino_core::scene::{SceneNode, draw_nodes};
-use trino_core::{BakedScene, BlobId, Mat34, Renderer};
-use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_core::{BakedScene, BlobId, GroupId, LoadState, Mat34, Platform, Renderer};
+use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
+use trino_runner_pc::{GroupLoader, upload_assets};
 
 #[allow(dead_code)]
 mod exported {
@@ -32,7 +33,7 @@ const SCENE: &str = r#"(
 
 /// The yard as a project, its baked PC assets, and the module `scene export`
 /// writes for it.
-fn yard(dir: &Path) -> (PathBuf, String) {
+fn yard(dir: &Path, grouped: bool) -> (PathBuf, String) {
     let _ = std::fs::remove_dir_all(dir);
     for folder in ["assets/shared", "assets/foliage", "scenes"] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
@@ -42,11 +43,17 @@ fn yard(dir: &Path) -> (PathBuf, String) {
         "trino.toml",
         "[project]\nname = \"plants-export\"\ntitle = \"Yard\"\nplatforms = [\"pc\"]\n",
     );
+    let group = match grouped {
+        true => "groups = [\"level\"]\n\n[groups.level]\n",
+        false => "",
+    };
     write(
         "assets/manifest.toml",
-        "version = 1\n\n[models.ground]\nfile = \"ground.prim.ron\"\n\n\
-         [models.tuft]\nfile = \"tuft.prim.ron\"\n\n\
-         [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n",
+        &format!(
+            "version = 1\n\n[models.ground]\nfile = \"ground.prim.ron\"\n\n\
+             [models.tuft]\nfile = \"tuft.prim.ron\"\n\n\
+             [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n{group}"
+        ),
     );
     write(
         "assets/shared/ground.prim.ron",
@@ -82,7 +89,7 @@ fn yard(dir: &Path) -> (PathBuf, String) {
 #[test]
 fn an_exported_scene_draws_the_plants_its_baked_twin_draws() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let (out, code) = yard(&root.join("target/test-projects/plants-export"));
+    let (out, code) = yard(&root.join("target/test-projects/plants-export"), false);
     let fixture = root.join("xtask/tests/fixtures/plants_export.rs");
     if std::env::var_os("TRINO_BLESS").is_some() {
         std::fs::write(&fixture, &code).unwrap();
@@ -141,4 +148,43 @@ fn an_exported_scene_draws_the_plants_its_baked_twin_draws() {
     // Both grow in the exterior room: with no room drawn, neither draws.
     assert_eq!(frame(false, Some(0)).0, 0);
     assert_eq!(frame(true, Some(0)).0, 0);
+}
+
+/// A scene in an asset group: its plants' blobs are the group's, so `draw_plants`
+/// is answered by `Platform::group_blob`, as its documentation says.
+#[test]
+fn a_grouped_scenes_plants_are_the_groups_blobs() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let (out, _) = yard(&root.join("target/test-projects/plants-grouped"), true);
+    let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => r,
+        Err(e) => {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+            eprintln!("skipping: {e}");
+            return;
+        }
+    };
+    let mut audio = PcAudio::new_offline(48_000);
+    let mut platform = PcPlatform::new(&SimProfile::Native.caps());
+    upload_assets(&out, &mut r, &mut audio, &mut platform, None).unwrap();
+    let mut loader = GroupLoader::new(&out, &r, &mut platform);
+    let level = GroupId::from_name("level");
+    platform.load_group(level);
+    for _ in 0..200 {
+        loader.pump(&mut r, &mut audio, &mut platform);
+    }
+    assert_eq!(platform.group_state(level), LoadState::Ready);
+
+    let view = FoliageView::new(exported::CAMERA.eye);
+    r.begin_frame(exported::CLEAR);
+    r.set_camera(&exported::CAMERA);
+    let boot = draw_plants(&mut r, &view, &exported::PLANTS, u64::MAX, |id| {
+        platform.blob(id)
+    });
+    let grouped = draw_plants(&mut r, &view, &exported::PLANTS, u64::MAX, |id| {
+        platform.group_blob(id)
+    });
+    r.end_frame();
+    assert_eq!(boot, 0, "boot has none of them");
+    assert!(grouped > 100, "{grouped} plants");
 }

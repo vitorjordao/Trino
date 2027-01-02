@@ -474,3 +474,29 @@ fn a_proxy_root_resolved_alone_keeps_its_place_in_the_scene() {
     assert!(resolve_part(&mut out, &scene, &lib, 0.0, Target::Pc, &[1]).is_some());
     assert_eq!(out, resolve_for(&scene, &lib, 0.0, Target::Pc));
 }
+
+/// A `paint:` line is where the brush and `xtask` write: one that leaves the
+/// project is refused as the file is read, for a mask, a lawn and an
+/// instance's part alike.
+#[test]
+fn a_paint_line_may_not_leave_the_project() {
+    let scene = |entity: &str| format!("(version: 18, name: \"s\", entities: [{entity}])");
+    for path in ["paint/../../other/a", "paint/s/..", "paint\\\\..\\\\a"] {
+        for entity in [
+            format!(r#"(name: "a", model: Some((path: "m")), paint: Some("{path}"))"#),
+            format!(
+                r#"(name: "a", foliage: Some((rules: "foliage/x", area: Box((1.0, 1.0, 1.0)),
+                    paint: Some("{path}"))))"#
+            ),
+            format!(
+                r#"(name: "a", prefab: Some((path: "prefabs/p", overrides: [
+                    (target: "x", paint: Some("{path}"))])))"#
+            ),
+        ] {
+            let e = Scene::from_ron(&scene(&entity)).expect_err(&entity);
+            assert!(e.contains("may not leave the project"), "{entity}: {e}");
+        }
+    }
+    let good = r#"(name: "a", model: Some((path: "m")), paint: Some("paint/s/a..b"))"#;
+    assert!(Scene::from_ron(&scene(good)).is_ok());
+}

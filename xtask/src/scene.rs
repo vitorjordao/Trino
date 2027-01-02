@@ -372,7 +372,15 @@ fn export_code(
         .filter(|b| b.format == "TFOL")
         .map(|b| b.name.as_str())
         .collect();
-    code.push_str(&codegen::plants_rust(&plants, resolved.exterior_cell()));
+    // (A lawn painted bare, or a console, lists none: the constant a game
+    // names stays.)
+    let lawns = resolve_for(&scene, lib, 0.0, Target::Pc)
+        .items
+        .iter()
+        .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()));
+    if lawns {
+        code.push_str(&codegen::plants_rust(&plants, resolved.exterior_cell()));
+    }
     Ok((code, warnings))
 }
 

@@ -151,12 +151,14 @@ them with one call, which allocates nothing:
 
 ```rust
 let view = FoliageView::new(camera.eye);
-baked.draw_plants(renderer, &view, visible, |id| platform.blob(id));
+baked.draw_plants(renderer, &view, visible, |id| platform.group_blob(id));
 ```
 
 `visible` is the cell mask the scene's nodes are drawn with (`u64::MAX` without rooms): the
-plants are the exterior cell's. `render` has no platform, so a game takes the blobs' slices
-in `update` (the showcase's `play.rs`, for the scene the editor has it play). On a console the
+plants are the exterior cell's. A scene in an asset group has its blobs in the group:
+`group_blob` answers those and boot's, while `blob` answers boot's alone and such a scene would
+draw nothing. `render` has no platform, so a game takes the blobs in `update` once the group is
+loaded (the showcase's `play.rs`, for the scene the editor has it play). On a console the
 call does nothing and costs nothing: its plants are nodes. A scene without plants keeps its
 bytes.
 

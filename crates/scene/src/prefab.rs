@@ -367,7 +367,11 @@ pub struct Override {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal: Option<Swap<crate::art::DecalDef>>,
     /// The part's paint in this instance.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::art::paint_path"
+    )]
     pub paint: Option<String>,
     /// The part, with everything under it, is not in this instance. (Not the
     /// root: that is an instance to delete or hide.)

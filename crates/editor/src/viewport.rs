@@ -1532,7 +1532,7 @@ impl Viewport {
                     ..FoliageView::new(eye)
                 },
             };
-            for blob in &o.foliage {
+            for (_, blob) in &o.foliage {
                 if let Ok(foliage) = Foliage::parse(blob) {
                     foliage.draw_under(r, &view, ortho.then_some(&rc.world));
                 }

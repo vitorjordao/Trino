@@ -404,7 +404,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   export` writes `PLANTS`) with `trino_core::foliage::draw_plants`. `FoliageDef` has a new field,
   `paint`, and `Environment` a new field, `wind`: Rust code that builds either in full sets
   them. A model's `_FLUTTER` vertex attribute says which of its leaves shake (TMDL `FLUT`,
-  PC and Web).
+  PC and Web). A `paint:` line, a lawn's or a mask's, with `..` or a backslash is refused as the
+  scene is read.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

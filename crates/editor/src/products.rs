@@ -28,8 +28,8 @@ pub struct Overlay {
     pub extra: Vec<DrawItem>,
     /// The generated meshes, to upload.
     pub models: Vec<GenModel>,
-    /// The `TFOL` blobs of the scene's plants, which no item draws.
-    pub foliage: Vec<Vec<u8>>,
+    /// The `TFOL` blobs of the scene's plants by name, which no item draws.
+    pub foliage: Vec<(String, Arc<Vec<u8>>)>,
     /// The painted mask an item draws over its model, by item (issue #372).
     pub masks: BTreeMap<usize, u32>,
     /// The mask of each of [`Overlay::extra`].
@@ -97,7 +97,7 @@ impl Overlay {
                 .blobs
                 .into_iter()
                 .filter(|b| b.format == "TFOL")
-                .map(|b| b.bytes)
+                .map(|b| (b.name, Arc::new(b.bytes)))
                 .collect(),
             masks,
             extra_masks,

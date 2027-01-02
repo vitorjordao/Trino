@@ -2468,7 +2468,8 @@ since #122.
     exported code); PC and Web.
   - **Flutter masks:** a model's `_FLUTTER` attribute → TMDL `FLUT`, in the second-skin
     bytes of the GPU vertex (no new stream location).
-  - **Not yet:** plants in exported Rust code, impostors far away (measured, ADR 0130 §13).
+  - **Exported code:** `scene export` writes `PLANTS`, drawn by `foliage::draw_plants`.
+  - **Not yet:** impostors far away (measured, ADR 0130 §13).
 - **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
   panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
   `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no

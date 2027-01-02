@@ -571,6 +571,8 @@ pub fn tscn(data: &[u8]) {
                 scene.light(),
                 scene.shadows(),
             ));
+            // v29's wind, as a frame reads it.
+            keep(scene.wind().map(|w| w.at_time(1.0)));
             for r in scene.receivers() {
                 keep(r);
             }

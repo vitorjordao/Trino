@@ -675,6 +675,8 @@ Which plants grow, how many per m² and what they keep off. Validate with
 - `shadow: true` on a species casts its shape: into the shadow map on the PC and the Web
   (swaying), flat on receivers on the planar tier (one draw a plant: a few bushes, not a
   lawn), nothing on the N64's blob tier or from the consoles' merged patches. Off by default.
+  No species of the engine's rule files casts. A casting one is drawn plant by plant into the
+  sun map, out of view too, and a swaying one makes the map be drawn again every frame.
 - The same rules and seed give the same plants on every host. A painted density map or a
   changed wall moves only what it touches.
 
@@ -722,10 +724,13 @@ stand still. A game on a baked scene:
 r.set_wind(time, scene.wind().as_ref());
 let view = trino_core::foliage::FoliageView::new(camera.eye);
 scene.draw_plants(r, &view, visible, |id| self.blob(id));   // after draw_nodes
+// self.blob: what update copied from platform.group_blob(id) (boot's and a loaded group's;
+// platform.blob answers boot's alone, so a grouped scene would show no plant)
 ```
 
 Exported code names its plants instead (`pub static PLANTS: PlantList`, only for a scene
 with plants): `trino_core::foliage::draw_plants(r, &view, &PLANTS, visible, |id| self.blob(id))`.
+A lawn painted bare, and a console, leave the list empty, not out.
 The scene stays declared in `[scenes.*]` (`blob = false`): its bake writes the plant blobs.
 The editor's export has no `PLANTS`; use `cargo xtask scene export`.
 

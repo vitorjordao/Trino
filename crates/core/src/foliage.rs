@@ -411,7 +411,9 @@ pub struct PlantList<'a> {
 }
 
 /// Draw the plants of an exported scene as `view` sees them, after its nodes:
-/// `blob` answers a blob (`|id| platform.blob(id)`), and `visible` is the
+/// `blob` answers a blob's bytes (from `Platform::blob` for boot's, from
+/// `Platform::group_blob`, which covers boot too, for a scene in an asset
+/// group: copy what `render` needs once the group is loaded), and `visible` is the
 /// cells drawn ([`Visibility::visible`](crate::vis::Visibility::visible); all
 /// of them: `u64::MAX`). Returns the plants sent; allocates nothing.
 ///

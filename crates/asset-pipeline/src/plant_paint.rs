@@ -217,6 +217,25 @@ impl PlantPaint {
         self.cells.get(&(z, x)).copied().unwrap_or(255)
     }
 
+    /// The painted cells of a rectangle, `(x, z)`: what one dab reaches,
+    /// without a walk of the whole lawn.
+    pub fn cells_in(
+        &self,
+        x: std::ops::RangeInclusive<i32>,
+        z: std::ops::RangeInclusive<i32>,
+    ) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let (x0, x1) = (*x.start(), *x.end());
+        z.flat_map(move |z| {
+            let row = (x0 <= x1).then(|| self.cells.range((z, x0)..=(z, x1)));
+            row.into_iter().flatten().map(|(&(z, x), _)| (x, z))
+        })
+    }
+
+    /// No more plant can be taken out: the file holds [`MAX_OUT`].
+    pub fn out_full(&self) -> bool {
+        self.out.len() >= MAX_OUT
+    }
+
     /// Set a cell; `false` when the file is full.
     fn set(&mut self, x: i32, z: i32, v: u8) -> bool {
         if v == 255 {
@@ -372,6 +391,8 @@ pub struct PlantStroke {
     value: u8,
     before: BTreeMap<(i32, i32), u8>,
     reached: BTreeMap<(i32, i32), f32>,
+    /// A cell was left as it was: the file holds [`MAX_CELLS`].
+    pub full: bool,
 }
 
 impl PlantStroke {
@@ -381,6 +402,7 @@ impl PlantStroke {
             value,
             before: paint.cells.clone(),
             reached: BTreeMap::new(),
+            full: false,
         }
     }
 
@@ -416,7 +438,8 @@ impl PlantStroke {
         }
         let cell = paint.cell;
         let at = |v: f32| (v / cell).floor() as i32;
-        let bound = |v: i32| v.clamp(-MAX_CELL_AT, MAX_CELL_AT);
+        // (The last cell a file may hold ends at `MAX_CELL_AT`.)
+        let bound = |v: i32| v.clamp(-MAX_CELL_AT, MAX_CELL_AT - 1);
         for z in bound(at(center.z - radius))..=bound(at(center.z + radius)) {
             for x in bound(at(center.x - radius))..=bound(at(center.x + radius)) {
                 let (dx, dz) = (
@@ -443,8 +466,11 @@ impl PlantStroke {
                     }
                 };
                 let new = (old + (goal - old) * w).round().clamp(0.0, 255.0) as u8;
-                if paint.get(x, z) != new && paint.set(x, z, new) {
-                    changed = true;
+                if paint.get(x, z) != new {
+                    match paint.set(x, z, new) {
+                        true => changed = true,
+                        false => self.full = true,
+                    }
                 }
             }
         }
@@ -541,6 +567,41 @@ mod tests {
         let holes = Holes::new(&p);
         assert!(holes.takes(plants[0]) && !holes.takes(plants[1]));
         assert_eq!(pick_plant(&plants, 1.0, 0.0, 0.5), None);
+    }
+
+    #[test]
+    fn a_stroke_at_the_farthest_cell_writes_a_file_that_reads() {
+        for far in [16_384.1, -16_384.1] {
+            let mut p = PlantPaint::default();
+            let mut stroke = PlantStroke::new(&p, Tool::Paint, 0);
+            assert!(stroke.dab(&mut p, Vec3::new(far, 0.0, 0.0), 0.3, 0.0, 1.0));
+            assert!(stroke.dab(&mut p, Vec3::new(0.0, 0.0, far), 0.3, 0.0, 1.0));
+            assert_eq!(PlantPaint::parse(&p.write()), Ok(p.clone()), "at {far}");
+        }
+    }
+
+    #[test]
+    fn a_full_file_says_so() {
+        let mut p = PlantPaint::default();
+        let mut stroke = PlantStroke::new(&p, Tool::Paint, 0);
+        stroke.dab(&mut p, Vec3::ZERO, 64.0, 0.0, 1.0);
+        assert!(!stroke.full);
+        stroke.dab(&mut p, Vec3::new(200.0, 0.0, 0.0), 64.0, 0.0, 1.0);
+        assert!(stroke.full);
+        assert_eq!(p.cells().count(), MAX_CELLS);
+        assert!(PlantPaint::parse(&p.write()).is_ok());
+    }
+
+    #[test]
+    fn the_cells_of_a_rectangle_are_those_painted_in_it() {
+        let mut p = PlantPaint::default();
+        let mut stroke = PlantStroke::new(&p, Tool::Paint, 0);
+        stroke.dab(&mut p, Vec3::ZERO, 1.0, 0.0, 1.0);
+        let all: Vec<(i32, i32)> = (p.cells().map(|c| (c.0, c.1)))
+            .filter(|&(x, z)| (-1..=2).contains(&x) && (0..=1).contains(&z))
+            .collect();
+        assert!(!all.is_empty());
+        assert_eq!(p.cells_in(-1..=2, 0..=1).collect::<Vec<_>>(), all);
     }
 
     #[test]

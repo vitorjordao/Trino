@@ -11,9 +11,10 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 use trino_asset_pipeline::paint::{Tool, instance_path, named_in};
 use trino_asset_pipeline::plant_paint::{
-    Local, PLANTS_SUFFIX, PlantPaint, PlantStroke, pick_plant,
+    Local, MAX_CELLS, MAX_OUT, PLANTS_SUFFIX, PlantPaint, PlantStroke, pick_plant,
 };
 use trino_asset_pipeline::products::{self, Kind, Request, SourceMeshes, Stages};
+use trino_scene::art::FoliageArea;
 use trino_scene::foliage::{FOLIAGE_DIR, FOLIAGE_SUFFIX, FoliageRules, Problem};
 use trino_scene::{DrawItem, Target};
 
@@ -183,16 +184,29 @@ fn hand(root: &Path, command: &str, args: &mut Vec<String>) -> Result<(String, V
     }
     let entity = entity.ok_or_else(|| USAGE.to_string())?;
     let item = lawn(&project, entity)?;
+    if item.from_prefab {
+        return Err(format!(
+            "`{entity}` is a prefab's lawn: its paint would change every instance of it. Paint \
+             a lawn the scene itself writes"
+        ));
+    }
     let way = way(&at.ok_or_else(|| format!("{command} needs --at"))?)?;
-    let (path, named) = hand_path(&project, item);
-    let mut paint = load(&project, &path)?.unwrap_or_default();
+    let file = hand_path(&project, item);
+    let mut paint = load(&project, &file.read)?.unwrap_or_default();
     let local = Local::new(&item.matrix);
     let y = item.matrix.transform_point(trino_core::Vec3::ZERO).y;
+    let mut warning = None;
     let said = if command == "take" {
         let radius = number(radius, "--radius", 0.5, (0.01, 8.0))?;
         let mut plants = plants(&project, item)?;
         let mut taken = 0;
         for (x, z) in way {
+            if paint.out_full() {
+                warning = Some(format!(
+                    "the file holds {MAX_OUT} plants out, the most it can: no more are taken"
+                ));
+                break;
+            }
             let Some((plant, r)) = pick_plant(&plants, x, z, radius) else {
                 continue;
             };
@@ -202,7 +216,8 @@ fn hand(root: &Path, command: &str, args: &mut Vec<String>) -> Result<(String, V
             }
         }
         if taken == 0 {
-            return Err(format!("no plant of `{entity}` within {radius} m of --at"));
+            return Err(warning
+                .unwrap_or_else(|| format!("no plant of `{entity}` within {radius} m of --at")));
         }
         format!("{taken} plant(s) taken out")
     } else {
@@ -232,8 +247,18 @@ fn hand(root: &Path, command: &str, args: &mut Vec<String>) -> Result<(String, V
             }
             from = (x, z);
         }
+        if stroke.full {
+            warning = Some(format!(
+                "the file holds {MAX_CELLS} painted cells, the most it can: the rest of the \
+                 stroke is left out"
+            ));
+        }
         if !changed {
-            return Err("the stroke changes nothing".into());
+            return Err(warning.unwrap_or_else(|| "the stroke changes nothing".into()));
+        }
+        if outside(item, &local, &way, y, radius) {
+            warning =
+                Some("--at is outside the lawn's area: no plant there reads this paint".into());
         }
         format!(
             "painted ({} cells, {} plants out)",
@@ -241,18 +266,51 @@ fn hand(root: &Path, command: &str, args: &mut Vec<String>) -> Result<(String, V
             paint.out.len()
         )
     };
+    // Nothing is written before the scene can name it.
+    let path = file.write;
+    let scene = match file.named {
+        true => None,
+        false => Some(named_scene(&project, item, &path)?),
+    };
     store(&project, &path, &paint)?;
-    if !named {
-        name_hand(&project, item, &path)?;
+    if let Some(text) = scene {
+        std::fs::write(&project.file, text)
+            .map_err(|e| format!("{}: {e}", project.file.display()))?;
     }
-    let text = format!("{entity}: {said}, {path}{PLANTS_SUFFIX}");
-    let value = json!({
+    let mut text = format!("{entity}: {said}, {path}{PLANTS_SUFFIX}");
+    let mut value = json!({
         "entity": entity,
         "file": format!("{path}{PLANTS_SUFFIX}"),
         "cells": paint.cells().count(),
         "out": paint.out.len(),
     });
+    if let Some(warning) = warning {
+        text = format!("{text}\nwarning: {warning}");
+        value["warning"] = json!(warning);
+    }
     Ok((text, value))
+}
+
+/// Whether no dab of the way reaches the lawn's area (a mesh area's is not
+/// asked).
+fn outside(item: &DrawItem, local: &Local, way: &[(f32, f32)], y: f32, radius: f32) -> bool {
+    let area = item.art.as_ref().and_then(|a| a.foliage.as_ref());
+    let half = match area.map(|f| &f.area) {
+        Some(FoliageArea::Box(size)) => (size[0] * 0.5, size[2] * 0.5),
+        Some(FoliageArea::Map { size, .. }) => (size[0] * 0.5, size[1] * 0.5),
+        _ => return false,
+    };
+    let r = local.length(radius);
+    // (A way's segments count: it may cross the area between its points.)
+    way.iter().enumerate().all(|(i, &(x, z))| {
+        let from = way[i.saturating_sub(1)];
+        (0..=64u16).all(|k| {
+            let t = f32::from(k) / 64.0;
+            let (a, b) = (from.0 + (x - from.0) * t, from.1 + (z - from.1) * t);
+            let p = local.point(trino_core::Vec3::new(a, y, b));
+            p.x.abs() > half.0 + r || p.z.abs() > half.1 + r
+        })
+    })
 }
 
 /// The entity `name` with `foliage`.
@@ -277,19 +335,41 @@ fn painted_path(item: &DrawItem) -> Option<&str> {
     item.art.as_ref()?.foliage.as_ref()?.paint.as_deref()
 }
 
-/// The paint file of a lawn, and whether the scene names it: its own, as the
-/// editor's brush picks it.
-fn hand_path(project: &Project, item: &DrawItem) -> (String, bool) {
-    if let Some(path) = painted_path(item) {
-        return (path.to_string(), true);
-    }
+/// The paint files of a lawn.
+struct HandFile {
+    /// The one it writes: its own, as the editor's brush picks it.
+    write: String,
+    /// The one its paint is read from: what the scene names, else `write`. A
+    /// duplicate starts from the file it shares.
+    read: String,
+    /// The scene names `write` already.
+    named: bool,
+}
+
+fn hand_path(project: &Project, item: &DrawItem) -> HandFile {
+    let named = painted_path(item);
     let wanted = format!("paint/{}/{}", project.name, item.name.replace('/', "."));
-    let taken = |p: &str| {
-        (project.resolved.items.iter()).any(|i| painted_path(i) == Some(p))
-            || named_in(&project.others, p)
-    };
+    let mut lawns: Vec<String> = (project.resolved.items.iter())
+        .filter(|i| !std::ptr::eq(*i, item))
+        .filter_map(painted_path)
+        .map(str::to_string)
+        .collect();
+    // (Lawns hidden on this platform name files too.)
+    project.scene.walk(|owner, e| {
+        if let Some(p) = e.foliage.as_ref().and_then(|f| f.paint.clone())
+            && *owner != item.owner[..]
+        {
+            lawns.push(p);
+        }
+    });
+    let taken = |p: &str| lawns.iter().any(|l| l == p) || named_in(&project.others, p);
     let exists = |p: &str| project.root.join(format!("{p}{PLANTS_SUFFIX}")).exists();
-    (instance_path(None, &wanted, taken, exists), false)
+    let write = instance_path(named, &wanted, taken, exists);
+    HandFile {
+        read: named.map_or_else(|| write.clone(), str::to_string),
+        named: named == Some(write.as_str()),
+        write,
+    }
 }
 
 fn load(project: &Project, path: &str) -> Result<Option<PlantPaint>, String> {
@@ -310,8 +390,8 @@ fn store(project: &Project, path: &str, paint: &PlantPaint) -> Result<(), String
     std::fs::write(&file, paint.write()).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Put `paint:` on the lawn, comments and layout kept.
-fn name_hand(project: &Project, item: &DrawItem, path: &str) -> Result<(), String> {
+/// The scene's text with `paint:` on the lawn, comments and layout kept.
+fn named_scene(project: &Project, item: &DrawItem, path: &str) -> Result<String, String> {
     let by_hand = |why: &str| {
         format!(
             "{why}: add `paint: Some(\"{path}\")` to the `foliage` of `{}` yourself",
@@ -330,8 +410,7 @@ fn name_hand(project: &Project, item: &DrawItem, path: &str) -> Result<(), Strin
     lawn.paint = Some(path.to_string());
     let disk = std::fs::read_to_string(&project.file)
         .map_err(|e| format!("{}: {e}", project.file.display()))?;
-    std::fs::write(&project.file, scene.to_ron_over(&disk))
-        .map_err(|e| format!("{}: {e}", project.file.display()))
+    Ok(scene.to_ron_over(&disk))
 }
 
 /// Where the lawn's plants stand now (world), as the PC draws them.
@@ -362,12 +441,11 @@ fn plants(project: &Project, item: &DrawItem) -> Result<Vec<trino_core::Vec3>, S
     if let Some(p) = made.problems.first() {
         return Err(p.message.clone());
     }
-    // (The blob of the lawn: the nth of its name.)
-    let nth = (project.resolved.items.iter())
-        .take_while(|i| !std::ptr::eq(*i, item))
-        .filter(|i| i.name == item.name && painted_like(i))
-        .count();
-    let name = products::gen_name(scene, Kind::Foliage, &format!("{}|{nth}", item.name));
+    let at = (project.resolved.items.iter())
+        .position(|i| std::ptr::eq(i, item))
+        .ok_or("no such lawn")?;
+    let identity = products::foliage_identity(&project.resolved.items, at);
+    let name = products::gen_name(scene, Kind::Foliage, &identity);
     let blob = made.blobs.iter().find(|b| b.name == name);
     let Some(blob) = blob else {
         return Err(format!("`{}` grows no plant", item.name));

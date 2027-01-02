@@ -1389,7 +1389,11 @@ pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal: Option<art::DecalDef>,
     /// The paint over its model, a `.tpnt` file without the extension (v18).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::art::paint_path"
+    )]
     pub paint: Option<String>,
     /// Masks computed at the bake, under the paint (v18).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

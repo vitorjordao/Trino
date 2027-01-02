@@ -242,8 +242,8 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
             } else if let Some([j1, w1]) = mesh.blend_raw(i).filter(|b| b[1] != 0) {
                 ([joint, j1, mesh.slot(i), 0], [0, w1, 0, 0])
             } else {
-                // (A mesh that never skins puts its flutter mask where the
-                // second skin has nothing: 0 none, else the mask plus one.)
+                // (A vertex that does not skin puts its flutter mask where
+                // the second skin has nothing: 0 none, else the mask plus one.)
                 let leaf = mesh.flutter(i).map_or(0, |f| f.min(254) + 1);
                 ([joint, joint, mesh.slot(i), 0], [leaf, 0, 0, 0])
             };

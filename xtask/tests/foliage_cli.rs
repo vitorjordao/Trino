@@ -137,4 +137,76 @@ fn a_lawn_is_painted_and_thinned_from_the_command_line() {
         assert!(!o.status.success(), "{args:?}");
     }
     assert_eq!(read("paint/yard/lawn.plants.ron"), whole);
+
+    // A second lawn with the same line (a duplicated entity) starts from what
+    // the file holds and paints one of its own.
+    let text = read(scene);
+    let copy = "        (name: \"copy\", transform: (pos: (12.0, 0.5, 0.0), rot: (0.0, 0.0, 0.0), \
+                scale: (1.0, 1.0, 1.0)), foliage: Some((rules: \"foliage/lawn\", \
+                area: Box((8.0, 2.0, 8.0)), paint: Some(\"paint/yard/lawn\")))),\n    ],\n)";
+    let at = text.rfind("    ],").expect("the entities end");
+    write(scene, &format!("{}{copy}\n", &text[..at]));
+    let o = xtask(
+        &dir,
+        &["foliage", "paint", scene, "copy", "--at", "12,-2", "--json"],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(json(&o)["file"], "paint/yard/copy.plants.ron");
+    assert_eq!(json(&o)["out"], 1, "it kept what the shared file holds");
+    assert!(json(&o)["warning"].is_null(), "{}", json(&o));
+    assert_eq!(read("paint/yard/lawn.plants.ron"), whole, "the original");
+    assert!(read(scene).contains("paint: Some(\"paint/yard/copy\")"));
+
+    // Outside the area nothing reads the paint, and the command says so.
+    let o = xtask(
+        &dir,
+        &["foliage", "paint", scene, "copy", "--at", "40,40", "--json"],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let said = json(&o)["warning"].as_str().unwrap_or_default().to_string();
+    assert!(said.contains("outside"), "{said}");
+
+    // A full file is named, not "no plant there".
+    let holes: String = (0..4096)
+        .map(|i| format!("(at: (100.0, 0.0, {i}.0), r: 0.1),"))
+        .collect();
+    write(
+        "paint/yard/lawn.plants.ron",
+        &format!("(version: 1, out: [{holes}])"),
+    );
+    let o = xtask(
+        &dir,
+        &["foliage", "take", scene, "lawn", "--at", "0,0", "--json"],
+    );
+    let said = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(!o.status.success() && said.contains("4096"), "{said}");
+
+    // A prefab's lawn would paint every instance: refused, nothing written.
+    std::fs::create_dir_all(dir.join("prefabs")).unwrap();
+    write(
+        "prefabs/bed.prefab.ron",
+        "(version: 13, root: (name: \"bed\", children: [(name: \"grass\", \
+         foliage: Some((rules: \"foliage/lawn\", area: Box((2.0, 2.0, 2.0)))))]))",
+    );
+    let text = read(scene);
+    let bed = "        (name: \"bed\", prefab: Some((path: \"prefabs/bed\"))),\n    ],\n)";
+    let at = text.rfind("    ],").expect("the entities end");
+    write(scene, &format!("{}{bed}\n", &text[..at]));
+    let scene_text = read(scene);
+    let o = xtask(
+        &dir,
+        &[
+            "foliage",
+            "paint",
+            scene,
+            "bed/bed/grass",
+            "--at",
+            "0,0",
+            "--json",
+        ],
+    );
+    let said = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(!o.status.success() && said.contains("prefab"), "{said}");
+    assert_eq!(read(scene), scene_text);
+    assert!(!dir.join("paint/yard/bed.bed.grass.plants.ron").exists());
 }

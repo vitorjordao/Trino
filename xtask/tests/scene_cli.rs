@@ -1120,6 +1120,30 @@ fn scene_export_names_the_blobs_of_its_plants() {
             && code.contains("cell: 255,"),
         "{code}"
     );
+    // A lawn that grows nothing keeps its list, empty: the game still builds.
+    write(
+        dir,
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "ground", model: Some((path: "models/ground"))),
+            (name: "lawn", foliage: Some((rules: "foliage/lawn", area: Box((6.0, 2.0, 6.0)), density: 0.0))),
+        ])"#,
+    );
+    let o = xtask(&[
+        "--project",
+        project,
+        "scene",
+        "export",
+        "scenes/yard.scene.ron",
+        "empty_gen.rs",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let code = std::fs::read_to_string(dir.join("empty_gen.rs")).unwrap();
+    assert!(
+        code.contains("pub static PLANTS: trino_core::foliage::PlantList")
+            && !code.contains("BlobId::from_path(\"scenes/yard/gen/foliage-"),
+        "{code}"
+    );
     // Without plants there is no list, and the module is as it was.
     let bare = r#"(version: 18, name: "yard", entities: [
         (name: "ground", model: Some((path: "models/ground"))),

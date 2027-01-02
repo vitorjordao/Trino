@@ -62,15 +62,13 @@ pub fn to_rust_graded(
     to_rust_of(scene, lib, &resolved, target)
 }
 
-/// The constant `PLANTS` of a scene whose plants are blobs (the PC's and the
-/// Web's), to append to its module: `names` is its areas' `TFOL` blobs, as
-/// the baked scene's `FOLI` chunk lists them, and `cell` the exterior room
-/// they grow in. A game draws them with `trino_core::foliage::draw_plants`.
-/// Empty without plants: the module is as it was.
+/// The constant `PLANTS` of a scene with lawns, to append to its module:
+/// `names` is its areas' `TFOL` blobs (the PC's and the Web's; none on a
+/// console or with every lawn bare), which the baked scene's `FOLI` chunk
+/// holds too (there in the areas' order, here by name: only the draw order
+/// differs), and `cell` the exterior room they grow in. A game draws them
+/// with `trino_core::foliage::draw_plants`.
 pub fn plants_rust(names: &[&str], cell: Option<u8>) -> String {
-    if names.is_empty() {
-        return String::new();
-    }
     let mut out = String::from(
         "\n/// The plants of the scene: `trino_core::foliage::draw_plants` after its nodes.\n\
          pub static PLANTS: trino_core::foliage::PlantList = trino_core::foliage::PlantList {\n    \

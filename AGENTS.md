@@ -3768,7 +3768,14 @@ cargo test --workspace
 - **`f32::clamp` and `Ord::clamp` assert `lo <= hi` in release builds too** (and panic on
   a NaN bound): a slider narrower than its knob crashed the UI draw. Where a bound comes
   from data or geometry, use `trino_core::math::clamp_or` / `clamp_or_i32` (the same
-  result when the bounds are in order).
+  result when the bounds are in order). On the N64 a runtime-bounded `f32::clamp` also links its
+  panic's float printing: ~27 KB of heap for one line of the old street (2027-01-02).
+- **A world's scale decides what the N64's RSP takes.** A textured edge deeper than 3 world units
+  is split, so the draw goes to the CPU: the old street at 1 m = 1 unit took 280 ms a frame, drawn at
+  1/4 (`old_street::DRAW_SCALE`: every length, fog and shadows too) 86. Also CPU: a material without a
+  texture on a mesh with UVs (give it a white one) and UVs past 32 repeats.
+- **The N64's memo reuses a textured command only unmoved**, so a moving camera rebuilds every
+  textured RSP draw. The RSP's draws of a batch are ordered by texture, not in the game's order.
 - **A float loop counter stops counting past 2^24** (`c += 1.0 == c`): clip events and
   root motion looped forever on a tiny clip duration. Count cycles in integers.
 - **Size products from a header wrap on the consoles' 32-bit `usize`** (and wasm32's):

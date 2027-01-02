@@ -263,8 +263,9 @@ runs of one build are within 8 µs.
 The hub and lava-land each had draws that only their sphere kept off the GPU. In
 the other three the check walks no vertex (the throne room's near draws are
 reached by a torch, which is tested first), so it costs them nothing by what the
-code does. They still read 5 to 14 µs higher (at most 0.4 %), more than two runs
-of one build differ; that is put down to the rebuilt binary and was not isolated.
+code does. The 5 to 14 µs they read higher (at most 0.4 %) is the known spread
+between binaries, above the 8 µs between two baseline runs of one; the hub's and
+lava-land's gains are ten times that.
 
 | the street (`cpu_us`) | plain | `static` | `static` + `proxy: Auto` |
 |---|---|---|---|

@@ -153,6 +153,12 @@ A thicker leaf only moves the numbers of one map (8 cm still leaks at 40 m).
   included: indoors behind a shut door the street is neither, and who walks there
   would fall.
 
+## Cost
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): the old street with every cell drawn
+(portal culling off) takes 0.6 ms more at the street camera and 0.2 ms at the open door, at Medium.
+
 ## Consequences
 
 - A scene from before bakes the same bytes and draws the same pixels.

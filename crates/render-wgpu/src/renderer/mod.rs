@@ -1705,6 +1705,17 @@ fn writes_depth(surfaces: &[SurfaceEntry], slot: u16) -> bool {
         .is_some_and(|p| p.writes_depth() && p.depth_mm > 0)
 }
 
+/// How the pipelines of surface slot `slot` read its height: a surface
+/// without a parallax has none of the march in its shader.
+fn relief_of(surfaces: &[SurfaceEntry], slot: u16) -> surface::Relief {
+    use surface::Relief;
+    match surface_of(surfaces, slot).and_then(|s| s.set.parallax) {
+        Some(p) if p.depth_mm > 0 && p.writes_depth() => Relief::Depth,
+        Some(p) if p.depth_mm > 0 => Relief::March,
+        _ => Relief::Flat,
+    }
+}
+
 /// A draw's surface, where it shades with one.
 #[derive(Clone, Copy)]
 struct SurfaceDraw {
@@ -4193,10 +4204,20 @@ impl PcRenderer {
         self.replay_asked();
     }
 
-    /// Whether a surface seen so far writes the depth it shows.
-    fn any_writes_depth(&self) -> bool {
-        (0..self.surfaces.len())
-            .any(|i| writes_depth(&self.surfaces, trino_core::LayersId::of_surface(i).0))
+    /// Which pipelines the surfaces seen so far take, by [`surface::Relief`]:
+    /// the flat ones always, the march's once one has a parallax, the depth
+    /// ones once one writes it. (A depth surface takes the march's too, while
+    /// its own are on their way.)
+    fn reliefs_seen(&self) -> [bool; 3] {
+        let mut seen = [true, false, false];
+        for i in 0..self.surfaces.len() {
+            match relief_of(&self.surfaces, trino_core::LayersId::of_surface(i).0) {
+                surface::Relief::Flat => {}
+                surface::Relief::March => seen[1] = true,
+                surface::Relief::Depth => seen = [true; 3],
+            }
+        }
+        seen
     }
 
     /// Queue again everything that was asked, for what could not be planned
@@ -4230,7 +4251,7 @@ impl PcRenderer {
         behind: Option<Option<wgpu::TextureFormat>>,
     ) -> trino_core::PrecompileStatus {
         let request = &trino_core::PrecompileRequest {
-            surfaces: request.surfaces || self.data_maps || self.any_writes_depth(),
+            surfaces: request.surfaces || self.data_maps || self.reliefs_seen()[1],
             ..*request
         };
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
@@ -4807,8 +4828,8 @@ impl PcRenderer {
             let terms = light.map(|l| linear::Terms::asked(&l));
             let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
             let blends = linear_blend.is_some_and(|b| b.scene);
-            let deep = self.any_writes_depth();
-            for v in surface::Variant::all().filter(|v| deep || !v.depth) {
+            let seen = self.reliefs_seen();
+            for v in surface::Variant::all().filter(|v| seen[v.relief as usize]) {
                 // (A frame that draws no marked lamp is without them.)
                 let wanted = match v.linear {
                     None => true,
@@ -5234,49 +5255,66 @@ impl PcRenderer {
     /// The pipelines the draws with maps among `segments` take, in a pass of
     /// this format and sample count (`blend`: into linear light, `blend.rs`).
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
-        // The base tier's and the linear tier's, without and with depth.
-        let mut needed = [[false; 2]; 2];
-        let deep = |slot| writes_depth(&self.surfaces, slot);
+        use surface::Relief;
+        // The base tier's and the linear tier's, by relief.
+        let mut needed = [[false; 3]; 2];
+        let relief = |slot| relief_of(&self.surfaces, slot);
         for s in segments {
             match s {
                 Segment::Tris { kind, texture, .. } => {
                     if let Some(t) = texture.filter(|t| t.has_maps())
                         && let Some(linear) = kind.per_pixel()
                     {
-                        needed[linear as usize][deep(t.layers) as usize] = true;
+                        needed[linear as usize][relief(t.layers) as usize] = true;
                     }
                 }
                 Segment::Meshes { first, count, .. } => {
                     if let Some(g) = &self.gpu {
-                        g.any_surface(*first..first + count, &deep, &mut needed);
+                        g.any_surface(*first..first + count, &relief, &mut needed);
                     }
                 }
                 _ => {}
             }
         }
         let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.shadowed));
-        let variant = |tier: usize, depth| surface::Variant {
+        let variant = |tier: usize, relief| surface::Variant {
             linear: rung.filter(|_| tier == 1),
             blend,
             hdr,
             ms,
-            depth,
+            relief,
         };
-        // A depth pipeline a warm-up is still bringing is not waited for (a
-        // scene shows its surfaces only as it draws them, after the warm-up
-        // was asked): those draws go without the written depth until it is
-        // there.
+        // A depth or march pipeline a warm-up is still bringing is not waited
+        // for (a scene shows its surfaces only as it draws them, after the
+        // warm-up was asked): those draws go without the written depth, or
+        // flat, until it is there. Where a warm-up was asked to block, a
+        // march is waited for: its first frame shows the relief.
+        let blocking = trino_core::PrecompileMode::Blocking;
+        let blocking = self.asked.iter().any(|a| a.mode == blocking);
         for (tier, needed) in needed.iter_mut().enumerate() {
-            if needed[1] && self.surface_coming(variant(tier, true)) {
-                *needed = [true, false];
+            let coming = |r| self.surface_coming(variant(tier, r));
+            let depth = Relief::Depth as usize;
+            if needed[depth] && coming(Relief::Depth) {
+                needed[depth] = false;
+                let next = if coming(Relief::March) {
+                    Relief::Flat
+                } else {
+                    Relief::March
+                };
+                needed[next as usize] = true;
+            }
+            let march = Relief::March as usize;
+            if needed[march] && !blocking && coming(Relief::March) {
+                needed[march] = false;
+                needed[Relief::Flat as usize] = true;
             }
         }
-        for i in 0..4 {
-            let (tier, depth) = (i / 2, i % 2 == 1);
-            if !needed[tier][i % 2] {
+        for i in 0..6 {
+            let (tier, relief) = (i / 3, Relief::ALL[i % 3]);
+            if !needed[tier][i % 3] {
                 continue;
             }
-            let v = variant(tier, depth);
+            let v = variant(tier, relief);
             self.warm_wait(precompile::JobKind::Surface(v));
             self.ensure_surface_gpu(tier == 1);
             let _pipes = pipes::scope(&self.pipe_entry);
@@ -10268,13 +10306,13 @@ impl PcRenderer {
         let toon_linear =
             (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.shadowed))?, &g.bg)));
         // The draws with maps, in the base tier and in the linear one.
-        let maps = |linear, depth| {
+        let maps = |linear, relief| {
             self.surface_gpu.as_ref()?.pipes(surface::Variant {
                 linear,
                 blend: linear_target.is_some(),
                 hdr,
                 ms: ms.is_some(),
-                depth,
+                relief,
             })
         };
         let rung = self
@@ -10282,11 +10320,14 @@ impl PcRenderer {
             .as_ref()
             .map(|g| Some((g.terms, g.shadowed)));
         let maps = [
-            [maps(None, false), maps(None, true)],
-            [false, true].map(|depth| rung.and_then(|r| maps(r, depth))),
+            surface::Relief::ALL.map(|relief| maps(None, relief)),
+            surface::Relief::ALL.map(|relief| rung.and_then(|r| maps(r, relief))),
         ];
-        // (A depth pipeline on its way: `ensure_surface`.)
-        let maps = maps.map(|[flat, deep]| [flat, deep.or(flat)]);
+        // (A march or depth pipeline on its way: `ensure_surface`.)
+        let maps = maps.map(|[flat, march, deep]| {
+            let march = march.or(flat);
+            [flat, march, deep.or(march)]
+        });
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -10441,9 +10482,10 @@ impl PcRenderer {
                         _ if let Some(linear) = (kind.per_pixel())
                             .filter(|_| texture.is_some_and(|t| t.has_maps())) =>
                         {
-                            let deep =
-                                texture.is_some_and(|t| writes_depth(&self.surfaces, t.layers));
-                            let Some(p) = maps[linear as usize][deep as usize] else {
+                            let relief = texture.map_or(surface::Relief::Flat, |t| {
+                                relief_of(&self.surfaces, t.layers)
+                            });
+                            let Some(p) = maps[linear as usize][relief as usize] else {
                                 continue;
                             };
                             match (kind.linear_block(), &self.linear_gpu) {
@@ -10454,7 +10496,7 @@ impl PcRenderer {
                                 _ => pass.set_bind_group(2, &self.lights_bg, &[]),
                             }
                             let slot = kind.surface_slot();
-                            let kind = 2 * linear as u8 + deep as u8;
+                            let kind = 3 * linear as u8 + relief as u8;
                             (p.tri.get(slot), 200 + 5 * kind + slot as u8)
                         }
                         TriKind::Lit => {
@@ -10584,7 +10626,7 @@ impl PcRenderer {
                             toon_base,
                             toon_linear,
                             maps,
-                            &|slot| writes_depth(&self.surfaces, slot),
+                            &|slot| relief_of(&self.surfaces, slot),
                         );
                     }
                 }
@@ -11982,11 +12024,13 @@ impl Renderer for PcRenderer {
                     layers: layers.0,
                 });
                 self.surface_slots.insert(set, i as u16);
-                // The first surface that writes depth: its pipelines were in
-                // no warm-up asked before it was seen. (Of layers alone, it
-                // brought no texture of numbers to ask them either.)
-                let deep = |j| writes_depth(&self.surfaces, LayersId::of_surface(j).0);
-                if deep(i) && !(0..i).any(deep) {
+                // The first surface that marches, or that writes depth: those
+                // pipelines were in no warm-up asked before it was seen. (Of
+                // layers alone, it brought no texture of numbers to ask them
+                // either.)
+                let relief = |j| relief_of(&self.surfaces, LayersId::of_surface(j).0);
+                let new = relief(i);
+                if new != surface::Relief::Flat && !(0..i).any(|j| relief(j) == new) {
                     self.ask_surfaces();
                 }
                 i

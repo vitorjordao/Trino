@@ -4471,6 +4471,10 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A shader pays for all it links, taken or not** (ADR 0122, #381): the parallax march behind a
+  uniform branch took every mapped surface from 1330 to 4474 instructions and a wave per SIMD
+  (2 ms of an iGPU's frame). What a surface doesn't use goes in another variant
+  (`surface::Relief`); compare `RADV_DEBUG=shaderstats` of a scene that doesn't use a feature.
 - **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
   can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
   parallax depth variants). Draw without the feature while the job is still to come, and test

@@ -1690,4 +1690,14 @@ fn a_long_mark_over_a_marched_wall_is_cut_by_its_repeats() {
     let least = mesh.uv2.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
     let most = mesh.uv2.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
     assert!((least + 18.5).abs() < 1e-3 && (most - 19.5).abs() < 1e-3);
+    // Over more than 240 repeats a triangle is not cut: the mark lies flat.
+    write(
+        dir.path(),
+        "assets/shared/long.prim.ron",
+        "(version: 1, shape: Box(size: (600.0, 3.0, 0.2)))",
+    );
+    let mark = decal("mark", [0.0, 1.5, 0.0], [0.0, 0.0], [590.0, 1.0, 0.6], "");
+    let m = made(dir.path(), &format!("{wall}{mark}"));
+    assert_eq!((said(&m), warned(&m).len()), (vec![], 1));
+    assert!(m.out.nodes[0].surface.is_none());
 }

@@ -509,21 +509,58 @@ fn a_folder_made_after_the_start_is_watched() {
 
 /// A watch that ends takes its rebake with it: what was being baked is
 /// finished and recorded, nothing else is begun (the editor closing a project
-/// left a whole bake running, and a test's removed folder came back).
+/// left a whole bake running, and a test's removed folder came back). Nor is a
+/// scene written, with products to make (a wall with a mark) or without.
 #[test]
 fn a_watch_that_ends_stops_its_rebake() {
     use trino_asset_pipeline::{BakeMode, bake_recorded};
     let dir = tempfile::tempdir().unwrap();
     let assets = dir.path().join("assets");
     let out = dir.path().join("out");
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "assets/shared/wall.prim.ron",
+        "(version: 1, shape: Box(size: (4.0, 3.0, 0.2)))",
+    );
+    write("assets/materials/mark.material.ron", "(version: 1)");
+    let mark = "(name: \"mark\", static: true, transform: (pos: (0.0, 0.0, 0.1), \
+        rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+        decal: Some((material: \"materials/mark\", size: (0.5, 0.5, 0.6)))),";
+    // The scenes, with the wall at `x`.
+    let scenes = |x: f32| {
+        let wall = format!(
+            "transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+             scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/wall\"))),"
+        );
+        // (`plain` has nothing static: no product unit to stop at.)
+        for (name, fixed, more) in [("plain", "", ""), ("marked", "static: true, ", mark)] {
+            let wall = format!("(name: \"wall\", {fixed}{wall}");
+            write(
+                &format!("scenes/{name}.scene.ron"),
+                &format!("(version: 18, name: \"{name}\", entities: [{wall}{more}])"),
+            );
+        }
+    };
+    let mut manifest = String::from(
+        "version = 1\n[models.wall]\nfile = \"wall.prim.ron\"\n\
+         [scenes.plain]\nfile = \"scenes/plain.scene.ron\"\n\
+         [scenes.marked]\nfile = \"scenes/marked.scene.ron\"\n",
+    );
+    // The model and the scenes are baked first: a stopped bake could not
+    // write a scene whose model it never made.
+    scenes(0.0);
+    write("assets/manifest.toml", &manifest);
+    bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed).unwrap();
     // More than every worker can have in hand at once.
     let count = 4 * std::thread::available_parallelism().map_or(4, |n| n.get());
-    let mut manifest = String::from("version = 1\n");
     for i in 0..count {
         write_noise(&assets.join(format!("shared/sprites/{i}.png")), i as u32);
         manifest += &format!("[sprites.s{i}]\nfile = \"sprites/{i}.png\"\n");
     }
-    std::fs::create_dir_all(&out).unwrap();
     let (tx, rx) = mpsc::channel();
     let guard = match watch(assets.clone(), Platform::Pc, out.clone(), move |ids| {
         let _ = tx.send(ids);
@@ -534,6 +571,7 @@ fn a_watch_that_ends_stops_its_rebake() {
             return;
         }
     };
+    scenes(0.1);
     std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
     let baked = || {
         let files = std::fs::read_dir(&out).unwrap().flatten();
@@ -548,13 +586,31 @@ fn a_watch_that_ends_stops_its_rebake() {
     drop(guard);
     // This one takes its turn after the stopped bake has let the folder go.
     let rest = bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed).unwrap();
+    let left = rest.rebaked.iter().filter(|u| u.starts_with("sprites/"));
+    let left = left.count();
     assert!(
-        !rest.rebaked.is_empty() && rest.rebaked.len() < count,
-        "{} of {count} were left to bake",
-        rest.rebaked.len()
+        left > 0 && left < count,
+        "{left} of {count} were left to bake"
     );
-    assert_eq!(rest.entries.len(), count);
+    let sprites = rest.entries.iter().filter(|e| e.kind == "sprite");
+    assert_eq!(sprites.count(), count);
     assert_eq!(rx.try_recv().ok(), None, "a stopped rebake reports nothing");
+    // The stopped bake wrote no scene: this one did, as a clean bake does.
+    let scenes: Vec<_> = rest.entries.iter().filter(|e| e.format == "TSCN").collect();
+    assert_eq!(scenes.len(), 2);
+    for e in &scenes {
+        assert!(e.changed, "the stopped bake wrote `{}`", e.logical);
+    }
+    let clean = dir.path().join("clean");
+    let whole = bake_recorded(&assets, Platform::Pc, &clean, 2, BakeMode::Changed).unwrap();
+    let products: Vec<_> = (whole.entries.iter())
+        .filter(|e| e.logical.starts_with("scenes/"))
+        .collect();
+    assert!(products.len() > 2, "the mark made no product");
+    for e in products {
+        let read = |from: &std::path::Path| std::fs::read(from.join(&e.file)).unwrap();
+        assert_eq!(read(&out), read(&clean), "{}", e.logical);
+    }
 }
 
 /// A 128 x 128 picture with no order in it: its formats take their time.

@@ -36,8 +36,11 @@ pub use sim::{DOOR_DELAY, MAX_SOLIDS, Sim, Walls, ground, leaf_solid};
 #[cfg(feature = "draw")]
 use street::code;
 
-/// The street scene's assets.
-pub const STREET_GROUP: &str = "old_street";
+/// The groups the street's scene asks for (`requires`): its models and textures and
+/// the marks on its walls. A texture whose group is not loaded draws white, so the
+/// game loads every one.
+#[cfg(feature = "draw")]
+pub const REQUIRES: &[GroupId] = street::code::REQUIRES;
 /// The tag of house A's door leaves (`leaf:<portal name>`, ADR 0133).
 const LEAF_TAG: &str = "leaf:doorway";
 /// The node that is the house's room cell.
@@ -255,7 +258,10 @@ impl OldStreetGame {
     /// whether the door is covered. Presentation: nothing here is hashed.
     #[cfg(feature = "draw")]
     fn stream(&mut self, platform: &mut dyn Platform) {
-        let ready = platform.load_group(GroupId::from_name(STREET_GROUP)) == LoadState::Ready;
+        let mut ready = true;
+        for &group in REQUIRES {
+            ready &= platform.load_group(group) == LoadState::Ready;
+        }
         if self.view.is_none() && ready {
             self.view = Some(View::new());
         }

@@ -88,6 +88,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
   `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
   change.
+- **A model's collision mesh follows its model** (consoles,
+  [ADR 0035](docs/adr/0035-physics-2.md)). `collision/<name>` is baked only where the model is
+  (its `platforms`), and on the N64 and the 3DS it rides the model's asset groups: a grouped
+  model's is read with `Platform::group_blob` once the group is loaded, and `Platform::blob`
+  finds only a boot model's. A scene whose mesh collider is on a platform the model is not
+  baked for is now a `scene check` error.
 
 ### Changed
 
@@ -336,6 +342,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
+  GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
+  the layers: joints hide behind stones, and at the Ultra preset the stones shade them. It fades with the
+  distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
+  `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
+  preset: one shift; High: the march; consoles draw the surface flat.
 - **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
@@ -347,9 +359,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
   [docs/OLD_STREET.md](docs/OLD_STREET.md), "Walk it".
+- **An impostor takes a material** (GitHub #376, ADR 0132 §7): `material` and `materials` in an
+  `*.impostor.ron`, `--material` on `cargo xtask impostor new`. A material edited, moved to another submesh
+  or naming a texture no `[sprites.*]` declares is told.
+- **A `Surface maps` row on the graphics page** (GitHub #365): `GraphicsOptions` has one more row on the PC
+  and the Web, so its panel is a line taller there. The consoles' page is as it was.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
-  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the
+  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short, and
+  holds the kit's `texel_density` (by the PC's pictures: a run without `pc` says it was not) and `trims`; the
   editor's Kit tab snaps parts by socket. In a scene, `run` lays a wall along a path and `loosen` takes parts
   off the ruler by a seed. `kits/old_town.kit.ron` is an original kit of 18 parts (CC0).
 - **Trim sheets** ([ADR 0125](docs/adr/0125-trim-sheets.md), GitHub #369): `assets/trims/<layout>.trim.ron`
@@ -359,11 +377,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Texel density and a texture budget** ([ADR 0120](docs/adr/0120-texel-density.md), GitHub #363): `[art]` in
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
-  texture with its mip levels.
+  texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
+  target to those asset groups' models (the engine's own holds the old street alone).
+- **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
+  grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
+  [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.
 - **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
   [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
   and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`
-  lays one on a scene's path, which `cargo xtask scene path` prints).
+  lays one on a scene's path, which `cargo xtask scene path` prints). `blender arch-smoke` holds two
+  aged pieces to `kit check`, and the engine's tests read its exports (own normals, baked normal maps).
 - **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
   `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
   with no display, and View › Surface view in the editor with the value under the pointer. A game that
@@ -389,6 +412,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the PC and the Web), blended across a doorway. The scene player opens doors by nearness and by
   A, once their rooms' asset groups are loaded, the editor previews them open and wraps a selection in a cell, `scene check` refuses rooms
   that leave a gap at their doorway, and `assets check` budgets a street one house at a time.
+- **Wind and foliage rules** (issue #374, [ADR 0130](docs/adr/0130-foliage.md)).
+  `Renderer::set_wind` and `set_sway` make plants lean and shake on the PC and the Web;
+  elsewhere they do nothing. `Caps` has a new field, `wind_sway`: code that builds a `Caps`
+  from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
+  file over a box, a mesh or a density map: the PC and the Web draw them instanced and
+  thin them with distance (the quality presets have a new `foliage_density`), the consoles
+  get merged patches. `Caps` also has `max_foliage_tris`.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

@@ -10,6 +10,15 @@ version = 1
 [assets]
 licenses = ["CC0-1.0", "Apache-2.0"]
 
+# ---- the old street's pixels per meter (ADR 0120 §8) ----
+# Pixels per meter, taken from the old street: its repeating
+# textures are 1024 px (3DS 256, N64 64) over 2 to 3 m. It holds the street's
+# models alone: the older examples' 32 px tiles were not made for it.
+[art]
+texel_density = { pc = 430, n3ds = 104, n64 = 26 }
+groups = ["old_street"]
+tolerance = 0.25
+
 [sprites.player]
 file = "sprites/player.png"
 formats = { n64 = "CI4" }
@@ -636,6 +645,61 @@ groups = ["selftest_level2"]
 [sounds.selftest_level]
 file = "sounds/beep.wav"
 groups = ["selftest_level2"]
+
+# ---- plants (issue #374, ADR 0130) ----
+# The engine's original foliage, made by tools/blender/foliage_models.py.
+# Flat vertex colors, open leaves of a few triangles (drawn double-sided),
+# roots at the origin. In their own group and on the PC and Web only: nothing
+# loads them at boot, and no console bake changes.
+[groups.foliage]
+
+[models.foliage_grass]
+file = "models/foliage/grass.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "eight open blades" }
+
+[models.foliage_grass.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_fern]
+file = "models/foliage/fern.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders"], reason = "open leaflets on arched fronds" }
+
+[models.foliage_fern.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_ivy]
+file = "models/foliage/ivy.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaves lying flat" }
+
+[models.foliage_ivy.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_bush]
+file = "models/foliage/bush.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaf cards over a closed core" }
+
+[models.foliage_bush.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
 
 # ---- scenes (editor scenes baked to TSCN, loaded at runtime) ----
 
@@ -1873,7 +1937,10 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# A roof's tiles are at 335 px/m, as its texture has the courses the geometry models (12
+# over 3 m); its boards and timbers at 445 to 510.
 [models.street_roof_a]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_a.glb"
 mirror_x = true
 submeshes = true
@@ -1883,7 +1950,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_b]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_b.glb"
 mirror_x = true
 submeshes = true
@@ -1904,7 +1973,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_verge_a]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_verge_a.glb"
 mirror_x = true
 submeshes = true
@@ -1915,7 +1986,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_verge_b]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_verge_b.glb"
 mirror_x = true
 submeshes = true
@@ -2185,6 +2258,15 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# What a walker stands on: 2 m a step, drawn nowhere. A model of its own, on every platform,
+# because the ground that is drawn is not baked for the consoles.
+[models.street_walk]
+file = "models/old_street/street_walk.glb"
+mirror_x = true
+collision = "visual"
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "a strip a step wide, open at its edges, its steps' rows apart" }
+
 [models.street_cobbles]
 file = "models/old_street/street_cobbles.glb"
 mirror_x = true
@@ -2195,7 +2277,9 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
+# The hills, seen from 40 m and more.
 [models.street_far]
+texel_density = { pc = 255 }
 file = "models/old_street/street_far.glb"
 mirror_x = true
 submeshes = true

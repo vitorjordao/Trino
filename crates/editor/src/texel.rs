@@ -121,6 +121,21 @@ impl TexelCache {
         read
     }
 
+    /// What the `density` view holds surfaces to on `platform`: the
+    /// project's `[art]` target and tolerance, else the core's defaults.
+    pub fn target(&mut self, assets: &Path, generation: u64, platform: Platform) -> (f32, f32) {
+        self.art(assets, generation);
+        let (default, tolerance) = trino_core::debug_view::DEFAULT_DENSITY;
+        let art = (self.art.as_ref())
+            .and_then(|(_, art)| art.as_ref())
+            .and_then(|a| a.manifest.art.as_ref());
+        let target = art.and_then(|a| a.texel_density.as_ref()?.get(platform));
+        match target {
+            Some(target) => (target, art.map_or(tolerance, |a| a.tolerance())),
+            None => (default, tolerance),
+        }
+    }
+
     /// The reading of the entity asked about. A small scene's is made now; a
     /// large one's on a thread once the scene stops changing, the one before
     /// staying meanwhile. Empty without a target in the project or a textured
@@ -309,6 +324,21 @@ mod tests {
             })
             .collect();
         scene
+    }
+
+    #[test]
+    fn the_density_view_takes_the_projects_target_for_the_look() {
+        let tmp = tempfile::tempdir().unwrap();
+        project(tmp.path());
+        let mut cache = TexelCache::default();
+        let of = |cache: &mut TexelCache, p| cache.target(tmp.path(), 1, p);
+        assert_eq!(of(&mut cache, Platform::N64), (32.0, 0.25));
+        // A platform the project names no target for, and a project with no
+        // `[art]` at all, take the core's.
+        let default = trino_core::debug_view::DEFAULT_DENSITY;
+        assert_eq!(of(&mut cache, Platform::Pc), default);
+        std::fs::write(tmp.path().join("manifest.toml"), "version = 1\n").unwrap();
+        assert_eq!(cache.target(tmp.path(), 2, Platform::N64), default);
     }
 
     #[test]

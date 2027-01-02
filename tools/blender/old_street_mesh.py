@@ -13,7 +13,7 @@ import math
 # Metres one repeat of a material's texture covers. They divide the 3 m cell, so a texture
 # goes on from a part into its neighbour.
 TILE = {
-    "stone": 3.0, "plaster": 3.0, "brick": 1.8, "cobbles": 2.0, "tiles": 3.0, "planks": 2.0,
+    "stone": 3.0, "plaster": 3.0, "brick": 2.25, "cobbles": 2.0, "tiles": 3.0, "planks": 2.0,
     "timber": 1.0, "dressed": 3.0, "grass": 2.0, "dirt": 1.5, "leaf": 1.0, "glass": 1.0,
     "iron": 1.0, "sky": 1.0, "low_flat": 1.0,
 }

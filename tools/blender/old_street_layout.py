@@ -214,8 +214,27 @@ def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None
                 if flip:
                     q.reverse()
                 pts = [P[k] for k in q]
-                uv = [(p[0] / 2.0, p[1] / 2.0) for p in pts]
+                uv = [(p[0] / 1.4, p[1] / 1.4) for p in pts]
                 m.face(pts, "grass", uv, [C[k][0] + C[k][1] for k in q], out=(0, 0, 1))
+    return m
+
+
+def walk_ground(name="street_walk", s0=-14.0, s1=43.0):
+    """What a walker stands on (issue #370): the cobbles and the ground beside them, about 2 m
+    a step, the collision of `street_walk`."""
+    m = Mesh(name)
+    ss = sorted(set(steps(s0, s1, round((s1 - s0) / 2.0))
+                    + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
+    ds = [-8.4, -5.6, -3.22, -3.20, -2.25, 0.0, 2.25, 5.4, 8.4]
+
+    def point(s, d):
+        x, y = at(s, d)
+        if abs(d) <= ROAD:
+            return (x, y, road(s, d))
+        z = ground(s, d)
+        floor_ = inside_house(x, y)
+        return (x, y, z if floor_ is None else min(z, floor_ - 0.45))
+    m.sheet(ss, ds, point, "grass", flip=True)
     return m
 
 
@@ -602,7 +621,7 @@ STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0)
 
 def worlds():
     """Every mesh that is not a part of the kit: name -> how it is made."""
-    out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky,
+    out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky, "street_walk": walk_ground,
            "street_far_low": lambda: far_land("street_far_low", 40.0, 160.0, 16.0)}
     for i, (a, b) in enumerate(STRETCHES):
         out[f"street_low_{i}"] = lambda i=i, a=a, b=b: light_street(i, a, b)

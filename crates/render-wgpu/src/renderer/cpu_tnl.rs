@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use super::sway::{self, Sway};
 use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
@@ -88,6 +89,8 @@ pub struct CpuJob {
     pub whole: bool,
     /// The swell a liquid's vertices ride.
     pub swell: Option<trino_core::water::WaveSet>,
+    /// The wind that moves its vertices.
+    pub sway: Option<Sway>,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
     /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
@@ -349,7 +352,9 @@ fn run_job(
         }
         return stats;
     }
-    // Stretched or mirrored: from here on a still mesh in the world.
+    // Stretched or mirrored: from here on a still mesh in the world. (What
+    // sways keeps the root its own matrix gives it.)
+    let root = sway::root_of(&job.matrix);
     let mut job = *job;
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
@@ -367,9 +372,11 @@ fn run_job(
         mesh
     };
     let job = &job;
-    let mesh = match &job.swell {
-        Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
-        None => mesh,
+    // (A liquid never sways, so one buffer does for both.)
+    let mesh = match (&job.swell, &job.sway) {
+        (Some(waves), _) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
+        (None, Some(sway)) => sway.mesh(mesh, &job.matrix, root, &mut scratch.lifted),
+        (None, None) => mesh,
     };
     let mut ctx = &ctxs[job.ctx as usize];
     // A multiply draw fades to white in the fog, by its alpha (the linear
@@ -1011,6 +1018,7 @@ mod tests {
                     painted: false,
                     whole: false,
                     swell: None,
+                    sway: None,
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
@@ -1059,6 +1067,7 @@ mod tests {
             painted: false,
             whole: false,
             swell: None,
+            sway: None,
             offset: [0, 0],
             back_faces: false,
             cutoff: None,

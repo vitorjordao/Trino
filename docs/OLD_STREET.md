@@ -41,8 +41,8 @@ magick row_3ds.png row_n64.png -append -strip -quality 88 $M/consoles.jpg
 The pictures and the goldens are blessed once per wave of the epic, by whoever merges it
 ([ADR 0118](adr/0118-old-street.md) §6).
 
-`TRINO_SCENE=scenes/old-street.scene.ron` does not show the street today: the scene player uploads the
-boot assets and never asks for the groups of the scene's `requires` (read in the code, 2027-01-01).
+`TRINO_SCENE=scenes/old-street.scene.ron` plays the scene: the scene player loads the groups of the
+scene's `requires`.
 
 ## Walk it
 
@@ -141,6 +141,9 @@ The two tiers of each console draw the same models.
 
 ## Numbers
 
+The scene as it was first built, the baseline; what each step of the work changed is under
+"What each step cost".
+
 Draw calls and triangles are what `old_street_shots` counts at each camera (`pictures`, `draws.md`); "asked" is
 the number of draws the scene makes before culling.
 
@@ -193,19 +196,19 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 
 ### Against the budgets of #361
 
-| | Budget | Measured | |
-|---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 |
-| PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) |
-| PC texture memory | 128 MiB | 5.8 MiB | met |
-| PC largest texture | 1024² | 1024² | met |
-| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene |
-| 3DS frame | 33 ms | not measured | open: no host, no emulator here |
-| 3DS draws | 60 | 47 | met |
-| 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 |
-| N64 draws | 60 | 47 | met |
-| N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met |
+| | Budget | Measured at the start | | Now, High at 1080p (below) |
+|---|---|---|---|---|
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 |
+| PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) |
+| PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met |
+| PC largest texture | 1024² | 1024² | met | 1024², met |
+| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | not measured |
+| 3DS frame | 33 ms | not measured | open: no host, no emulator here | not measured |
+| 3DS draws | 60 | 47 | met | 45, met |
+| 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again |
+| N64 draws | 60 | 47 | met | 45, met |
+| N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged |
 
 What the file costs:
 
@@ -219,6 +222,82 @@ What the file costs:
 The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
 (`assets report --platform n64 --tier base`). It does not draw it in time, with or without the
 Expansion Pak: see below.
+
+## What each step cost
+
+One run, alone on the machine (`trun --bench`), High at 1920x1080 on the Radeon integrated GPU
+(RADV RENOIR): the content of each step of the work, on today's engine, the steps alternated in
+each of 5 rounds, each round's median of 16 frames. A GPU time is the mean over the rounds of that
+median; the CPU's is the draw calls' recording. The door is open at `threshold` and `inside`. The
+GPU's clock moved by itself (0.7 to 1.9 GHz as read once a round), so differences under about
+1 ms say little.
+
+| `street` | draws | triangles | textures MiB | CPU ms | GPU ms, mean (min to max) | scene | sun map | AO | bloom + composite |
+|---|---|---|---|---|---|---|---|---|---|
+| before (9fc8bc68) | 270 | 433,001 | 5.8 | 7.3 | 20.6 (20.5 to 20.7) | 13.2 | 1.9 | 3.7 | 1.7 |
+| + surface maps (#365) | 270 | 433,001 | 8.4 | 7.7 | 22.5 (22.0 to 23.5) | 15.0 | 1.9 | 3.8 | 1.7 |
+| + levels of detail (#376) | 345 | 272,493 | 8.4 | 8.2 | 20.3 (20.2 to 20.6) | 13.3 | 1.6 | 3.7 | 1.7 |
+| + trim sheet (#369) | 345 | 271,773 | 8.9 | 8.0 | 20.3 (20.0 to 21.0) | 13.3 | 1.5 | 3.7 | 1.7 |
+| + kit and runs (#370) | 341 | 270,335 | 8.9 | 7.9 | 20.2 (19.9 to 20.9) | 13.1 | 1.5 | 3.8 | 1.7 |
+| + the doorway (#377) | 323 | 259,991 | 8.9 | 7.6 | 19.6 (19.2 to 19.9) | 12.6 | 1.5 | 3.8 | 1.7 |
+| **now** | 323 | 260,035 | 8.9 | 7.9 | 19.5 (19.3 to 20.0) | 12.4 | 1.6 | 3.7 | 1.7 |
+| now, without the maps | 323 | 260,035 | 8.9 | 7.3 | 19.0 (18.1 to 20.6) | 11.9 | 1.5 | 3.8 | 1.8 |
+| now, without the levels | 320 | 353,485 | 8.9 | 7.9 | 20.7 (20.3 to 21.1) | 13.5 | 1.7 | 3.8 | 1.7 |
+
+| `wall` | draws | triangles | textures MiB | CPU ms | GPU ms, mean (min to max) | scene | sun map | AO | bloom + composite |
+|---|---|---|---|---|---|---|---|---|---|
+| before (9fc8bc68) | 199 | 239,778 | 5.8 | 5.6 | 16.4 (16.1 to 16.9) | 9.4 | 1.8 | 3.4 | 1.8 |
+| + surface maps (#365) | 199 | 239,778 | 8.4 | 6.1 | 17.8 (17.5 to 18.1) | 10.6 | 1.8 | 3.4 | 1.9 |
+| + levels of detail (#376) | 250 | 185,210 | 8.4 | 6.5 | 17.0 (16.7 to 17.3) | 10.2 | 1.6 | 3.4 | 1.9 |
+| + trim sheet (#369) | 250 | 185,210 | 8.9 | 6.6 | 16.8 (16.6 to 17.1) | 9.8 | 1.6 | 3.4 | 1.9 |
+| + kit and runs (#370) | 251 | 185,476 | 8.9 | 6.5 | 17.2 (16.9 to 17.7) | 10.1 | 1.6 | 3.5 | 1.9 |
+| + the doorway (#377) | 222 | 163,352 | 8.9 | 6.2 | 16.7 (16.4 to 16.9) | 9.5 | 1.6 | 3.7 | 1.9 |
+| **now** | 222 | 163,352 | 8.9 | 6.2 | 16.6 (16.3 to 17.5) | 9.6 | 1.5 | 3.5 | 1.9 |
+| now, without the maps | 222 | 163,352 | 8.9 | 5.7 | 15.4 (15.1 to 15.5) | 8.5 | 1.5 | 3.4 | 1.8 |
+| now, without the levels | 203 | 203,350 | 8.9 | 6.2 | 17.0 (16.8 to 17.2) | 9.8 | 1.7 | 3.5 | 1.9 |
+
+| `threshold` | draws | triangles | textures MiB | CPU ms | GPU ms, mean (min to max) | scene | sun map | AO | bloom + composite |
+|---|---|---|---|---|---|---|---|---|---|
+| before (9fc8bc68) | 121 | 118,289 | 5.8 | 5.0 | 19.0 (18.5 to 19.8) | 12.4 | 1.3 | 3.5 | 1.8 |
+| + surface maps (#365) | 121 | 118,289 | 8.4 | 5.4 | 20.0 (19.7 to 20.5) | 13.3 | 1.3 | 3.5 | 1.8 |
+| + levels of detail (#376) | 144 | 104,249 | 8.4 | 5.7 | 19.7 (19.5 to 20.1) | 13.2 | 1.1 | 3.5 | 1.8 |
+| + trim sheet (#369) | 144 | 104,249 | 8.9 | 5.6 | 19.6 (19.2 to 20.2) | 13.0 | 1.2 | 3.5 | 1.8 |
+| + kit and runs (#370) | 148 | 104,471 | 8.9 | 5.9 | 19.3 (19.1 to 19.5) | 12.8 | 1.2 | 3.5 | 1.8 |
+| + the doorway (#377) | 152 | 108,237 | 8.9 | 5.8 | 20.1 (19.5 to 21.3) | 13.4 | 1.2 | 3.7 | 1.8 |
+| **now** | 152 | 108,237 | 8.9 | 5.9 | 19.5 (19.2 to 20.0) | 13.1 | 1.1 | 3.5 | 1.8 |
+| now, without the maps | 152 | 108,237 | 8.9 | 5.4 | 18.9 (18.5 to 19.4) | 12.4 | 1.2 | 3.5 | 1.8 |
+| now, without the levels | 131 | 123,143 | 8.9 | 5.6 | 20.0 (19.5 to 20.4) | 13.4 | 1.2 | 3.5 | 1.8 |
+
+| `inside` | draws | triangles | textures MiB | CPU ms | GPU ms, mean (min to max) | scene | sun map | AO | bloom + composite |
+|---|---|---|---|---|---|---|---|---|---|
+| before (9fc8bc68) | 330 | 384,734 | 5.8 | 6.8 | 16.0 (15.6 to 16.7) | 9.0 | 1.8 | 3.6 | 1.5 |
+| + surface maps (#365) | 330 | 384,734 | 8.4 | 7.2 | 17.5 (16.9 to 18.2) | 10.4 | 1.9 | 3.6 | 1.6 |
+| + levels of detail (#376) | 383 | 275,334 | 8.4 | 7.6 | 16.7 (16.3 to 16.9) | 9.9 | 1.5 | 3.6 | 1.6 |
+| + trim sheet (#369) | 383 | 275,274 | 8.9 | 7.8 | 16.8 (16.1 to 18.0) | 9.9 | 1.6 | 3.6 | 1.6 |
+| + kit and runs (#370) | 385 | 274,316 | 8.9 | 7.3 | 17.3 (16.1 to 20.8) | 10.1 | 1.6 | 3.8 | 1.6 |
+| + the doorway (#377) | 389 | 278,142 | 8.9 | 7.9 | 16.8 (16.6 to 17.3) | 9.9 | 1.6 | 3.6 | 1.6 |
+| **now** | 389 | 278,174 | 8.9 | 7.9 | 16.8 (16.6 to 17.1) | 10.0 | 1.6 | 3.6 | 1.6 |
+| now, without the maps | 389 | 278,174 | 8.9 | 7.5 | 15.4 (15.3 to 15.5) | 8.6 | 1.6 | 3.6 | 1.6 |
+| now, without the levels | 364 | 350,172 | 8.9 | 7.3 | 17.7 (17.0 to 19.6) | 10.6 | 1.8 | 3.7 | 1.6 |
+
+What the table says:
+
+- The GPU's 16.6 ms is **missed** by 2.9 ms at `street` and at `threshold` (19.5 ms) and by
+  0.2 ms at `inside` (16.8 ms); `wall` is at the budget (16.6 ms). The CPU's 6 to 8 ms fit
+  beside it.
+- What is left is the scene pass, 12.4 to 13.1 ms at `street` and `threshold`. `threshold` has
+  few triangles and misses as much: it is pixels.
+- That pass shades a pixel 1.5 to 3.0 times: the mean of the `overdraw` view over the frame is
+  1.7 at `street`, 1.6 at `wall`, 3.0 at `threshold` and 1.5 at `inside` (by state alone, without
+  the near-first order of ADR 0090: 3.1, 2.9, 2.9 and 2.2). At `threshold` that order takes
+  nothing off: a depth prepass or a finer order would pay there (backlog).
+- The surface maps cost 0.5 to 1.4 ms of GPU (the scene pass) and 2.6 MiB of textures.
+- The levels of detail take 110,000 triangles and 2 ms of GPU off `street`, and add 75 draws: each
+  part now draws with its own level, which splits the instanced groups. Merging (#378) is what
+  answers the draws.
+- The trim sheet, the kit and the doorway cost nothing that can be told from the noise.
+- Roofs have no levels: their triangles are the tiles' edges against the sky, which is what a roof
+  shows from the street.
 
 ## The ground's round trip (for #375)
 
@@ -264,7 +343,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #377 doors | The kit's walls belong to the street, so the room needs its own front and side walls to be there with the door shut. A room's box must reach the outer face of its doorway (`scene check` says by how much). The room's opening must be a hair wider than the street's jambs, or it shows as a second frame from outside. |
 | #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
 | #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
-| Scene player | It does not load the asset groups a scene requires, so a scene with its own group is empty in `TRINO_SCENE`. The walk above is a game of its own (`examples/old-street`). |
+| Scene player | When the street was built it did not load the asset groups a scene requires. It does now. The walk above is a game of its own (`examples/old-street`). |
 | #362 look development | `scene shot` has no MSAA, no mip chains, no cells and ignores a submesh's material, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |
 

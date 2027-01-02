@@ -23,7 +23,8 @@ pub struct UiBlob {
     pub logical: String,
     pub bytes: Vec<u8>,
     /// The asset whose groups this blob rides on the consoles (an animation
-    /// graph follows its model, issue #112); `None`: resident from boot.
+    /// graph follows its model, issue #112, and so does its collision mesh);
+    /// `None`: resident from boot.
     pub follows: Option<String>,
 }
 
@@ -205,13 +206,14 @@ pub(crate) fn bake_through(
         })),
         Err(e) => errors.push(e),
     }
-    // Collision meshes and the layer matrix (issue #66), resident: the
-    // game's controller and queries read them while it plays.
+    // Collision meshes and the layer matrix (issue #66): the game's
+    // controller and queries read them while it plays, so a mesh is as
+    // resident as its model.
     match crate::collision::blobs_through(root, manifest, platform, session) {
-        Ok(blobs) => out.extend(blobs.into_iter().map(|(logical, bytes)| UiBlob {
+        Ok(blobs) => out.extend(blobs.into_iter().map(|(logical, bytes, follows)| UiBlob {
             logical,
             bytes,
-            follows: None,
+            follows,
         })),
         Err(e) => errors.push(e),
     }

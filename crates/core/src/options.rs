@@ -1,7 +1,8 @@
 //! A ready-made "Graphics" options page (issue #55): what a PC or Web
 //! build offers the player over [`Platform::quality`] and its siblings —
 //! the preset, the render scale, dynamic resolution, the frame cap, MSAA,
-//! ambient occlusion and "Detect again" — with the calibration's pick and
+//! ambient occlusion, surface maps and "Detect again" — with the
+//! calibration's pick and
 //! the live 3D scale under them. Where the quality is fixed (a console)
 //! it shows the preset and offers nothing else.
 //!
@@ -29,7 +30,9 @@ use core::fmt::Write as _;
 
 use crate::math::{Color, Rect, Vec2};
 use crate::platform::Platform;
-use crate::quality::{AoSetting, DynRes, FrameLimit, QualityInfo, QualityPreset, QualitySettings};
+use crate::quality::{
+    AoSetting, DynRes, FrameLimit, QualityInfo, QualityPreset, QualitySettings, SurfaceSetting,
+};
 use crate::render::{FontId, Renderer, TextAlign, TextParams};
 use crate::text::TextBuf;
 use crate::{Button, InputState};
@@ -43,6 +46,9 @@ pub enum OptionsRow {
     FrameLimit,
     Msaa,
     AmbientOcclusion,
+    /// How much of the surfaces' maps is drawn (ADR 0121): a row where the
+    /// host offers presets, as only they have the maps.
+    Surface,
     /// Run the calibration again ([`Platform::detect_quality`]).
     Detect,
     /// Close the page.
@@ -51,13 +57,14 @@ pub enum OptionsRow {
 
 impl OptionsRow {
     /// Where the host offers the presets (PC, Web).
-    pub const HOSTED: [OptionsRow; 8] = [
+    pub const HOSTED: [OptionsRow; 9] = [
         OptionsRow::Preset,
         OptionsRow::RenderScale,
         OptionsRow::DynamicResolution,
         OptionsRow::FrameLimit,
         OptionsRow::Msaa,
         OptionsRow::AmbientOcclusion,
+        OptionsRow::Surface,
         OptionsRow::Detect,
         OptionsRow::Back,
     ];
@@ -72,6 +79,7 @@ impl OptionsRow {
             OptionsRow::FrameLimit => "Frame limit",
             OptionsRow::Msaa => "Anti-aliasing",
             OptionsRow::AmbientOcclusion => "Ambient occlusion",
+            OptionsRow::Surface => "Surface maps",
             OptionsRow::Detect => "Detect again",
             OptionsRow::Back => "Back",
         }
@@ -293,7 +301,13 @@ impl GraphicsOptions {
                 ao: cycle(&AoSetting::ALL, q.ao, step),
                 ..q
             },
-            OptionsRow::Detect | OptionsRow::Back => q,
+            // (The N64 never has the row: none of it is in its ROM.)
+            OptionsRow::Surface if !cfg!(target_os = "none") => QualitySettings {
+                preset: QualityPreset::Custom,
+                surface: cycle(&SurfaceSetting::ALL, q.surface, step),
+                ..q
+            },
+            OptionsRow::Surface | OptionsRow::Detect | OptionsRow::Back => q,
         };
         if next == q {
             return OptionsEvent::None;
@@ -329,7 +343,10 @@ impl GraphicsOptions {
             OptionsRow::Msaa if q.msaa > 1 => write!(b, "{}x MSAA", q.msaa),
             OptionsRow::Msaa => write!(b, "Off"),
             OptionsRow::AmbientOcclusion => write!(b, "{}", q.ao.label()),
-            OptionsRow::Detect | OptionsRow::Back => Ok(()),
+            OptionsRow::Surface if !cfg!(target_os = "none") => {
+                write!(b, "{}", q.surface.label())
+            }
+            OptionsRow::Surface | OptionsRow::Detect | OptionsRow::Back => Ok(()),
         };
         b
     }

@@ -83,7 +83,9 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub palette: Option<String>,
-    /// The kit's trim sheet (#369); not checked yet.
+    /// The kit's trim sheet (#369): the name of a layout under
+    /// `assets/trims/`. `kit check` holds the faces that draw its sheets to
+    /// one strip each.
     #[serde(
         default,
         deserialize_with = "bare",
@@ -91,7 +93,9 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub trims: Option<String>,
-    /// Pixels per meter the parts are made for (#363); not checked yet.
+    /// Pixels per meter the parts are made for (#363): `kit check` holds
+    /// each textured submesh to it, within `[art] tolerance`, on the PC's
+    /// pictures.
     #[serde(
         default,
         deserialize_with = "bare",

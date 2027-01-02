@@ -544,3 +544,14 @@ fn a_platform_that_hides_a_run_or_a_loosened_part_collides_as_the_others() {
         "a wall is in one place on every platform"
     );
 }
+
+/// The fuzz `ron` target starts from a kit with a run, so its parser and the
+/// run's expansion are reached (`kits/old_town.kit.ron`, copied).
+#[test]
+fn the_fuzz_seed_is_a_kit_with_a_run() {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/ron/kit_old_town");
+    let text = std::fs::read_to_string(&file).expect("the seed");
+    let kit = trino_scene::kit::Kit::from_ron(&text).unwrap();
+    assert!(!kit.runs.is_empty());
+}

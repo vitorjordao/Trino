@@ -844,6 +844,7 @@ impl<'a> Checker<'a> {
             }
         }
         floating(lib, &r, &mut found);
+        plant_problems(self.root, lib, &r, &mut found);
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -1126,8 +1127,8 @@ pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
     out
 }
 
-/// Materials whose maps the project's consoles leave out, and whose texture
-/// does not have their shade either.
+/// What the project's consoles leave out of materials: maps whose shade the
+/// texture does not have either, and parallax.
 fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
     // (Without the list a project is made for the PC and both consoles. The
     // engine's own folder has no file, and ships nothing.)
@@ -1141,6 +1142,11 @@ fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<Str
     }
     let mut out = Vec::new();
     for (logical, def) in &lib.materials {
+        if def.parallax.is_some() {
+            out.push(format!(
+                "{logical}: the consoles draw its surface flat, without the parallax"
+            ));
+        }
         let maps = def.maps.iter().flat_map(|m| m.slots());
         if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
             continue;
@@ -1307,8 +1313,29 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
     }
 }
 
-/// Models a platform draws that its manifest does not bake for it (the
-/// draw would silently show nothing there).
+/// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
+/// answers to: a warning. (Rules that don't load are the products' to say.)
+fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    for item in &r.items {
+        let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
+            continue;
+        };
+        let rules = trino_scene::foliage::rules_path(&def.rules)
+            .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+            .and_then(|text| trino_scene::foliage::FoliageRules::from_ron(&text).ok());
+        let Some(rules) = rules else {
+            continue;
+        };
+        for said in crate::products::foliage::unmatched_keep_off(&rules, r, lib) {
+            let message = format!("{}: {said}", item.name);
+            found.say(Level::Warning, Some(item.owner.clone()), message);
+        }
+    }
+}
+
+/// Models a platform draws, or collides with, that its manifest does not
+/// bake for it (the draw would silently show nothing there, and a body
+/// would fall through).
 fn platform_problems(
     scene: &Scene,
     lib: &Library,
@@ -1320,6 +1347,17 @@ fn platform_problems(
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
+    // A mesh collider names its blob by id.
+    let meshes: HashMap<u32, String> = manifest
+        .models
+        .iter()
+        .filter(|(_, d)| d.collision.is_some())
+        .map(|(name, _)| {
+            let model = format!("models/{name}");
+            let blob = trino_scene::collision_blob_path(&model);
+            (trino_core::asset_id(&blob), model)
+        })
+        .collect();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
     for &target in targets {
@@ -1329,13 +1367,21 @@ fn platform_problems(
                 trino_scene::LodDraw::Model(_, p) => Some(p),
                 _ => None,
             });
-            for path in item.model.iter().map(|(_, p)| p).chain(levels) {
+            let solid = item.collider.and_then(|c| match c.shape {
+                trino_core::physics::Shape::Mesh { mesh, .. } => meshes.get(&mesh),
+                _ => None,
+            });
+            let drawn = item.model.iter().map(|(_, p)| p).chain(levels);
+            let uses = drawn
+                .map(|p| (p.as_str(), "draws"))
+                .chain(solid.map(|p| (p.as_str(), "collides with")));
+            for (path, verb) in uses {
                 let name = path.strip_prefix("models/").unwrap_or(path);
                 let Some(decl) = manifest.models.get(name).filter(|d| !d.bakes_for(target)) else {
                     continue;
                 };
                 let of = |target| {
-                    let (entity, model) = (item.name.to_string(), path.to_string());
+                    let (entity, model) = (item.name.to_string(), format!("{verb} {path}"));
                     (target, item.owner.clone(), entity, model)
                 };
                 if target.base() != target && missing.contains(&of(target.base())) {
@@ -1343,7 +1389,7 @@ fn platform_problems(
                 }
                 missing.insert(of(target));
                 let message = format!(
-                    "{}: draws `{path}` on {}, but the manifest bakes it only for {} (give the \
+                    "{}: {verb} `{path}` on {}, but the manifest bakes it only for {} (give the \
                      entity a {} variant)",
                     item.name,
                     target.label(),

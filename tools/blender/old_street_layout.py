@@ -161,7 +161,9 @@ def inside_house(x, y):
     return None
 
 
-GREEN, DRY, DIRT = (0.50, 0.66, 0.35), (0.80, 0.72, 0.44), (0.76, 0.62, 0.48)
+# Linear tints over the grass picture, which is warm already: a green with its blue kept
+# down read as neon beside the stone.
+GREEN, DEEP, DRY, DIRT = (0.54, 0.57, 0.41), (0.42, 0.46, 0.33), (0.74, 0.65, 0.44), (0.76, 0.62, 0.48)
 
 
 def soil(s, d, x, y):
@@ -173,7 +175,9 @@ def soil(s, d, x, y):
     dirt = max(0.0, min(1.0, max(dirt, bare)))
     dry = smooth(-0.15, 0.5, fbm(x * 0.09 + 4, y * 0.09, 912)) * 0.9
     moss = smooth(0.1, 0.6, fbm(x * 0.5, y * 0.5, 913)) * (1 - dirt)
-    c = lerp(lerp(GREEN, DRY, dry), DIRT, dirt)
+    # Thicker and thinner patches a few steps wide, which hold at a distance.
+    tuft = smooth(-0.3, 0.35, fbm(x * 0.55, y * 0.55, 915))
+    c = lerp(lerp(lerp(DEEP, GREEN, tuft), DRY, dry), DIRT, dirt)
     k = 0.92 + 0.10 * fbm(x * 0.6, y * 0.6, 914)
     c = lerp(tuple(min(1.0, v * k) for v in c), land_tone(x, y), smooth(9.0, 17.0, abs(d)))
     return c, (dirt, dry, moss)
@@ -259,8 +263,8 @@ def cobbles(name="street_cobbles", s0=-30.0, s1=58.0, coarse=False, mesh=None):
 def land_tone(x, y):
     """The hills' color: grass, dry patches, woods far off."""
     wood = smooth(0.02, 0.22, fbm(x * 0.022 + 7, y * 0.022, 930) + 0.1 * noise2(x * 0.2, y * 0.2, 931))
-    e = lerp((0.54, 0.67, 0.37), (0.74, 0.69, 0.43), smooth(-0.2, 0.4, fbm(x * 0.03, y * 0.03, 932)))
-    return lerp(e, (0.34, 0.42, 0.26), wood * smooth(30, 60, math.hypot(x, y - 20)))
+    e = lerp((0.51, 0.56, 0.39), (0.70, 0.63, 0.43), smooth(-0.2, 0.4, fbm(x * 0.03, y * 0.03, 932)))
+    return lerp(e, (0.32, 0.38, 0.27), wood * smooth(30, 60, math.hypot(x, y - 20)))
 
 
 def far_land(name="street_far", cell=8.0, size=200.0, tile=2.0):

@@ -433,6 +433,11 @@ shipping a 3D game first**, then by cost:
 - A project's own game on a scene the manifest does not list shows no decals or plants (M):
   the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
   products, upload their meshes and hand over their blobs.
+- Textured marks that blend take the CPU T&L on the PC (`why=texture_alpha`): the old street's
+  3,032 triangles of damp, leaks and moss cost 1.0 to 2.4 ms of CPU a frame (1920x1080,
+  2027-01-02) and no GPU time. Their edges are soft, so a cutout would change the picture; the
+  GPU path (ADR 0016 §15) takes a blending draw only where no two of its triangles share a
+  pixel, which marks on several walls merged into one mesh do (M).
 21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
     - Parts inside a prefab instance offer no sockets in the editor's Kit tab.
     - A corner part placed by itself where a run bends past `max_turn` (today it is

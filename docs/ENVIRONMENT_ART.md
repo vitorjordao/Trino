@@ -145,7 +145,10 @@ Platforms).
 | A decal | Yes | Yes | Yes, but each costs the CPU: few, or painted into the colors |
 | Plants | Every plant | Merged patches, from models made for it | The same with the Expansion Pak; none without |
 
-<!-- PICTURE to add: the old street's `street` camera on PC, 3DS and N64. -->
+![The old street's street camera on PC, 3DS and N64](media/old-street/targets.jpg)
+
+The old street's `street` camera: PC, 3DS and N64, each drawn by the PC renderer in that target's
+look (not an ares or Azahar frame).
 
 ## What is there, and what is not
 

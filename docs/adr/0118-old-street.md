@@ -86,9 +86,26 @@ chains, 4x MSAA on the High preset, cells and portals, local lights, a material 
 scene is not the reference. The console pictures are the PC renderer's looks, not ares or
 Azahar frames.
 
+### 8. What the street's budget settled (wave A of #381, 2027-01-02)
+
+Each feature was measured alone, and [OLD_STREET.md](../OLD_STREET.md) has the tables.
+
+- The ground, the far ring and the sky are drawn with `order: 1`: `threshold` goes from 3.03 to
+  2.00 fragments a pixel and from 22.3 to 17.4 ms of GPU.
+- The sun has three cascades at 1024 and AO runs at `Low`: together they cost no more than the old
+  2048 map with AO at its default, and the shut door no longer leaks light.
+- The marks have `order: 1` over the fallen leaves: sorted among each other by distance, the two
+  textures took 400 draws instead of 286.
+- Broken edges (`relief_edges`) are for two corners a walker passes, at one division; not for the
+  kit: every part at two divisions would make the street 2.66 million triangles.
+- House A's stone marches its parallax 16 steps from 5 to 9 m without its own shadow. No cheaper
+  march reaches 16.6 ms at `wall`, and it is kept: it is the only depth the joints have.
+- Still over 16.6 ms: `street` by 3.3 ms, `wall` by 1.7 and `threshold` by 0.8.
+
 ## Cost
 
-- **Repository:** 12.5 MB, and 3.1 MB of goldens (1.01) and pictures (2.08).
+- **Repository:** 12.5 MB at the baseline, 13.6 MB after wave A, of the 14 MB the street may take; 3.8 MB of goldens
+  and pictures, the baseline's kept smaller.
 - **Bakes:** the group's share of a clean PC bake is 26 s of CPU, of a clean Web bake 83 s
   (`KTX2-ETC1S` with mip chains), at the dev profile's optimization. It was 256 s on the PC with `ETC1`
   for the 3DS: the PC encodes that preview from its own 1024 master, so the 3DS gets `RGB565`.

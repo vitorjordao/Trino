@@ -1003,8 +1003,9 @@ impl MeshData {
 
     /// The static geometry of a baked TMDL, as the scene products read it
     /// (ADR 0129): positions, normals, colors, UVs, indices, the default
-    /// texture, the submeshes and the color slots. Skeleton, clips and the
-    /// other sections are left behind (no stage reads a mesh that moves).
+    /// texture, the submeshes, the color slots and the march's weights.
+    /// Skeleton, clips and the other sections are left behind (no stage reads
+    /// a mesh that moves).
     pub fn from_tmdl(bytes: &[u8]) -> Result<MeshData, String> {
         let mesh = Mesh::from_tmdl(bytes).map_err(|e| format!("TMDL: {e:?}"))?;
         let n = mesh.vertex_count;
@@ -1034,6 +1035,10 @@ impl MeshData {
         }
         if mesh.slots_used() != 0 {
             out.slots = (0..n).map(|i| mesh.slot(i)).collect();
+        }
+        // (A copy made from this mesh has its triangles, strip and all.)
+        if mesh.has_march_weights() {
+            out.relief = (0..n).map(|i| mesh.march_weight(i)).collect();
         }
         out.submeshes = (0..mesh.submesh_count())
             .filter_map(|i| mesh.submesh(i))

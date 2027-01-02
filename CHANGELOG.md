@@ -99,9 +99,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 - **A mesh floor is no higher than the mesh** (GitHub #361, #375). `MeshInstance::support` (and
   `FxMesh`'s) took a sloped triangle's plane at the uphill corner of the body's footprint, even
-  past the triangle's edge: on cobbles the body floated up to 4 cm over what is drawn. The corner
-  is now held inside the triangle's extent. A body on a sloped mesh stands a little lower near
-  edges; a recorded run over mesh colliders ends on another hash (record it again). Boxes and ramps
+  past the triangle's edge: on cobbles the body floated up to 4 cm over what is drawn. The height
+  is now no more than the highest point of the triangle under the footprint (a difference under
+  1 mm is left). A body on a sloped mesh stands a little lower near edges; a recorded run over mesh colliders ends on another hash (record it again). Boxes and ramps
   are as before.
 - **A `run` follows a mesh ground** (GitHub #370): its pieces stand on a `collider: Mesh` below the
   path, not only on boxes and ramps. A scene with a run over one places those pieces on it now.

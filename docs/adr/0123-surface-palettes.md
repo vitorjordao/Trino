@@ -160,6 +160,9 @@ and not edited: it is what every painted vertex holds.
 - `waterline: true` in `layers:` with `Renderer::set_waterline(Some(y))`: below `y` the
   surface keeps 0.55 of its color and shines at least 0.8, over a 5 cm edge. It is opt-in
   per set, so a game's other layered draws keep their pipelines.
+- Layers and water blocks are written in material files, and a scene entity gets them by naming
+  a material (#188 point 5): there is no `layers` or `water` block on an entity. That is the
+  chosen way, so a surface is described in one place.
 - A set with any of the three takes the surface path (`SurfaceLayers::is_extended`): lit
   draws only. An unlit draw, or quality `surface: Off`, draws the three UV slots alone.
 - `TSCN` 24, v23's layout: written when a set has a palette or one of these.
@@ -185,6 +188,24 @@ The first surface pays for what the one-texture wall does not do at all (the map
 normal, the height blend's weights); the second blended surface added 0.25 ms and the
 third 0.46 ms. Timings of one machine, not gates.
 
+The ground layers of #188 on the same machine and picture (2027-01-02, a wall over
+the whole picture, every slot painted fully, `platform-pc/tests/layers_bench.rs`,
+ignored):
+
+| Wall over the whole picture | GPU ms |
+|---|---|
+| three slots | 3.46 |
+| four slots | 3.23 |
+| four slots, one seen from above (`world`) | 3.29 |
+| four slots, one from three sides (`triplanar`) | 3.66 |
+| four slots, half under a waterline | 3.25 |
+
+So a slot from three sides added 0.43 ms over four slots on the UVs. One from above
+(+0.06 ms) and the waterline (+0.02 ms) are within the rounds' spread. A fourth slot,
+a projected slot or a waterline puts the draw in the ground's own pipeline; three
+slots on the UVs, in the other one, drew this wall 0.23 ms slower than four, and why
+was not looked into. The consoles and WebGL2 were not measured here.
+
 Ten houses with ten tints, against ten materials:
 
 - Draw calls: 1 with the palette, 10 with ten materials (ten textures over ten instanced
@@ -204,8 +225,8 @@ Ten houses with ten tints, against ten materials:
   palette, 360 once a palette is loaded; drawing it then builds none
   (`a_palettes_pipelines_are_built_once_one_is_loaded`).
 
-Shader statistics (RADV Renoir, `RADV_DEBUG=shaderstats`, env/wave4-next `e4a95e78` against
-env/wave5 `6b14696c`). The plain mapped surface did not grow: one frame of the street builds it
+Shader statistics (RADV Renoir, `RADV_DEBUG=shaderstats`, commit `e4a95e78` against
+`6b14696c`). The plain mapped surface did not grow: one frame of the street builds it
 at 1330 instructions, 6940 B, 64 VGPRs and 4 waves on both, and the other surface variants are
 the same on both too. The palette's own variants, which only a palette draw builds:
 
@@ -218,6 +239,12 @@ the same on both too. The palette's own variants, which only a palette draw buil
 
 (Two numbers: the two entries each is built with.) The marched palette is the heavy one: 2
 waves, and 2.7 times the instructions of the unmarched.
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): eight layers over the whole picture of a
+three-surface palette took 2.1 ms more than the same eight with one texture (two of the four rounds
+gave a time). The one-surface palette: not measured, the timer queries of its windows were
+discarded.
 
 ## Changes of level
 

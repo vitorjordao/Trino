@@ -114,15 +114,15 @@ longer than its camera and twice its fade, so the preview is not the black of it
 
 ## Measured
 
-**Base N64** (CI, ares without the Expansion Pak, run 53174957405 against
-`env/wave3` at 1c32289b). `.text` is 320 bytes larger, `.rodata` 16, `heap_total`
+**Base N64** (CI, ares without the Expansion Pak, against the build without story
+scenes, commit `1c32289b`). `.text` is 320 bytes larger, `.rodata` 16, `heap_total`
 336 bytes smaller, and the heap's slack over the whole self-test is 73 728 bytes on both
 (the gate is 32 768). The story step is opt-in and needs the Pak: its ROM's `.text` is
 30 KB larger than the default one.
 
-**The recap over a real level** (the old street of #361, whole: it has no interior
-group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
-the loaders before and after alternated in one `trun --bench` call, two runs of each
+**The recap over a real level** (the old street of #361 as it was then, whole: it had no
+interior group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
+the loaders before and after alternated in one session alone on the machine, two runs of each
 (`cargo test --release -p trino-app-pc recap -- --ignored --nocapture`):
 
 | under the recap | before | after |
@@ -136,7 +136,7 @@ The load itself is covered. The table's first frame of the street built pipeline
 plain `EVERYTHING` warm-up leaves the linear tier and the post stack's 32 bits to it. With the
 level's own request at the load's start (`ScenePlayer::precompile_request`, the recap held
 until it is done), that frame builds none (`pipes=0`; 24 without the request, which the test's
-assert catches). Measured in a later `trun --bench` call, two runs:
+assert catches). Measured in a later session, two runs:
 
 | under the recap | first 3D frame of the street | a steady frame |
 |---|---|---|
@@ -154,6 +154,12 @@ under a still picture, and the cut to the street is 36–38 ms. Without a recap 
 while loading went from 126–155 ms to 96–105 ms (the loader's measurement). No asset alone
 took more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
 pump is 8.5 ms (`group_stream.rs`).
+
+**The room's group** (`old_street_room`, #380), PC release, 2027-01-02, two runs each
+(`the_recap_covers_the_old_street_room_load`): under the recap it was ready after 48 and 362
+frames, well before the cut, and alone after 2; no frame was over 16.7 ms up to the cut either
+way, and the first frame inside takes 7.9 to 8.1 ms. In a browser: not measured, the web build
+of the street plays no story.
 
 **The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded
 over animation frames in Chromium on CI's software GPU, without drawing it: with block

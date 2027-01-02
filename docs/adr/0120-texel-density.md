@@ -67,7 +67,15 @@ A model with a reason to differ has `texel_density` in its `[models.*]` entry
 - each platform's own bake, variants and texture overrides (`scene budget
   --platform n64_expanded|n3ds_new` takes that tier's variants);
 - the bind pose, the full mesh (no LOD level); impostors and 2D sprites are not
-  surfaces.
+  surfaces;
+- on the PC and the Web, each surface of a palette model (ADR 0123), in the
+  place of the submesh's own textures: the surface's color texture over the
+  triangles that name it, on the model's UVs times its `uv_scale`, or, for a
+  `project` surface, on the world's plane nearest the triangle, `span_m /
+  uv_scale` metres a repeat (a scale of the instance leaves that density). A
+  triangle of several surfaces counts a third of its area for each corner. The
+  advice names the surface's `uv_scale`, or one size for all of the palette's
+  textures. A console draws the mean colours, so it has no surface to measure.
 
 The editor reads the selected entity by its path in the scene, so a prefab
 instance reads all its parts and two entities of one name stay apart. A scene of
@@ -118,6 +126,12 @@ the same number. On a GPU without BC the runner uploads decoded pixels and holds
 more; the report states the compressed bytes and says so. Render targets, runtime textures
 and the renderer's own 1×1 sprites are not assets and are not counted.
 
+A surface palette has one line on the PC and the Web, `surfaces/<name>`: its
+colour and maps arrays with their chains, the padding layer included, and its
+dirt (`palette::texture_bytes`, the figure `assets report` uses); on the Web the
+line's download is the KTX2 files the bake writes. No PSNR is measured for it.
+The totals, `texture_budget_mb` and `max_texture` (on the layers' size) count it.
+
 With `texture_budget_mb`, `texture report` totals `boot`, `boot + <group>` for
 each group and each scene (boot, its `requires` and its cells' groups), and
 fails when one is over. Textures are counted by format and mips, whatever they
@@ -155,8 +169,8 @@ declared, with `scene budget` and `texture report`:
   as they stand. The river is under it on purpose (a soft scrolling layer):
   such a model takes its own `texel_density`.
 - **PC 512, Web 256, 3DS 64** are the issue's numbers. Nothing in the
-  repository is art made for them (the one 1024² character reads 316), so they
-  are the target for the art of #361, to be revised against that scene.
+  repository was art made for them when they were proposed (the one 1024²
+  character reads 316). The art of #361 holds to its own, section 8.
 - **`max_texture` 1024 and the budgets (512 and 192 MiB)** are the issue's
   numbers too. The largest total measured is 0.72 MiB: no content here can
   confirm or refute them.
@@ -194,4 +208,5 @@ at.
   `model inspect` before placing, `scene budget` after.
 - Left: trim strip names (#369), and the mask of a `liquid` material (data
   tiled by its own `repeat`, drawn on the PC and the Web), which is not
-  measured.
+  measured. An instance's painted surfaces (`paint:`, ADR 0123) are not read
+  either: a painted wall is measured with the model's own surfaces.

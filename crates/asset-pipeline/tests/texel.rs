@@ -727,3 +727,112 @@ fn art_groups_may_name_boot() {
     assert_eq!(m.texel_target("models/house", Platform::Pc), None);
     assert_eq!(m.texel_target("models/nothing", Platform::Pc), None);
 }
+
+/// A 1 m wall facing +Z of two triangles that name the surfaces `entries`,
+/// corner by corner, its UVs one repeat over the meter.
+fn painted_wall(path: &Path, entries: [f32; 6]) {
+    let mut g = Gltf::new();
+    let at = [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]];
+    let positions: Vec<f32> = (at.iter())
+        .flat_map(|[x, y]| [*x as f32, *y as f32, 0.0])
+        .collect();
+    let uvs: Vec<f32> = (at.iter())
+        .flat_map(|[x, y]| [*x as f32, *y as f32])
+        .collect();
+    let p = g.f32s("VEC3", &positions);
+    let n = g.f32s("VEC3", &[0.0, 0.0, 1.0].repeat(6));
+    let uv = g.f32s("VEC2", &uvs);
+    let e = g.f32s("SCALAR", &entries);
+    let i = g.u16s("SCALAR", &[0, 1, 2, 3, 4, 5]);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"meshes": [{{"primitives": [{{"attributes":
+  {{"POSITION": {p}, "NORMAL": {n}, "TEXCOORD_0": {uv}, "_ENTRY": {e}}}, "indices": {i}}}]}}]"#
+        ),
+    );
+}
+
+/// A palette of two 256² surfaces: `plaster` on the model's UVs, `brick` on
+/// the world's plane, 4 repeats in 2 m. The first triangle is plaster, the
+/// second one corner of plaster and two of brick.
+fn painted(root: &Path) {
+    project(root, ART);
+    let assets = root.join("assets");
+    for name in ["plaster", "brick"] {
+        png(
+            &assets.join(format!("shared/textures/{name}.png")),
+            256,
+            256,
+        );
+    }
+    painted_wall(
+        &assets.join("shared/models/painted.gltf"),
+        [0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+    );
+    std::fs::create_dir_all(assets.join("surfaces")).unwrap();
+    std::fs::write(
+        assets.join("surfaces/walls.palette.ron"),
+        r#"(version: 1, span_m: 2.0, entries: [
+            (index: 0, name: "plaster", color: "sprites/plaster"),
+            (index: 1, name: "brick", color: "sprites/brick", uv_scale: 4.0, project: true),
+        ])"#,
+    )
+    .unwrap();
+    let manifest_path = assets.join("manifest.toml");
+    let mut text = std::fs::read_to_string(&manifest_path).unwrap();
+    for name in ["plaster", "brick"] {
+        text += &format!("[sprites.{name}]\nfile = \"textures/{name}.png\"\npalette_only = true\n");
+    }
+    text += "[palettes.walls]\nfile = \"surfaces/walls.palette.ron\"\n\
+             [models.painted]\nfile = \"models/painted.gltf\"\npalette = \"surfaces/walls\"\n";
+    std::fs::write(manifest_path, text).unwrap();
+}
+
+#[test]
+fn a_palette_model_reports_each_surface_by_its_own_rule() {
+    let dir = tmp();
+    painted(dir.path());
+    let m = manifest(dir.path()).unwrap();
+    let wall = texel::model(&dir.path().join("assets"), &m, "painted").unwrap();
+    let of = |platform| -> Vec<_> { wall.iter().filter(|s| s.platform == platform).collect() };
+    let pc = of(Platform::Pc);
+    assert_eq!(
+        pc.iter().map(|s| s.use_).collect::<Vec<_>>(),
+        [Use::Entry(0), Use::Entry(1)]
+    );
+    assert_eq!(
+        (pc[0].texture.as_str(), pc[1].texture.as_str()),
+        ("sprites/plaster", "sprites/brick")
+    );
+    // One repeat a meter, and one every half meter.
+    near(pc[0].spread.median, 256.0);
+    near(pc[1].spread.median, 512.0);
+    // A triangle of both counts a third for each corner.
+    near(pc[0].spread.area, 0.5 + 0.5 / 3.0);
+    near(pc[1].spread.area, 1.0 / 3.0);
+    assert_eq!(pc[0].verdict, Some(Verdict::Under));
+    assert_eq!(pc[1].verdict, Some(Verdict::Ok));
+    // A console's model has the colors and no surfaces.
+    assert_eq!(of(Platform::N64).len(), 0);
+
+    // Twice as large: half on its UVs, the same on the world.
+    let scene = scene_text(&[entity("wall", "models/painted", 0.0, 2.0, "")]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    assert_eq!(s.surfaces.len(), 2, "{:?}", s.surfaces);
+    assert_eq!(s.surfaces[0].palette.as_deref(), Some("surfaces/walls"));
+    near(s.surfaces[0].spread.median, 128.0);
+    near(s.surfaces[1].spread.median, 512.0);
+    assert!(s.surfaces.iter().all(|x| x.screen_px > 0.0), "{s:?}");
+    let off = s.off_target();
+    assert_eq!(off.len(), 1, "{off:?}");
+    let said = off[0].describe(0.25);
+    assert!(said.contains("surface 0 of surfaces/walls"), "{said}");
+    let advice = off[0].advice((1, 1), 0.25, None);
+    assert!(
+        advice.starts_with("raise its `uv_scale` 4.0 times"),
+        "{advice}"
+    );
+}

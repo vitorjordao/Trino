@@ -158,6 +158,26 @@ that changes under the brush drops the stroke. The files are written at each str
 the scene's lines wait for a save, so what discards a scene's edits (Don't Save, Revert) puts
 the files written since the last save back; undoing a revert paints them again.
 
+## Measured
+
+The old street at High, 1920 × 1080, native PC on the same iGPU, 2027-01-02, unpainted against
+`auto_masks` (ground and occlusion) on its 134 foundation and wall stone parts, alternated (A B B A).
+Their models have no palette, so a painted draw takes the CPU T&L:
+
+| camera: street / wall / threshold / inside | unpainted | painted |
+|---|---|---|
+| GPU frame, ms | 20.5 / 19.3 / 23.4 / 16.3 | 23.1 / 23.8 / 24.5 / 17.2 |
+| CPU frame, ms | 8.6 / 6.9 / 6.3 / 8.4 | 22.0 / 17.1 / 14.6 / 17.9 |
+| draw calls | 286 / 205 / 145 / 361 | 1331 / 914 / 684 / 641 |
+
+Masks: 134, 1,175,228 bytes. `scene budget` (PC): 1493 draws both ways, GPU-path draws 1322 and
+1054, 277 off it as "painted". N64: 45 draws and 77,486 bytes of models both ways. One of the
+two painted runs of the street camera had the GPU's clock down and is not counted there.
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): a palette card painted against plain, eight
+layers over the whole picture: no difference (under 0.3 ms). It stays on the GPU path.
+
 ## What this leaves
 
 - A palette draw that can't take the palette (a toon ramp, a liquid, no light set left)

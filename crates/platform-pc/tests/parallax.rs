@@ -555,11 +555,13 @@ fn no_terracing_at_high() {
         save(&format!("grazing {tier}, 48 steps"), &frame);
         save(&format!("grazing {tier}, 4 steps"), &coarse);
         assert!(off.pixels > 5_000, "{off:?}");
-        // Under 2% of the pixels differ from the brute-force march (the
+        // Under 2% of the pixels are visibly off the brute-force march (the
         // edges where a crest hides the joint behind), and four steps get
-        // eight times as many wrong.
-        assert!(off.mean < 1.0 && off.over * 50 < off.pixels, "{off:?}");
-        assert!(bad.over > off.over * 8, "{off:?} {bad:?}");
+        // eight times as many wrong. (Not `over`: a GPU's own filter moves a
+        // highlight on a 20 cm relief by 3/255, 1% of the pixels on an AMD
+        // and 7% on an Apple, with the same picture.)
+        assert!(off.mean < 1.25 && off.far * 50 < off.pixels, "{off:?}");
+        assert!(bad.far > off.far * 8, "{off:?} {bad:?}");
         golden(&format!("parallax_grazing_{tier}"), &frame);
         // Cliffs, where a march can step over a thin top: stated, and held
         // to more than the slopes.

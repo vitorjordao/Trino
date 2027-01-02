@@ -256,6 +256,10 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   budget --json` lists every surface), `texture report` (mip chains, `max_texture`, textures no scene camera
   can use, and boot, each group and each scene against the budget; it fails over
   budget), and the editor's Inspector on a selected model.
+- **Palette models** (ADR 0123) are measured a surface at a time on the PC and the
+  Web: tune a surface with its `uv_scale` (no new memory); all of a palette's
+  textures have one size. `texture report` and the budget have a line per palette
+  (`surfaces/<name>`: arrays and dirt). An instance's `paint:` is not measured.
 - **Tile instead of enlarging.** A tileable surface under its target usually repeats
   too little: raise its UVs' repeats before painting a bigger image. A texture over its
   target at the same tiling can halve until it lands. The help only offers tiling where

@@ -147,6 +147,10 @@ the browsers keep the frame as a golden, `decals_corner`.
 
 ## Measured
 
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): the old street without its decals is 0.7 ms
+cheaper at the street camera (rounds 0.5 to 1.0) and 0.1 ms at a house's wall, at Medium.
+
 A GitHub runner (4 CPUs, 16 GB), release build, 2027-01-01
 (`tests/decals.rs::cut_time_on_ten_thousand_entities`): 10,000 entities, 100 of them decals
 on 9,900 static posts.
@@ -173,11 +177,11 @@ editor's kept resolve would remove it, but an open prefab instance renames owner
 that record. The figure was accepted as it is (2027-01-01).
 
 `cargo xtask scene check` on the whole repository, five runs each, alternating: 0.84 s on
-`main` before the products stage, on the epic before this branch and with it; the
-differences are within the runs' spread.
+`main` before the products stage, and on the epic's work without projected decals and with
+them; the differences are within the runs' spread.
 
-The base N64's image grows by 600 bytes (320 of `.text`, 280 of `.rodata`) over the branch
-it started from: the self-test step and the two flag bits a baked node now reads. The
+The base N64's image grows by 600 bytes (320 of `.text`, 280 of `.rodata`) over the build
+without projected decals: the self-test step and the two flag bits a baked node now reads. The
 self-test's slack there with the corner step is 65,536 bytes against a gate of 32,768
 (ares, on a GitHub runner).
 

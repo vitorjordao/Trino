@@ -438,6 +438,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
   working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
   until your own `unload_group`, even after `CellGroups` that streamed it lets go.
+- **The old street after the environment art** (GitHub #361): surface maps, levels of detail, trims,
+  kit runs, projected marks and house A's broken corners, cascades, AO Low and a warmer ground.
+  [docs/OLD_STREET.md](docs/OLD_STREET.md) has the baseline beside it, what each feature costs and
+  what is still over 16.6 ms at 1080p High.
 - **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
@@ -468,7 +472,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
   texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
-  target to those asset groups' models (the engine's own holds the old street alone).
+  target to those asset groups' models (the engine's own holds the old street alone). Surface palettes count:
+  `texture report` and the budget have a line for each on the PC and the Web, and a palette model's surfaces are
+  measured one by one on those platforms.
 - **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
   grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
   [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.

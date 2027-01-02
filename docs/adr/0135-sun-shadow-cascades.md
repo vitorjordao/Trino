@@ -187,9 +187,9 @@ cascades.
 ## Measured
 
 AMD Radeon Graphics (RADV RENOIR), Vulkan, 1920 x 1080, release build with the trace zones,
-`trun --bench` (January 2027). The GPU clock was 1.3 GHz or more in every run kept.
+alone on the machine (January 2027). The GPU clock was 1.3 GHz or more in every run kept.
 
-**The old street of #361** (`env/street`'s scene and assets, High, its `distance` of 60 m
+**The old street of #361** (its scene and assets as first built, High, its `distance` of 60 m
 and 2048 maps, linear light, 4x MSAA), camera `street`. Two bench calls, runs of 200 frames
 that alternate the builds. The second call repeated the first alone on the machine; the GPU
 clock fell in two of its three runs, so only one of them counts. GPU frame in ms:
@@ -286,6 +286,11 @@ three cascades, 1.4 to 1.9 ms more than reading one map.
   it casts into at once, each fitted with the same 1 m of room: at 10 m/s about 10 times a
   second the three or four maps are drawn whole in one frame (by the code, not measured; the
   street's three maps took 1.14, 3.01 and 1.87 ms a pass).
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): one cascade against High's three differs by
+-0.6 ms at the street camera and +0.7 ms at a wall, against Medium's two by +1.4 and +1.0 with
+rounds from -0.6 to +4.2: more cascades have no cost the run can tell from noise.
 
 **N64** (`mips64-elf-size`, against the base of the branch): +256 bytes of text and +40 of
 data, from the new settings fields; no cascade code is linked.

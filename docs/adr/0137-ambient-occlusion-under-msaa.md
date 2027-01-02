@@ -121,7 +121,7 @@ that holds the depth, wherever the targets are made again
 
 ## Measured
 
-The old street (#361, its scene and assets of `env/street` at 4a17b0f5: 32-bit
+The old street (#361, its scene and assets at commit `4a17b0f5`: 32-bit
 scene color, grain) at 1920×1080 on High, on a Radeon Vega (RADV Renoir, an
 integrated GPU). GPU zone medians, the three occlusion passes together with the
 copy. The runs alternated before and after. A discrete GPU was not available.

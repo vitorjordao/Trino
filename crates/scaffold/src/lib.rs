@@ -522,9 +522,11 @@ pub fn leave_out_the_street(project: &Path) -> Result<(), String> {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
     }
-    let scene = project.join("scenes/old-street.scene.ron");
-    if scene.is_file() {
-        std::fs::remove_file(&scene).map_err(|e| format!("{}: {e}", scene.display()))?;
+    for file in STREET_FILES {
+        let file = project.join(file);
+        if file.is_file() {
+            std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
     }
     Ok(())
 }
@@ -537,6 +539,14 @@ const STREET_DIRS: [&str; 6] = [
     "assets/3ds/old_street",
     "assets/materials/old-street",
     "prefabs/old-street",
+];
+
+/// Its single files: the scenes (the street, and the walk's colliders) and
+/// its kit.
+const STREET_FILES: [&str; 3] = [
+    "scenes/old-street.scene.ron",
+    "scenes/walk-street.scene.ron",
+    "kits/old_street.kit.ron",
 ];
 
 /// A manifest's text without the old street's group, models, sprites and

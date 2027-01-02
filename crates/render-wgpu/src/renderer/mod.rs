@@ -8463,17 +8463,37 @@ impl PcRenderer {
         (self.cut_of(texture, params, pass).is_none()).then(|| share.faded(params))
     }
 
+    /// Let the cascades' atlas go, and what was bound over it (the linear
+    /// tier's lets it go as it draws the frame without it).
+    fn release_atlas(&mut self) {
+        if let Some(atlas) = &mut self.cascade_atlas {
+            atlas.release();
+            for c in &mut self.cascade_maps {
+                c.invalidate();
+            }
+        }
+    }
+
+    /// Whether a bind group still holds a cascades' atlas (for the tests).
+    #[doc(hidden)]
+    pub fn cascade_atlas_bound(&self) -> bool {
+        self.cascade_maps.iter().any(shadow_map::CascadeMap::bound)
+            || self
+                .linear_gpu
+                .as_ref()
+                .is_some_and(linear::LinearGpu::holds_atlas)
+    }
+
     /// The Map tier's frame: the triangles of the casters over the box
     /// into `sun_casters` (posed, whole; a still one's are there) and the
     /// composite's parameters for a `size` picture (its focal length set by
     /// the caller). `None` without a mapped caster.
     fn shadow_map_frame(&mut self, size: (u32, u32)) -> Option<shadow_map::MapUniform> {
         // Shadows off, or on a tier without a map: the atlas (up to 64 MB)
-        // goes; the next frame that reads cascades draws a new one.
-        if self.shadows.tier() != ShadowTier::Map
-            && let Some(atlas) = &mut self.cascade_atlas
-        {
-            atlas.release();
+        // goes, and the bind groups that hold it; the next frame that reads
+        // cascades draws a new one.
+        if self.shadows.tier() != ShadowTier::Map {
+            self.release_atlas();
         }
         if self.map_casters.is_empty() || self.shadows.tier() != ShadowTier::Map {
             return None;
@@ -8488,9 +8508,7 @@ impl PcRenderer {
             let most = shadow_map::map_size(0, self.quality.shadows, max);
             return self.cascade_frame(size, &s, count, map_size.min(most));
         }
-        if let Some(atlas) = &mut self.cascade_atlas {
-            atlas.release();
-        }
+        self.release_atlas();
         let spheres: Vec<_> = self.map_casters.iter().map(|c| c.sphere).collect();
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let fit = trino_core::shadow::map_fit(
@@ -12267,6 +12285,15 @@ impl Renderer for PcRenderer {
                 self.follow_ups = 2;
             }
         }
+    }
+
+    fn plant_size_step(&self) -> f32 {
+        let cascaded = self.shadows.tier() == ShadowTier::Map
+            && self
+                .shadows
+                .settings()
+                .is_some_and(|s| s.cascade_count(self.quality.shadow_cascades.unwrap_or(0)) > 1);
+        if cascaded { 1.0 / 16.0 } else { 0.0 }
     }
 
     fn set_light_shadows(&mut self, shadows: &[trino_core::LightShadow]) {

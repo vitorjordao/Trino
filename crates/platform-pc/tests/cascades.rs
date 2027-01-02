@@ -1401,6 +1401,15 @@ fn the_atlas_is_counted_once_and_goes_with_the_shadows() {
     assert_eq!(with - one.video_memory().targets, map(2048) - map(1024));
     draw(&mut three, &blocks, Shot::with(None));
     assert_eq!(with - three.video_memory().targets, map(2048));
+    // Nothing bound holds the atlas that went.
+    assert!(!three.cascade_atlas_bound());
+    // Casting plants size in steps under cascades alone.
+    draw(&mut one, &blocks, Shot::with(Some(&single)));
+    assert_eq!(one.plant_size_step(), 0.0);
+    draw(&mut three, &blocks, Shot::with(Some(&s)));
+    assert!(three.cascade_atlas_bound());
+    assert_eq!(three.plant_size_step(), 1.0 / 16.0);
+    draw(&mut three, &blocks, Shot::with(None));
     // A game's own 4096 takes the preset's 2048 a cascade.
     let wide = ShadowSettings {
         map_size: 4096,

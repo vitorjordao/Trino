@@ -567,6 +567,11 @@ impl LinearGpu {
         self.rebind(device);
     }
 
+    /// Whether it is bound over a cascades' atlas.
+    pub fn holds_atlas(&self) -> bool {
+        self.atlas.is_some()
+    }
+
     fn rebind(&mut self, device: &wgpu::Device) {
         self.bg = bind(
             device,
@@ -1003,7 +1008,13 @@ impl LinearGpu {
                     rebind = true;
                 }
             }
-            None => {}
+            // No sun map: what held the atlas lets it go.
+            None => {
+                if self.atlas.take().is_some() {
+                    self.map = shadow_map::map_texture(device, (1, 1));
+                    rebind = true;
+                }
+            }
         }
         let mut faces = 0;
         if let Some(l) = lamps {

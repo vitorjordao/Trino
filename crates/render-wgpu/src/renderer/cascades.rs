@@ -45,9 +45,9 @@ const TURN_LOST: f32 = 1.5e-3;
 /// that pauses for less is still drawn over the still ones.
 const SETTLE: u32 = 30;
 
-/// Movers in one map past which it keeps no still layer (ADR 0135): drawing
-/// it whole costs less than the copy (measured with 40 and 300 swaying
-/// bushes). It needs a quarter fewer to keep one again.
+/// Movers in one map past which, when they are no fewer than its still
+/// casters, it keeps no still layer (ADR 0135): the layer then saves too
+/// little to pay its copy (measured with 40 and 300 swaying bushes).
 const FLOOD: usize = 32;
 
 /// A mover's rectangle is that much wider than its sphere (a pose may reach
@@ -337,24 +337,25 @@ impl Cache {
         self.key.is_some_and(|k| k.layers) && self.young.contains_key(&state)
     }
 
-    /// Are there too many movers over `fit` for a still layer: more than
-    /// [`FLOOD`] of them, or rectangles as large as half the map? A map that
-    /// `was` flooded needs a quarter fewer.
-    fn flooded(&self, fit: &ShadowMapFit, seen: &[Seen], tile: u32, pad: f32, was: bool) -> bool {
-        let (count, texels) = seen
-            .iter()
-            .filter(|s| self.young.contains_key(&s.state) && casts_into(fit, s.sphere))
-            .filter_map(|s| rect(fit, tile, s.sphere, pad))
-            .fold((0, 0), |(n, t), [_, _, w, h]| {
-                (n + 1, t + u64::from(w) * u64::from(h))
-            });
-        let map = u64::from(tile) * u64::from(tile);
-        let (most, area) = if was {
-            (FLOOD * 3 / 4, map / 4)
+    /// Is a still layer over `fit` not worth its copy: more than [`FLOOD`]
+    /// movers, and at least as many as the still casters it would save
+    /// drawing? A map that `was` flooded needs a quarter fewer.
+    fn flooded(&self, fit: &ShadowMapFit, seen: &[Seen], was: bool) -> bool {
+        let (movers, still) =
+            seen.iter()
+                .filter(|s| casts_into(fit, s.sphere))
+                .fold((0, 0), |(m, n), s| {
+                    if self.young.contains_key(&s.state) {
+                        (m + 1, n)
+                    } else {
+                        (m, n + 1)
+                    }
+                });
+        if was {
+            movers > FLOOD * 3 / 4 && movers * 4 >= still * 3
         } else {
-            (FLOOD, map / 2)
-        };
-        count > most || texels >= area
+            movers > FLOOD && movers >= still
+        }
     }
 
     /// What this frame copies from map `i`'s still layer into the atlas.
@@ -447,7 +448,7 @@ impl Cache {
             };
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
-            let layers = key.layers && !self.flooded(&k.fit, seen, key.tile, pad, k.flooded);
+            let layers = key.layers && !self.flooded(&k.fit, seen, k.flooded);
             let mover = |s: u64| layers && self.young.contains_key(&s);
             let casters = casters_over(&k.fit, seen, |s| !mover(s));
             let movers = casters_over(&k.fit, seen, mover);
@@ -545,7 +546,7 @@ impl Cache {
                 &spheres,
             );
             let was = self.kept[i].is_some_and(|k| k.flooded);
-            let flooded = key.layers && self.flooded(&drawn, seen, key.tile, pad, was);
+            let flooded = key.layers && self.flooded(&drawn, seen, was);
             let mover = |s: u64| key.layers && !flooded && self.young.contains_key(&s);
             let movers = casters_over(&drawn, seen, mover);
             let with_layer = movers.1 > 0;
@@ -1303,48 +1304,81 @@ mod tests {
         }
     }
 
+    /// `total` bushes, the first `n` swaying.
+    fn bushes(total: u64, n: u64, f: u64) -> Vec<Seen> {
+        (0..total)
+            .map(|i| Seen {
+                sphere: (
+                    Vec3::new(
+                        (i % 20) as f32 * 0.5 - 5.0,
+                        0.5,
+                        2.0 + (i / 20) as f32 * 0.4,
+                    ),
+                    0.2,
+                ),
+                model: 1,
+                state: if i < n { 10_000 * f + i } else { 100 + i },
+            })
+            .collect()
+    }
+
+    /// 40 frames of `seen` (past [`SETTLE`], so what stopped is still):
+    /// whether map 0 is layered and drawn, and what it copies.
+    fn settled(
+        cache: &mut Cache,
+        f: &mut u64,
+        seen: impl Fn(u64) -> Vec<Seen>,
+    ) -> (u8, u8, Vec<Rect>) {
+        let mut last = None;
+        for _ in 0..40 {
+            *f += 1;
+            last = Some(layered(cache, &seen(*f), *f));
+        }
+        let frame = last.unwrap();
+        (
+            frame.layered & 1,
+            frame.redraw & 1,
+            cache.copies(0).to_vec(),
+        )
+    }
+
     #[test]
     fn many_movers_are_drawn_whole() {
-        let post = caster(3.0, 30.0, 1);
-        // 300 bushes, the first `n` swaying.
-        let bushes = |n: u64, f: u64| -> Vec<Seen> {
-            (0..300)
-                .map(|i| Seen {
-                    sphere: (
-                        Vec3::new(
-                            (i % 20) as f32 * 0.5 - 5.0,
-                            0.5,
-                            2.0 + (i / 20) as f32 * 0.5,
-                        ),
-                        0.2,
-                    ),
-                    model: 1,
-                    state: if i < n { 1000 * f + i } else { 100 + i },
-                })
-                .chain([post])
-                .collect()
+        // 40 movers over 500 still casters: the layer saves drawing the 500.
+        let (mut cache, mut f) = (Cache::default(), 0);
+        let (layer, drawn, copies) = settled(&mut cache, &mut f, |f| bushes(540, 40, f));
+        // (Each mover's last rectangle and this one.)
+        assert_eq!((layer, drawn, copies.len()), (1, 1, 80));
+        // Movers that outnumber the still ones: drawn whole.
+        let (mut cache, mut f) = (Cache::default(), 0);
+        let mut run = |n| {
+            let (layer, drawn, copies) = settled(&mut cache, &mut f, |f| bushes(60, n, f));
+            (layer, drawn, copies.len())
         };
-        let mut cache = Cache::default();
-        let mut f = 0;
-        // Each step lasts past [`SETTLE`], so the ones that stopped are still.
-        let mut run = |cache: &mut Cache, n: u64| {
-            let mut last = None;
-            for _ in 0..40 {
-                f += 1;
-                last = Some(layered(cache, &bushes(n, f), f));
-            }
-            // (The copies: each mover's last rectangle and this one.)
-            let frame = last.unwrap();
-            (frame.layered & 1, frame.redraw & 1, cache.copies(0).len())
+        assert_eq!(run(50), (0, 1, 0), "drawn whole");
+        assert_eq!(run(28), (0, 1, 0), "and stays whole");
+        assert_eq!(run(20), (1, 1, 40), "few again: a layer");
+    }
+
+    #[test]
+    fn big_movers_keep_the_layer_and_copy_the_tile_once() {
+        // `k` trucks of 5 m over 500 still casters.
+        let trucks = |k: u64, f: u64| -> Vec<Seen> {
+            let mut seen = bushes(500, 0, f);
+            seen.extend((0..k).map(|t| Seen {
+                sphere: (Vec3::new(4.0 * t as f32 - 6.0, 0.5, 8.0), 5.0),
+                model: 2,
+                state: 10_000 * f + 900 + t,
+            }));
+            seen
         };
-        assert_eq!(run(&mut cache, 28), (1, 1, 56), "movers over the layer");
-        assert_eq!(run(&mut cache, 300), (0, 1, 0), "drawn whole");
-        assert_eq!(run(&mut cache, 28), (0, 1, 0), "and stays whole");
-        assert_eq!(run(&mut cache, 20), (1, 1, 40), "few again: a layer");
+        let (mut cache, mut f) = (Cache::default(), 0);
+        let (layer, drawn, copies) = settled(&mut cache, &mut f, |f| trucks(1, f));
+        assert_eq!((layer, drawn, copies.len()), (1, 1, 2));
         // Rectangles that add up to the tile are the tile, once.
-        let whole = [0, 0, 1024, 1024];
-        let two = [[0, 0, 800, 800]; 2];
-        assert_eq!(capped(two.iter(), whole), [whole]);
+        let (mut cache, mut f) = (Cache::default(), 0);
+        let (layer, _, copies) = settled(&mut cache, &mut f, |f| trucks(4, f));
+        assert_eq!((layer, copies), (1, vec![[0, 0, 1024, 1024]]));
     }
 
     fn caster(x: f32, z: f32, state: u64) -> Seen {

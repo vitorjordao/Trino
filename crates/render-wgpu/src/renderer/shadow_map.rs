@@ -741,6 +741,11 @@ pub(super) struct CascadeMap {
 }
 
 impl CascadeMap {
+    /// Whether it holds a bind group over an atlas.
+    pub(super) fn bound(&self) -> bool {
+        self.group.is_some()
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
         multisampled: bool,

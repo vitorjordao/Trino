@@ -24,7 +24,8 @@ fn write_png(path: &Path, w: u32, h: u32) {
 }
 
 /// A bitmap font of the engine, a BC1, a BC3 and a BC7 chain, a non-square
-/// RGBA8 chain and a sprite without one.
+/// RGBA8 chain, a sprite without one, and a palette of three surfaces with
+/// dirt.
 fn project(root: &Path) -> PathBuf {
     let assets = root.join("assets");
     for (name, w, h) in [
@@ -45,10 +46,33 @@ fn project(root: &Path) -> PathBuf {
              formats = {{ n64 = \"RGBA5551\", pc = \"{format}\" }}\n"
         )
     };
+    let mut palette = String::new();
+    for name in ["stone", "sand", "wood", "grime"] {
+        let side = if name == "grime" { 16 } else { 32 };
+        write_png(
+            &assets.join(format!("shared/sprites/{name}.png")),
+            side,
+            side,
+        );
+        palette +=
+            &format!("[sprites.{name}]\nfile = \"sprites/{name}.png\"\npalette_only = true\n");
+    }
+    std::fs::create_dir_all(assets.join("surfaces")).unwrap();
+    std::fs::write(
+        assets.join("surfaces/walls.palette.ron"),
+        r#"(version: 1, entries: [
+            (index: 0, name: "stone", color: "sprites/stone"),
+            (index: 1, name: "sand", color: "sprites/sand"),
+            (index: 2, name: "wood", color: "sprites/wood"),
+        ], dirt: "sprites/grime")"#,
+    )
+    .unwrap();
+    palette += "[palettes.walls]\nfile = \"surfaces/walls.palette.ron\"\n";
     std::fs::write(
         assets.join("manifest.toml"),
         format!(
-            "version = 1\n{}{}{}{}{}[fonts.small]\nfile = \"fonts/small.png\"\ncell = [6, 10]\n",
+            "version = 1\n{palette}{}{}{}{}{}\
+             [fonts.small]\nfile = \"fonts/small.png\"\ncell = [6, 10]\n",
             sprite("bc1", "BC1", true),
             sprite("bc3", "BC3", true),
             sprite("bc7", "BC7", true),
@@ -103,14 +127,19 @@ fn the_report_counts_what_trino_textures_counts() {
     trino_runner_pc::upload_assets(&out, &mut renderer, &mut audio, &mut platform, None).unwrap();
 
     let entries = texture::report_project(&assets, &[Platform::Pc]).unwrap();
-    assert_eq!(entries.len(), 6);
+    assert_eq!(entries.len(), 7);
     for e in &entries {
         let r = e.platforms[0].1.as_ref().unwrap();
+        // A palette is two arrays and its dirt: the total below counts them.
+        if e.logical == "surfaces/walls" {
+            continue;
+        }
         let chained = !matches!(e.logical.as_str(), "sprites/plain" | "fonts/small");
         assert_eq!(r.levels > 1, chained, "{}: {r:?}", e.logical);
         let id = trino_core::SpriteId::from_path(&e.logical);
         assert_eq!(renderer.sprite_bytes(id), r.memory_bytes, "{}", e.logical);
     }
+    assert_eq!(entries[6].logical, "surfaces/walls");
     // The total the command prints.
     assert_eq!(
         counted(&renderer) - before,
@@ -137,7 +166,8 @@ fn the_web_report_counts_the_chain_the_renderer_holds() {
     let mut chained = 0;
     for e in texture::report_project(&assets, &[Platform::Web]).unwrap() {
         let r = e.platforms[0].1.as_ref().unwrap();
-        if r.levels == 1 {
+        // (A palette's arrays are held in `palette_bake`'s report test.)
+        if r.levels == 1 || e.logical == "surfaces/walls" {
             continue;
         }
         let (_, master) = texture::master(&assets, &manifest, &e.logical, Platform::Web).unwrap();

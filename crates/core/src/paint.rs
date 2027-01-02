@@ -26,14 +26,57 @@ const WET: u32 = 140;
 /// and wetness darken. A plain surface gives the color back unchanged.
 pub fn painted_color(color: [u8; 4], surf: [u8; 4]) -> [u8; 4] {
     let mul = |a: u32, b: u32| (a * b + 127) / 255;
-    let (dirt, occlusion, wet) = (surf[1] as u32, surf[2] as u32, surf[3] as u32);
-    let wet = 255 - mul(255 - WET, wet);
+    let (dirt, occlusion) = (surf[1] as u32, surf[2] as u32);
+    let wet = wet_factor(surf[3]);
     let mut out = color;
     for k in 0..3 {
         let dirt = 255 - mul(255 - DIRT[k], dirt);
         out[k] = mul(mul(mul(color[k] as u32, dirt), occlusion), wet) as u8;
     }
     out
+}
+
+/// What the wetness `wet` multiplies a color by, out of 255.
+fn wet_factor(wet: u8) -> u32 {
+    255 - ((255 - WET) * wet as u32 + 127) / 255
+}
+
+/// What the wet paint adds over a model's `own` multiplies its colors by, out
+/// of 255 (255: nothing added).
+pub fn wet_scale(own: u8, wet: u8) -> u8 {
+    let (own, wet) = (wet_factor(own), wet_factor(wet));
+    match wet < own {
+        true => ((255 * wet + own / 2) / own) as u8,
+        false => 255,
+    }
+}
+
+/// What paint's wetness darkens on a palette model, whose palette draws the
+/// entry, dirt and occlusion but no wet: `color` by what `wet` adds over the
+/// `own` the model has.
+pub fn wetted_color(color: [u8; 4], own: u8, wet: u8) -> [u8; 4] {
+    let scale = wet_scale(own, wet) as u32;
+    let mut out = color;
+    for c in &mut out[..3] {
+        *c = ((*c as u32 * scale + 127) / 255) as u8;
+    }
+    out
+}
+
+/// A vertex color where no palette shader draws the surfaces: what `surf`
+/// adds over the model's `own` browns and darkens it. Over [`PLAIN_SURF`] it
+/// is [`painted_color`]; a vertex nothing was painted on keeps its color.
+pub fn added_color(color: [u8; 4], own: [u8; 4], surf: [u8; 4]) -> [u8; 4] {
+    let dirt = surf[1].saturating_sub(own[1]);
+    let occlusion = match surf[2] >= own[2] {
+        true => 255,
+        false => ((surf[2] as u32 * 255 + own[2] as u32 / 2) / own[2] as u32) as u8,
+    };
+    wetted_color(
+        painted_color(color, [0, dirt, occlusion, 0]),
+        own[3],
+        surf[3],
+    )
 }
 
 /// A painted instance's mask, borrowed from its blob: the model it is over

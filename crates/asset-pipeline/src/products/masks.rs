@@ -1,9 +1,11 @@
 //! Painted instances: per-instance vertex masks (issue #372, ADR 0128).
 //!
-//! Per vertex of a placed item: its automatic masks from the scene around it,
-//! then its `.tpnt` paint over them. The PC and the Web get the result as a
-//! `TPNM` blob over the shared model ([`Edit::Mask`]); a console gets a copy
-//! of the model with the result in its vertex colors ([`Edit::Model`]).
+//! Per vertex of a placed item: what its model says of it (a palette model's
+//! `SURF`, else nothing), its automatic masks from the scene around it, then
+//! its `.tpnt` paint over them. The PC and the Web get the result as a `TPNM`
+//! blob over the shared model ([`Edit::Mask`]); a console gets a copy of the
+//! model with the result in its vertex colors ([`Edit::Model`]), a palette
+//! model's with each entry's mean color folded in, as its own bake does.
 //! Instances that end with the same mask share the blob or the copy.
 //!
 //! The merge stage runs after this one and takes a painted static instance
@@ -11,9 +13,12 @@
 //! ([`trino_core::paint::MaskBlob`], then `painted_color` over the model's
 //! own colors), on a console the model of its [`Edit::Model`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::rc::Rc;
 
-use trino_core::paint::painted_color;
+use trino_core::paint::{painted_color, wetted_color};
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
 use trino_scene::{DrawItem, LodDraw, LodItem, Target};
@@ -21,9 +26,12 @@ use trino_scene::{DrawItem, LodDraw, LodItem, Target};
 use super::decals::Burns;
 use super::key::Fnv;
 use super::world::World;
-use super::{Edit, GenBlob, GenModel, Input, Kind, Problem, Products, StageReport, gen_name};
+use super::{
+    Edit, GenBlob, GenModel, Input, Kind, Problem, Products, Request, StageReport, gen_name,
+};
 use crate::ao::Bvh;
-use crate::model::MeshData;
+use crate::model::{MeshData, ModelOptions, folded_model, surfaces_mesh};
+use crate::palette::{PaletteBake, PaletteMemo};
 use crate::paint::{
     Channel, PLAIN, Paint, PaintMesh, add_mask, ground_amount, look, mask_blob, moss_amount,
     occlusion_amount, paint_over, push_mask, recolored, transfer, wet_amount,
@@ -72,16 +80,16 @@ pub fn is_ground(item: &DrawItem) -> bool {
     item.tags.iter().any(|t| t == "ground") || item.name.split('/').any(named)
 }
 
-/// The surfaces the automatic `masks` give `item`'s vertices, placed as
-/// `mesh` ([`PaintMesh::placed`]). Only what stands around counts: the item
-/// itself is no neighbour and no ground of its own.
+/// The automatic `masks` over `surfaces`, what `item`'s vertices have of
+/// their own, placed as `mesh` ([`PaintMesh::placed`]). Only what stands
+/// around counts: the item itself is no neighbour and no ground of its own.
 pub fn auto_surfaces(
     world: &World<'_>,
     item: u32,
     mesh: &PaintMesh,
     masks: &[AutoMask],
+    mut surfaces: Vec<[u8; 4]>,
 ) -> Vec<[u8; 4]> {
-    let mut surfaces = vec![PLAIN; mesh.positions.len()];
     // How far the ground and the neighbours are looked for.
     let reach = masks.iter().fold(0.0f32, |far, m| match *m {
         AutoMask::Ground { height, .. } => far.max(height * 2.0),
@@ -232,6 +240,156 @@ fn fit(
     Ok(carried)
 }
 
+/// A palette model as paint goes over it.
+struct Palette {
+    /// The surfaces its palette has.
+    bake: PaletteBake,
+    /// A console holds no palette: its bake of the model with the surfaces
+    /// kept, which a painted copy is folded from.
+    console: Option<Console>,
+}
+
+struct Console {
+    source: PathBuf,
+    opts: ModelOptions,
+    mesh: MeshData,
+}
+
+impl Console {
+    /// The console's model with `surf` for its surfaces.
+    fn painted(&self, surf: &[[u8; 4]]) -> Result<Vec<u8>, String> {
+        if surf.len() != self.mesh.surf.len() {
+            return Err("its mesh and its paint disagree".to_string());
+        }
+        let mut mesh = self.mesh.clone();
+        for ((color, own), s) in mesh.colors.iter_mut().zip(&self.mesh.surf).zip(surf) {
+            *color = wetted_color(*color, own[3], s[3]);
+        }
+        folded_model(&self.source, &mesh, &self.opts, surf)
+    }
+}
+
+/// What the manifest says of the palette of `models/<name>`.
+fn palette_bake(
+    req: &Request<'_>,
+    name: &str,
+    memo: &PaletteMemo,
+) -> Result<Option<PaletteBake>, String> {
+    let Some(decl) = (name.strip_prefix("models/")).and_then(|key| req.manifest.models.get(key))
+    else {
+        return Ok(None);
+    };
+    // (Meshes with no project behind them: a palette can't be read.)
+    let Some(assets) = req.meshes.assets() else {
+        return Ok(None);
+    };
+    let platform = crate::Platform::of(req.target);
+    (req.manifest.palette_bake(&assets, platform, decl, memo)).map_err(|e| format!("`{name}`: {e}"))
+}
+
+/// The palette models asked about, by logical path.
+#[derive(Default)]
+struct Palettes {
+    of: BTreeMap<String, Option<Rc<Palette>>>,
+    memo: PaletteMemo,
+}
+
+impl Palettes {
+    /// `None` for a model without a palette.
+    fn of(&mut self, input: &Input<'_, '_>, name: &str) -> Result<Option<Rc<Palette>>, String> {
+        if let Some(found) = self.of.get(name) {
+            return Ok(found.clone());
+        }
+        let found = self.read(input, name)?.map(Rc::new);
+        self.of.insert(name.to_string(), found.clone());
+        Ok(found)
+    }
+
+    fn read(&self, input: &Input<'_, '_>, name: &str) -> Result<Option<Palette>, String> {
+        let Some(bake) = palette_bake(input.req, name, &self.memo)? else {
+            return Ok(None);
+        };
+        if bake.console.is_none() {
+            return Ok(Some(Palette {
+                bake,
+                console: None,
+            }));
+        }
+        let manifest = input.req.manifest;
+        let key = name.strip_prefix("models/").unwrap_or(name);
+        let (Some(decl), Some(assets)) = (manifest.models.get(key), input.req.meshes.assets())
+        else {
+            return Ok(None);
+        };
+        let platform = crate::Platform::of(input.req.target);
+        let mut opts = manifest.model_options(&assets, platform, key, decl, &self.memo)?;
+        opts.grading = manifest.console_grading(&assets, platform, decl.grading.as_deref())?;
+        let source = crate::resolve_source(&assets, platform, &decl.file)
+            .map_err(|e| format!("`{name}`: {e}"))?;
+        let mesh = surfaces_mesh(&source, &opts)?;
+        Ok(Some(Palette {
+            bake,
+            console: Some(Console { source, opts, mesh }),
+        }))
+    }
+}
+
+/// What the palettes of the painted items' models add to the products' key:
+/// their surfaces and, for a console, the colors they fold to (a painted copy
+/// may take a surface its model's own mesh never shows).
+pub(super) fn hash_palettes(h: &mut Fnv, resolved: &trino_scene::Resolved, req: &Request<'_>) {
+    let mut names = BTreeSet::new();
+    for item in &resolved.items {
+        if !is_painted(item) {
+            continue;
+        }
+        names.extend(item.model.as_ref().map(|(_, name)| name.as_str()));
+        names.extend(item.lod.iter().filter_map(|l| match &l.draw {
+            LodDraw::Model(_, name) => Some(name.as_str()),
+            _ => None,
+        }));
+    }
+    let memo = PaletteMemo::default();
+    let mut said = String::new();
+    for name in names {
+        match palette_bake(req, name, &memo) {
+            Ok(None) => {}
+            Ok(Some(bake)) => _ = write!(said, "{name}{bake:?}"),
+            Err(e) => said.push_str(&e),
+        }
+    }
+    h.str(&said);
+}
+
+fn is_painted(item: &DrawItem) -> bool {
+    (item.art.as_ref()).is_some_and(|a| a.paint.is_some() || !a.auto_masks.is_empty())
+}
+
+/// A mesh paint goes over: what it is drawn from and what each vertex has of
+/// its own.
+struct Own {
+    /// A console's with its surfaces kept, for a palette model.
+    mesh: PaintMesh,
+    base: Vec<[u8; 4]>,
+}
+
+impl Own {
+    fn new(mesh: &MeshData, palette: Option<&Palette>) -> Own {
+        let mesh = match palette.and_then(|p| p.console.as_ref()) {
+            Some(console) => &console.mesh,
+            None => mesh,
+        };
+        let base = match palette {
+            Some(_) if mesh.surf.len() == mesh.positions.len() => mesh.surf.clone(),
+            _ => vec![PLAIN; mesh.positions.len()],
+        };
+        Own {
+            mesh: PaintMesh::of(mesh),
+            base,
+        }
+    }
+}
+
 /// The surfaces `item` is drawn with over `own`: its model's mesh, or (with
 /// `level`) a lighter one of its levels of detail, which takes the paint by
 /// place with nothing to say about it.
@@ -239,22 +397,19 @@ fn surfaces(
     input: &Input<'_, '_>,
     index: u32,
     item: &DrawItem,
-    own: &PaintMesh,
+    own: &Own,
     level: bool,
     decisions: &mut Vec<String>,
 ) -> Result<Vec<[u8; 4]>, String> {
+    let mut out = own.base.clone();
     let Some(art) = &item.art else {
-        return Ok(vec![PLAIN; own.positions.len()]);
+        return Ok(out);
     };
-    let mut out = match art.auto_masks.is_empty() {
-        true => vec![PLAIN; own.positions.len()],
-        false => auto_surfaces(
-            input.world,
-            index,
-            &own.placed(&item.matrix),
-            &art.auto_masks,
-        ),
-    };
+    let own = &own.mesh;
+    if !art.auto_masks.is_empty() {
+        let placed = own.placed(&item.matrix);
+        out = auto_surfaces(input.world, index, &placed, &art.auto_masks, out);
+    }
     if let Some(path) = &art.paint {
         let file = format!("{path}.tpnt");
         let bytes = input
@@ -275,6 +430,29 @@ fn surfaces(
     Ok(out)
 }
 
+/// An entry the paint put on a vertex is one the palette has.
+fn known(palette: Option<&Palette>, own: &Own, surf: &[[u8; 4]]) -> Result<(), String> {
+    let Some(palette) = palette else {
+        return Ok(());
+    };
+    let unknown = (surf.iter().zip(&own.base))
+        .find(|(s, b)| s[0] != b[0] && !palette.bake.has(s[0]))
+        .map(|(s, _)| s[0]);
+    match unknown {
+        None => Ok(()),
+        Some(entry) => {
+            let has: Vec<String> = (palette.bake.surfaces.iter())
+                .map(|(i, name)| format!("{i} `{name}`"))
+                .collect();
+            Err(format!(
+                "its paint names surface {entry}, which `{}` does not have; it has {}",
+                palette.bake.logical,
+                has.join(", ")
+            ))
+        }
+    }
+}
+
 fn hash(bytes: &[u8]) -> u64 {
     let mut h = Fnv::new();
     h.bytes(bytes);
@@ -286,7 +464,10 @@ struct Level {
     id: ModelId,
     name: String,
     mesh: MeshData,
+    palette: Option<Rc<Palette>>,
     surf: Vec<[u8; 4]>,
+    /// Its surfaces are not its own: the instance draws it painted.
+    painted: bool,
 }
 
 /// The meshes of `item`'s levels, each painted by place: an instance keeps
@@ -295,6 +476,7 @@ fn levels(
     input: &Input<'_, '_>,
     index: u32,
     item: &DrawItem,
+    palettes: &mut Palettes,
     decisions: &mut Vec<String>,
 ) -> Result<Vec<Level>, String> {
     let mut out: Vec<Level> = Vec::new();
@@ -309,11 +491,16 @@ fn levels(
         let mesh = (input.req.meshes.tmdl(name))
             .ok_or_else(|| format!("its level `{name}` has no mesh to paint"))
             .and_then(|bytes| MeshData::from_tmdl(&bytes))?;
-        let surf = surfaces(input, index, item, &PaintMesh::of(&mesh), true, decisions)?;
+        let palette = palettes.of(input, name)?;
+        let own = Own::new(&mesh, palette.as_deref());
+        let surf = surfaces(input, index, item, &own, true, decisions)?;
+        known(palette.as_deref(), &own, &surf)?;
         out.push(Level {
             id: *id,
             name: name.clone(),
+            painted: surf != own.base,
             mesh,
+            palette,
             surf,
         });
     }
@@ -321,32 +508,48 @@ fn levels(
 }
 
 /// The copy of the model `name` a console draws with `surf` over `mesh`'s
-/// colors: its place in the products' models, `None` when no color changes.
+/// colors: its place in the products' models, `None` when nothing changes.
 /// Equal copies are one.
+#[allow(clippy::too_many_arguments)]
 fn copy(
     input: &Input<'_, '_>,
     name: &str,
     mesh: &MeshData,
+    palette: Option<&Palette>,
     surf: &[[u8; 4]],
     groups: &[String],
     out: &mut Products,
     report: &mut StageReport,
 ) -> Result<Option<usize>, String> {
-    let colors: Vec<[u8; 4]> = (mesh.colors.iter())
-        .zip(surf)
-        .map(|(&c, &s)| look(c, s))
-        .collect();
-    if colors == mesh.colors {
-        return Ok(None);
-    }
-    let made = named(input, name, colors.as_flattened(), groups);
+    // (What the copy is named by: its colors, and for a palette model, whose
+    // tint groups change with them, all of it.)
+    let (identity, tmdl) = match palette.and_then(|p| p.console.as_ref()) {
+        Some(console) => {
+            if surf == console.mesh.surf {
+                return Ok(None);
+            }
+            let tmdl = console.painted(surf)?;
+            (tmdl.clone(), tmdl)
+        }
+        None => {
+            let colors: Vec<[u8; 4]> = (mesh.colors.iter())
+                .zip(surf)
+                .map(|(&c, &s)| look(c, s))
+                .collect();
+            if colors == mesh.colors {
+                return Ok(None);
+            }
+            let tmdl = (input.req.meshes.tmdl(name))
+                .and_then(|bytes| recolored(&bytes, &colors))
+                .ok_or_else(|| format!("`{name}`: its baked mesh and its colors disagree"))?;
+            (colors.as_flattened().to_vec(), tmdl)
+        }
+    };
+    let made = named(input, name, &identity, groups);
     if let Some(m) = out.models.iter().position(|m| m.name == made) {
         out.models[m].from += 1;
         return Ok(Some(m));
     }
-    let tmdl = (input.req.meshes.tmdl(name))
-        .and_then(|bytes| recolored(&bytes, &colors))
-        .ok_or_else(|| format!("`{name}`: its baked mesh and its colors disagree"))?;
     report.bytes += tmdl.len() as u64;
     out.models.push(GenModel {
         id: ModelId(asset_id(&made)),
@@ -376,8 +579,12 @@ fn paint_levels(
     out: &mut Products,
     report: &mut StageReport,
 ) -> Result<(), String> {
-    for l in levels {
-        let Some(m) = copy(input, &l.name, &l.mesh, &l.surf, groups, out, report)? else {
+    for l in levels.iter().filter(|l| l.painted) {
+        let palette = l.palette.as_deref();
+        let Some(m) = copy(
+            input, &l.name, &l.mesh, palette, &l.surf, groups, out, report,
+        )?
+        else {
             continue;
         };
         let painted = LodDraw::Model(out.models[m].id, out.models[m].name.clone());
@@ -390,10 +597,66 @@ fn paint_levels(
     Ok(())
 }
 
+/// The mesh of `there`, a copy an earlier stage made, with `surf` painted
+/// over it: `None` when nothing changes.
+fn painted_over(
+    there: &[u8],
+    own: &Own,
+    palette: Option<&Palette>,
+    surf: &[[u8; 4]],
+) -> Result<Option<Vec<u8>>, String> {
+    let disagree = || "its mesh and its paint disagree".to_string();
+    let mesh = MeshData::from_tmdl(there)?;
+    let Some(palette) = palette else {
+        let colors: Vec<[u8; 4]> = (mesh.colors.iter())
+            .zip(surf)
+            .map(|(&c, &s)| look(c, s))
+            .collect();
+        if colors == mesh.colors {
+            return Ok(None);
+        }
+        return recolored(there, &colors).ok_or_else(disagree).map(Some);
+    };
+    if surf == own.base {
+        return Ok(None);
+    }
+    let Some(console) = &palette.console else {
+        // The copy draws the palette too: its surfaces are the painted ones.
+        if mesh.positions.len() != surf.len() {
+            return Err(disagree());
+        }
+        let mut mesh = mesh;
+        for ((color, own), s) in mesh.colors.iter_mut().zip(&own.base).zip(surf) {
+            *color = wetted_color(*color, own[3], s[3]);
+        }
+        mesh.surf = surf.to_vec();
+        return mesh.encode().map(Some);
+    };
+    // Its colors are already folded: what the earlier stage did to them
+    // (a burn multiplies) goes over the painted ones.
+    let bare = MeshData::from_tmdl(&console.painted(&console.mesh.surf)?)?;
+    let mut painted = MeshData::from_tmdl(&console.painted(surf)?)?;
+    if painted.colors.len() != mesh.colors.len() || bare.colors.len() != mesh.colors.len() {
+        return Err(disagree());
+    }
+    let colors = painted.colors.iter_mut().zip(&mesh.colors);
+    for ((color, &there), &bare) in colors.zip(&bare.colors) {
+        for c in 0..3 {
+            let was = bare[c] as u32;
+            let over = (color[c] as u32 * there[c] as u32 + was / 2).checked_div(was);
+            color[c] = over.map_or(there[c], |v| v.min(255) as u8);
+        }
+    }
+    painted.encode().map(Some)
+}
+
 /// Paint `surf` over the copy the edit at `earlier` already draws.
+#[allow(clippy::too_many_arguments)]
 fn over(
     input: &Input<'_, '_>,
     earlier: usize,
+    own: &Own,
+    palette: Option<&Palette>,
     surf: &[[u8; 4]],
     levels: &[Level],
     groups: &[String],
@@ -405,17 +668,12 @@ fn over(
     };
     let (mut model, mut lod) = (*model, lod.clone());
     let there = &out.models[model];
-    let mesh = MeshData::from_tmdl(&there.tmdl)?;
-    let colors: Vec<[u8; 4]> = (mesh.colors.iter())
-        .zip(surf)
-        .map(|(&c, &s)| look(c, s))
-        .collect();
-    if colors != mesh.colors {
-        let tmdl = recolored(&there.tmdl, &colors)
-            .ok_or_else(|| format!("`{}`: its mesh and its colors disagree", there.name))?;
+    let painted = painted_over(&there.tmdl, own, palette, surf)
+        .map_err(|e| format!("`{}`: {e}", there.name))?;
+    if let Some(tmdl) = painted {
         // One that stands for other items too stays theirs.
         if there.from > 1 {
-            let name = named(input, &there.name, colors.as_flattened(), groups);
+            let name = named(input, &there.name, &tmdl, groups);
             let mut own = there.clone();
             (own.id, own.name, own.from) = (ModelId(asset_id(&name)), name, 1);
             out.models[model].from -= 1;
@@ -436,6 +694,7 @@ fn one(
     input: &Input<'_, '_>,
     index: u32,
     item: &DrawItem,
+    palettes: &mut Palettes,
     out: &mut Products,
     report: &mut StageReport,
 ) -> Result<(), String> {
@@ -446,12 +705,15 @@ fn one(
         .world
         .mesh(index)
         .ok_or_else(|| format!("`{name}` has no mesh to paint"))?;
-    let own = PaintMesh::of(mesh);
+    let palette = palettes.of(input, name)?;
+    let palette = palette.as_deref();
+    let own = Own::new(mesh, palette);
     report.inputs += 1;
     let surf = surfaces(input, index, item, &own, false, &mut report.decisions)?;
-    let levels = levels(input, index, item, &mut report.decisions)?;
-    let plain = |surf: &[[u8; 4]]| surf.iter().all(|s| *s == PLAIN);
-    if plain(&surf) && levels.iter().all(|l| plain(&l.surf)) {
+    known(palette, &own, &surf)?;
+    let levels = levels(input, index, item, palettes, &mut report.decisions)?;
+    // (An instance that says nothing its model doesn't draws as its model.)
+    if surf == own.base && levels.iter().all(|l| !l.painted) {
         return Ok(());
     }
     let tris = (mesh.indices.len() / 3) as u64;
@@ -477,21 +739,22 @@ fn one(
         (out.edits.iter()).position(|(i, e)| *i == index && matches!(e, Edit::Model { .. }));
     if let Some(earlier) = earlier {
         report.tris_out += tris;
-        return over(input, earlier, &surf, &levels, &groups, out, report);
+        return over(
+            input, earlier, &own, palette, &surf, &levels, &groups, out, report,
+        );
     }
     if matches!(req.target, Target::Pc | Target::Web) {
         let recolors = |s: &[u8; 4]| painted_color([255; 4], *s) != [255; 4];
-        if !surf.iter().any(recolors) {
+        if palette.is_none() && !surf.iter().any(recolors) {
             report.decisions.push(format!(
-                "{}: paint of the palette entry alone does not show on the PC and the Web \
-                 until the palette's shader",
+                "{}: its paint changes no color here (an entry needs a palette)",
                 item.name
             ));
         }
         // (Its model is drawn as it was: a mask changes no triangle.)
         report.tris_out += tris;
         let mut bytes = mask_blob(ModelId(model.0), &surf);
-        for l in levels.iter().filter(|l| !plain(&l.surf)) {
+        for l in levels.iter().filter(|l| l.painted) {
             push_mask(&mut bytes, l.id, &l.surf);
         }
         let made = named(input, name, &bytes, &groups);
@@ -512,9 +775,13 @@ fn one(
         out.edits.push((index, Edit::Mask { blob }));
         return Ok(());
     }
-    let Some(base) = copy(input, name, mesh, &surf, &groups, out, report)? else {
+    let Some(base) = copy(input, name, mesh, palette, &surf, &groups, out, report)? else {
+        let why = match palette {
+            Some(_) => "",
+            None => " (an entry needs a palette)",
+        };
         report.decisions.push(format!(
-            "{}: its paint changes no color here (an entry needs a palette)",
+            "{}: its paint changes no color here{why}",
             item.name
         ));
         return Ok(());
@@ -591,6 +858,7 @@ pub(crate) fn run(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
         ..StageReport::default()
     };
     let (edits, blobs, models) = (out.edits.len(), out.blobs.len(), out.models.len());
+    let mut palettes = Palettes::default();
     let asks_ground = |i: &DrawItem| {
         i.art
             .as_ref()
@@ -604,18 +872,15 @@ pub(crate) fn run(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
         );
     }
     for (index, item) in input.resolved.items.iter().enumerate() {
-        let painted = item
-            .art
-            .as_ref()
-            .is_some_and(|a| a.paint.is_some() || !a.auto_masks.is_empty());
-        if !painted {
+        if !is_painted(item) {
             continue;
         }
         // (A rebake told to stop asks no more of a stage.)
         if input.stopped() {
             return;
         }
-        if let Err(message) = one(input, index as u32, item, out, &mut report) {
+        let made = one(input, index as u32, item, &mut palettes, out, &mut report);
+        if let Err(message) = made {
             out.problems.push(Problem {
                 owner: item.owner.clone(),
                 message: format!("{}: {message}", item.name),

@@ -724,7 +724,8 @@ impl Painted<'_> {
 
 /// [`estimate`] of a scene whose items draw painted masks (issue #372): the PC
 /// and the Web draw what a mask recolors, a level of detail included, on the
-/// CPU T&L.
+/// CPU T&L. A palette's draw reads the mask on both paths and stays where it
+/// was.
 pub fn estimate_painted<'m>(
     resolved: &Resolved,
     masks: Painted<'_>,
@@ -957,8 +958,11 @@ pub fn estimate_painted<'m>(
                 let per_pixel =
                     lit || params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
                 // A mask recolors the meshes it was made for, which the GPU
-                // path can't read (`PcGpuReject::Painted`).
-                let painted = !item.colors_weigh_layers() && masks.recolors(index, id, &mesh);
+                // path can't read (`PcGpuReject::Painted`). A palette mesh
+                // takes the mask as its surfaces instead.
+                let painted = !item.colors_weigh_layers()
+                    && mesh.surf_palette().is_none()
+                    && masks.recolors(index, id, &mesh);
                 let decided = match painted {
                     true => Err(PcGpuReject::Painted),
                     false => pc_gpu_mesh_check(&mesh)

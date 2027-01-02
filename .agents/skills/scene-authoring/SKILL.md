@@ -254,7 +254,11 @@ cargo xtask scene check            # each console tier's memory with its painted
   instance hands neither down (write `auto_masks` in the prefab's parts), and a kit run's
   pieces cannot be painted.
 - A surface whose layers are weighed by vertex colors (`vertex_weights`) shows no paint on
-  the PC and the Web; palette `entry` paint changes no color without a palette.
+  the PC and the Web; `entry` paint changes no color of a model without a palette.
+- On a palette model a mask starts from the model's own surfaces: `entry` swaps the surface,
+  `dirt` shows the palette's dirt picture, `occlusion` and `wet` darken. A console's painted
+  copy takes the entry's mean color and tint group. An entry the palette lacks fails the
+  bake.
 - `--channel entry|dirt|occlusion|wet`; `--value` 0..1 (`entry`: 0..15); `--where` compares
   a world coordinate (`x`, `y`, `z`) of the vertex; `--cover` below 1 mixes with what is
   under it. `fill` adds the `paint:` line itself (an override on a prefab instance).

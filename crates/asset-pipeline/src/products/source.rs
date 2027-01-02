@@ -138,4 +138,8 @@ impl MeshSource for SourceMeshes {
             .ok()
             .map(Cow::Owned)
     }
+
+    fn assets(&self) -> Option<PathBuf> {
+        Some(self.bakes.assets.clone())
+    }
 }

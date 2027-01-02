@@ -8,16 +8,21 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::*;
+use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::palette;
-use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
+use trino_asset_pipeline::products::{
+    self, Edit, MapMeshes, MeshSource, Products, Request, SourceMeshes, Stages,
+};
 use trino_asset_pipeline::record::BakeMode;
 use trino_asset_pipeline::texture::bc::{BcFormat, BlockSprite};
 use trino_asset_pipeline::texture::ktx2;
 use trino_asset_pipeline::{
-    LoadedAssets, ModelOptions, Platform, bake_all, bake_model, bake_recorded, load_dir,
+    LoadedAssets, Manifest, ModelOptions, Platform, bake_all, bake_model, bake_recorded, load_dir,
 };
+use trino_core::paint::MaskBlob;
 use trino_core::palette::{PaletteId, SurfacePalette};
 use trino_core::{Color, Mesh, asset_id};
+use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
 const SIDE: u32 = 16;
 
@@ -779,4 +784,193 @@ fn the_maps_take_flip_green_and_linear_mips() {
         "a plain mean: {:?}",
         texel(true)
     );
+}
+
+/// A wall of `models/wall` (or `models/plain`) called `name`, painted by
+/// `paint/s/<name>` when `painted`.
+fn placed(name: &str, model: &str, painted: bool) -> String {
+    let paint = if painted {
+        format!(r#", paint: Some("paint/s/{name}")"#)
+    } else {
+        String::new()
+    };
+    format!(
+        r#"(name: "{name}", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/{model}")){paint}),"#
+    )
+}
+
+/// `paint/s/<name>`: `value` of `channel` where `condition`, over `tmdl`.
+fn paint_file(dir: &Path, name: &str, tmdl: &[u8], strokes: &[(Channel, u8, &str)]) {
+    let mesh = PaintMesh::from_tmdl(tmdl).unwrap();
+    let mut paint = Paint::new(&mesh);
+    for &(channel, value, condition) in strokes {
+        let texel = Texel { value, cover: 255 };
+        let condition = Where::parse(condition).unwrap();
+        assert!(fill(&mut paint, &mesh, channel, texel, Some(&condition)) > 0);
+    }
+    std::fs::create_dir_all(dir.join("paint/s")).unwrap();
+    std::fs::write(dir.join(format!("paint/s/{name}.tpnt")), paint.write()).unwrap();
+}
+
+/// The products of a scene of `entities` for `target`, over that platform's
+/// baked models.
+fn made(
+    root: &Path,
+    dir: &Path,
+    entities: &str,
+    loaded: &LoadedAssets,
+    target: Target,
+) -> (Resolved, Products) {
+    let scene = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);
+    let scene = Scene::from_ron(&scene).unwrap();
+    let models: std::collections::BTreeMap<String, Vec<u8>> = ["wall", "plain"]
+        .into_iter()
+        .map(|n| (format!("models/{n}"), model(loaded, n).tmdl.clone()))
+        .collect();
+    let meshes = MapMeshes {
+        models: &models,
+        project: dir,
+    };
+    let lib = Library::default();
+    let manifest = Manifest::load(&root.join("manifest.toml")).unwrap();
+    let resolved = resolve_for(&scene, &lib, 0.0, target);
+    let req = Request {
+        scene: "s",
+        target,
+        lib: &lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages::ALL,
+        cancel: None,
+    };
+    let out = products::generate(&resolved, &req);
+    (resolved, out)
+}
+
+/// The edit of the item called `name`.
+fn edit<'a>(resolved: &Resolved, made: &'a Products, name: &str) -> Option<&'a Edit> {
+    let found = made.edits.iter();
+    found
+        .into_iter()
+        .find(|(i, _)| resolved.items[*i as usize].name == name)
+        .map(|(_, e)| e)
+}
+
+/// The surfaces the PC bake gives source vertex `k`.
+fn own_surf(k: usize) -> [u8; 4] {
+    let unit = |v: f32| (v * 255.0) as u8;
+    [ENTRIES[k], unit(DIRT[k]), unit(OCCLUSION[k]), 0]
+}
+
+#[test]
+fn a_pc_mask_over_a_palette_model_starts_from_its_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    // The plaster at the left becomes brick.
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 1, "x < 1.5")]);
+    paint_file(dir.path(), "same", wall, &[(Channel::Entry, 0, "x < 1.5")]);
+    let entities = [("entry", "wall"), ("same", "wall")]
+        .map(|(n, m)| placed(n, m, true))
+        .concat();
+    let (resolved, out) = made(&root, dir.path(), &entities, &pc, Target::Pc);
+    assert_eq!(out.problems, []);
+    let Some(Edit::Mask { blob }) = edit(&resolved, &out, "entry") else {
+        panic!("{:?}", out.edits);
+    };
+    let mask = MaskBlob::parse(&out.blobs[*blob].bytes).unwrap();
+    for ((source, own, ..), &got) in vertices(wall).into_iter().zip(mask.surf) {
+        let mut want = own_surf(source);
+        assert_eq!(own, Some(want));
+        if source < 2 {
+            want[0] = 1;
+        }
+        assert_eq!(got, want, "vertex {source}");
+    }
+    // Paint that says what the model already does is no mask.
+    assert_eq!(edit(&resolved, &out, "same"), None);
+
+    // A model without a palette starts from the plain surface, and paint of
+    // the entry alone changes no color on it.
+    let plain = &model(&pc, "plain").tmdl;
+    paint_file(dir.path(), "bare", plain, &[(Channel::Entry, 1, "x < 1.5")]);
+    let entities = placed("bare", "plain", true);
+    let (resolved, out) = made(&root, dir.path(), &entities, &pc, Target::Pc);
+    let Some(Edit::Mask { blob }) = edit(&resolved, &out, "bare") else {
+        panic!("{:?}", out.edits);
+    };
+    let mask = MaskBlob::parse(&out.blobs[*blob].bytes).unwrap();
+    for ((source, ..), &got) in vertices(plain).into_iter().zip(mask.surf) {
+        assert_eq!(got, [u8::from(source < 2), 0, 255, 0], "vertex {source}");
+    }
+    let said: Vec<&String> = (out.report.stages.iter())
+        .flat_map(|s| &s.decisions)
+        .collect();
+    assert!(
+        said.iter().any(|d| d.contains("an entry needs a palette")),
+        "{said:?}"
+    );
+
+    // A surface the palette does not have.
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 7, "x < 1.5")]);
+    let entities = placed("entry", "wall", true);
+    let (_, out) = made(&root, dir.path(), &entities, &pc, Target::Pc);
+    assert!(out.edits.is_empty(), "{:?}", out.edits);
+    let said = format!("{:?}", out.problems);
+    assert!(
+        said.contains("surface 7") && said.contains("`brick`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_console_copy_takes_the_painted_entrys_colors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let n64 = bake(&root, dir.path(), Platform::N64);
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    // The left becomes brick; one brick vertex takes the palette's (black)
+    // dirt.
+    paint_file(
+        dir.path(),
+        "entry",
+        wall,
+        &[(Channel::Entry, 1, "x < 1.5"), (Channel::Dirt, 255, "x > 1.5")],
+    );
+    let entities = placed("entry", "wall", true) + &placed("bare", "wall", false);
+    let (resolved, out) = made(&root, dir.path(), &entities, &n64, Target::N64);
+    assert_eq!(out.problems, []);
+    assert_eq!(edit(&resolved, &out, "bare"), None);
+    let Some(Edit::Model { model: copy, .. }) = edit(&resolved, &out, "entry") else {
+        panic!("{:?}", out.edits);
+    };
+    let copied = vertices(&out.models[*copy].tmdl);
+    assert_eq!(copied.len(), 6);
+    for (source, surf, color, slot) in copied {
+        assert_eq!(surf, None, "no SURF on a console");
+        // The brick's mean where its occlusion leaves any light, no tint
+        // group; black where the palette's dirt now lies.
+        let want = match source {
+            0 => Color::rgb(BRICK[0], BRICK[1], BRICK[2]),
+            _ => Color::rgb(0, 0, 0),
+        };
+        assert_eq!(color, want, "vertex {source}");
+        let tint = u8::from(source >= 2 && ENTRIES[source] == 0);
+        assert_eq!(slot, tint, "vertex {source}");
+    }
+}
+
+#[test]
+fn a_copy_of_a_pc_palette_mesh_keeps_its_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    let copy = trino_asset_pipeline::model::MeshData::from_tmdl(wall).unwrap();
+    let again = copy.encode().unwrap();
+    assert_eq!(vertices(&again), vertices(wall));
+    let mesh = Mesh::from_tmdl(&again).unwrap();
+    assert_eq!(mesh.surf_palette(), Some(PaletteId::from_name("surfaces/town")));
 }

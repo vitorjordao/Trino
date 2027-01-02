@@ -54,7 +54,7 @@ pub use world::{Placed, World, place};
 /// 3: a stored node has its surface (issue #373);
 /// 5: painted instances have masks (issue #372; 4 is the merge lane's);
 /// 6: both, a burned decal's copy painted over.
-pub const PRODUCTS_VERSION: u32 = 6;
+pub const PRODUCTS_VERSION: u32 = 7;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -71,6 +71,12 @@ pub trait MeshSource: Sync {
     /// A side file by project path: `paint/...tpnt`, `assets/foliage/...`,
     /// `kits/...`. `None`: there is none.
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>>;
+    /// The project's `assets/` folder, for a stage that makes a model again
+    /// (a painted copy of a console's palette model). `None`: these meshes
+    /// have no project.
+    fn assets(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// A model of [`DirMeshes`]: its file, read and hashed once.
@@ -142,6 +148,10 @@ impl MeshSource for DirMeshes {
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
         std::fs::read(self.project.join(path)).ok().map(Cow::Owned)
     }
+
+    fn assets(&self) -> Option<PathBuf> {
+        Some(self.project.join("assets"))
+    }
 }
 
 /// Meshes already in memory, by logical path (`models/<name>`): owned, or
@@ -164,6 +174,10 @@ where
 
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
         std::fs::read(self.project.join(path)).ok().map(Cow::Owned)
+    }
+
+    fn assets(&self) -> Option<PathBuf> {
+        Some(self.project.join("assets"))
     }
 }
 

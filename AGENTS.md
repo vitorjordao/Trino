@@ -2999,9 +2999,12 @@ cargo test --workspace
   `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
   (#365–#377) updates the skill's "What Trino does today" table in the same PR.
 
-- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
-  pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L
-  (`PcGpuReject::Painted`) until the palette's shader binds the second stream.
+- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5). A palette
+  model reads the mask as its surfaces (a second `SurfVertex` stream per mask in the
+  palette's slot). Any other model's mask recolors the vertices on the CPU T&L
+  (`PcGpuReject::Painted`): the mesh pipelines use all 16 vertex attributes.
+- **A mask starts from the model's own surfaces** (`paint::own_surfaces`), not from the plain
+  surface: on a palette model a mask of plain values would repaint every vertex as entry 0.
 - **Paint files are tied to the baked mesh's vertex order.** A bake change that reorders
   vertices moves every file through the transfer by place; a lossy one fails the PC bake
   until `cargo xtask paint transfer`.

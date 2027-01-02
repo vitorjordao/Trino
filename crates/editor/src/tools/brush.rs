@@ -17,8 +17,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{
-    Channel, PLAIN, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path,
-    mask_blob, named_paths, paint_over, texts_without, transfer,
+    Channel, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path,
+    mask_blob, named_paths, own_surfaces, paint_over, texts_without, transfer,
 };
 use trino_asset_pipeline::products::masks::auto_surfaces;
 use trino_asset_pipeline::products::{MapMeshes, World};
@@ -143,7 +143,8 @@ struct Instance {
     was: Option<Vec<u8>>,
     paint: Paint,
     stroke: Stroke,
-    /// Its automatic masks, [`PLAIN`] until they are worked out.
+    /// What the model says of each vertex, and its automatic masks over that
+    /// once they are worked out.
     base: Vec<[u8; 4]>,
     auto: Vec<AutoMask>,
     /// It starts from a stroke no file holds yet.
@@ -367,9 +368,9 @@ impl Brush {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let (instances, said) = gather(&job);
-            let wanted: Vec<(usize, PaintMesh, Vec<AutoMask>)> = (instances.iter())
+            let wanted: Vec<_> = (instances.iter())
                 .filter(|i| !i.auto.is_empty())
-                .map(|i| (i.item, i.world.clone(), i.auto.clone()))
+                .map(|i| (i.item, i.world.clone(), i.auto.clone(), i.base.clone()))
                 .collect();
             // (The stroke may be over.)
             let _ = tx.send(Loaded::Instances(instances, said));
@@ -383,8 +384,10 @@ impl Brush {
             };
             let world = World::new(&job.resolved, &meshes);
             let made = (wanted.iter())
-                .map(|(item, mesh, masks)| {
-                    (*item, auto_surfaces(&world, *item as u32, mesh, masks))
+                .map(|(item, mesh, masks, own)| {
+                    let item = *item;
+                    let surf = auto_surfaces(&world, item as u32, mesh, masks, own.clone());
+                    (item, surf)
                 })
                 .collect();
             let _ = tx.send(Loaded::Auto(made));
@@ -938,7 +941,7 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
             lo,
             hi,
             stroke: Stroke::new(&paint, s.channel, s.tool, s.byte()),
-            base: vec![PLAIN; own.positions.len()],
+            base: own_surfaces(tmdl, own.positions.len()),
             auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
             world,
             path,

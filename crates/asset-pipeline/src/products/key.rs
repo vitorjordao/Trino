@@ -11,7 +11,7 @@ use trino_scene::art::{FoliageArea, ProxyDef};
 use trino_scene::{DrawItem, LodDraw, PropField, PropValue, Resolved};
 
 use super::world::{facts, solid_item};
-use super::{PRODUCTS_VERSION, Request, makes, side_files};
+use super::{PRODUCTS_VERSION, Request, Stages, makes, side_files};
 
 /// FNV-1a, 64 bits; what is written as text goes in as its bytes.
 pub(crate) struct Fnv(pub u64);
@@ -123,6 +123,9 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     }
     if resolved.items.iter().any(grows) {
         hash_foliage_inputs(&mut h, resolved, req);
+    }
+    if req.stages.has(Stages::MASKS) {
+        super::masks::hash_palettes(&mut h, resolved, req);
     }
     h.0
 }

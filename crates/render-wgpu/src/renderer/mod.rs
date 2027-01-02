@@ -11335,6 +11335,7 @@ impl PcRenderer {
                 mesh: &mesh,
                 params,
                 texture: accepted[0].1,
+                paint: 0,
                 lit: accepted[0].2,
                 toon: toon && accepted[0].2,
                 outline: false,
@@ -11359,6 +11360,7 @@ impl PcRenderer {
                     mesh: &mesh,
                     params: &outline_params,
                     texture: Some(okey),
+                    paint: 0,
                     lit: false,
                     toon: false,
                     outline: true,
@@ -12598,7 +12600,7 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
-        let Ok(mask) = self.mask_colors(model) else {
+        let Ok(mask) = self.mask_draw(model) else {
             self.times.meshes_waiting += 1;
             return;
         };
@@ -12825,6 +12827,7 @@ impl Renderer for PcRenderer {
                         mesh: &mesh,
                         params,
                         texture: texkey,
+                        paint: 0,
                         lit: false,
                         toon: false,
                         outline: false,
@@ -12873,7 +12876,8 @@ impl Renderer for PcRenderer {
                     back_faces: false,
                     cutoff: None,
                     palette: None,
-                    mask: mask.clone(),
+                    mask: mask.as_ref().and_then(|m| m.colors.clone()),
+                    surfaces: None,
                     view: self.view.cpu_note(),
                 });
                 return;
@@ -13087,10 +13091,20 @@ impl Renderer for PcRenderer {
             let active = self.gpu_tnl_active();
             // (Colors that weigh surface layers are not a color: no mask
             // recolors them, and the draw stays where it was.)
-            let decided = match mask.as_ref().filter(|_| !painted) {
-                // Its colors are the mask's: the CPU path reads them.
-                Some(_) => Err(PcGpuReject::Painted),
-                None => pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active),
+            // A palette draw takes a painted instance's surfaces as a stream
+            // on the GPU and in its corners on the CPU; any other takes the
+            // mask's colors, on the CPU.
+            let paint = (mask.as_ref())
+                .and_then(|m| Some((m.id, m.palette.as_ref()?)))
+                .filter(|_| palette.is_some() && !painted);
+            let recolor = match palette {
+                Some(_) => paint.and_then(|(_, p)| p.colors.clone()),
+                None => mask.as_ref().and_then(|m| m.colors.clone()),
+            }
+            .filter(|_| !painted);
+            let decided = match recolor {
+                Some(_) if palette.is_none() => Err(PcGpuReject::Painted),
+                _ => pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active),
             };
             // One whose texture blends may still go there, if its order among
             // the batch's others doesn't show: the flush knows.
@@ -13196,6 +13210,14 @@ impl Renderer for PcRenderer {
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
                 }
+                let stream = match paint {
+                    Some((mask, p)) => {
+                        let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
+                        let of = (mask, gpu_key, rev);
+                        gpu.paint_stream(&self.device, &self.queue, of, &mesh, &p.surf)
+                    }
+                    None => 0,
+                };
                 // A translucent or additive draw goes after the batch's
                 // opaque ones, sorted back to front with the CPU path's
                 // blended triangles (CPU reasons until ADR 0016 §13 and
@@ -13207,6 +13229,7 @@ impl Renderer for PcRenderer {
                         mesh: &mesh,
                         params,
                         texture: texkey,
+                        paint: stream,
                         lit,
                         toon,
                         outline: false,
@@ -13233,6 +13256,7 @@ impl Renderer for PcRenderer {
                             mesh: &mesh,
                             params: &outline_params,
                             texture: Some(okey),
+                            paint: 0,
                             lit: false,
                             toon: false,
                             outline: true,
@@ -13311,6 +13335,7 @@ impl Renderer for PcRenderer {
                 cutoff: None,
                 palette: None,
                 mask: None,
+                surfaces: None,
                 view: self.view.cpu_note(),
             });
             // Emit the opaque hull before the main job when there is no `both`
@@ -13346,7 +13371,8 @@ impl Renderer for PcRenderer {
                 cutoff,
                 palette: palette.map(|p| p.set),
                 // (Colors that weigh surface layers are not a color.)
-                mask: mask.clone().filter(|_| !painted),
+                mask: recolor,
+                surfaces: paint.map(|(_, p)| p.surf.clone()),
                 view: self.view.cpu_note(),
             });
             if both.is_some()
@@ -13360,7 +13386,10 @@ impl Renderer for PcRenderer {
         // A console profile tessellates here: a painted instance's colors
         // (`set_draw_mask`) take the mesh's place, as in the CPU jobs.
         // (Colors that weigh surface layers are not a color.)
-        let mesh = match mask.as_ref().filter(|_| !painted) {
+        let colors = (mask.as_ref())
+            .and_then(|m| m.colors.as_deref())
+            .filter(|_| !painted);
+        let mesh = match colors {
             Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
             None => mesh,
         };
@@ -14020,6 +14049,7 @@ impl Renderer for PcRenderer {
                 cutoff,
                 palette: None,
                 mask: None,
+                surfaces: None,
                 view: self.view.cpu_note(),
             });
             return;

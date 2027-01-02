@@ -173,10 +173,7 @@ fn sprite(
 
 /// A number of the file within `lo..=hi`.
 fn number(ui: &mut egui::Ui, name: &str, v: &mut f32, (lo, hi): (f32, f32), speed: f32) {
-    let value = egui::DragValue::new(v)
-        .range(lo..=hi)
-        .speed(speed)
-        .max_decimals(4);
+    let value = theme::drag(v).range(lo..=hi).speed(speed).max_decimals(4);
     let r = ui.add(value);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
 }

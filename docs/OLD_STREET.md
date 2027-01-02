@@ -237,7 +237,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 
 | | Budget | Measured at the start | | Before wave A | After wave A |
 |---|---|---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | GPU 19.9 ms at `street`, 18.3 `wall`, 17.4 `threshold`, 15.6 `inside`; CPU 7.4 to 10.8. **Over at three views**, by 3.3, 1.7 and 0.8 ms (below) |
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | At wave 5: GPU 18.9 ms at `street`, 16.5 `wall`, 16.3 `threshold`, 15.8 `inside`; CPU 5.6 to 7.6. **Over at `street`**, by 2.3 ms (below) |
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377). With the lawn: 294 and 366 |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
@@ -557,18 +557,29 @@ every mark.
 
 ## The street at the end of wave A
 
-High at 1920x1080 on the same integrated Radeon, alone on the machine, medians of 5 rounds with the
-variants alternated, on the street as committed (286 / 205 / 145 / 361 draws at `street`, `wall`,
-`threshold` and `inside`; 16.6 ms is the budget):
+Taken again at wave 5: High at 1920x1080 on the same integrated Radeon, medians of 8 rounds with the
+renderer before and after alternated in one process, clock 1.8 to 1.9 GHz (279 / 203 / 143 / 354
+draws at `street`, `wall`, `threshold` and `inside`; 16.6 ms is the budget). "Before" is the same
+content with the march's pipeline on every draw of house A's stone:
 
 | | `street` | `wall` | `threshold` | `inside` |
 |---|---|---|---|---|
-| **GPU ms** | **19.9** | **18.3** | **17.4** | **15.6** |
-| over 16.6 ms | 3.3 | 1.7 | 0.8 | none |
-| CPU ms (draw recording) | 10.8 | 7.9 | 7.4 | 9.1 |
-| Overdraw, fragments a pixel | 1.80 | 1.58 | 2.00 | 1.50 |
+| GPU ms before | 19.3 | 18.1 | 17.4 | 15.7 |
+| **GPU ms** | **18.9** | **16.5** | **16.3** | **15.8** |
+| over 16.6 ms | 2.3 | none | none | none |
+| CPU ms (draw recording) | 7.6 | 6.1 | 5.6 | 7.6 |
+| Overdraw, fragments a pixel | 1.66 | 1.54 | 1.97 | 1.50 |
 
-House A's parallax, each march against the others in the same session:
+- **What took `wall` and `threshold` under the budget** is the module the march is compiled in
+  (ADR 0122 §12): house A's stone has no layers and no shadow of its own, and without their code
+  the shader runs 4 waves a SIMD instead of 3. 1.6 ms at `wall`, 1.1 at `threshold`. A draw past
+  the fade takes the flat pipeline (§11): 0.3 ms at `street`.
+- **`wall` is inside by 0.1 ms**, and its slowest round was 16.75: there is no room there.
+- **`street` is over by 2.3 ms**, and the march is not the reason: it is the view with the most
+  geometry (311,000 triangles), the planting and the sun's cascades.
+
+The march itself, measured at the end of wave A (before the change above, each against the others in
+one session):
 
 | GPU ms | `street` | `wall` | `threshold` | `inside` |
 |---|---|---|---|---|
@@ -578,14 +589,9 @@ House A's parallax, each march against the others in the same session:
 | no parallax | 19.5 | 16.2 | 15.8 | 15.6 |
 | committed march, without the three `order: 1` | 20.0 | 18.7 | 22.3 | 15.5 |
 
-- **No cheaper march reaches the budget.** At `wall` the stones fill the frame within 5 m, so the
-  march runs on them whatever it fades to: 16 steps and no shadow take back 0.1 to 0.3 ms, within the
-  noise, and parallax still costs 2.1 ms at `wall`. It is kept: it is the only depth the joints
-  have.
-- **What is over, and why.** The scene pass is fill under 4x MSAA: `wall` is the parallax, `street`
-  is the most geometry (312,000 triangles) with the planting and the sun's cascades, and `threshold`
-  the same march on the doorway's stone. Without parallax `wall` and `threshold` meet 16.6 ms;
-  `street` does not.
+- **A cheaper march is not the lever.** At `wall` the stones fill the frame within 5 m, so the
+  march runs on them whatever it fades to: 16 steps and no shadow take back 0.1 to 0.3 ms, within
+  the noise. The march is kept: it is the only depth the joints have.
 - **`order: 1`** on the ground, the far ring and the sky takes `threshold` from 22.3 to 17.4 ms and
   from 3.03 to 2.00 fragments a pixel.
 

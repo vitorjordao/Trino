@@ -9340,6 +9340,14 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
         platform.log("TRINO_STEP:physics cells\n");
     }
     physics_cells(host)?;
+    host.parts().1.log("TRINO_STEP:decals\n");
+    match decals(host)? {
+        true => host.parts().1.log("TRINO_STEP:decals ok\n"),
+        false => host
+            .parts()
+            .1
+            .log("TRINO_STEP:decals skipped (no read_pixel)\n"),
+    }
     {
         host.parts().1.log("TRINO_STEP:door\n");
     }
@@ -9368,6 +9376,9 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
     Ok(frames)
 }
 
+/// The group of the `decals` step's scene.
+pub const DECALS_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("decals");
+
 /// The house with an interior (`[scenes.door]`, issue #377).
 pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
 /// `[groups.selftest_door]`: that scene's blob.
@@ -9375,14 +9386,153 @@ pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("self
 /// Every asset group the steps of this module load. A host that can't wait
 /// for one inside a step (the browser answers no request during a task)
 /// downloads them all first.
-pub const STEP_GROUPS: [trino_core::GroupId; 6] = [
+pub const STEP_GROUPS: [trino_core::GroupId; 7] = [
     LEVEL,
     LEVEL2,
     STRIDER_GROUP,
     REPLAY_GROUP,
     PHYSICS_GROUP,
+    DECALS_GROUP,
     DOOR_GROUP,
 ];
+
+/// The `decals` step (issue #373): the corner of two walls and a sill of
+/// `scenes/selftest-decals`, and the one mesh the bake cut out of the three
+/// for its mark, drawn as the scene's node draws it. Red where the mark is on
+/// each face, the walls' gray above it. `false` where the frame can't be read
+/// back.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals(host: &mut dyn GroupHost) -> Result<bool, &'static str> {
+    load_until_ready(host, DECALS_GROUP)?;
+    let read = decal_probe(host.parts().0);
+    host.parts().1.unload_group(DECALS_GROUP);
+    read
+}
+
+/// The `decals` step's picture, left on the screen for a host to keep
+/// (`tests/golden/{n64,web}/decals_corner.png`); unload [`DECALS_GROUP`] after.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals_picture(host: &mut dyn GroupHost) -> Result<(), &'static str> {
+    load_until_ready(host, DECALS_GROUP)?;
+    decals_frames(host.parts().0, true);
+    Ok(())
+}
+
+/// The picture's frames, with the mark or the walls alone: what a host times.
+/// [`DECALS_GROUP`] must be loaded.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals_frames(renderer: &mut dyn Renderer, mark: bool) {
+    decal_frame(renderer, mark, &[], &mut []);
+}
+
+/// Where [`decal_probe`] reads, from the screen's middle, in screen heights:
+/// the mark on the front wall, the side wall, the sill's top and its front;
+/// then the two walls above it.
+const DECAL_PROBES: [(f32, f32); 6] = [
+    (-0.001, -0.083),
+    (0.096, -0.053),
+    (0.019, 0.023),
+    (0.049, 0.078),
+    (-0.317, -0.28),
+    (0.284, -0.353),
+];
+
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn decal_frame(
+    renderer: &mut dyn Renderer,
+    marked: bool,
+    probes: &[(f32, f32)],
+    out: &mut [Color],
+) -> bool {
+    // The bake's name for the mesh cut for `materials/selftest-decal` in the
+    // cell `out` at order 0 (`products::gen_name`), written out: no
+    // formatting in the base N64's image.
+    let mark = ModelId::from_path("scenes/selftest_decals/gen/decal-8e5075d4");
+    let wall = ModelId::from_path("models/selftest_decal_wall");
+    let camera = Camera3 {
+        eye: Vec3::new(0.5, 0.35, 1.7),
+        target: Vec3::new(-0.3, -0.2, 0.2),
+        ..probe_camera()
+    };
+    let light = Light {
+        dir: Vec3::new(-0.45, -0.7, -0.55),
+        ..DEFAULT_LIGHT
+    };
+    let scene = ProbeScene {
+        camera,
+        light: &light,
+        post: None,
+    };
+    let front = Transform3::default();
+    let side = Transform3 {
+        position: Vec3::new(-0.6, 0.0, 2.1),
+        rotation: Vec3::new(0.0, core::f32::consts::FRAC_PI_2, 0.0),
+        ..Transform3::default()
+    };
+    let sill = Transform3 {
+        position: Vec3::new(0.1, -0.3, 0.25),
+        scale: Vec3::new(0.3, 0.05, 1.5),
+        ..Transform3::default()
+    };
+    // The node's place: the middle of the mesh, on whole sixteenths.
+    let at = Transform3 {
+        position: Vec3::new(-0.3125, -0.25, 0.4375),
+        ..Transform3::default()
+    };
+    let params = ModelParams {
+        tint: Color::rgb(220, 30, 30),
+        texture: Some(SpriteId::from_path("sprites/decals")),
+        flags: trino_core::DrawFlags::DECAL
+            .with(trino_core::DrawFlags::CLAMP)
+            .with(trino_core::DrawFlags::BLEND),
+        ..ModelParams::DEFAULT
+    };
+    let receiver = |at| ProbeDraw {
+        model: wall,
+        at,
+        params: &ModelParams::DEFAULT,
+    };
+    let draws = [
+        receiver(&front),
+        receiver(&side),
+        receiver(&sill),
+        ProbeDraw {
+            model: mark,
+            at: &at,
+            params: &params,
+        },
+    ];
+    let draws = &draws[..3 + marked as usize];
+    probe_frames(renderer, &scene, draws, probes, out)
+}
+
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn decal_probe(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
+    let mut probes = DECAL_PROBES;
+    for p in &mut probes {
+        *p = (w * 0.5 + p.0 * h, h * 0.5 + p.1 * h);
+    }
+    let mut seen = [Color::BLACK; 6];
+    if !decal_frame(renderer, true, &probes, &mut seen) {
+        return Ok(false);
+    }
+    let [front, side, top, edge, above, beside] = seen;
+    for on in [front, side, top, edge] {
+        if !(on.r as i32 > on.g as i32 + 40) {
+            return Err("decals: the mark does not go around the corner and over the sill");
+        }
+    }
+    for off in [above, beside] {
+        if (off.r as i32 - off.g as i32).abs() > 24 || off.g < 40 {
+            return Err("decals: the wall beside the mark is not the wall's");
+        }
+    }
+    Ok(true)
+}
 
 /// A house with an interior (issue #377, ADR 0133): the street is the
 /// exterior cell, the house one turned cell whose group is

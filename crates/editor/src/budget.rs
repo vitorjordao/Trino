@@ -2,6 +2,11 @@
 //! the selected profile's `Caps` (N64 / 3DS / PC). Pure data here; the
 //! viewport draws it as an overlay (green < 75%, amber < 100%, red over).
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::products::{self, GenModel, MapMeshes, Request, Stages};
 use trino_core::perf::{FRAME_30FPS_US, N64_COST};
 use trino_core::{Caps, FrameStats};
 use trino_scene::Target;
@@ -14,24 +19,67 @@ pub type Budgets = [FrameBudget; 6];
 /// A model's baked bytes on a platform.
 type Meshes<'m> = &'m dyn Fn(Target, trino_core::ModelId) -> Option<&'m [u8]>;
 
-/// The scene's [`Budgets`], at time 0.
+/// The scene's [`Budgets`], at time 0, with its decals cut as the bake cuts
+/// them (issue #373): a projector is no draw, its mesh is. `decals` is the
+/// project's manifest and folder; without it the projectors count nothing.
 pub fn budgets_of(
     scene: &trino_scene::Scene,
     lib: &trino_scene::Library,
+    decals: Option<(&Manifest, &Path)>,
     meshes: Meshes,
 ) -> Budgets {
     let env = &scene.environment;
     let (camera, light) = (env.core_camera(), env.core_light());
     BUDGET_TARGETS.map(|t| {
+        let mut resolved = trino_scene::resolve_for(scene, lib, 0.0, t);
+        let cut = decals.map(|of| cut_decals(&mut resolved, lib, of, t, meshes));
+        let cut = cut.unwrap_or_default();
         trino_scene::budget::estimate(
-            &trino_scene::resolve_for(scene, lib, 0.0, t),
-            &|id| meshes(t, id),
+            &resolved,
+            &|id| match cut.iter().find(|m| m.id == id) {
+                Some(made) => Some(made.tmdl.as_slice()),
+                None => meshes(t, id),
+            },
             &camera,
             &light,
             trino_scene::budget::screen_of(t, trino_core::Vec2::new(640.0, 480.0)),
             t,
         )
     })
+}
+
+/// Put the decals' meshes in `resolved`, as `target` draws them, and return
+/// them.
+fn cut_decals(
+    resolved: &mut trino_scene::Resolved,
+    lib: &trino_scene::Library,
+    (manifest, root): (&Manifest, &Path),
+    target: Target,
+    meshes: Meshes,
+) -> Vec<GenModel> {
+    let decal = |i: &trino_scene::DrawItem| i.art.as_ref().is_some_and(|a| a.decal.is_some());
+    if !resolved.items.iter().any(decal) {
+        return Vec::new();
+    }
+    let drawn = resolved.items.iter().filter_map(|i| i.model.as_ref());
+    let models: BTreeMap<String, &[u8]> = drawn
+        .filter_map(|(id, name)| Some((name.clone(), meshes(target, *id)?)))
+        .collect();
+    let req = Request {
+        scene: "budget",
+        target,
+        lib,
+        manifest,
+        meshes: &MapMeshes {
+            models: &models,
+            project: root,
+        },
+        stages: Stages::DECALS,
+        cancel: None,
+    };
+    let made = products::generate(resolved, &req);
+    products::apply(resolved, &made);
+    made.models
 }
 
 /// The targets of [`Budgets`]: the N64, the 3DS, the PC, the Web, then the
@@ -633,6 +681,32 @@ pub const HUD_MIN_WIDTH: f32 = 210.0;
 
 #[cfg(test)]
 mod tests {
+    /// Issue #373: the Inspector's budget cuts the decals, so a scene's
+    /// marks are draws and triangles there as in the game.
+    #[test]
+    fn the_platform_budgets_count_the_decals() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let assets = root.join("assets");
+        let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")).unwrap();
+        let scene =
+            trino_scene::Scene::load(&root.join("scenes/selftest-decals.scene.ron")).unwrap();
+        let lib = trino_scene::Library::load(&root);
+        let decl = &manifest.models["selftest_decal_wall"];
+        let pc = trino_asset_pipeline::Platform::Pc;
+        let src = trino_asset_pipeline::resolve_source(&assets, pc, &decl.file).unwrap();
+        let opts = decl.options_for(pc, "selftest_decal_wall");
+        let wall = trino_asset_pipeline::bake_model(&src, &opts).unwrap();
+        let wall_id = trino_core::ModelId::from_path("models/selftest_decal_wall");
+        let meshes = |_, id: trino_core::ModelId| (id == wall_id).then_some(wall.as_slice());
+        let count = |decals| {
+            let budgets = super::budgets_of(&scene, &lib, decals, &meshes);
+            super::BUDGET_TARGETS.map(|t| super::budget_of(&budgets, t).draws)
+        };
+        // (The scene's corner is the two walls and the sill.)
+        assert_eq!(count(None), [3; 6]);
+        assert_eq!(count(Some((&manifest, root.as_path()))), [4; 6]);
+    }
+
     #[test]
     fn the_quality_line_shows_the_preset_and_the_live_scale() {
         let low = super::quality_line(&trino_core::QualitySettings::LOW, 0.8125);

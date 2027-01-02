@@ -492,15 +492,28 @@ fn assets_pc_bakes_the_repo_manifest() {
         .filter(|l| l.trim_start().starts_with("collision ="))
         .count()
         + root().join("assets/physics.ron").exists() as usize;
+    let index = std::fs::read_to_string(root().join("target/assets/pc/index.toml")).unwrap();
+    // Scene products (issue #373): the meshes the decals of a baked scene
+    // cut, which no manifest line names.
+    let products = index.matches("/gen/decal-").count();
+    assert!(products > 0, "the self-test's decal");
     assert_eq!(
         count,
-        all + fonts + mix + ui + access + services + graphs + faces + collision + stories,
+        all + fonts
+            + mix
+            + ui
+            + access
+            + services
+            + graphs
+            + faces
+            + collision
+            + products
+            + stories,
         "every manifest entry is baked"
     );
-    let index = std::fs::read_to_string(root().join("target/assets/pc/index.toml")).unwrap();
     assert_eq!(index.matches("[[asset]]").count(), count);
     let kind = |k: &str| index.matches(&format!("kind = \"{k}\"")).count();
-    assert_eq!(kind("model"), declared(&["models"]) - not_pc);
+    assert_eq!(kind("model"), declared(&["models"]) - not_pc + products);
     assert_eq!(kind("sound"), declared(&["sounds"]));
     assert_eq!(kind("music"), declared(&["music"]));
     assert_eq!(kind("font"), fonts);

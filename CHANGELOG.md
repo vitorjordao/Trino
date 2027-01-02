@@ -340,6 +340,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
   `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
   preset: one shift; High: the march; consoles draw the surface flat.
+- **Projected decals** ([ADR 0129](docs/adr/0129-projected-decals.md), GitHub #373).
+  `decal: Some((material: "materials/x", size: (w, h, d)))` on an entity cuts the material onto the
+  `static` models inside that box when the scene is resolved: one mesh for each order, material and
+  cell, on every target, with no projection at run time. A `decal: true` material dropped on a wall
+  in the editor makes the entity. Decals born while the game runs and decals on moving things are
+  not there, and a door's leaf (`leaf:<portal>`) receives none. A scene without `decal` bakes the
+  same bytes, but for an entity with `shadow: (unshadowed: true)`, whose mark the bake now keeps.
+  Six marks come with it (leak, damp foot, soot, crack, moss, paint wear; `materials/decal-*`,
+  group `decal_marks`): 1024 px wide with soft alpha and normal maps on the PC and the Web, small
+  copies on the consoles. The Inspector's platform budgets count the decals.
+  `assets check` and `scene check` say when a decal's texture is in a group the scene does
+  not load (it would draw white); dropping a decal material adds the group to `requires`.
 - **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story

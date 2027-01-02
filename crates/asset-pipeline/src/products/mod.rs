@@ -43,15 +43,16 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
-pub(crate) use source::Bakes;
+pub use decals::{Cut, MOST_TRIS, MOST_TRIS_N64, cut, cut_one};
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
 ///
-/// 2: a stored node's level of detail has its reach (issue #376).
-pub const PRODUCTS_VERSION: u32 = 2;
+/// 2: a stored node's level of detail has its reach (issue #376, env/lods);
+/// 3: a stored node has its surface (issue #373).
+pub const PRODUCTS_VERSION: u32 = 3;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -255,6 +256,8 @@ pub struct GenNode {
     pub cell: u8,
     pub material: Option<String>,
     pub params: ModelParams,
+    /// Its maps and layers (PC, Web), by name: an id is a renderer's own.
+    pub surface: Option<trino_core::Surface>,
     /// `(distance, reach, model)`, the model into [`Products::models`] (`None`
     /// = cull). A level worked out from its error has the reach of its object
     /// ([`LodItem::reach`]), which the picker needs to move it with the lines of
@@ -349,6 +352,8 @@ pub struct Products {
     pub chunks: Chunks,
     pub report: Report,
     pub problems: Vec<Problem>,
+    /// Said and not refused: the scene bakes, maybe not as it was meant.
+    pub warnings: Vec<Problem>,
 }
 
 /// What a stage reads.
@@ -415,6 +420,14 @@ pub fn wanted(resolved: &Resolved) -> bool {
     resolved.items.iter().any(makes)
 }
 
+/// [`wanted`] of the scene at `file` of `project`, on the PC; `false` for one
+/// that does not load.
+pub fn wanted_at(project: &Path, file: &str) -> bool {
+    let lib = Library::load(project);
+    let scene = resolve_scene(project, file, &lib, Target::Pc, None);
+    scene.is_ok_and(|(_, resolved)| wanted(&resolved))
+}
+
 /// The key of the products of `resolved` (design §1.7): equal keys, equal
 /// products.
 pub fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
@@ -440,16 +453,28 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         key: key(resolved, req),
         ..Products::default()
     };
+    if stopped() {
+        return None;
+    }
     let world = World::new(resolved, req.meshes);
     let input = Input {
         resolved,
         req,
         world: &world,
     };
+    // The receivers a burned decal colored: the masks stage writes them.
+    let mut burns = decals::Burns::new();
+    if req.stages.has(Stages::DECALS) {
+        burns = decals::run(&input, &mut out);
+    }
+    if stopped() {
+        return None;
+    }
+    if req.stages.has(Stages::MASKS) {
+        masks::run(&input, &burns, &mut out);
+    }
     type Stage = fn(&Input<'_, '_>, &mut Products);
-    let stages: [(Stages, Stage); 5] = [
-        (Stages::DECALS, decals::run),
-        (Stages::MASKS, masks::run),
+    let stages: [(Stages, Stage); 3] = [
         (Stages::MERGE, merge::run),
         (Stages::PROXIES, proxy::run),
         (Stages::FOLIAGE, foliage::run),
@@ -627,7 +652,7 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
         remap(&mut p.fields, &moved);
     }
     resolved.props.retain(|p| p.node != NO_NODE);
-    // And the item indices `art` holds.
+    // And the item indices `art` and the doors hold.
     let mut kept = 0u32;
     let place: Vec<Option<u32>> = dropped
         .iter()
@@ -646,6 +671,10 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 art.run = art.run.and_then(moved);
             }
         }
+        // (A door's portal is never dropped: `held_by`.)
+        resolved
+            .doors
+            .retain_mut(|d| moved(d.item).map(|i| d.item = i).is_some());
         let mut i = 0;
         resolved.items.retain(|_| {
             i += 1;
@@ -724,7 +753,7 @@ fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> Dra
         surfaces: Vec::new(),
         liquid: None,
         toon: None,
-        surface: None,
+        surface: node.surface,
         sets: Vec::new(),
         alpha_cutoff: None,
         art: None,

@@ -692,6 +692,61 @@ fn the_budgets_of_a_large_scene_come_when_it_is_still() {
     leave_temp_project(&repo);
 }
 
+/// A master that changes with no change to the scene has the budgets' manifest
+/// read again, once, and the budgets made with it (issue #373).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_changed_master_rereads_the_budgets_manifest() {
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = crate::ui_tests::temp_project_app(size) else {
+        return;
+    };
+    h.run_steps(30);
+    assert!(h.state().manifest_is_current());
+    let content = h.state().content();
+    h.state_mut().sources_changed();
+    h.step();
+    assert!(h.state().manifest_is_current());
+    assert_eq!(h.state().content(), content, "the scene is as it was");
+    assert_eq!(h.state().tally.budgets, 1);
+    // (The tally is of the frame.)
+    h.step();
+    assert_eq!(h.state().tally.budgets, 0);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// With a decal in the scene the budgets cut meshes for every platform: never
+/// in the frame, even for a small scene (issue #373).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_budgets_of_a_scene_with_a_decal_come_from_a_thread() {
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = crate::ui_tests::temp_project_app(size) else {
+        return;
+    };
+    h.state_mut()
+        .cmds
+        .push(Cmd::OpenScene("scenes/selftest-decals.scene.ron".into()));
+    h.run_steps(30);
+    for i in 0..5 {
+        let eye = &mut h.state_mut().doc.scene.environment_mut().camera.eye;
+        eye[0] += 0.01 * (i + 1) as f32;
+        h.step();
+        assert_eq!(h.state().tally.budgets, 0, "made in the frame");
+    }
+    for _ in 0..1_000 {
+        if h.state().all_made(true) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
+    assert!(h.state().all_made(true), "the budgets never came");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// The threads of a large scene are given the library itself, not a copy: a
 /// project of many prefabs and materials adds nothing to the frame that finds
 /// the scene still, with and without something selected.
@@ -1012,4 +1067,101 @@ fn marks_kept_as_a_picture_look_the_same() {
         println!("{}: changes {moved} pixels", STEPS[i].0);
         assert!(moved > may, "{}: {moved} pixels", STEPS[i].0);
     }
+}
+
+/// What a decal drag costs the editor in the old street with 100 decals on its
+/// ground (issue #373): the frame of each edit, the budgets made in the frame,
+/// and the items. `TRINO_DRAG_MARKS=0` times the same drag of an entity with no
+/// decal in the scene.
+/// `cargo test --release -p trino-editor --bin trino-editor
+/// the_old_streets_decal_drag -- --ignored --nocapture --test-threads=1`.
+#[test]
+#[ignore = "a timing, printed: changes cwd/env"]
+fn the_old_streets_decal_drag() {
+    let setup = |repo: &std::path::Path, project: &std::path::Path| {
+        // (The engine's test content leaves the street out: put it back.)
+        for dir in ["assets", "scenes", "prefabs"] {
+            crate::ui_tests::copy_tree(&repo.join(dir), &project.join(dir));
+        }
+        let file = project.join("scenes/old-street.scene.ron");
+        let scene = std::fs::read_to_string(&file).unwrap();
+        let mut marks = String::new();
+        let count = std::env::var("TRINO_DRAG_MARKS").map_or(100, |n| n.parse().unwrap());
+        for k in 0..count {
+            let (x, z) = (k % 10, k / 10);
+            let (x, z) = (x as f32 * 0.5 - 2.25, z as f32 * 2.0 - 4.0);
+            marks.push_str(&format!(
+                "        (name: \"mark{k}\", static: true, transform: (pos: ({x:?}, 5.0, {z:?}), \
+                 rot: (-90.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \
+                 \"materials/decal-leak\", size: (0.4, 0.4, 20.0)))),\n"
+            ));
+        }
+        let mut scene =
+            scene.replacen("    entities: [\n", &format!("    entities: [\n{marks}"), 1);
+        for name in ["ground", "cobbles"] {
+            // (An entity a console hides is never `static`: these are drawn
+            // everywhere here, so the marks have something to lie on.)
+            let start = scene.find(&format!("(name: \"{name}\", ")).unwrap();
+            let end = start + scene[start..].find('\n').unwrap();
+            let line = scene[start..end].replacen(
+                ", platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))",
+                "",
+                1,
+            );
+            let line = line.replacen("\", ", "\", static: true, ", 1);
+            scene.replace_range(start..end, &line);
+        }
+        std::fs::write(&file, scene).unwrap();
+    };
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = crate::ui_tests::temp_project_app_with(size, setup) else {
+        return;
+    };
+    h.state_mut()
+        .cmds
+        .push(Cmd::OpenScene("scenes/old-street.scene.ron".into()));
+    h.run_steps(30);
+    let items = h.state().resolved.items.len();
+    let decals = |i: &trino_scene::DrawItem| i.art.as_ref().is_some_and(|a| a.decal.is_some());
+    let marks = h
+        .state()
+        .resolved
+        .items
+        .iter()
+        .filter(|i| decals(i))
+        .count();
+    let at = h
+        .state()
+        .doc
+        .scene
+        .entities
+        .iter()
+        .position(|e| e.name == "mark0" || e.name == "ground")
+        .unwrap();
+    let median = |mut t: Vec<std::time::Duration>| {
+        t.sort();
+        t[t.len() / 2]
+    };
+    let mut frames = Vec::new();
+    for _ in 0..31 {
+        let mark = h.state_mut().doc.scene.get_mut(&[at]).unwrap();
+        mark.transform.pos[0] += 0.01;
+        let start = std::time::Instant::now();
+        h.step();
+        frames.push(start.elapsed());
+    }
+    let budgets = (0..5)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            std::hint::black_box(h.state().platform_budgets());
+            start.elapsed()
+        })
+        .collect();
+    println!(
+        "old street, marks {marks}, {items} items: a dragged frame {:?}, the budgets alone {:?}",
+        median(frames),
+        median(budgets)
+    );
+    drop(h);
+    leave_temp_project(&repo);
 }

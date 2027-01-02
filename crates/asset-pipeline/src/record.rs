@@ -438,7 +438,13 @@ impl<'a> Session<'a> {
         self
     }
 
-    fn go_on(&self) -> Result<(), String> {
+    /// [`Session::until`]'s flag, for work that asks it itself.
+    pub(crate) fn stop_flag(&self) -> Option<&'a AtomicBool> {
+        self.stop
+    }
+
+    /// An error ([`STOPPED`]) once the bake was told to stop.
+    pub(crate) fn go_on(&self) -> Result<(), String> {
         match self.stop {
             Some(s) if s.load(Ordering::Relaxed) => Err(STOPPED.to_string()),
             _ => Ok(()),

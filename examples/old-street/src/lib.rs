@@ -16,6 +16,7 @@
 #![cfg_attr(not(feature = "draw"), allow(dead_code, unused_imports))]
 
 pub mod bot;
+mod scale;
 mod sim;
 #[cfg(feature = "draw")]
 mod street;
@@ -32,6 +33,8 @@ use trino_core::{
 #[cfg(feature = "draw")]
 use trino_core::{GroupId, LightPicker, LightView, LoadState};
 
+pub use scale::DRAW_SCALE;
+use scale::Scale;
 pub use sim::{DOOR_DELAY, MAX_SOLIDS, Sim, Walls, ground, leaf_solid};
 #[cfg(feature = "draw")]
 use street::code;
@@ -168,6 +171,7 @@ pub struct OldStreetGame {
     #[cfg(feature = "draw")]
     view: Option<View>,
     screen: Vec2,
+    scale: Scale,
     shown: Shown,
     covered: bool,
     room_ready: bool,
@@ -191,6 +195,7 @@ impl OldStreetGame {
             #[cfg(feature = "draw")]
             view: None,
             screen,
+            scale: Scale(DRAW_SCALE),
             shown: Shown::default(),
             covered: false,
             room_ready: false,
@@ -198,6 +203,12 @@ impl OldStreetGame {
             #[cfg(any(target_os = "none", target_os = "horizon"))]
             frames: 0,
         }
+    }
+
+    /// Draw at `k` times the street's size, as the N64 does at [`DRAW_SCALE`]:
+    /// the picture is the same. For tests.
+    pub fn set_draw_scale(&mut self, k: f32) {
+        self.scale = Scale(k);
     }
 
     /// What the last `render` did with the room behind the door.
@@ -234,9 +245,12 @@ impl OldStreetGame {
             Vec3::new(BODY_SCALE, BODY_SCALE, BODY_SCALE),
             feet,
         );
+        let m = self.scale.matrix(m);
         let clip = if self.sim.moving { "walk" } else { "idle" };
         let params = trino_core::ModelParams {
-            shadow: trino_core::ShadowCast::Auto { blob_radius: 0.35 },
+            shadow: self
+                .scale
+                .cast(trino_core::ShadowCast::Auto { blob_radius: 0.35 }),
             anim: Some(trino_core::AnimRef::new(
                 trino_core::ClipId::from_name(clip),
                 self.sim.walk_time,
@@ -279,6 +293,8 @@ impl OldStreetGame {
 
     #[cfg(feature = "draw")]
     fn draw_street(&mut self, r: &mut dyn Renderer, camera: &Camera3) {
+        // `camera` is the street's; what the renderer gets goes through `scale`.
+        let scale = self.scale;
         let Some(v) = &mut self.view else {
             return;
         };
@@ -297,7 +313,7 @@ impl OldStreetGame {
             color: Color::rgb(dim(light.color.r), dim(light.color.g), dim(light.color.b)),
             ambient: env.ambient,
             ambient_color: env.ambient_color,
-            fog: env.fog,
+            fog: scale.fog(env.fog),
             ..light
         };
         r.set_light(&light);
@@ -316,18 +332,22 @@ impl OldStreetGame {
             });
             r.set_post(post.as_ref());
         }
-        r.set_shadows(code::SHADOWS.as_ref());
-        r.set_shadow_receivers(code::RECEIVERS);
+        r.set_shadows(code::SHADOWS.map(|s| scale.shadows(s)).as_ref());
+        scale.set_receivers(r, code::RECEIVERS);
         let visible = v.cells.visible(camera, self.screen);
-        let root = Mat34::IDENTITY;
+        let root = scale.root();
         // The scene's lamps of the cells in view: the fire, the candle and
         // the lantern of the room.
         let mut lamps = LightPicker::new();
         lamps.pick(
-            &LightView::new(camera, self.screen),
+            &LightView::new(&scale.camera(*camera), self.screen),
             r.caps(),
             f32::INFINITY,
-            trino_core::node_lights(code::NODES, code::LIGHTS, &root, visible),
+            // The root moves a lamp, not its reach.
+            trino_core::node_lights(code::NODES, code::LIGHTS, &root, visible).map(|mut l| {
+                l.light.radius = scale.length(l.light.radius);
+                l
+            }),
         );
         lamps.apply(r);
         let node_view = trino_core::scene::NodeView {
@@ -345,6 +365,7 @@ impl OldStreetGame {
             // The leaves, where the simulation has the door. Swung, the room's
             // own face of it would stand inside it.
             let mut node = *node;
+            node.params.shadow = scale.cast(node.params.shadow);
             if amount > 0.0 && node.tags.contains(LEAF_TAG) {
                 if Some(node.cell) == v.room {
                     continue;
@@ -364,7 +385,8 @@ impl OldStreetGame {
             && let Some(s) = v.stand_in.map(|i| code::NODES[i])
             && let Some(model) = s.model
         {
-            r.draw_model_matrix(model, &s.matrix, Material::VertexLit, &s.params);
+            let m = scale.matrix(s.matrix);
+            r.draw_model_matrix(model, &m, Material::VertexLit, &s.params);
             covered = true;
         }
         self.shown = Shown {
@@ -416,7 +438,7 @@ impl Game for OldStreetGame {
         #[cfg(not(feature = "draw"))]
         let clear = SKY;
         r.begin_frame(clear);
-        r.set_camera(&camera);
+        r.set_camera(&self.scale.camera(camera));
         #[cfg(feature = "draw")]
         let drawn = self.view.is_some();
         #[cfg(not(feature = "draw"))]

@@ -10,6 +10,15 @@ version = 1
 [assets]
 licenses = ["CC0-1.0", "Apache-2.0"]
 
+# ---- the old street's pixels per meter (ADR 0120 §8) ----
+# Pixels per meter, taken from the old street: its repeating
+# textures are 1024 px (3DS 256, N64 64) over 2 to 3 m. It holds the street's
+# models alone: the older examples' 32 px tiles were not made for it.
+[art]
+texel_density = { pc = 430, n3ds = 104, n64 = 26 }
+groups = ["old_street"]
+tolerance = 0.25
+
 [sprites.player]
 file = "sprites/player.png"
 formats = { n64 = "CI4" }

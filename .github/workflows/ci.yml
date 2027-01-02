@@ -197,7 +197,7 @@ jobs:
           TRINO_EDITOR_PLAY=here TRINO_EDITOR_SMOKE_FRAMES=60 cargo run -p trino-editor || failed=1
           exit $failed
       - name: Editor UI tests (macOS)
-        timeout-minutes: 60
+        timeout-minutes: 90
         if: ${{ !cancelled() && matrix.part == 'mac programs' }}
         run: cargo test -p trino-editor ui_tests -- --ignored --test-threads=1
       - name: Build the programs

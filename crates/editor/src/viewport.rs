@@ -1159,6 +1159,11 @@ impl Viewport {
         self.surface_drawn = shown.ask(&mut self.renderer, space);
     }
 
+    /// The platform whose `[art]` target the `density` view reads.
+    pub fn density_platform(&self) -> trino_asset_pipeline::Platform {
+        trino_asset_pipeline::Platform::of(target_of(self.profile))
+    }
+
     /// The surface views this look has, and the depth's range.
     pub fn surface_menu(&mut self, ui: &mut egui::Ui) {
         let r = &self.renderer;

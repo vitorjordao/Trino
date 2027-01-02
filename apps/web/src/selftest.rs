@@ -42,7 +42,9 @@
 //!    scale`, `draw order`, `draw modes`, `level fade` and `runtime textures` frames' and
 //!    the `linear blend` frame's, without a post stack and under one, and the
 //!    three `lamp shadow` frames, against the core. The `linear sky` frame is
-//!    both: probed against the core and a golden.
+//!    both: probed against the core and a golden. The `density view` frame
+//!    (ADR 0119) is a debug view drawn in the browser, probed against
+//!    `trino_core::texel_density`.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -91,6 +93,9 @@ const LINEAR_SKY: &str = "linear sky";
 const SURFACE_MAPS: &str = "surface maps";
 /// And cards read by their height (ADR 0122): a golden too.
 const PARALLAX: &str = "parallax";
+/// And one debug view (ADR 0119), `density`: its shader reads the bound
+/// texture's size and the screen's derivatives.
+const DENSITY_VIEW: &str = "density view";
 /// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
@@ -129,6 +134,93 @@ enum Stage {
     StoryWarm(u32),
     Golden(Vec<(&'static str, Option<PendingRead>)>),
     Done,
+}
+
+/// The density view's target in this step, px/m.
+const DENSITY: f32 = 40.0;
+/// Its two quads: how far from the middle, and how many times the 64-texel
+/// picture repeats over their 1.6 m.
+const DENSITY_QUADS: [(f32, f32); 2] = [(-1.1, 1.0), (1.1, 8.0)];
+const DENSITY_EYE: f32 = 3.0;
+const DENSITY_FOV: f32 = 60.0;
+
+/// Two quads facing the camera, one on target and one far over it, drawn in
+/// the density view. `false` where the adapter can't draw a view.
+fn density_view_frame(r: &mut trino_render_wgpu::PcRenderer) -> Result<bool, String> {
+    use trino_core::debug_view::DebugView;
+    use trino_core::render3d::Camera3;
+    use trino_core::{DynVertex, DynamicMesh, Mat34, ModelParams, SpriteId, TextureImage, Vec3};
+    let picture = SpriteId::from_path("selftest/density");
+    let rgba = [200; 64 * 64 * 4];
+    let image = TextureImage {
+        width: 64,
+        height: 64,
+        rgba: &rgba,
+    };
+    Renderer::write_texture(r, picture, &image, 1)
+        .map_err(|e| format!("density view: a texture was refused: {e:?}"))?;
+    if !r.set_debug_view(DebugView::Density) {
+        return Ok(false);
+    }
+    r.set_debug_view_density(DENSITY, 0.25);
+    r.begin_frame(Color::rgb(20, 24, 32));
+    r.set_camera(&Camera3 {
+        eye: Vec3::new(0.0, 0.0, -DENSITY_EYE),
+        target: Vec3::ZERO,
+        fov_y: DENSITY_FOV.to_radians(),
+        ..Camera3::DEFAULT
+    });
+    for (x, repeats) in DENSITY_QUADS {
+        let corner = |dx: f32, dy: f32, u: f32, v: f32| DynVertex {
+            uv: Vec2::new(u * repeats, v * repeats),
+            ..DynVertex::new(
+                Vec3::new(x + dx, dy, 0.0),
+                Vec3::new(0.0, 0.0, -1.0),
+                Color::WHITE,
+            )
+        };
+        let vertices = [
+            corner(-0.8, -0.8, 0.0, 1.0),
+            corner(-0.8, 0.8, 0.0, 0.0),
+            corner(0.8, 0.8, 1.0, 0.0),
+            corner(0.8, -0.8, 1.0, 1.0),
+        ];
+        let mesh = DynamicMesh::new(&vertices, &[0, 1, 2, 0, 2, 3]).textured(picture);
+        let params = ModelParams {
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    }
+    r.end_frame();
+    r.set_debug_view(DebugView::Off);
+    Ok(true)
+}
+
+/// Each quad's middle is the color the core gives its texels per meter.
+fn check_density_view(
+    (w, h): (u32, u32),
+    pixel: impl Fn(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let half = (DENSITY_FOV * 0.5).to_radians().tan() * DENSITY_EYE;
+    for (x, repeats) in DENSITY_QUADS {
+        // (The world is left-handed: from -Z, +X is on the right.)
+        let column = (w as f32 * 0.5 + x / half * h as f32 * 0.5) as u32;
+        let Some(got) = pixel(column, h / 2) else {
+            return Ok(false);
+        };
+        let px_per_m = 64.0 * repeats / 1.6;
+        let want = trino_core::texel_density::view_color(px_per_m, DENSITY, 0.25);
+        let off = got.r.abs_diff(want.r);
+        let off = off.max(got.g.abs_diff(want.g)).max(got.b.abs_diff(want.b));
+        if off > 3 {
+            js::log(&format!(
+                "density view: {px_per_m} px/m shows {got:?}, not {want:?}"
+            ));
+            return Err("density view: a quad's color is not its density's");
+        }
+    }
+    Ok(true)
 }
 
 /// The frame just drawn found its pipelines built.
@@ -960,6 +1052,16 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((PARALLAX, Some(host.renderer.start_read_offscreen())));
+                    let began = host.platform.now_micros();
+                    match density_view_frame(&mut host.renderer) {
+                        Ok(true) => {
+                            reads.push((DENSITY_VIEW, Some(host.renderer.start_read_offscreen())))
+                        }
+                        Ok(false) => js::log("TRINO_STEP:density view skipped: no views"),
+                        Err(e) => self.failed = Some(e),
+                    }
+                    let ms = (host.platform.now_micros() - began) / 1000;
+                    js::log(&format!("TRINO_DENSITY_VIEW_MS: {ms}"));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -1018,13 +1120,16 @@ impl Run {
                             LINEAR_SKY,
                             SURFACE_MAPS,
                             PARALLAX,
+                            DENSITY_VIEW,
                         ]
                         .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
                             || KEPT_MESHES.contains(name)
                         {
                             let caps = host.renderer.caps();
-                            let checked = if *name == LIQUID {
+                            let checked = if *name == DENSITY_VIEW {
+                                check_density_view((w, h), pixel)
+                            } else if *name == LIQUID {
                                 castle64::selftest::check_liquid(caps, (w, h), pixel)
                             } else if *name == ANY_SCALE {
                                 castle64::selftest::check_any_scale(caps, (w, h), pixel)

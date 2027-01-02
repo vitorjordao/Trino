@@ -12,9 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui;
-use trino_asset_pipeline::audio::{
-    self, AudioSettings, Codec, Encoded, Footprint, Master, MixFile,
-};
+use trino_asset_pipeline::audio::{self, AudioSettings, Codec, Footprint, Master, MixFile};
 use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::{Audio, Bus, MixerConfig, SoundId, SoundParams, VoiceId};
 
@@ -338,6 +336,60 @@ impl Totals {
     }
 }
 
+/// What [`totals`] sums of one sound on one platform: its footprint, its
+/// size as PCM16, and whether it streams.
+type Sizes = (Footprint, u64, bool);
+
+/// The master at `source` encoded as the bake encodes it, measured once per
+/// process for the same file, settings and platform: the totals are asked for
+/// again after every edit of any asset, and the encoders took seconds each
+/// time for sounds nobody had touched.
+fn sizes(
+    platform: Platform,
+    settings: &AudioSettings,
+    source: &Path,
+    id: u32,
+) -> Result<Sizes, String> {
+    use std::collections::HashMap;
+    use std::hash::{DefaultHasher, Hasher};
+    use std::sync::{Mutex, PoisonError};
+    /// The file's hash and length, its name's end (what it is decoded as)
+    /// and what it is encoded to.
+    type Key = (u64, usize, String);
+    static KNOWN: Mutex<Option<HashMap<Key, Result<Sizes, String>>>> = Mutex::new(None);
+    const MOST: usize = 16 * 1024;
+
+    let bytes = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let mut h = DefaultHasher::new();
+    h.write(&bytes);
+    let ext = source.extension().unwrap_or_default();
+    let key = (
+        h.finish(),
+        bytes.len(),
+        format!("{platform:?} {id:08x} {ext:?} {settings:?}"),
+    );
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(m) = known().get_or_insert_default().get(&key) {
+        return m.clone();
+    }
+    #[cfg(test)]
+    tests::ENCODES.with(|n| n.set(n.get() + 1));
+    let made = trino_asset_pipeline::decode_master(source)
+        .and_then(|master| audio::encode(platform, settings, &master, id))
+        .map(|e| (e.footprint(), e.pcm16_bytes() as u64, e.settings.stream));
+    // (Saved meanwhile: what was encoded may not be what was hashed.)
+    if std::fs::read(source).ok().as_ref() != Some(&bytes) {
+        return made;
+    }
+    let mut known = known();
+    let known = known.get_or_insert_default();
+    if known.len() >= MOST {
+        known.clear();
+    }
+    known.insert(key, made.clone());
+    made
+}
+
 /// Every sound and track of the project on every platform, summed.
 pub fn totals(assets: &Path) -> Totals {
     let mut t = Totals::default();
@@ -358,21 +410,19 @@ pub fn totals(assets: &Path) -> Totals {
         t.sounds += 1;
         let id = trino_core::asset_id(&logical);
         for (i, platform) in Platform::ALL.into_iter().enumerate() {
-            let enc = (|| -> Result<Encoded, String> {
+            let enc = (|| {
                 let settings = decl.audio_settings(music, platform)?;
                 let source = trino_asset_pipeline::resolve_source(assets, platform, &decl.file)?;
-                let master = trino_asset_pipeline::decode_master(&source)?;
-                audio::encode(platform, &settings, &master, id)
+                sizes(platform, &settings, &source, id)
             })();
             let p = &mut t.platforms[i];
             match enc {
-                Ok(enc) => {
-                    let f = enc.footprint();
+                Ok((f, pcm16, stream)) => {
                     p.storage += f.bytes as u64;
                     p.resident += f.resident as u64;
-                    p.pcm16 += enc.pcm16_bytes() as u64;
+                    p.pcm16 += pcm16;
                     // Every N64 wav64 plays from the cartridge.
-                    if enc.settings.stream || platform == Platform::N64 {
+                    if stream || platform == Platform::N64 {
                         p.streamed += 1;
                         p.stream_buffer = p.stream_buffer.max(f.playing as u64);
                     }
@@ -847,9 +897,17 @@ mod tests {
         );
     }
 
+    thread_local! {
+        pub(super) static ENCODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     #[test]
     fn totals_count_every_sound_and_the_budget_lines_read() {
         let t = totals(&assets());
+        // Asked again, nothing is encoded again: the same sums.
+        let encodes = ENCODES.get();
+        assert_eq!(totals(&assets()), t);
+        assert_eq!(ENCODES.get(), encodes);
         assert!(t.sounds >= 10, "{}", t.sounds);
         let n64 = t.of(Platform::N64);
         assert!(n64.storage > 0 && n64.errors == 0);

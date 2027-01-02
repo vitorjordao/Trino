@@ -4,8 +4,8 @@
 //! agent and a person get identical files.
 //!
 //! - `impostor new <name> --model models/x [--views N] [--pitch DEG]
-//!   [--tile PX] [--n64-tile PX]` writes `assets/impostors/<name>.impostor.ron`
-//!   and bakes it.
+//!   [--tile PX] [--n64-tile PX] [--material materials/y]` writes
+//!   `assets/impostors/<name>.impostor.ron` and bakes it.
 //! - `impostor bake <name>... | --all` re-renders from the settings.
 //! - `impostor check [name...]` fails when a baked impostor is missing or
 //!   stale (its model changed since the bake).
@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use trino_asset_pipeline::impostor::{self, ImpostorDef};
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask impostor new <name> --model models/x [--views N] [--pitch DEG] [--tile PX] [--n64-tile PX]
+  cargo xtask impostor new <name> --model models/x [--views N] [--pitch DEG] [--tile PX] [--n64-tile PX] [--material materials/y]
   cargo xtask impostor bake <name>... | --all
   cargo xtask impostor check [name...]
   cargo xtask impostor list [--json]";
@@ -72,6 +72,10 @@ fn new(assets: &Path, name: &str, rest: &[&str]) -> ExitCode {
             "--pitch" => num(value).map(|v| def.pitch = v).is_some(),
             "--tile" => value.parse().map(|v| def.tile = v).is_ok(),
             "--n64-tile" => value.parse().map(|v| def.n64_tile = Some(v)).is_ok(),
+            "--material" => {
+                def.material = Some(value.to_string());
+                true
+            }
             _ => {
                 eprintln!("xtask: unknown flag `{flag}`\n{USAGE}");
                 return ExitCode::FAILURE;

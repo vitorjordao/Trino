@@ -134,6 +134,8 @@ and the Web. `Renderer::draw_model` in a game's code does not know them: it says
 
 `QualitySettings::surface`: `Off` (Low), `Medium` and `High` with the same maps today, the
 step for parallax (#366). `Off` draws the layers alone, as they drew before: the same frame.
+The graphics page (`GraphicsOptions`) has it as the `Surface maps` row, where the host offers
+presets.
 
 ### 6. The consoles
 

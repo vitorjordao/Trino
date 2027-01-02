@@ -274,7 +274,6 @@ shipping a 3D game first**, then by cost:
   - The base tier's sun map follows the flat face without `write_depth`.
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
-  - The reference street takes none of it yet.
 - **The old street on the N64, the last 3.2 ms** (M, #361). The walk takes 53.2 ms a frame in ares (67.0
   at p95, mean over 4 code layouts, on the rebuilt light street) against 50, from 280. Layout alone moves
   the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more that time, in
@@ -296,12 +295,14 @@ shipping a 3D game first**, then by cost:
   (`GpuReject::TexturedMesh`): 17.8 ms of CPU mean, 22.8 p95 in Azahar since the N64 work's content
   changes (27.2 ms presented, 33.5 p95, 16 of 835 frames past two screen refreshes). The way out is item 15, textured
   meshes on the GPU path.
-- **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
-  356 at p95, against 300, and 17.3 ms at p95 against 16.6 at Medium. Static merging (#378) does not
+- **The old street's draw calls on the Web** (S–M, #361). 348 WebGL2 draw calls a frame with every pass,
+  390 at p95, against 300, and 18.4 ms at p95 (10.8 mean) against 16.6 at Medium. Static merging (#378) does not
   help: the street's repeating parts already draw as instanced calls (ADR 0134 › Measured).
-- **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
-  `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
-  not lower it there: a depth prepass or a finer order within a depth octave would pay.
+- **The old street at 1080p High, the last 2.3 ms** (M, #361). The `street` camera takes 18.9 ms of
+  GPU on the reference integrated GPU against 16.6; `wall`, `threshold` and `inside` are inside. By what
+  each saves when it is off: 4x MSAA 5.5 ms, ambient occlusion 3.7, the filter of the sun's shadow 0.7,
+  bloom 0.7. Ways in: a 2x MSAA step (there is 1x and 4x), fewer triangles at mid distance (339,000, the
+  roofs have no levels), a preset between Medium and High for such a GPU.
 - **`access shot` bakes every asset at each call** (S, #364): `bake_all_with`, not
   `bake_if_stale`.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC

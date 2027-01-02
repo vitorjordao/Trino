@@ -1244,6 +1244,75 @@ fn a_mover_behind_the_camera_casts_where_it_is() {
     }
 }
 
+/// Above Low a map that movers cast into keeps the still casters apart:
+/// movers that walk, stop until they count as still, walk again and stop
+/// casting show what maps drawn anew show.
+#[test]
+fn movers_over_the_still_casters_show_what_fresh_maps_show() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let s = ShadowSettings {
+        distance: 60.0,
+        map_size: 1024,
+        ..settings(3)
+    };
+    let one = settings(1);
+    let mut blocks = street();
+    // One that walks and stops near, one that never stops far away, one that
+    // stops casting.
+    let homes = [
+        ([-1.0, 0.9, 4.0], [0.6, 1.8, 0.6]),
+        ([1.5, 0.9, 24.0], [0.6, 1.8, 0.6]),
+        ([1.2, 0.5, 7.0], [0.8, 1.0, 0.8]),
+    ];
+    let first = blocks.len();
+    for (home, size) in homes {
+        blocks.push(Block::new(home, size, STONE, true));
+    }
+    for r in [&mut kept, &mut fresh] {
+        r.set_internal_size(960, 540);
+        upload(r, &blocks);
+    }
+    let mut worst = (0, 0);
+    // How far the near one has walked.
+    let mut steps = 0u32;
+    for f in 0..90u32 {
+        // It stands for longer than the 30 frames it takes to settle.
+        steps += u32::from(f < 10 || (55..70).contains(&f));
+        let walked = [
+            Vec3::new(steps as f32 * 0.08, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, (f % 20) as f32 * 0.1),
+            Vec3::new(-(f.min(20) as f32) * 0.06, 0.0, 0.0),
+        ];
+        for (k, (home, size)) in homes.into_iter().enumerate() {
+            let from = Block::new(home, size, STONE, true);
+            let b = &mut blocks[first + k];
+            (b.min, b.max) = (from.min + walked[k], from.max + walked[k]);
+        }
+        blocks[first + 2].casts = f < 20;
+        let a = frame(&mut kept, &blocks, Shot::with(Some(&s)));
+        frame(&mut fresh, &blocks, Shot::with(Some(&one)));
+        let b = frame(&mut fresh, &blocks, Shot::with(Some(&s)));
+        let far = past_8(&a, &b);
+        if far > worst.0 {
+            worst = (far, f);
+        }
+        if f == 8 {
+            shot_out(&kept, &a, "cascades_movers");
+        }
+    }
+    eprintln!(
+        "movers: worst {} pixels past 8/255 (frame {})",
+        worst.0, worst.1
+    );
+    assert!(worst.0 <= 20, "{worst:?}");
+    // The still layers are there, and counted: maps of 1024, 4 bytes a texel.
+    let layers = kept.video_memory().targets - fresh.video_memory().targets;
+    assert!(layers > 0 && layers % (1024 * 1024 * 4) == 0, "{layers}");
+}
+
 /// The atlas is counted once, is at most the preset's maps, and goes when the
 /// shadows do.
 #[test]

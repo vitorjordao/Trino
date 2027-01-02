@@ -253,6 +253,9 @@ impl Loose {
     }
 }
 
+/// A list of draws per map, and one per map's still layer.
+pub(super) const SLOTS: usize = 2 * MAX_CASCADES;
+
 /// A still caster's triangles.
 struct Kept {
     /// Compared whole: its hash finds it and proves nothing.
@@ -285,9 +288,10 @@ pub(super) struct SunCasters {
     full: bool,
     /// One caster's triangles (scratch).
     one: CasterTris,
-    /// What the frame draws into each map (one without cascades).
-    solid: [Vec<Place>; MAX_CASCADES],
-    cut: [Vec<(TexKey, Place)>; MAX_CASCADES],
+    /// What the frame draws into each map (one without cascades), and then
+    /// into each map's still layer.
+    solid: [Vec<Place>; SLOTS],
+    cut: [Vec<(TexKey, Place)>; SLOTS],
 }
 
 impl SunCasters {
@@ -530,15 +534,15 @@ impl SunCasters {
     }
 }
 
-/// The maps of `mask`.
+/// The lists of `mask`.
 fn maps(mask: u8) -> impl Iterator<Item = usize> {
-    (0..MAX_CASCADES).filter(move |i| mask & (1 << i) != 0)
+    (0..SLOTS).filter(move |i| mask & (1 << i) != 0)
 }
 
 /// A kept caster's spans into the lists of the maps of `mask`.
 fn place(
-    solid: &mut [Vec<Place>; MAX_CASCADES],
-    cut: &mut [Vec<(TexKey, Place)>; MAX_CASCADES],
+    solid: &mut [Vec<Place>; SLOTS],
+    cut: &mut [Vec<(TexKey, Place)>; SLOTS],
     mask: u8,
     k: &Kept,
 ) {

@@ -16,7 +16,15 @@
 //! drawn when most casters are gone, none of their model near where they were,
 //! or most of those that stood still are (another level, even of the same
 //! pieces), or the frame before planned none.
+//!
+//! Above the Low preset a map that **movers** cast into (casters that changed
+//! in the last [`SETTLE`] frames) keeps the depth of the still ones in a
+//! texture of its own. A frame in which only movers changed copies the
+//! rectangles they touched now and last frame back into the atlas and draws
+//! the movers over them, whichever map it is; only a new box or a change
+//! among the still ones draws the still ones again.
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use trino_core::Vec3;
@@ -30,6 +38,18 @@ use super::{MapCaster, PcRenderer, Pull, Sink, geometry_state, own_triangles, wo
 
 /// A turn of the sun a kept map may not show at all (about 3 degrees): drawn at once.
 const TURN_LOST: f32 = 1.5e-3;
+
+/// Frames a caster stays unchanged before it counts as still again: a walker
+/// that pauses for less is still drawn over the still ones.
+const SETTLE: u32 = 30;
+
+/// A mover's rectangle is that much wider than its sphere (a pose may reach
+/// past it), and [`RECT_PAD`] texels more.
+const RECT_GROW: f32 = 1.25;
+const RECT_PAD: f32 = 4.0;
+
+/// Texels of a map: x, y, width, height.
+pub(super) type Rect = [u32; 4];
 
 /// A caster as the plan sees it: its world sphere and a hash of all that its
 /// triangles come from.
@@ -56,6 +76,8 @@ pub(super) struct Key {
     /// [`ShadowSettings::normal_bias`]'s bits: it moves the casters'
     /// triangles.
     pub bias: u32,
+    /// Maps with movers keep the still casters apart (above the Low preset).
+    pub layers: bool,
 }
 
 /// The cascades a frame's picture reads.
@@ -68,6 +90,10 @@ pub struct CascadeFrame {
     pub fits: [ShadowMapFit; MAX_CASCADES],
     /// Bit `i`: map `i` is drawn this frame.
     pub redraw: u8,
+    /// Bit `i`: map `i` is drawn from its still layer, movers over it.
+    pub layered: u8,
+    /// Bit `i`: map `i`'s still layer is drawn again first.
+    pub statics: u8,
     /// [`trino_core::ShadowSettings::cascade_count`] (the splits').
     pub count: usize,
     /// The debug view: each map paints what reads it.
@@ -87,8 +113,12 @@ struct Kept {
     fit: ShadowMapFit,
     /// The light's direction it was drawn for, unit.
     light: Vec3,
-    /// What casts into it ([`casters_over`]).
+    /// What casts into it ([`casters_over`]); with a still layer, the still
+    /// ones.
     casters: (u64, u32),
+    /// The movers drawn over the still layer, and whether there is one.
+    movers: (u64, u32),
+    layered: bool,
     /// The frame it was drawn.
     drawn: u64,
 }
@@ -108,6 +138,12 @@ pub(super) struct Cache {
     /// The states of those that were in the plan before it too: what stands
     /// still.
     still: Vec<u64>,
+    /// The movers' states, with the frames since each came.
+    young: HashMap<u64, u32>,
+    /// Where the movers are drawn in each map of the atlas.
+    rects: [Vec<Rect>; MAX_CASCADES],
+    /// What this frame copies from each still layer.
+    copies: [Vec<Rect>; MAX_CASCADES],
 }
 
 /// The casters that are in one list and not in the other (both sorted by
@@ -217,12 +253,27 @@ pub(super) fn casts_into(fit: &ShadowMapFit, (p, pr): (Vec3, f32)) -> bool {
     m.x.abs() <= 1.0 + k && m.y.abs() <= 1.0 + k && m.z - pr / fit.depth <= 1.0
 }
 
-/// The casters over `fit`: a sum of their states (whatever their order) and
-/// how many there are.
-fn casters_over(fit: &ShadowMapFit, seen: &[Seen]) -> (u64, u32) {
+/// The casters over `fit` that `which` takes: a sum of their states
+/// (whatever their order) and how many there are.
+fn casters_over(fit: &ShadowMapFit, seen: &[Seen], which: impl Fn(u64) -> bool) -> (u64, u32) {
     seen.iter()
-        .filter(|s| casts_into(fit, s.sphere))
+        .filter(|s| which(s.state) && casts_into(fit, s.sphere))
         .fold((0, 0), |(sum, n), s| (sum.wrapping_add(s.state), n + 1))
+}
+
+/// The texels of a `tile`² map of `fit` the caster sphere `(p, r)` may
+/// cover, `pad` texels wider: none for one outside it.
+fn rect(fit: &ShadowMapFit, tile: u32, (p, r): (Vec3, f32), pad: f32) -> Option<Rect> {
+    let m = fit.matrix.transform_point(p);
+    let k = r * RECT_GROW / fit.radius;
+    let t = tile as f32;
+    let texel = |v: f32| (v * 0.5 + 0.5) * t;
+    let x0 = (texel(m.x - k) - pad).max(0.0).floor();
+    let x1 = (texel(m.x + k) + pad).min(t).ceil();
+    // The map's rows go down.
+    let y0 = (texel(-m.y - k) - pad).max(0.0).floor();
+    let y1 = (texel(-m.y + k) + pad).min(t).ceil();
+    (x1 > x0 && y1 > y0).then_some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 }
 
 /// How much of a map's margin the part of the view `(center, radius)`
@@ -249,6 +300,19 @@ impl Cache {
         self.kept = [None; MAX_CASCADES];
         self.last.clear();
         self.still.clear();
+        self.young.clear();
+        self.rects.iter_mut().for_each(Vec::clear);
+        self.copies.iter_mut().for_each(Vec::clear);
+    }
+
+    /// Whether the caster of `state` is drawn over the still layers.
+    pub fn is_mover(&self, state: u64) -> bool {
+        self.young.contains_key(&state)
+    }
+
+    /// What this frame copies from map `i`'s still layer into the atlas.
+    pub fn copies(&self, i: usize) -> &[Rect] {
+        &self.copies[i]
     }
 
     /// The frame's maps for `camera` under `light` with the casters `seen`:
@@ -285,9 +349,19 @@ impl Cache {
             .filter(|state| came.binary_search_by_key(state, |c| c.state).is_err())
             .collect();
         let still = std::mem::replace(&mut self.still, stayed);
+        // The movers: what came since the last plan (all of a first plan
+        // stands still until it changes).
+        if key.layers && !self.last.is_empty() {
+            self.young.extend(came.iter().map(|s| (s.state, 0)));
+        }
+        self.young.retain(|state, age| {
+            *age += 1;
+            *age <= SETTLE && now.binary_search_by_key(state, |s| s.state).is_ok()
+        });
         let (gone, new) = unpaired(&left, &mut came);
         if 2 * stood > still.len() || 2 * gone.max(new) > self.last.len().max(now.len()) {
             self.kept = [None; MAX_CASCADES];
+            self.young.clear();
         }
         self.last = now;
         let changed: Vec<_> = left.iter().chain(&came).map(|s| s.sphere).collect();
@@ -298,6 +372,8 @@ impl Cache {
         let ty = (camera.fov_y * 0.5).tan();
         let tan = (ty * key.aspect, ty);
         let mut redraw = 0u8;
+        // The maps with a still layer whose movers alone are drawn again.
+        let mut moved = 0u8;
         // The maps that no longer hold the view: costly frames, which the
         // stale ones stay out of.
         let mut lost = 0u8;
@@ -314,10 +390,26 @@ impl Cache {
             };
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
+            let young = &self.young;
+            let casters = casters_over(&k.fit, seen, |s| !young.contains_key(&s));
+            let movers = casters_over(&k.fit, seen, |s| young.contains_key(&s));
+            // (Movers came over a map drawn without a layer: it needs one.)
+            let bare = movers.1 > 0 && !k.layered;
             if spent > 1.0 || turned > TURN_LOST {
                 redraw |= 1 << i;
                 if i > 0 {
                     lost |= 1 << i;
+                }
+                continue;
+            }
+            if key.layers {
+                if i <= 1 && (casters != k.casters || bare) {
+                    redraw |= 1 << i;
+                    continue;
+                }
+                // The still ones are as they were: the movers over them.
+                if casters == k.casters && k.layered && movers != k.movers {
+                    moved |= 1 << i;
                 }
             } else if i <= 1
                 && changed.iter().any(|&(p, r)| {
@@ -327,13 +419,16 @@ impl Cache {
                 })
             {
                 redraw |= 1 << i;
-            } else if (spent > 0.5
+                continue;
+            }
+            if (spent > 0.5
                 // (A narrower view: the box is coarser than it needs.)
                 || part.1 * splits.margin() < 0.75 * k.fit.radius
                 // (Any turn: a low sun moves a far shadow's tip by metres for
                 // a tenth of a degree.)
                 || k.light != forward
-                || casters_over(&k.fit, seen) != k.casters)
+                || casters != k.casters
+                || bare)
                 && waiting.is_none_or(|(at, _)| k.drawn < at)
             {
                 waiting = Some((k.drawn, i));
@@ -350,9 +445,29 @@ impl Cache {
             self.rotated = self.frame;
         }
         let mut fits = [None; MAX_CASCADES];
+        let (mut layered, mut statics) = (0u8, 0u8);
+        // A pull along the normal widens a caster by as many texels.
+        let pad = RECT_PAD + f32::from_bits(key.bias).max(0.0).ceil();
+        let movers_of = |fit: &ShadowMapFit, young: &HashMap<u64, u32>| -> Vec<Rect> {
+            seen.iter()
+                .filter(|s| young.contains_key(&s.state) && casts_into(fit, s.sphere))
+                .filter_map(|s| rect(fit, key.tile, s.sphere, pad))
+                .collect()
+        };
         for (i, fit) in fits.iter_mut().enumerate().take(key.count) {
+            self.copies[i].clear();
             if redraw & (1 << i) == 0 {
                 *fit = self.kept[i].map(|k| k.fit);
+                if moved & (1 << i) != 0
+                    && let Some(k) = &mut self.kept[i]
+                {
+                    let young = &self.young;
+                    k.movers = casters_over(&k.fit, seen, |s| young.contains_key(&s));
+                    let now = movers_of(&k.fit, young);
+                    self.copies[i] = self.rects[i].iter().chain(&now).copied().collect();
+                    self.rects[i] = now;
+                    layered |= 1 << i;
+                }
                 continue;
             }
             let (center, radius) = splits.sphere(camera, key.aspect, i);
@@ -363,10 +478,23 @@ impl Cache {
                 key.tile as u16,
                 &spheres,
             );
+            let young = &self.young;
+            let movers = casters_over(&drawn, seen, |s| young.contains_key(&s));
+            let with_layer = movers.1 > 0;
+            self.rects[i] = if with_layer {
+                layered |= 1 << i;
+                statics |= 1 << i;
+                self.copies[i].push([0, 0, key.tile, key.tile]);
+                movers_of(&drawn, young)
+            } else {
+                Vec::new()
+            };
             self.kept[i] = Some(Kept {
                 fit: drawn,
                 light: forward,
-                casters: casters_over(&drawn, seen),
+                casters: casters_over(&drawn, seen, |s| !young.contains_key(&s)),
+                movers,
+                layered: with_layer,
                 drawn: self.frame,
             });
             *fit = Some(drawn);
@@ -376,7 +504,9 @@ impl Cache {
             splits,
             tile: key.tile,
             fits: fits.map(|f| f.unwrap_or(first)),
-            redraw,
+            redraw: redraw | moved,
+            layered,
+            statics,
             count: key.count,
             paint: false,
         })
@@ -434,6 +564,7 @@ impl PcRenderer {
             ),
             aspect,
             bias: s.normal_bias.to_bits(),
+            layers: self.quality.shadows != Some(trino_core::quality::ShadowSetting::Low),
         };
         self.warm_wait(super::precompile::JobKind::CascadeAtlas);
         let atlas = self.cascade_atlas.get_or_insert_with(|| {
@@ -448,6 +579,8 @@ impl PcRenderer {
             return None;
         };
         frame.paint = self.shadow_view == super::ShadowView::Debug;
+        atlas.ensure_layers(&self.device, frame.layered);
+        let movers: Vec<bool> = seen.iter().map(|s| atlas.cache.is_mover(s.state)).collect();
         let mut sun = std::mem::take(&mut self.sun_casters);
         let mut world = std::mem::take(&mut self.map_world);
         let limit = self.memory.shadow_casters();
@@ -463,7 +596,7 @@ impl PcRenderer {
         }
         let mut state = Vec::new();
         let mut base = Vec::new();
-        for ((at, range), seen) in ranges.iter().zip(&seen) {
+        for (((at, range), seen), &mover) in ranges.iter().zip(&seen).zip(&movers) {
             let c = &casters[*at];
             let sink = (composited && c.sink > 0.0).then_some(Sink {
                 to_light,
@@ -477,17 +610,26 @@ impl PcRenderer {
             if sink.is_some() {
                 base.extend([to_light.x, to_light.y, to_light.z].map(f32::to_bits));
             }
-            // The maps drawn now that it may cast into.
+            // Where it goes: bit `i` is map `i` in the atlas, bit `4 + i` its
+            // still layer, which takes the still ones of a layered map.
             let mask = (0..count)
                 .filter(|&i| frame.redraw & (1 << i) != 0)
                 .filter(|&i| casts_into(&frame.fits[i], seen.sphere))
-                .fold(0u8, |m, i| m | (1 << i));
+                .fold(0u8, |m, i| {
+                    if mover || frame.layered & (1 << i) == 0 {
+                        m | (1 << i)
+                    } else if frame.statics & (1 << i) != 0 {
+                        m | (1 << (MAX_CASCADES + i))
+                    } else {
+                        m
+                    }
+                });
             if c.own.is_none() {
                 if s.normal_bias > 0.0 {
                     // Its triangles are kept under each map's pull: seen
                     // under it too.
                     for (i, fit) in frame.fits.iter().enumerate().take(count) {
-                        if frame.redraw & (1 << i) == 0 && casts_into(fit, seen.sphere) {
+                        if mask & of_map(i) == 0 && casts_into(fit, seen.sphere) {
                             let reach = s.normal_bias * fit.texel;
                             pulled(&mut state, &base, to_light, reach, c.both);
                             sun.see(&state);
@@ -505,7 +647,7 @@ impl PcRenderer {
             // then the pull is in each map's texels, and so are the
             // triangles.
             let groups: &[u8] = &if s.normal_bias > 0.0 {
-                core::array::from_fn::<u8, MAX_CASCADES, _>(|i| mask & (1 << i))
+                core::array::from_fn::<u8, MAX_CASCADES, _>(|i| mask & of_map(i))
             } else {
                 [mask, 0, 0, 0]
             };
@@ -619,6 +761,11 @@ impl PcRenderer {
     }
 }
 
+/// Map `i`'s two places in a caster's mask: the atlas and its still layer.
+fn of_map(i: usize) -> u8 {
+    (1 << i) | (1 << (MAX_CASCADES + i))
+}
+
 /// A caster's state under a normal bias: the pull is in its triangles.
 fn pulled(state: &mut Vec<u32>, base: &[u32], to_light: Vec3, reach: f32, both: bool) {
     state.clear();
@@ -636,7 +783,108 @@ pub(super) struct Atlas {
     map: Option<((u32, usize), wgpu::TextureView)>,
     /// Counts the atlases made, for the bind groups over them.
     serial: u64,
+    /// The still casters of the maps that movers cast into, made when one
+    /// first does.
+    layers: [Option<(wgpu::TextureView, wgpu::BindGroup)>; MAX_CASCADES],
+    copy: LayerCopy,
     pub cache: Cache,
+}
+
+/// Draws a still layer's rectangles into the atlas: depth is copied only in
+/// whole textures, and in WebGL2 not at all.
+struct LayerCopy {
+    bgl: wgpu::BindGroupLayout,
+    nearest: wgpu::Sampler,
+    pipeline: wgpu::RenderPipeline,
+}
+
+pub(super) const COPY_WGSL: &str = "
+@group(0) @binding(0) var t_layer: texture_2d<f32>;
+@group(0) @binding(1) var s_layer: sampler;
+
+@vertex
+fn vs_copy(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
+    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+struct Out {
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_copy(@builtin(position) p: vec4<f32>) -> Out {
+    var out: Out;
+    // A tile's origin is a whole number of tiles.
+    let uv = fract(p.xy / vec2<f32>(textureDimensions(t_layer)));
+    out.depth = textureSampleLevel(t_layer, s_layer, uv, 0.0).r;
+    return out;
+}
+";
+
+impl LayerCopy {
+    fn new(device: &wgpu::Device) -> LayerCopy {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("trino-shadow-layer"),
+            source: wgpu::ShaderSource::Wgsl(COPY_WGSL.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trino-shadow-layer-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                super::nearest_sampler_entry(1),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("trino-shadow-layer-layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = crate::renderer::pipes::render(
+            device,
+            wgpu::RenderPipelineDescriptor {
+                label: Some("trino-shadow-layer"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_copy"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_copy"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: MAP_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            },
+        );
+        LayerCopy {
+            bgl,
+            nearest: super::nearest_sampler(device),
+            pipeline,
+        }
+    }
 }
 
 /// The clear of one map's tile: a triangle over it at the far end.
@@ -695,13 +943,44 @@ impl Atlas {
             matrices,
             map: None,
             serial: 0,
+            layers: Default::default(),
+            copy: LayerCopy::new(device),
             cache: Cache::default(),
         }
     }
 
     pub fn bytes(&self) -> u64 {
-        let map = self.map.as_ref();
-        map.map_or(0, |(_, v)| super::memory::view_bytes(v))
+        let map = self.map.iter().map(|(_, v)| v);
+        let layers = self.layers.iter().flatten().map(|(v, _)| v);
+        map.chain(layers).map(super::memory::view_bytes).sum()
+    }
+
+    /// A still layer for each map of `mask` that has none.
+    fn ensure_layers(&mut self, device: &wgpu::Device, mask: u8) {
+        let Some(((tile, _), _)) = self.map else {
+            return;
+        };
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            if mask & (1 << i) == 0 || layer.is_some() {
+                continue;
+            }
+            let view = super::shadow_map::map_texture(device, (tile, tile));
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("trino-shadow-layer-bg"),
+                layout: &self.copy.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.copy.nearest),
+                    },
+                ],
+            });
+            *layer = Some((view, group));
+        }
     }
 
     /// The planned maps were not drawn: the next plan draws them all.
@@ -712,6 +991,7 @@ impl Atlas {
     /// Let go of the atlas: the next frame draws every map into a new one.
     pub fn release(&mut self) {
         self.map = None;
+        self.layers = Default::default();
         self.cache.clear();
     }
 
@@ -724,6 +1004,7 @@ impl Atlas {
         let (cols, rows) = trino_core::shadow_cascades::atlas(count);
         let map = super::shadow_map::map_texture(device, (cols * tile, rows * tile));
         self.map = Some(((tile, count), map));
+        self.layers = Default::default();
         self.serial += 1;
         self.cache.clear();
     }
@@ -734,7 +1015,9 @@ impl Atlas {
     }
 
     /// Draw the maps of `frame.redraw`, each from its `casters`, into their
-    /// tiles. Returns the bytes uploaded.
+    /// tiles: those of `frame.layered` over their still layers, which
+    /// `casters[4 + i]` draws anew where `frame.statics` says. Returns the
+    /// bytes uploaded.
     pub fn encode(
         &mut self,
         queue: &wgpu::Queue,
@@ -748,7 +1031,7 @@ impl Atlas {
         };
         let (cols, _) = trino_core::shadow_cascades::atlas(frame.count);
         let mut uploaded = 0;
-        for (i, draws) in casters.iter().enumerate().take(frame.count) {
+        for i in 0..frame.count {
             if frame.redraw & (1 << i) == 0 {
                 continue;
             }
@@ -757,6 +1040,29 @@ impl Atlas {
             queue.write_buffer(buffer, 0, &rows);
             uploaded += rows.len() as u32;
             zone(encoder, ZONES[i]);
+            let layer = self.layers[i].as_ref();
+            let layer = layer.filter(|_| frame.layered & (1 << i) != 0);
+            if let Some((view, _)) = layer
+                && frame.statics & (1 << i) != 0
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("trino-shadow-still-pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.light
+                    .draw(&mut pass, group, &casters[MAX_CASCADES + i]);
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("trino-shadow-cascade-pass"),
                 color_attachments: &[],
@@ -775,10 +1081,20 @@ impl Atlas {
             let (x, y) = (i as u32 % cols * frame.tile, i as u32 / cols * frame.tile);
             let s = frame.tile as f32;
             pass.set_viewport(x as f32, y as f32, s, s, 0.0, 1.0);
-            pass.set_scissor_rect(x, y, frame.tile, frame.tile);
-            pass.set_pipeline(&self.clear);
-            pass.draw(0..3, 0..1);
-            self.light.draw(&mut pass, group, draws);
+            if let Some((_, still)) = layer {
+                pass.set_pipeline(&self.copy.pipeline);
+                pass.set_bind_group(0, still, &[]);
+                for &[rx, ry, w, h] in self.cache.copies(i) {
+                    pass.set_scissor_rect(x + rx, y + ry, w, h);
+                    pass.draw(0..3, 0..1);
+                }
+                pass.set_scissor_rect(x, y, frame.tile, frame.tile);
+            } else {
+                pass.set_scissor_rect(x, y, frame.tile, frame.tile);
+                pass.set_pipeline(&self.clear);
+                pass.draw(0..3, 0..1);
+            }
+            self.light.draw(&mut pass, group, &casters[i]);
         }
         uploaded
     }
@@ -805,7 +1121,57 @@ mod tests {
             splits: Splits::new(0.1, 200.0, count as u32, 0.75),
             aspect: ASPECT,
             bias: 0,
+            layers: false,
         }
+    }
+
+    /// The plan of frame `f` of `seen`, the still ones kept apart.
+    fn layered(cache: &mut Cache, seen: &[Seen], f: u64) -> CascadeFrame {
+        let key = Key {
+            layers: true,
+            ..key(3)
+        };
+        cache.plan(key, &camera(0.0, 0.0), LIGHT, seen, f).unwrap()
+    }
+
+    #[test]
+    fn a_mover_is_drawn_over_the_still_ones() {
+        let mut cache = Cache::default();
+        let post = caster(3.0, 30.0, 1);
+        let far = caster(6.0, 90.0, 2);
+        let walker = |x: f32, state| Seen {
+            model: 1,
+            ..caster(x, 8.0, state)
+        };
+        // The first frame draws all as they are.
+        let first = layered(&mut cache, &[post, far, walker(0.0, 10)], 1);
+        assert_eq!((first.redraw, first.layered, first.statics), (0b111, 0, 0));
+        // It steps: the maps it is in get their still layers.
+        let step = layered(&mut cache, &[post, far, walker(0.1, 11)], 2);
+        assert_ne!(step.redraw & 0b011, 0, "{step:?}");
+        assert_eq!(step.redraw & 0b011, step.statics & 0b011);
+        for f in 3..6 {
+            let frame = layered(&mut cache, &[post, far, walker(0.1 * f as f32, 20 + f)], f);
+            assert_eq!(frame.statics & 0b011, 0, "{f}: {frame:?}");
+            assert_eq!(frame.layered & 0b001, 0b001, "{f}: {frame:?}");
+            assert!(!cache.copies(0).is_empty(), "{f}");
+            let moved: u32 = cache.copies(0).iter().map(|r| r[2] * r[3]).sum();
+            assert!(moved < 1024 * 1024 / 2, "{f}: {moved} texels copied");
+        }
+        // It stops: drawn over the still ones until it has settled, then
+        // with them, and then nothing is drawn.
+        let stopped = [post, far, walker(0.5, 25)];
+        let mut last = None;
+        let mut idle = 0;
+        for f in 6..6 + 2 * u64::from(SETTLE) {
+            let frame = layered(&mut cache, &stopped, f);
+            if frame.redraw & 0b001 != 0 {
+                last = Some((frame.layered & 1, idle));
+            }
+            idle += u32::from(frame.redraw == 0);
+        }
+        assert_eq!(last.map(|l| l.0), Some(0), "drawn whole once it settled");
+        assert!(idle > SETTLE / 2, "{idle} frames drew nothing");
     }
 
     fn caster(x: f32, z: f32, state: u64) -> Seen {

@@ -346,7 +346,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
 - **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
   `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
-  shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold.
+  shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold,
+  and above Low a moving caster is drawn over the kept depth of the still ones.
   In a scene, `environment.shadows.cascades`, which a baked scene carries too (TSCN v28, written only for a
   scene that sets it: an older engine refuses that blob). The default of 1 draws as before; a preset caps the count
   (Low 1). Consoles keep their blobs and planar shadows.

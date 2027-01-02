@@ -72,8 +72,8 @@ a map.
   still are gone. A caster that moves or animates has a successor, so a crowd does not read
   as another level; the next level built from the same pieces pairs up too, and what stood
   still leaving tells it. (A single still caster that starts to move draws every map once.)
-- The first two maps are **drawn at once** as well when a changed caster casts into their
-  box and lies in or near their slice (within two radii of it, along the view), or its
+- Without still layers (below), the first two maps are **drawn at once** as well when a
+  changed caster casts into their box and lies in or near their slice (within two radii of it, along the view), or its
   shadow, swept along the light, crosses the slice's part of the view: a runner's shadow
   stays under its feet, and so does that of a bird or a companion behind the camera under a
   low sun. Farther maps wait their turn.
@@ -86,8 +86,25 @@ a map.
   for each radian, so a tenth of a degree at 15 degrees is 0.3 m for a 10 m house. While
   the sun moves, one map a frame is drawn, in turn, and each lags by up to two frames with
   three maps (three with four).
-- `PcFrameTimes::cascades_drawn` and `cascades_kept` count them. Each map has its own GPU
-  zone (`cascade 0` to `cascade 3`).
+- `PcFrameTimes::cascades_drawn` and `cascades_kept` count them; a map that only got its
+  movers drawn again counts as drawn. Each map has its own GPU zone (`cascade 0` to
+  `cascade 3`).
+
+**Movers over the still casters** (above the Low preset). Redrawing a map because one
+character moved draws all of its still casters again, which is where the walking cost went
+(3.4 times one map). So a caster that changed in the last 30 frames is a *mover*, and a map
+movers cast into keeps the depth of the still ones in a texture of its own. A frame in which
+only movers changed copies into the atlas the rectangles they touched now and in the frame
+before (the caster's sphere over the map, 1.25 times as wide and 4 texels more), and draws
+the movers over them: in every map, every frame, so no shadow of theirs lags. The still ones
+are drawn again only for a new box, and in the first two maps at once when one of them
+changes. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
+subresources, and WebGL2 not at all. A caster that stops is drawn with the still ones after
+30 frames. A caster that sways is always a mover. A layer is made when a mover first casts
+into its map and stays until the atlas goes; it is one more map of memory, counted in
+`video_memory`. Low keeps one map, and a custom preset with Low shadows keeps no layers.
+`movers_over_the_still_casters_show_what_fresh_maps_show` holds the picture to maps drawn
+anew while casters walk, stop, walk again and stop casting.
 
 A moving caster therefore updates at once the shadow that falls in the first two slices; a
 shadow it throws far past them may follow a frame or two later. The third review found the
@@ -205,7 +222,8 @@ data, from the new settings fields; no cascade code is linked.
 ## Consequences
 
 - Up to four light passes instead of one when everything is redrawn; usually one or two.
-- The atlas takes up to 4 x the one map's memory (2 x 2 tiles of 2048²: 64 MB).
+- The atlas takes up to 4 x the one map's memory (2 x 2 tiles of 2048²: 64 MB), and each
+  map that movers cast into one more map (2048²: 16 MB; three of them 48 MB).
 - A game that sets the count follows the preset's cap, so Low draws one map.
 - Light along creases (an eave against a wall, seen on a trial house built from the
   kits): with one map a receiver within about two texels of its caster reads as lit (the

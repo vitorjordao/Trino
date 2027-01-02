@@ -9430,7 +9430,7 @@ impl PcRenderer {
                 emit: &mut emit,
                 textures: &self.tex3d,
             });
-            let casters: [_; trino_core::shadow_cascades::MAX_CASCADES] =
+            let casters: [_; sun_casters::SLOTS] =
                 core::array::from_fn(|i| self.sun_casters.draws(i, &self.tex3d));
             let sun = match (&linear_map, &mut self.cascade_atlas) {
                 (Some(m), Some(atlas)) if m.cascades.is_some() => Some(linear::SunMaps::Cascades {
@@ -9619,7 +9619,7 @@ impl PcRenderer {
                     scene_depth,
                 ),
             };
-            let casters: [_; trino_core::shadow_cascades::MAX_CASCADES] =
+            let casters: [_; sun_casters::SLOTS] =
                 core::array::from_fn(|i| self.sun_casters.draws(i, &self.tex3d));
             let mut zone = |e: &mut wgpu::CommandEncoder, label| {
                 if let Some(z) = &mut zones {
@@ -14601,6 +14601,7 @@ mod webgl2_tests {
             ("shaders_tnl.wgsl", gpu_tnl::MESH_WGSL),
             ("shaders_tnl water", gpu_tnl::MESH_WATER_WGSL),
             ("depth_blit", depth_blit::SHADER),
+            ("shadow layer copy", cascades::COPY_WGSL),
             ("upscale.wgsl", upscale::SHADER),
             (
                 "cvd (deuteranopia)",

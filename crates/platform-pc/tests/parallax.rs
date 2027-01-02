@@ -811,6 +811,41 @@ fn write_depth_moves_what_stands_in_it() {
     }
 }
 
+/// The march reads three slots by the mesh's UVs: over a fourth or a
+/// projected one the surface is drawn without the parallax, byte for byte,
+/// where three slots by UVs are marched.
+#[test]
+fn a_fourth_or_a_projected_slot_is_drawn_without_the_parallax() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    let slot = SurfaceLayer::new(sprite(SOOT), 1.0, LayerBlend::Multiply);
+    let three = SurfaceLayers::new(sprite(MASK), 1.0)
+        .with(0, slot)
+        .with_relief(25);
+    let cases = [
+        ("three slots by UVs", three, true),
+        ("a fourth", three.with(3, slot), false),
+        ("a projected one", three.with(1, slot.world(1.0)), false),
+    ];
+    for (what, layers, marched) in cases {
+        let surface = Surface::NONE.with_layers(layers);
+        let mut flat = wall(surface);
+        flat.upload(&mut r);
+        let flat = flat.draw(&mut r);
+        let mut deep = wall(with(surface, parallax(80, 32)));
+        deep.upload(&mut r);
+        let deep = deep.draw(&mut r);
+        let moved = count(&apart(&flat, &deep, 4));
+        match marched {
+            true => assert!(moved > 2_000, "{what}: {moved} pixels moved"),
+            false => assert_eq!(deep, flat, "{what}"),
+        }
+    }
+}
+
 /// The debug views (#362) see what the lit frame shows: what stands in a
 /// surface that writes depth is drawn, counted and read where it shows, and
 /// the depth view reads the point the parallax shows.

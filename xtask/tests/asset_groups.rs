@@ -11,6 +11,10 @@ use trino_core::{HwTier, Platform, Renderer};
 use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
 use trino_runner_pc::GroupLoader;
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct PcHost {
     renderer: PcRenderer,
     audio: PcAudio,
@@ -88,13 +92,7 @@ fn pc_host(profile: SimProfile, tier: HwTier, baked: &std::path::Path) -> Option
 #[test]
 fn asset_groups_load_draw_and_unload_on_pc() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
     let profiles = [
         (SimProfile::N64, HwTier::Base),
         (SimProfile::N64, HwTier::Expanded),
@@ -103,7 +101,7 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         (SimProfile::Native, HwTier::Base),
     ];
     for (profile, tier) in profiles {
-        let Some(mut host) = pc_host(profile, tier, baked.path()) else {
+        let Some(mut host) = pc_host(profile, tier, baked) else {
             return;
         };
         let names = host.loader.group_names();
@@ -127,6 +125,21 @@ fn asset_groups_load_draw_and_unload_on_pc() {
             let m = selftest::anim_layers_measure(&mut host);
             panic!("{profile:?} {tier:?}: {e}\nanim layers measured: {m:?}")
         });
+        // The demo story (issue #380) through its groups, and the frame
+        // the consoles keep as their golden.
+        // One bundle step a frame, as a slow cartridge: the first panel
+        // shows while the group behind the story is still loading.
+        host.loader.set_budget(std::time::Duration::ZERO);
+        let story = castle64::story_check::run(&mut host)
+            .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        assert!(story.behind_after, "{profile:?} {tier:?}");
+        host.loader.set_budget(std::time::Duration::from_millis(8));
+        castle64::story_check::golden(&mut host)
+            .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        castle64::story_check::release(&mut host.platform);
+        for _ in 0..4 {
+            host.pump();
+        }
         assert!(r.heap_baseline > 0, "the counting allocator reports a heap");
         // The bar animates: a load takes at least the frame it was asked in.
         let m = host.platform.memory();
@@ -135,7 +148,7 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         println!("{profile:?} {tier:?}: {r:?}");
     }
     // Phase 4's soak: 10 000 frames of load/unload cycles.
-    let Some(mut host) = pc_host(SimProfile::N64, HwTier::Base, baked.path()) else {
+    let Some(mut host) = pc_host(SimProfile::N64, HwTier::Base, baked) else {
         return;
     };
     let r = selftest::asset_groups(&mut host, 10_000).unwrap_or_else(|e| {

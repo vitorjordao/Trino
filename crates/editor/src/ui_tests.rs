@@ -30,7 +30,7 @@ fn the_app_is_small_enough_to_move() {
     assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
 }
 
-/// Runs from the repo root (the editor's asset root is the cwd).
+/// Runs from the engine's content (the editor's asset root is the cwd).
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn hierarchy_select_palette_duplicate_and_undo() {
@@ -38,7 +38,7 @@ fn hierarchy_select_palette_duplicate_and_undo() {
     let tmp = tempfile::tempdir().unwrap();
     let scene = tmp.path().join("flow.scene.ron");
     std::fs::copy(repo.join("scenes/showcase.scene.ron"), &scene).unwrap();
-    std::env::set_current_dir(&repo).unwrap();
+    std::env::set_current_dir(engine_content(&repo)).unwrap();
     // SAFETY: this test only runs with --ignored --test-threads=1 (see the
     // module docs), so no other thread reads or writes the environment.
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", &scene) };
@@ -128,6 +128,45 @@ pub(crate) fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
     }
 }
 
+/// The engine's content as the tests' projects start with it, already baked:
+/// a copy made once for the process, without the old street, whose bake takes
+/// longer than all the others' together and which no test here opens. A
+/// project copies the baked folder and its record too, so that opening it
+/// bakes only what the test changed.
+fn engine_content(repo: &std::path::Path) -> &'static std::path::Path {
+    static CONTENT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    CONTENT.get_or_init(|| {
+        let content = repo.join("target/test-projects/engine");
+        let dirs = [
+            "assets",
+            "scenes",
+            "prefabs",
+            "kits",
+            "ui",
+            "examples/platformer/src",
+        ];
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(content.join(dir));
+            copy_tree(&repo.join(dir), &content.join(dir));
+        }
+        trino_scaffold::leave_out_the_street(&content).unwrap();
+        let (assets, baked) = (content.join("assets"), content.join("target/assets/pc"));
+        let pc = trino_asset_pipeline::Platform::Pc;
+        trino_asset_pipeline::bake_and_stamp(&assets, pc, &baked).unwrap();
+        content
+    })
+}
+
+/// A project of a test's own in `dst`: a copy of [`engine_content`] without its
+/// stamp, so that its first opening goes by the record on every system. (A
+/// test that opens the editor in the shared folder leaves one there, and it
+/// matches the copy where a copy keeps the files' times: macOS.)
+fn copy_engine_content(repo: &std::path::Path, dst: &std::path::Path) {
+    copy_tree(engine_content(repo), dst);
+    let stamp = trino_asset_pipeline::stamp::stamp_path(&dst.join("target/assets/pc"));
+    std::fs::remove_file(stamp).unwrap();
+}
+
 pub(crate) fn find(scene: &trino_scene::Scene, name: &str) -> Vec<usize> {
     let mut found = None;
     scene.walk(|p, e| {
@@ -155,13 +194,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         .unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    for dir in ["assets", "scenes", "prefabs"] {
-        copy_tree(&repo.join(dir), &root.join(dir));
-    }
-    copy_tree(
-        &repo.join("examples/platformer/src"),
-        &root.join("examples/platformer/src"),
-    );
+    copy_engine_content(&repo, root);
     std::env::set_current_dir(root).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
     unsafe { std::env::set_var("TRINO_EDITOR_SCENE", "scenes/showcase.scene.ron") };
@@ -498,13 +531,7 @@ pub(crate) fn temp_project_app_timed(
     let base = repo.join("target/test-projects");
     std::fs::create_dir_all(&base).unwrap();
     let tmp = tempfile::tempdir_in(&base).unwrap();
-    for dir in ["assets", "scenes", "prefabs", "ui"] {
-        copy_tree(&repo.join(dir), &tmp.path().join(dir));
-    }
-    copy_tree(
-        &repo.join("examples/platformer/src"),
-        &tmp.path().join("examples/platformer/src"),
-    );
+    copy_engine_content(&repo, tmp.path());
     setup(&repo, tmp.path());
     std::env::set_current_dir(tmp.path()).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
@@ -1123,7 +1150,7 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
         // panel's group chips, the scene settings' Asset groups.
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Memory));
         h.run_steps(3);
-        wait_for(&mut h, "the memory plans", |a| a.groups.measured());
+        wait_for_plans(&mut h);
         crate::layout_audit::assert_clean(&mut h, size, true, &what("Memory tab"));
         // The Accessibility tab (issue #60): simulation, colors, checklist.
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Accessibility));
@@ -1231,6 +1258,10 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Saves));
         h.run_steps(4);
         crate::layout_audit::assert_clean(&mut h, size, true, &what("Saves tab"));
+        // The Story tab (issue #380), in a project without stories.
+        h.state_mut().cmds.push(Cmd::FocusTab(Tab::Story));
+        h.run_steps(4);
+        crate::layout_audit::assert_clean(&mut h, size, true, &what("Story tab"));
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
         h.state_mut().record_play_here();
         h.run_steps(30);
@@ -1731,7 +1762,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
     // The Memory tab: every console tier, the scene's groups ticked.
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Memory));
     h.run_steps(3);
-    wait_for(&mut h, "the memory plans", |a| a.groups.measured());
+    wait_for_plans(&mut h);
     for tier in ["N64 base", "N64 expanded", "3DS base", "3DS expanded"] {
         assert!(h.query_by_label(tier).is_some(), "{tier}");
     }
@@ -1760,6 +1791,8 @@ fn asset_groups_chips_requires_cells_and_memory() {
         Some(trino_scene::VisComponent::Cell {
             size: [8.0, 4.0, 8.0],
             groups: vec!["selftest_level2".into()],
+            exterior: false,
+            environment: None
         })
     );
     assert!(
@@ -2426,6 +2459,62 @@ fn particle_effects_preview_caps_and_files() {
         true,
         "particle inspector",
     );
+    leave_temp_project(&repo);
+}
+
+/// A console's own master saved alone (nothing of the PC's bake changes):
+/// the levels' starts, the budgets and the library follow it (issue #376).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_consoles_master_saved_alone_moves_its_levels() {
+    use trino_scene::Target;
+    let ball = |segments: u32| format!("(shape: Sphere(radius: 1.0), segments: {segments})");
+    let own = "assets/n64/models/lod-ball.prim.ron";
+    let setup = |_: &std::path::Path, dir: &std::path::Path| {
+        let write = |file: &str, text: &str| {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        };
+        write("assets/shared/models/lod-ball.prim.ron", &ball(32));
+        write(own, &ball(12));
+        let manifest = dir.join("assets/manifest.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let more = "\n[models.lod-ball]\nfile = \"models/lod-ball.prim.ron\"\n\
+                    lods = { error = [0.2] }\n";
+        std::fs::write(&manifest, text + more).unwrap();
+    };
+    let size = egui::vec2(1280.0, 800.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, setup) else {
+        return;
+    };
+    let model = "models/lod-ball";
+    let made = |h: &Harness<'static, App>| {
+        let app = h.state();
+        let levels = crate::panels::levels::made(&app.project, &app.console_models.1, model);
+        (levels[0].errors[0], levels[0].errors[3])
+    };
+    let of_lib = |h: &Harness<'static, App>, t: Target| {
+        let levels = h.state().lib.own_lods[t.index()].get(model);
+        levels.and_then(|l| l.first()).map(|l| l.error)
+    };
+    let (pc, n64) = made(&h);
+    assert_ne!(pc, n64, "two masters");
+    assert_eq!(of_lib(&h, Target::N64), Some(n64));
+    assert_eq!(of_lib(&h, Target::N3ds), None, "the PC's");
+
+    std::fs::write(own, ball(20)).unwrap();
+    let start = std::time::Instant::now();
+    while made(&h).1 == n64 && start.elapsed().as_secs() < 30 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let after = made(&h);
+    assert_eq!(after.0, pc, "the PC's master is as it was");
+    assert_ne!(after.1, n64, "the N64's level is another one");
+    assert_eq!(of_lib(&h, Target::N64), Some(after.1));
+    let app = h.state();
+    let budgets = app.budgets.as_ref().expect("budgets");
+    assert_eq!(budgets.0, app.content());
     leave_temp_project(&repo);
 }
 
@@ -3469,7 +3558,8 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
         app.project.models.contains_key("models/robot.lod3")
     });
     let project = &h.state().project;
-    let levels = crate::panels::levels::made(project, model);
+    let consoles = &h.state().console_models.1;
+    let levels = crate::panels::levels::made(project, consoles, model);
     assert_eq!(levels.len(), 3);
     assert!(levels[2].tris < project.models[model].tris, "{levels:?}");
     assert!(
@@ -3492,7 +3582,8 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
     wait(&mut h, "the levels go", &|app| {
         !app.project.models.contains_key("models/robot.lod1")
     });
-    assert!(crate::panels::levels::made(&h.state().project, model).is_empty());
+    let app = h.state();
+    assert!(crate::panels::levels::made(&app.project, &app.console_models.1, model).is_empty());
     leave_temp_project(&repo);
 }
 
@@ -3848,8 +3939,19 @@ pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(
     wait_up_to(h, 30, what, done);
 }
 
+/// Wait for the Memory tab's plans. The first ones of a process measure every
+/// texture for both consoles (25 s of a processor's time); later ones remember.
+pub(crate) fn wait_for_plans(h: &mut Harness<'static, App>) {
+    wait_up_to(h, 240, "the memory plans", |a| a.groups.measured());
+}
+
 /// [`wait_for`] with a limit of its own, in seconds.
-fn wait_up_to(h: &mut Harness<'static, App>, limit: u64, what: &str, done: impl Fn(&App) -> bool) {
+pub(crate) fn wait_up_to(
+    h: &mut Harness<'static, App>,
+    limit: u64,
+    what: &str,
+    done: impl Fn(&App) -> bool,
+) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(
@@ -6862,6 +6964,7 @@ fn animation_helpers_and_springs_controls_and_layout() {
             ao: None,
             lods: None,
             grading: None,
+            slot_textures: Vec::new(),
             graded: None,
             root_motion: Vec::new(),
             events: Default::default(),
@@ -6924,4 +7027,212 @@ fn animation_helpers_and_springs_controls_and_layout() {
         );
         leave_temp_project(&repo);
     }
+}
+
+/// The Story tab (issue #380): the demo story previews on every platform,
+/// its time bar and panel list pick the moment shown, `story check` runs
+/// behind it and an edit on disk shows at once.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn story_tab_previews_panels_and_reloads() {
+    use crate::app::{Cmd, Tab};
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, tmp, repo)) = temp_project_app_with(size, |repo, dir| {
+        copy_tree(&repo.join("stories"), &dir.join("stories"));
+    }) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Story));
+    // The bake runs on a thread.
+    wait(&mut h, "the bake", |a| {
+        a.story.loaded.is_some() || a.story.error.is_some()
+    });
+    h.run_steps(4);
+    let story = &h.state().story;
+    assert_eq!(story.error, None);
+    assert_eq!(story.story().unwrap().panels, 3);
+    // So does the check.
+    wait(&mut h, "story check", |a| a.story.checked.is_some());
+    let checked = h.state().story.checked.as_ref().unwrap();
+    assert!(checked.issues.is_empty(), "{:?}", checked.issues);
+    evidence(&mut h, "story-tab-pc.png");
+    crate::layout_audit::assert_clean(&mut h, size, true, "Story tab");
+    for (label, name) in [("N64", "story-tab-n64.png"), ("3DS", "story-tab-3ds.png")] {
+        click_platform(&mut h, label);
+        wait(&mut h, label, |a| a.story.story().is_some());
+        h.run_steps(4);
+        assert_eq!(h.state().story.error, None, "{label}");
+        evidence(&mut h, name);
+    }
+    assert!(h.state().story.preview.as_ref().unwrap().bottom.is_some());
+    click_platform(&mut h, "PC");
+    // The second panel, from its row.
+    wait(&mut h, "PC", |a| a.story.story().is_some());
+    h.run_steps(4);
+    // The row is under the picture: scroll to it.
+    click(&mut h, "2  story.lamp.p2");
+    h.run_steps(4);
+    assert_eq!(h.state().story.panel, 1);
+    // An edit outside: the third panel goes.
+    let file = tmp.path().join("stories/lamplighter.story.ron");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut def = trino_scene::story::StoryDef::from_ron(&text).unwrap();
+    def.panels.pop();
+    std::fs::write(&file, def.to_ron()).unwrap();
+    wait(&mut h, "the edit", |a| {
+        a.story.story().is_some_and(|s| s.panels == 2)
+    });
+    // A console's texture format changes no PC byte: checked again all
+    // the same.
+    let n64 = |a: &App| {
+        let memory = a.story.checked.as_ref().map(|c| &c.memory);
+        memory
+            .and_then(|m| {
+                m.iter()
+                    .find(|m| m.0 == trino_asset_pipeline::Platform::N64)
+            })
+            .map_or_else(Vec::new, |m| m.1.clone())
+    };
+    wait(&mut h, "the check of two panels", |a| n64(a).len() == 2);
+    let before = n64(h.state());
+    let manifest = tmp.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let decl = "file = \"sprites/story/p1_man.png\"\nformats = { n64 = \"CI8\" }";
+    assert!(text.contains(decl));
+    let smaller = decl.replace("CI8", "CI4");
+    std::fs::write(&manifest, text.replacen(decl, &smaller, 1)).unwrap();
+    wait(&mut h, "the manifest", |a| {
+        n64(a).first().is_some_and(|b| *b < before[0])
+    });
+    leave_temp_project(&repo);
+}
+
+/// A project's first story, made while the editor is open: what its check
+/// reads is watched from then on, as at a start with stories.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn story_tab_watches_the_check_sources_after_the_first_story() {
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, _| {}) else {
+        return;
+    };
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    h.state_mut().watch_folder = Box::new(move |dir, deep| {
+        log.borrow_mut().push((dir.to_path_buf(), deep));
+        true
+    });
+    h.run_steps(2);
+    assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+    std::fs::create_dir_all("stories").unwrap();
+    h.run_steps(2);
+    let watched: Vec<_> = asked.borrow().clone();
+    for (dir, deep) in [("stories", false), ("assets/n64", true)] {
+        assert!(
+            watched.contains(&(std::path::PathBuf::from(dir), deep)),
+            "{dir}: {watched:?}"
+        );
+    }
+    leave_temp_project(&repo);
+}
+
+/// Click the Story tab's platform button: the Game view has buttons of the
+/// same names, so the one on the row of the Captions check.
+fn click_platform(h: &mut Harness<'static, App>, label: &str) {
+    let row = h.get_by_label("Captions").rect().center().y;
+    h.get_all_by_label(label)
+        .min_by(|a, b| {
+            let d = |r: egui::Rect| (r.center().y - row).abs();
+            d(a.rect()).total_cmp(&d(b.rect()))
+        })
+        .expect("the platform button")
+        .click();
+    h.run_steps(2);
+}
+
+/// Step the editor until `done`: for what a thread of its own makes.
+fn wait(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
+    let start = std::time::Instant::now();
+    h.run_steps(2);
+    while !done(h.state()) {
+        let story = &h.state().story;
+        assert!(
+            start.elapsed().as_secs() < 900,
+            "story {what} never came (files {}): loaded {}, checked {}, error {:?}, generation {}",
+            story.files.len(),
+            story.loaded.is_some(),
+            story.checked.is_some(),
+            story.error,
+            h.state().project.generation,
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.run_steps(1);
+    }
+    eprintln!("story {what}: {:.1} s", start.elapsed().as_secs_f32());
+}
+
+/// Issue #381: a window nobody touches showed a file changed on disk only at
+/// its next input. The watcher's thread asks for the frame itself, and the
+/// editor stays idle until then.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_outside_write_wakes_the_idle_window() {
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["assets", "scenes"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    let scene = |name: &str| format!(r#"(version: 11, name: "one", entities: [(name: "{name}")])"#);
+    std::fs::write(root.join("scenes/one.scene.ron"), scene("before")).unwrap();
+    let back = std::env::current_dir().unwrap();
+    std::env::set_current_dir(root).unwrap();
+    // SAFETY: --ignored --test-threads=1 only (module docs).
+    unsafe { std::env::set_var("TRINO_EDITOR_SCENE", "scenes/one.scene.ron") };
+
+    let built = std::panic::catch_unwind(|| {
+        Harness::builder()
+            .with_size(egui::vec2(1600.0, 1000.0))
+            .wgpu()
+            .build_eframe(|cc| App::new(cc))
+    });
+    let mut h = match built {
+        Ok(h) => h,
+        Err(e) => {
+            leave_temp_project(&back);
+            assert!(
+                std::env::var("TRINO_REQUIRE_GPU").is_err(),
+                "TRINO_REQUIRE_GPU set but the editor could not start"
+            );
+            eprintln!("skipping editor UI test (no GPU adapter): {e:?}");
+            return;
+        }
+    };
+    // Frames until it asks for none: the window is idle.
+    let started = Instant::now();
+    loop {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+        if !h.ctx.has_requested_repaint() {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never idle");
+    }
+
+    std::fs::write("scenes/one.scene.ron", scene("after")).unwrap();
+    // A frame is drawn only when one is asked for, as by a window: by a
+    // watcher's thread, then. (The first may be a worker's from before.)
+    let written = Instant::now();
+    while h.state().doc.scene.entities[0].name != "after" {
+        assert!(
+            written.elapsed() < Duration::from_secs(10),
+            "nobody asked for a frame"
+        );
+        if h.ctx.has_requested_repaint() {
+            h.step();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    leave_temp_project(&back);
 }

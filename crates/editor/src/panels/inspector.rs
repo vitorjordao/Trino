@@ -23,6 +23,7 @@ use crate::panels::{overrides, pickers, props};
 use crate::parts::Whose;
 use crate::pictures::Picture;
 use crate::theme::{self, c, icon};
+use crate::trim_swap;
 use crate::viewport::AssetPayload;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -71,6 +72,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         })
         .collect();
     let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
+    // Trim sheets (issue #369): which textures are sheets of a layout.
+    let trims = app.project.trims.clone();
+    let sheets = trim_swap::Sheets { layouts: &trims };
     // The ones that are maps, by what they are (the others are colors).
     let sprites = app.project.sprites.values();
     let maps = sprites.filter(|s| s.kind.is_data());
@@ -122,6 +126,28 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
+    // Why the scene's camera draws this cell, or does not (issue #377). Asked
+    // only of a cell: the answer reads every item.
+    let is_cell = matches!(
+        app.doc.scene.get(path).and_then(|e| e.vis.as_ref()),
+        Some(VisComponent::Cell { .. })
+    );
+    let why_cell = is_cell.then(|| {
+        crate::interior::why_cell(
+            &app.resolved,
+            &app.doors.cells(&app.resolved),
+            path,
+            &app.doc.scene.environment.core_camera(),
+            trino_core::Vec2::new(320.0, 240.0),
+        )
+    });
+    let why_cell = why_cell.flatten();
+    // The door this portal is, shown open in the views or not (issue #377).
+    let door = app.resolved.doors.iter().find_map(|d| {
+        let item = &app.resolved.items[d.item as usize];
+        (item.owner == path && !item.from_prefab).then(|| item.name.clone())
+    });
+    let mut previewed = door.as_ref().map(|d| app.doors.some.contains(d));
     let impostor_names: Vec<String> = app.lib.impostors.keys().cloned().collect();
     // Collision (issue #66): the models with a `collision` mesh and the
     // project's layers.
@@ -173,7 +199,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
     // The levels the bake made of its model, and how large it is there.
     let base = app.doc.scene.get(path).and_then(|e| e.model.as_ref());
-    let made = base.map(|m| crate::panels::levels::made(&app.project, &m.path));
+    let made =
+        base.map(|m| crate::panels::levels::made(&app.project, &app.console_models.1, &m.path));
     let made = made.unwrap_or_default();
     let scale = place.map_or(1.0, |m| m.max_scale());
     let prop_choices = props::Choices {
@@ -493,6 +520,47 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             });
             let submeshes = asset.map_or(&[][..], |a| &a.submeshes);
             material_slots(ui, m, submeshes, &material_names, &thumb, &marks);
+            // A trim sheet: the layout's other sheets, and no other texture. A
+            // model with several submeshes has one picker per slot on a sheet.
+            let slots = asset.map_or(&[][..], |a| &a.slot_textures);
+            let several = slots.len() > 1;
+            for (i, own) in slots.iter().enumerate() {
+                let drawn = m.materials.get(i).filter(|n| several && !n.is_empty());
+                let drawn = drawn.or(m.material.as_ref()).cloned();
+                let (own, drawn) = (own.as_deref(), drawn.as_deref());
+                let Some((layout, current, offered)) = sheets.of(&lib.materials, own, drawn) else {
+                    continue;
+                };
+                let slot = several.then(|| (i, submeshes.get(i).map_or("", String::as_str)));
+                let id = ("entity", i);
+                let Some(sheet) = trim_swap::row(ui, id, slot, layout, current, &offered) else {
+                    continue;
+                };
+                let none = m.material.is_none();
+                let taken = &trim_swap::on_disk;
+                let own = trim_swap::own_surface(lib, &m.path, i, own, &sprite_names);
+                let pick = sheets.swap(&lib.materials, &own, drawn, &sheet, none, taken);
+                let name = match pick {
+                    trim_swap::Pick::Material(name) => name,
+                    trim_swap::Pick::New(name, def) if !several => {
+                        let own = Some(path.to_vec());
+                        cmds.push(Cmd::NewMaterial(name, def, own));
+                        continue;
+                    }
+                    trim_swap::Pick::New(name, def) => {
+                        let logical = format!("materials/{name}");
+                        lib.materials.insert(logical.clone(), *def);
+                        cmds.push(Cmd::SaveMaterial(logical.clone()));
+                        Some(logical)
+                    }
+                };
+                if several {
+                    let name = name.unwrap_or_default();
+                    crate::dress::set_slot(&mut m.materials, i, slots.len(), &name);
+                } else {
+                    m.material = name;
+                }
+            }
             // A name the library doesn't have (a typo in a hand-written file,
             // a deleted material): the entity draws with its default.
             if let Some(name) = &m.material
@@ -527,7 +595,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 .size(11.5)
                                 .color(c::TEXT_FAINT),
                         );
-                        if material_editor(ui, &mut def, &sprite_names) {
+                        if material_editor_on(ui, &mut def, &sprite_names, sheets) {
                             lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
@@ -755,7 +823,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     if part.is_none() && overrides::ui(ui, (inst, path), list, None, cmds) {
                         ui.add_space(4.0);
                     }
-                    override_editor(ui, root, "", inst, &material_names, &parts);
+                    let mut trim = TrimOverride {
+                        sheets,
+                        models: &project.models,
+                        sprites: &sprite_names,
+                        new: Vec::new(),
+                    };
+                    override_editor(ui, root, "", inst, &material_names, &parts, &mut trim);
+                    for (logical, def) in trim.new {
+                        lib.materials.insert(logical.clone(), def);
+                        cmds.push(Cmd::SaveMaterial(logical));
+                    }
                     // In-place prefab editing: the source, from the scene.
                     egui::CollapsingHeader::new(
                         RichText::new(format!(
@@ -1052,8 +1130,18 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 this.who_has(ui);
                 this.field("is", "vis.is").note(ui, "Is");
                 match vis {
-                    VisComponent::Cell { size, groups } => {
+                    VisComponent::Cell {
+                        size,
+                        groups,
+                        exterior,
+                        environment,
+                    } => {
                         size_row.vec3(ui, "Size", size, 0.1, "");
+                        marks.row("vis.exterior").prop(ui, "Exterior", |ui| {
+                            ui.checkbox(exterior, "The street").on_hover_text(
+                                "The cell of every point in no other cell. One per scene.",
+                            );
+                        });
                         marks.row("vis.groups").prop(ui, "Groups", |ui| {
                             // `boot` is always loaded: never a cell's.
                             let names: Vec<String> = group_names
@@ -1082,8 +1170,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             .size(11.5)
                             .color(c::TEXT_FAINT),
                         );
+                        marks.row("vis.environment").prop(ui, "Environment", |ui| {
+                            let mut own = environment.is_some();
+                            if ui.checkbox(&mut own, "Its own").changed() {
+                                *environment = own.then(|| trino_scene::CellEnvDef {
+                                    ambient: Some(0.3),
+                                    ..Default::default()
+                                });
+                            }
+                        });
+                        if let Some(env) = environment {
+                            cell_environment(ui, env);
+                        }
+                        if let Some(why) = &why_cell {
+                            ui.label(RichText::new(why).size(11.5).color(c::TEXT_WEAK));
+                        }
                     }
-                    VisComponent::Portal { size, a, b } => {
+                    VisComponent::Portal {
+                        size,
+                        a,
+                        b,
+                        open,
+                        preload,
+                        limit,
+                        stand_in,
+                    } => {
                         size_row.vec3(ui, "Size", size, 0.05, "");
                         for (label, value, at) in [("Cell A", a, "vis.a"), ("Cell B", b, "vis.b")] {
                             marks.row(at).prop(ui, label, |ui| {
@@ -1096,6 +1207,44 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 }
                             });
                         }
+                        marks.row("vis.open").prop(ui, "Open", |ui| {
+                            ui.checkbox(open, "Starts open");
+                        });
+                        marks.row("vis.preload").prop(ui, "Preload", |ui| {
+                            let r = ui.add(
+                                theme::drag(preload)
+                                    .speed(0.1)
+                                    .range(0.0..=63.75)
+                                    .suffix(" m"),
+                            );
+                            r.on_hover_text(
+                                "How near the camera loads the room behind the shut door.",
+                            );
+                        });
+                        marks.row("vis.limit").prop(ui, "Limit", |ui| {
+                            let r = ui.add(
+                                theme::drag(limit)
+                                    .speed(0.05)
+                                    .range(0.0..=25.5)
+                                    .suffix(" s"),
+                            );
+                            r.on_hover_text(
+                                "How long an opening waits for the room before it opens anyway.",
+                            );
+                        });
+                        marks.row("vis.stand_in").prop(ui, "Stand-in", |ui| {
+                            ui.checkbox(stand_in, "This model covers the doorway")
+                                .on_hover_text(
+                                    "Not drawn with the scene: the game draws it while the \
+                                     door is covered.",
+                                );
+                        });
+                        if let Some(on) = &mut previewed {
+                            ui.checkbox(on, "Preview open").on_hover_text(
+                                "Show this door open in the views: the room through it, and \
+                                 no leaf. The scene is not changed.",
+                            );
+                        }
                     }
                 }
                 remove_vis = marks.row("vis").foot(ui, "Remove");
@@ -1104,6 +1253,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
     if remove_vis {
         e.vis = None;
+    }
+    match (door, previewed) {
+        (Some(d), Some(true)) => {
+            app.doors.some.insert(d);
+        }
+        (Some(d), Some(false)) => {
+            app.doors.some.remove(&d);
+        }
+        _ => {}
     }
 
     // Per-platform variants (PC / N64 / 3DS / Web columns, and the
@@ -1625,6 +1783,14 @@ fn part_source_editor(
     changed
 }
 
+/// A prefab instance's sheet swaps: the materials they had to make.
+struct TrimOverride<'a> {
+    sheets: trim_swap::Sheets<'a>,
+    models: &'a std::collections::BTreeMap<String, crate::project::ModelAsset>,
+    sprites: &'a [String],
+    new: Vec<(String, MaterialDef)>,
+}
+
 /// Per-instance overrides: a row per prefab part, with the rest of what the
 /// instance may change in it folded below.
 fn override_editor(
@@ -1634,8 +1800,9 @@ fn override_editor(
     inst: &mut PrefabInstance,
     materials: &[String],
     parts: &props::Parts,
+    trim: &mut TrimOverride,
 ) {
-    let row = |ui: &mut egui::Ui, inst: &mut PrefabInstance| {
+    let mut row = |ui: &mut egui::Ui, inst: &mut PrefabInstance| {
         let idx = inst.overrides.iter().position(|o| o.target == target);
         let mut o = idx
             .map(|i| inst.overrides[i].clone())
@@ -1702,6 +1869,36 @@ fn override_editor(
                 }
             }
         });
+        if let Some(model) = &e.model {
+            let all = &parts.lib.materials;
+            let material = o.material.as_deref().or(model.material.as_deref());
+            let sheets = trim.sheets;
+            // An override holds one material, the whole model's: a model
+            // with several submeshes has no picker here.
+            let own = match trim.models.get(&model.path).map(|a| &a.slot_textures[..]) {
+                Some([own]) => Some(own.as_deref()),
+                _ => None,
+            };
+            if let Some(own) = own
+                && let Some((layout, current, offered)) = sheets.of(all, own, material)
+                && let id = ("part", target)
+                && let Some(sheet) = trim_swap::row(ui, id, None, layout, current, &offered)
+            {
+                let none = model.material.is_none();
+                let taken = &trim_swap::on_disk;
+                let own = trim_swap::own_surface(parts.lib, &model.path, 0, own, trim.sprites);
+                let name = match sheets.swap(all, &own, material, &sheet, none, taken) {
+                    trim_swap::Pick::Material(name) => name,
+                    trim_swap::Pick::New(name, def) => {
+                        let logical = format!("materials/{name}");
+                        trim.new.push((logical.clone(), *def));
+                        Some(logical)
+                    }
+                };
+                // The prefab's own material is no override.
+                o.material = name.filter(|n| Some(n) != model.material.as_ref());
+            }
+        }
         let more = match props::count(&o) {
             0 => "More".to_string(),
             n => format!("More ({n} own)"),
@@ -1729,7 +1926,7 @@ fn override_editor(
         } else {
             format!("{target}/{}", child.name)
         };
-        override_editor(ui, child, &t, inst, materials, parts);
+        override_editor(ui, child, &t, inst, materials, parts, trim);
     }
 }
 
@@ -1822,6 +2019,20 @@ fn material_slots(
 /// Material fields. Returns true on change.
 /// `textures`: sprite logical paths offered as material textures.
 pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[String]) -> bool {
+    let none = trim_swap::Sheets { layouts: &[] };
+    material_editor_on(ui, def, textures, none)
+}
+
+/// [`material_editor`] in a project with trim layouts: the `Texture` of a
+/// sheet changes only to its layout's sheets, and takes the sheet's maps
+/// along.
+pub(crate) fn material_editor_on(
+    ui: &mut egui::Ui,
+    def: &mut MaterialDef,
+    textures: &[String],
+    sheets: trim_swap::Sheets,
+) -> bool {
+    let albedo = sheets.offered(def.texture.as_deref(), textures);
     let mut changed = false;
     theme::prop(ui, "Tint", |ui| {
         changed |= theme::color_rgba(ui, &mut def.tint)
@@ -1975,10 +2186,11 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
                     def.texture = None;
                     changed = true;
                 }
-                for t in textures {
+                for t in &albedo {
                     let sel = def.texture.as_deref() == Some(t.as_str());
                     if ui.selectable_label(sel, t).clicked() && !sel {
-                        def.texture = Some(t.clone());
+                        let old = def.texture.clone();
+                        *def = sheets.on_sheet(std::mem::take(def), old.as_deref(), t);
                         changed = true;
                     }
                 }
@@ -2825,9 +3037,20 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     );
     app.wanted.want(Picture::Material(logical.to_string()));
     big_thumb(ui, thumb.as_ref(), icon::PALETTE);
+    theme::component(
+        ui,
+        "c-mat-size",
+        icon::RULER,
+        c::MATERIAL,
+        "At its real size",
+        |ui| crate::material_preview::in_inspector(app, ui, logical),
+    );
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
-        changed = material_editor(ui, &mut def, &sprite_names);
+        let sheets = trim_swap::Sheets {
+            layouts: &app.project.trims.clone(),
+        };
+        changed = material_editor_on(ui, &mut def, &sprite_names, sheets);
         let kind_of = |path: &str| Some(app.project.sprites.get(path)?.kind);
         super::surface::kind_fixes(ui, &def, &kind_of, &mut app.cmds);
     });
@@ -5461,4 +5684,66 @@ fn budget_section(
         });
     }
     picked
+}
+
+/// A cell's own environment: each value it says, over the scene's.
+fn cell_environment(ui: &mut egui::Ui, env: &mut trino_scene::CellEnvDef) {
+    fn said<T: Copy>(
+        ui: &mut egui::Ui,
+        name: &str,
+        value: &mut Option<T>,
+        start: T,
+        edit: impl FnOnce(&mut egui::Ui, &mut T),
+    ) {
+        theme::prop(ui, name, |ui| {
+            let mut on = value.is_some();
+            if ui.checkbox(&mut on, "").changed() {
+                *value = on.then_some(start);
+            }
+            match value {
+                Some(v) => edit(ui, v),
+                None => {
+                    ui.label(RichText::new("the scene's").color(c::TEXT_FAINT));
+                }
+            }
+        });
+    }
+    said(ui, "Ambient", &mut env.ambient, 0.3, |ui, v| {
+        ui.add(theme::drag(v).speed(0.01).range(0.0..=1.0));
+    });
+    said(ui, "Color", &mut env.ambient_color, [255; 3], |ui, v| {
+        theme::color_rgb(ui, v);
+    });
+    said(ui, "Exposure", &mut env.exposure, 0.0, |ui, v| {
+        ui.add(theme::drag(v).speed(0.05).range(-8.0..=8.0));
+    });
+    theme::prop(ui, "Fog", |ui| {
+        let mut on = env.fog.is_some();
+        if ui.checkbox(&mut on, "In this room").changed() {
+            env.fog = on.then_some(trino_scene::FogDef {
+                color: [128; 3],
+                near: 4.0,
+                far: 12.0,
+            });
+        }
+    });
+    if let Some(f) = &mut env.fog {
+        theme::prop(ui, "Fog color", |ui| theme::color_rgb(ui, &mut f.color));
+        theme::prop(ui, "Start", |ui| {
+            if ui
+                .add(theme::drag(&mut f.near).speed(0.2).suffix(" m"))
+                .changed()
+            {
+                clamp_fog_near(f);
+            }
+        });
+        theme::prop(ui, "Full", |ui| {
+            if ui
+                .add(theme::drag(&mut f.far).speed(0.2).suffix(" m"))
+                .changed()
+            {
+                clamp_fog_far(f);
+            }
+        });
+    }
 }

@@ -23,6 +23,10 @@ use trino_core::{
 };
 use trino_platform_pc::{PcPlatform, PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -31,14 +35,8 @@ fn repo() -> PathBuf {
 /// blobs; `None` (skip) without a GPU.
 fn target(profile: SimProfile) -> Option<(PcRenderer, PcPlatform)> {
     let root = repo();
-    let baked = root.join("target/test-projects/services-goldens");
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        &baked,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(&baked, None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(profile)) {
         Ok(r) => r,
         Err(e) => {

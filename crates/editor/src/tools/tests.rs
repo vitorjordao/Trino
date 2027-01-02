@@ -17,6 +17,10 @@ use crate::ops;
 use crate::project::{ModelAsset, Project};
 use crate::viewport::ViewInput;
 
+static NO_DOORS: crate::interior::DoorPreview = crate::interior::DoorPreview {
+    all: false,
+    some: std::collections::BTreeSet::new(),
+};
 static NO_EFFECTS: std::collections::BTreeMap<
     String,
     trino_asset_pipeline::particles::ParticlesDef,
@@ -77,6 +81,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         ao: None,
         lods: None,
         grading: None,
+        slot_textures: Vec::new(),
         graded: None,
         root_motion: Vec::new(),
         events: Default::default(),
@@ -147,6 +152,7 @@ impl World {
             extra,
             index: &self.index,
             content: Default::default(),
+            doors: &NO_DOORS,
             scene_rev: 0,
             rev: 1,
             animate: false,
@@ -158,6 +164,7 @@ impl World {
             quality: None,
             memory: None,
             stereo_preview: false,
+            kit: None,
             ships: crate::budget::Ships {
                 n64: false,
                 n3ds: false,

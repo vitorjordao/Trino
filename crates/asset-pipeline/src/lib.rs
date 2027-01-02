@@ -28,6 +28,7 @@ pub mod art;
 pub mod audio;
 pub mod bake;
 pub mod bend;
+mod camera_check;
 pub mod collision;
 pub mod console_models;
 pub mod editor_config;
@@ -64,10 +65,12 @@ pub mod ship;
 pub mod simplify;
 pub mod springs;
 pub mod stamp;
+pub mod story;
 pub mod texel;
 pub mod texture;
 pub mod tier;
 pub mod topology;
+pub mod trim;
 pub mod tuning;
 pub mod ui;
 #[cfg(feature = "watch")]
@@ -96,6 +99,6 @@ pub use model::{
 pub use primitive::{Pivot, Primitive, Shape};
 pub use record::BakeMode;
 pub use resolve::resolve_source;
-pub use stamp::{Baked, bake_and_stamp, bake_changed_and_stamp, bake_if_stale};
+pub use stamp::{Baked, bake_and_stamp, bake_changed_and_stamp, bake_if_stale, bake_if_stale_on};
 pub use texture::{BcFormat, N3dsFormat, N64Format};
 pub use tier::{TierBlob, tier_twins};

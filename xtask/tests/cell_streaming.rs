@@ -11,6 +11,10 @@ use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
 use trino_runner_pc::GroupLoader;
 use trino_scene::{Entity, Library, Scene, VisComponent, resolve};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 /// Three rooms in a row along x (8 wide), doorways at x = 8 and 16: the
 /// hall streams `selftest_level`, the kitchen `selftest_level2`, the yard
 /// nothing.
@@ -25,6 +29,8 @@ fn house() -> Scene {
         room.vis = Some(VisComponent::Cell {
             size: [8.0, 4.0, 8.0],
             groups,
+            exterior: false,
+            environment: None,
         });
         s.entities.push(room);
     }
@@ -37,6 +43,10 @@ fn house() -> Scene {
             size: [0.2, 2.0, 1.5],
             a: a.into(),
             b: b.into(),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
         s.entities.push(door);
     }
@@ -46,13 +56,7 @@ fn house() -> Scene {
 #[test]
 fn cells_stream_their_groups_on_pc() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
     let profile = SimProfile::N64;
     let mut renderer = match pollster::block_on(PcRenderer::new_headless(profile)) {
         Ok(r) => r,
@@ -65,9 +69,8 @@ fn cells_stream_their_groups_on_pc() {
     renderer.set_strict(true);
     let mut audio = PcAudio::new_offline(48_000);
     let mut platform = PcPlatform::new(&profile.caps());
-    trino_runner_pc::upload_assets(baked.path(), &mut renderer, &mut audio, &mut platform, None)
-        .unwrap();
-    let mut loader = GroupLoader::new(baked.path(), &renderer, &mut platform);
+    trino_runner_pc::upload_assets(baked, &mut renderer, &mut audio, &mut platform, None).unwrap();
+    let mut loader = GroupLoader::new(baked, &renderer, &mut platform);
 
     let resolved = resolve(&house(), &Library::default(), 0.0);
     assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);

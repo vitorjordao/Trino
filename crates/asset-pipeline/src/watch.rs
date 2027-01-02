@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
@@ -15,22 +17,40 @@ use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 
 use crate::bake::{BakeReport, BakedEntry};
 use crate::manifest::Platform;
-use crate::stamp::bake_changed_and_stamp;
+use crate::stamp::bake_changed_until;
 
 /// Watch `assets_root`, rebaking into `out_dir` on change. Returns a guard —
-/// dropping it stops watching. `on_change` runs on the watcher thread with
+/// dropping it stops watching, and a rebake under way ends after the assets
+/// it is at ([`Watch`]). `on_change` runs on the watcher thread with
 /// the IDs whose baked bytes changed (no-op rebakes are not reported).
 pub fn watch(
     assets_root: PathBuf,
     platform: Platform,
     out_dir: PathBuf,
     on_change: impl Fn(Vec<u32>) + Send + 'static,
-) -> Result<impl Sized, String> {
+) -> Result<Watch, String> {
     watch_project(assets_root, platform, out_dir, &[], move |changed| {
         if !changed.ids.is_empty() {
             on_change(changed.ids);
         }
     })
+}
+
+/// A watch under way ([`watch`], [`watch_project`]). Dropping it stops the
+/// watching and the rebake: a program that closes a project, or a test that
+/// removes its folder, would otherwise leave a whole bake running behind it
+/// (one that finds the baked files gone bakes every one of them again). It
+/// does not wait: an asset being baked is finished and recorded, no other is
+/// begun, and nothing more is reported.
+pub struct Watch {
+    stop: Arc<AtomicBool>,
+    _events: Box<dyn std::any::Any + Send>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What changed on disk ([`watch_project`]).
@@ -147,7 +167,7 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
     out_dir: PathBuf,
     also: &[PathBuf],
     on_change: F,
-) -> Result<impl Sized + use<F>, String> {
+) -> Result<Watch, String> {
     // Rebakes run later on the watcher thread: resolve relative paths now,
     // or a rebake after the process changes directory (the editor's
     // launcher opening another project) bakes the wrong project.
@@ -198,6 +218,7 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         PathBuf::from("paint"),
         PathBuf::from("kits"),
         PathBuf::from(crate::ui::UI_DIR),
+        PathBuf::from(trino_scene::story::STORY_DIR),
     ];
     // The manifest's scenes, by file, and the parts of those that are levels.
     let scenes = {
@@ -220,6 +241,8 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
 
     let also_watched = also.clone();
     let mut seen = Seen::new(&out_dir);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
     let mut debouncer = new_debouncer(
         Duration::from_millis(150),
         None,
@@ -257,7 +280,8 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     // The stamp follows every rebake, so the next start of a
                     // tool that asks (`bake_if_stale`) finds the baked folder
                     // current.
-                    match bake_changed_and_stamp(&assets_root, platform, &out_dir) {
+                    match bake_changed_until(&assets_root, platform, &out_dir, Some(&stopped)) {
+                        _ if stopped.load(Ordering::Relaxed) => return,
                         Ok(report) => ids = seen.changed(&report),
                         // A half-saved file can fail a bake; report and keep
                         // watching — the next save usually fixes it.
@@ -294,7 +318,14 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         .watch(&watched_root, RecursiveMode::Recursive)
         .map_err(|e| format!("failed to watch {}: {e}", watched_root.display()))?;
     if let Some(project) = watched_root.parent() {
-        for dir in ["scenes", "prefabs", "paint", "kits", crate::ui::UI_DIR] {
+        for dir in [
+            "scenes",
+            "prefabs",
+            "paint",
+            "kits",
+            crate::ui::UI_DIR,
+            trino_scene::story::STORY_DIR,
+        ] {
             let d = project.join(dir);
             if d.is_dir() {
                 debouncer
@@ -310,5 +341,8 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
             .map_err(|e| format!("failed to watch {}: {e}", d.display()))?;
     }
 
-    Ok(debouncer)
+    Ok(Watch {
+        stop,
+        _events: Box::new(debouncer),
+    })
 }

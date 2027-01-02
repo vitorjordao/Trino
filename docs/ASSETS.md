@@ -653,6 +653,12 @@ A file given by path is baked with default options, a `models/<name>` with the m
 that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
 `scene shot --time <seconds>` draws a scene's clips at the same moment.
 
+**What a surface is made of:** `cargo xtask scene shot <scene.ron> --view <view> [--range near,far] [--probe x,y].. [--json]`
+draws the scene under a debug view (`base`, `normals`, `depth`, `gloss`, `metal`, `occlusion`, `masks`,
+`lod`, `batches`, `overdraw`, `wire`; [ADR 0119](adr/0119-debug-views.md)). `--range` is the depth's, in
+meters. `--json` has the legend and, for each `--probe` pixel, `value` (the view's numbers) and `text`.
+On the N64 and the 3DS there are `base`, `masks`, `lod` and `wire`.
+
 **Intake for outside models (issue #403):** `cargo xtask model intake <file.glb> [--as prop|character] [--height <metres>] [--json]`
 measures a downloaded or generated model without touching the file or the repository: size, axis,
 scale, triangles, islands, open borders, inner faces, doubled faces, slivers (after welding),
@@ -686,6 +692,7 @@ Blender.
 cargo xtask blender smoke        # build a prop and a rigid character, export, run the gates
 cargo xtask blender castle64     # rebuild castle64's Blender-authored models from code
 cargo xtask blender lamplighter --sheet   # draw art/lamplighter/ and check that its views agree
+cargo xtask blender old-street --layout   # rebuild the old street: its kit and ground, and with --layout its prefabs and scene (docs/OLD_STREET.md)
 ```
 
 `blender smoke` skips cleanly when Blender is not installed; `blender castle64` fails.

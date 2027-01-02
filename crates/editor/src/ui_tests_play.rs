@@ -502,12 +502,17 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     run(&mut h, Cmd::FocusTab(Tab::Assets));
     assert!(h.query_by_label_contains("Clear console").is_none());
     nudge(&mut h);
-    run(&mut h, Cmd::Save);
-    h.run_steps(5);
+    h.state_mut().cmds.push(Cmd::Save);
+    // (A toast goes by the clock: on a busy machine it is over in a few steps.)
+    let toast = |t: &&str| t.contains("a command to run after each save");
+    let mut told = false;
+    for _ in 0..9 {
+        h.run_steps(1);
+        told |= h.state().log.toasts().iter().any(toast);
+    }
     assert!(said(h.state(), "./bake.sh {files}"));
     assert!(!said(h.state(), "baking"), "not before the answer");
-    let toast = |t: &&str| t.contains("a command to run after each save");
-    assert!(h.state().log.toasts().iter().any(toast));
+    assert!(told, "a toast says it too");
     crate::layout_audit::assert_clean(&mut h, SIZE, true, "the question in the Console");
     press_allow(&mut h);
     wait_for(&mut h, "the command", |a| said(a, "after the save: done"));

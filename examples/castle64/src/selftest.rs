@@ -30,6 +30,7 @@ pub const BLOB_CONTENT: &[u8] = b"trino-blob-ok\n";
 pub const CARD: ModelId = ModelId::from_path("models/selftest_card");
 
 /// Run every engine check; `Err` names the first failure.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn engine_checks(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -459,6 +460,7 @@ pub const TRACE_NAMES: [&str; 6] = ["frame", "update", "physics", "render", "dra
 /// overflows on purpose: it keeps the newest events and counts the rest.
 /// Returns the events the packet carried.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn trace(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -1114,6 +1116,7 @@ pub const FORMAT_PHOTOS: [SpriteId; 3] = [
 /// as a textured 3D card (bottom row). With `photos`, the middle row shows
 /// [`FORMAT_PHOTOS`] side by side (ETC1 blocks, RGBA4 banding): the 3DS
 /// self-test dumps that frame as the `texture_formats.png` golden.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn draw_texture_formats(renderer: &mut dyn Renderer, photos: bool) {
     let camera = formats_camera();
     for _ in 0..3 {
@@ -1155,6 +1158,7 @@ pub fn draw_texture_formats(renderer: &mut dyn Renderer, photos: bool) {
 /// format the shim samples wrong: an ignored ETC1A4 alpha, A8 drawn black,
 /// L8 read as alpha, swapped channels. `Ok(false)` where `read_pixel` is
 /// unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn texture_formats(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -1212,6 +1216,7 @@ pub fn texture_formats(
 /// texture paths per backend. Skipped (Ok) where `read_pixel` is
 /// unsupported (returns `Ok(false)`; `Ok(true)` = probed). Uses `caps()`
 /// for the screen size (console profiles).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn textured_3d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -1263,6 +1268,7 @@ pub fn textured_3d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
 /// white one over its left half, on black. Probes the opaque part (red),
 /// the blend (pink: red + white at 50%) and the outside (black). `Ok(false)`
 /// where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
@@ -2736,6 +2742,7 @@ pub const STEREO_CONVERGENCE: f32 = 4.0;
 /// the mono one, and no right eye. Where both eyes read back (the 3DS, the
 /// PC's 3DS profile) every probe is checked; on a target without a stereo
 /// screen the picture must be the mono one ([`StereoProbe::Mono`]).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn stereo(renderer: &mut dyn Renderer) -> Result<StereoProbe, &'static str> {
     use trino_core::stereo::{Eye, LayerDepth, StereoMono, StereoSettings, project_eye};
     let caps = *renderer.caps();
@@ -2922,6 +2929,7 @@ pub fn stereo(renderer: &mut dyn Renderer) -> Result<StereoProbe, &'static str> 
 ///   refused.
 /// - With one screen (N64, PC native): `on_screen(Bottom)` says no and
 ///   draws stay on the top: `Ok(false)`, also where read-back is missing.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn dual_screen(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let mut touch = InputState::default();
     touch.pointer = Some(Vec2::new(40.0, 30.0));
@@ -2935,7 +2943,12 @@ pub fn dual_screen(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let top = renderer
         .screen_size(Screen::Top)
         .ok_or("dual screen: no top screen")?;
-    let Some(bottom) = renderer.screen_size(Screen::Bottom) else {
+    // The N64 has one screen in every build: the constant leaves the two-screen
+    // probes out of its ROM.
+    let second = renderer
+        .screen_size(Screen::Bottom)
+        .filter(|_| cfg!(not(target_os = "none")));
+    let Some(bottom) = second else {
         renderer.begin_frame(Color::BLACK);
         let refused = !renderer.on_screen(Screen::Bottom);
         let stayed = renderer.screen() == Screen::Top && renderer.on_screen(Screen::Top);
@@ -3173,6 +3186,7 @@ pub const I18N_FONT: FontId = FontId::from_path("fonts/i18n");
 /// the language's (the three prices differ in width). `Ok(false)` where
 /// `read_pixel` is unsupported (the logic still ran).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn i18n(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -3442,6 +3456,7 @@ pub fn save(platform: &mut dyn Platform) -> Result<(), &'static str> {
 /// cut leaves the previous one readable, a medium damaged everywhere reads
 /// as no save and the next write repairs it, and versioned saves migrate.
 /// Leaves an intact save behind.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn save_recovery(platform: &mut dyn Platform) -> Result<(), &'static str> {
     use trino_core::save;
     use trino_core::{SaveFault, SaveStatus};
@@ -3560,6 +3575,7 @@ pub const QUADRANTS: SpriteId = SpriteId::from_path("sprites/selftest_quadrants"
 /// quadrants (a sprite region, clamped — no bleeding from the neighbour),
 /// probed by pixel; then a particle burst must emit one billboard per
 /// particle. `Ok(false)` where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn billboards(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -4683,6 +4699,7 @@ pub const SLOTS_CARD: ModelId = ModelId::from_path("models/selftest_slots");
 /// both take the RSP (the palette through the colored overlay's palette
 /// command, GitHub #122; the ROM's `micro` checks hold it to the CPU path).
 /// `Ok(false)` where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn palette(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -4749,6 +4766,7 @@ pub const INSTANCES: usize = 6;
 /// The `instancing` step's scene: [`INSTANCES`] small slotted cards in a
 /// 3 × 2 grid, each its own tint, two with a palette from the table, and
 /// the call's own palette for the rest.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn instancing_scene() -> ([Instance; INSTANCES], [Palette; 2], ModelParams) {
     let rgb = Color::rgb;
     let tints = [
@@ -4923,6 +4941,15 @@ pub enum DynamicProbe {
 /// black once it's gone), and the counters say two draws, then one, none
 /// refused. The consoles and the PC's console profiles draw none
 /// (`Caps::max_dynamic_vertices` 0): the step only reads the caps there.
+#[inline(never)]
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub fn dynamic_mesh(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    // No console has dynamic meshes (`Caps::max_dynamic_vertices` 0).
+    Ok(DynamicProbe::NoneHere)
+}
+
+/// See above.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
 #[inline(never)]
 pub fn dynamic_mesh(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
     use trino_core::{DynVertex, DynamicMesh};
@@ -5789,9 +5816,11 @@ pub enum MipProbe {
 /// (the PC's native profile, the Web): the consoles keep level 0 and draw
 /// what they always drew.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn mipmaps(renderer: &mut dyn Renderer) -> Result<MipProbe, &'static str> {
     let caps = *renderer.caps();
-    if !caps.mipmaps {
+    // No console samples mipmaps: the constant leaves the probe out of theirs.
+    if !caps.mipmaps || cfg!(any(target_os = "none", target_os = "horizon")) {
         return Ok(MipProbe::LevelZero);
     }
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -6474,6 +6503,7 @@ pub const AO_PANEL_RAW: ModelId = ModelId::from_path("models/selftest_ao_raw");
 /// middle, on every target — the occlusion is plain vertex color, drawn by
 /// the RSP, the PICA200 or the PC alike. `Ok(false)` where `read_pixel`
 /// is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn ambient_occlusion(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -6761,6 +6791,7 @@ pub fn shadow_scene(renderer: &mut dyn Renderer, shadows: Option<&ShadowSettings
 /// map on the PC) and the ball's (a blob straight down on the N64, along
 /// the light elsewhere) darken the floor where they land; the open floor
 /// stays as it was. `Ok(false)` where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn shadows(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -7176,6 +7207,7 @@ pub fn water(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
 /// draws nothing on the N64's RSP (`RspReject::LocalLight`), and the next
 /// frame without lights is the unlit one again (cleared at
 /// `begin_frame`). `Ok(false)` where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn local_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -7436,6 +7468,7 @@ fn particle_hash<const N: usize>(s: &ParticleSystem<N>) -> u32 {
 /// particles (and another seed others), and drawing them is one billboard
 /// per particle. Logs the cap (`TRINO_STEP:particles cap N`).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn particles(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -8270,6 +8303,7 @@ pub const INTERIOR: BlobId = BlobId::from_path("scenes/interior");
 /// Portal visibility end to end: the interior scene baked by the pipeline,
 /// parsed on the target, cells and portals rebuilt, masks computed from
 /// two cameras in the first room, and the draw counts the backend saw.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn portals(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -8465,6 +8499,7 @@ pub struct QualityReport {
 /// 1 and the particle caps stay the baked ones. A host that manages the
 /// quality (the PC's native profile, the Web) reports it and offers its
 /// presets; its renderer applies the LOD bias, its particle scale holds.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn quality(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -9016,6 +9051,7 @@ pub struct GroupReport {
 /// warm-up baseline); an unknown group fails. Then `soak_frames` frames of
 /// load/unload cycles (fragmentation): the heap never drifts from the
 /// baseline and the group still loads at the end.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn asset_groups(
     host: &mut dyn GroupHost,
     soak_frames: u32,
@@ -9154,6 +9190,10 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
         platform.log("TRINO_STEP:physics cells\n");
     }
     physics_cells(host)?;
+    {
+        host.parts().1.log("TRINO_STEP:door\n");
+    }
+    door(host)?;
     // Frames for the backends to free what the RSP or the GPU may still
     // read (the N64's grave keeps an unloaded mesh's copies 4 frames).
     for _ in 0..8 {
@@ -9176,6 +9216,138 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
     );
     host.parts().1.log(line.as_str());
     Ok(frames)
+}
+
+/// The house with an interior (`[scenes.door]`, issue #377).
+pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
+/// `[groups.selftest_door]`: that scene's blob.
+pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("selftest_door");
+/// Every asset group the steps of this module load. A host that can't wait
+/// for one inside a step (the browser answers no request during a task)
+/// downloads them all first.
+pub const STEP_GROUPS: [trino_core::GroupId; 6] = [
+    LEVEL,
+    LEVEL2,
+    STRIDER_GROUP,
+    REPLAY_GROUP,
+    PHYSICS_GROUP,
+    DOOR_GROUP,
+];
+
+/// A house with an interior (issue #377, ADR 0133): the street is the
+/// exterior cell, the house one turned cell whose group is
+/// `selftest_level`, its front door shut. From far off nothing of the room
+/// is drawn or loaded; near the shut door it loads and still does not draw;
+/// the door opens once it is there and the room draws; shut again it does
+/// not.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
+    use trino_core::{CellGroups, Door, DoorEvent};
+    const DT: f32 = 1.0 / 30.0;
+    host.parts().1.unload_group(LEVEL);
+    host.pump();
+    load_until_ready(host, DOOR_GROUP)?;
+    // A `BakedScene` borrows `'static` bytes: keep a copy (a few KB, once,
+    // in the last step) and give the group back.
+    let bytes: &'static [u8] = match host.parts().1.group_blob(DOOR_SCENE) {
+        Some(blob) => alloc::boxed::Box::leak(alloc::boxed::Box::from(blob)),
+        None => return Err("door: scene blob missing"),
+    };
+    host.parts().1.unload_group(DOOR_GROUP);
+    let baked = BakedScene::parse(bytes).map_err(|_| "door: scene does not parse")?;
+    // (The capacities and the `EntityStore` draw below are the ones other
+    // steps use: the base N64 has no room for a second copy of the code.)
+    let mut cells: Cells<4> = Cells::from_nodes(baked.nodes());
+    if (cells.cell_count(), cells.portal_count()) != (2, 1) || cells.exterior() != Some(0) {
+        return Err("door: expected the street, one room and one door");
+    }
+    let def = baked.doors().next().ok_or("door: no door in the blob")?;
+    cells.set_preload(def.portal, def.preload);
+    let mut groups = CellGroups::<4>::new(0);
+    groups.add(1, LEVEL);
+    let mut door = Door::new(def.portal, false, def.limit);
+    let caps = *host.parts().0.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = |eye: Vec3| Camera3 {
+        eye,
+        target: Vec3::new(0.0, 1.4, -2.0),
+        fov_y: 1.05,
+        ..Camera3::DEFAULT
+    };
+    let mut world: EntityStore<32> = EntityStore::new();
+    if world.spawn_iter(baked.nodes()) != baked.nodes().count() {
+        return Err("door: the scene has more nodes than the step holds");
+    }
+    // Models drawn from `eye` under the mask `visible`.
+    let draws = |host: &mut dyn GroupHost, eye: Vec3, visible: u64| {
+        let renderer = host.parts().0;
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&camera(eye));
+        renderer.set_light(&DEFAULT_LIGHT);
+        world.draw_in(renderer, &trino_core::Mat34::IDENTITY, 0.0, eye, visible);
+        renderer.end_frame();
+        renderer.stats().models
+    };
+    let far = Vec3::new(0.0, 1.6, 9.0);
+    let near = Vec3::new(2.3, 1.6, 2.5);
+    for (eye, loads) in [(far, false), (near, true)] {
+        door.update(DT, &mut cells, &groups, host.parts().1);
+        let visible = cells.visible(&camera(eye), screen);
+        if visible != 0b01 {
+            return Err("door: a shut door shows the room");
+        }
+        let shut = draws(host, eye, visible);
+        if shut >= draws(host, eye, u64::MAX) {
+            return Err("door: the room of a shut door is drawn");
+        }
+        groups.stream_at(host.parts().1, &cells, visible, eye);
+        let unloaded = host.parts().1.group_state(LEVEL) == trino_core::LoadState::Unloaded;
+        if unloaded == loads {
+            return Err("door: the room loads with the door far, or not when near");
+        }
+    }
+    load_until_ready(host, LEVEL)?;
+    door.ask(true);
+    let mut opened = false;
+    for _ in 0..60 {
+        let event = door.update(DT, &mut cells, &groups, host.parts().1);
+        let visible = cells.visible(&camera(near), screen);
+        groups.stream_at(host.parts().1, &cells, visible, near);
+        loading_frame(host, 100);
+        if event == DoorEvent::Opened {
+            opened = true;
+            break;
+        }
+    }
+    let visible = cells.visible(&camera(near), screen);
+    if !opened || door.covered() || visible != 0b11 {
+        return Err("door: the open door does not show the room");
+    }
+    let open = draws(host, near, visible);
+    let shut = draws(host, near, 0b01);
+    if open <= shut {
+        return Err("door: the room of an open door is not drawn");
+    }
+    door.ask(false);
+    for _ in 0..60 {
+        if door.update(DT, &mut cells, &groups, host.parts().1) == DoorEvent::Closed {
+            break;
+        }
+    }
+    let visible = cells.visible(&camera(near), screen);
+    if visible != 0b01 || draws(host, near, visible) != shut {
+        return Err("door: shut again, the room still draws");
+    }
+    let mut line = TextBuf::<96>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!("TRINO_STEP:door ok draws_shut={shut} draws_open={open}\n"),
+    );
+    host.parts().1.log(line.as_str());
+    groups.release(host.parts().1);
+    host.pump();
+    Ok(())
 }
 
 /// The `asset groups` step's log line.
@@ -10853,6 +11025,7 @@ pub struct PlayersReport {
 /// read idle and player 0 is connected where a controller is plugged; then
 /// the seat rules on synthetic devices (four ports, a keyboard and pads),
 /// so every CPU runs the same fold the PC and the Web use.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn players_checks(input: &mut dyn trino_core::Input) -> Result<PlayersReport, &'static str> {
     use trino_core::{Button, DeviceKind, MAX_PLAYERS, PlayerSetup, Seats};
     let mut last = trino_core::PlayersInput::NONE;
@@ -10970,6 +11143,7 @@ impl trino_core::Audio for Silent {
 /// [`trino_core::replay::LineSink`]): `cargo xtask test` reassembles it and
 /// holds it byte for byte to the PC's file — the console's recorder and
 /// hashes, end to end.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn replay(
     host: &mut dyn GroupHost,
     game: &mut crate::Castle64Game,

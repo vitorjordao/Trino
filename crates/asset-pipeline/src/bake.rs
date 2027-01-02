@@ -258,8 +258,22 @@ pub fn bake_recorded(
     threads: u32,
     mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
+    bake_recorded_until(assets_root, platform, out_dir, threads, mode, None)
+}
+
+/// [`bake_recorded`] that ends with an error before its next unit once `stop`
+/// is raised. What it baked by then is recorded, so the next bake goes on
+/// from there.
+pub(crate) fn bake_recorded_until(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    threads: u32,
+    mode: BakeMode,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<BakeReport, BakeError> {
     let _turn = crate::record::turn(out_dir);
-    let session = Session::open(assets_root, platform, out_dir, mode);
+    let session = Session::open(assets_root, platform, out_dir, mode).until(stop);
     let result = bake_in(
         &session,
         assets_root,
@@ -803,6 +817,18 @@ fn bake_in(
                 report.entries.extend(made.entries);
             }
             Err(e) => errors.push(e),
+        }
+    }
+
+    // A collider keeps its model's bounds where the platform does not draw it,
+    // nor bake it (issue #381).
+    if !manifest.scenes.is_empty() {
+        for (name, decl) in &manifest.models {
+            if !decl.bakes_for(platform)
+                && let Some(b) = crate::model::pc_bounds(assets_root, decl)
+            {
+                facts.bounds.insert(format!("models/{name}"), b);
+            }
         }
     }
 

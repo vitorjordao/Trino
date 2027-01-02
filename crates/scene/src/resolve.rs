@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
     AnimRef, ClipId, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane, SpriteId, Vec3,
-    VisVolume,
+    VisFlags, VisVolume,
 };
 
 use crate::art::{ArtItem, DecalOn, LodChain, MergeDef};
@@ -140,8 +140,22 @@ impl DrawItem {
         r: &mut dyn trino_core::Renderer,
         model: ModelId,
         matrix: &Mat34,
+        params: &ModelParams,
+        access: &trino_core::scene::NodeAccess,
+    ) {
+        let tag = self.lod_tag(trino_core::LodPick::Model(model));
+        self.draw_tagged(r, model, matrix, params, access, tag);
+    }
+
+    /// [`draw_with`](Self::draw_with) for who knows which level `model` is.
+    pub(crate) fn draw_tagged(
+        &self,
+        r: &mut dyn trino_core::Renderer,
+        model: ModelId,
+        matrix: &Mat34,
         given: &ModelParams,
         access: &trino_core::scene::NodeAccess,
+        tag: trino_core::LodTag,
     ) {
         let params = given;
         if access.high_contrast
@@ -163,6 +177,7 @@ impl DrawItem {
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
+        r.set_draw_lod(tag);
         match &self.model {
             Some(_) if self.is_own(model) && !self.surfaces.is_empty() => {
                 let material = trino_core::Material::VertexLit;
@@ -174,6 +189,21 @@ impl DrawItem {
         }
         if self.alpha_cutoff.is_some() {
             r.set_alpha_cutoff(None);
+        }
+        r.set_draw_lod(trino_core::LodTag::BASE);
+    }
+
+    /// Which level `pick` is of this item, for the `lod` view, told by what
+    /// it draws: of two levels that share a mesh, the nearer one.
+    pub fn lod_tag(&self, pick: trino_core::LodPick) -> trino_core::LodTag {
+        let own = self.model.as_ref().map(|(id, _)| *id);
+        if pick.model().is_some() && pick.model() == own {
+            return trino_core::LodTag::BASE;
+        }
+        let level = self.lod.iter().position(|l| l.draw.pick() == pick);
+        trino_core::LodTag {
+            level: level.map_or(0, |i| i as u8 + 1),
+            impostor: matches!(pick, trino_core::LodPick::Impostor(_)),
         }
     }
 
@@ -193,6 +223,13 @@ impl DrawItem {
             }
         }
         Some(out)
+    }
+
+    /// A doorway's `stand_in` model: the game draws it while the door is
+    /// covered, not with the scene.
+    pub fn stand_in(&self) -> bool {
+        self.vis
+            .is_some_and(|v| !v.is_cell() && v.flags().has(trino_core::VisFlags::STAND_IN))
     }
 
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
@@ -245,6 +282,11 @@ pub struct Resolved {
     /// Per cell, in cell order: the asset groups its contents come from
     /// (`cell(groups: …)`, issue #56; empty for most).
     pub cell_groups: Vec<Vec<String>>,
+    /// What each cell changes of the environment, in cell order.
+    pub cell_envs: Vec<Option<trino_core::CellEnv>>,
+    /// The doors: the portals that say `open: false`, `stand_in`, `preload`
+    /// or `limit`. `item` is the index in `items`.
+    pub doors: Vec<trino_core::DoorDef>,
     /// The scene's shadows (`environment.shadows`, `None` when off).
     pub shadows: Option<trino_core::ShadowSettings>,
     /// The scene's stereo 3D (`environment.stereo`, `None` when off).
@@ -268,6 +310,8 @@ pub struct Resolved {
     /// refused overrides. `scene check`, the bake and `scene export` all
     /// refuse a scene that has any, on the platform it has them on.
     pub props_errors: Vec<String>,
+    /// A run follows the ground (issue #370): what is the ground places it.
+    pub follows_ground: bool,
 }
 
 impl Resolved {
@@ -307,12 +351,15 @@ impl Resolved {
             noted: self.noted.clone(),
             stages: self.stages,
             cell_groups: self.cell_groups.clone(),
+            cell_envs: self.cell_envs.clone(),
+            doors: self.doors.clone(),
             shadows: self.shadows,
             stereo: self.stereo,
             post: self.post,
             linear_light: self.linear_light,
             props: self.props.clone(),
             props_errors: self.props_errors.clone(),
+            follows_ground: self.follows_ground,
         }
     }
 
@@ -328,12 +375,15 @@ impl Resolved {
             noted: _,
             stages: _,
             cell_groups: _,
+            cell_envs: _,
+            doors: _,
             shadows,
             stereo,
             post,
             linear_light,
             props: _,
             props_errors: _,
+            follows_ground: _,
         } = from;
         self.shadows = *shadows;
         self.stereo = *stereo;
@@ -370,11 +420,53 @@ impl Resolved {
 
     /// The scene's cells and portals (see `trino_core::vis`).
     pub fn cells(&self) -> trino_core::Cells<256> {
-        trino_core::Cells::from_volumes(
-            self.items
-                .iter()
-                .filter_map(|i| i.vis.map(|v| (i.matrix.transform_point(Vec3::ZERO), v))),
-        )
+        let mut cells = trino_core::Cells::from_placed(self.items.iter().filter_map(|i| {
+            let at = i.matrix.transform_point(Vec3::ZERO);
+            i.vis.map(|v| (at, trino_core::vis::turn_of(&i.matrix), v))
+        }));
+        for d in &self.doors {
+            cells.set_preload(d.portal, d.preload);
+        }
+        cells
+    }
+
+    /// The environment a camera at `eye` is in: `scene`'s
+    /// ([`Environment::cell_env`](crate::Environment::cell_env)) but for what
+    /// its cell says, blended over `blend` metres of an open doorway.
+    pub fn env_at(
+        &self,
+        scene: &trino_core::CellEnv,
+        eye: Vec3,
+        blend: f32,
+    ) -> trino_core::CellEnv {
+        if self.cell_envs.iter().all(Option::is_none) {
+            return *scene;
+        }
+        self.env_in(&self.cells(), scene, eye, blend)
+    }
+
+    /// [`env_at`](Self::env_at) with the doors as `cells` has them.
+    pub fn env_in(
+        &self,
+        cells: &trino_core::Cells<256>,
+        scene: &trino_core::CellEnv,
+        eye: Vec3,
+        blend: f32,
+    ) -> trino_core::CellEnv {
+        if self.cell_envs.iter().all(Option::is_none) {
+            return *scene;
+        }
+        let of = |c: u8| {
+            self.cell_envs
+                .get(usize::from(c))
+                .copied()
+                .flatten()
+                .unwrap_or(*scene)
+        };
+        match cells.crossing(eye, blend) {
+            Some((a, b, t)) => trino_core::vis::blend_env(&of(a), &of(b), t),
+            None => cells.cell_of(eye).map_or(*scene, of),
+        }
     }
 
     /// Visibility mask from `camera` on a `screen`-sized view — what the
@@ -384,6 +476,29 @@ impl Resolved {
             return u64::MAX;
         }
         self.cells().visible(camera, screen)
+    }
+
+    /// Which of the [`doors`](Self::doors) `item` is a leaf of: its entity
+    /// is tagged `leaf:<the portal's name>`, and the nearest portal of that
+    /// name is its door. The engine moves no leaf (a game swings or hides
+    /// it); the tools hide it while they show its door open.
+    pub fn leaf_of(&self, item: &DrawItem) -> Option<usize> {
+        let at = item.matrix.transform_point(Vec3::ZERO);
+        let mut best: Option<(f32, usize)> = None;
+        for want in item.tags.iter().filter_map(|t| t.strip_prefix("leaf:")) {
+            for (d, door) in self.doors.iter().enumerate() {
+                let portal = &self.items[door.item as usize];
+                if portal.name.rsplit('/').next() != Some(want) {
+                    continue;
+                }
+                let to = portal.matrix.transform_point(Vec3::ZERO) - at;
+                let far = to.dot(to);
+                if best.is_none_or(|(b, _)| far < b) {
+                    best = Some((far, d));
+                }
+            }
+        }
+        best.map(|(_, d)| d)
     }
 
     /// The streamer for the cells' groups (see `trino_core::CellGroups`):
@@ -425,6 +540,8 @@ struct PortalAt {
     ends: [String; 2],
     /// The prefab instances it is in ([`Ctx::within`]).
     within: Vec<u32>,
+    /// What a door says: its preload and limit.
+    door: Option<(f32, f32)>,
 }
 
 struct Ctx<'a> {
@@ -436,12 +553,19 @@ struct Ctx<'a> {
     around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
+    /// A platform's variant hides what is being visited: its colliders and
+    /// characters stay, nothing else does.
+    unseen: bool,
     /// What the entities being visited inherit (issue #381).
     art: Inherited,
     /// Where `out.items` begins in the scene's list ([`resolve_part`]).
     base: usize,
     /// The cells so far, in index order.
     cells: Vec<CellAt>,
+    /// The exterior's cell.
+    exterior: Option<u8>,
+    /// The scene's environment, what a cell's leaves out is taken from.
+    environment: trino_core::CellEnv,
     /// Portals waiting for cell names.
     portals: Vec<PortalAt>,
     /// The prefab instances the entities being visited are in, outermost
@@ -454,6 +578,11 @@ struct Ctx<'a> {
     scope: Option<String>,
     /// The names of the roots that are left out ([`resolve_without_into`]).
     away: Vec<String>,
+    /// What runs that follow the ground stand on (issue #370); `None` until
+    /// the items that are the ground are known.
+    ground: Option<Vec<trino_core::physics::Solid>>,
+    /// A run asked for the ground.
+    wants_ground: bool,
     /// The props problems so far and whose each is.
     said: HashSet<(Vec<usize>, String)>,
 }
@@ -481,14 +610,19 @@ impl<'a> Ctx<'a> {
             out: Resolved::default(),
             around: Around::default(),
             cell: NO_CELL,
+            unseen: false,
             art: Inherited::default(),
             base: 0,
             cells: Vec::new(),
+            exterior: None,
+            environment: crate::Environment::default().cell_env(),
             portals: Vec::new(),
             within: Vec::new(),
             instances: 0,
             scope: None,
             away: Vec::new(),
+            ground: None,
+            wants_ground: false,
             said: HashSet::new(),
         }
     }
@@ -502,6 +636,10 @@ struct Inherited {
     merge: MergeDef,
     /// Item index of the proxy's root above.
     proxy_root: Option<u32>,
+    /// Item index of the run entity whose pieces these are.
+    run: Option<u32>,
+    /// What the kit of the run above hides between two pieces, meters.
+    hide: Option<f32>,
 }
 
 impl Inherited {
@@ -518,14 +656,16 @@ impl Inherited {
 
 /// The item's [`ArtItem`], and what is wrong with the entity's fields, said
 /// where it stands. `ctx.art` already holds what the entity hands down.
+/// (`whole` is the entity as its file has it, `e` what this platform takes.)
 fn art_of(
     ctx: &mut Ctx,
+    whole: &Entity,
     e: &Entity,
     name: &str,
     variant: Option<&Variant>,
     above: Inherited,
 ) -> Option<Box<ArtItem>> {
-    let mut problems = crate::art::problems_at(e, ctx.lib, name);
+    let mut problems = crate::art::problems_at(whole, ctx.lib, name);
     let Inherited { fixed, merge, .. } = ctx.art;
     // (Its own `static: true` is checked with its other fields.)
     if fixed && e.fixed.is_none() {
@@ -576,7 +716,7 @@ fn art_of(
         foliage,
         proxy,
         proxy_root: ctx.art.proxy_root,
-        run: None,
+        run: ctx.art.run,
         kit: e.kit.clone(),
     };
     (art != ArtItem::default()).then(|| Box::new(art))
@@ -642,21 +782,54 @@ pub fn resolve_without_into(
     target: Target,
     away: &[u16],
 ) {
-    let mut ctx = Ctx::new(lib, time, target);
-    ctx.out = settings(scene);
-    ctx.out.items = std::mem::take(&mut out.items);
-    ctx.out.items.clear();
-    for (i, e) in scene.entities.iter().enumerate() {
-        if away.contains(&e.part) {
-            ctx.away.push(e.name.clone());
-            continue;
+    let walk = |ctx: &mut Ctx, items: Vec<DrawItem>, away: &[u16]| {
+        ctx.out = settings(scene);
+        ctx.out.items = items;
+        ctx.out.items.clear();
+        for (i, e) in scene.entities.iter().enumerate() {
+            if away.contains(&e.part) {
+                ctx.away.push(e.name.clone());
+                continue;
+            }
+            let root = Parent2D::ROOT;
+            visit(ctx, e, &[i], &Mat34::IDENTITY, root, "", false);
         }
-        let root = Parent2D::ROOT;
-        visit(&mut ctx, e, &[i], &Mat34::IDENTITY, root, "", false);
+    };
+    let fresh = || {
+        let mut ctx = Ctx::new(lib, time, target);
+        ctx.environment = scene.environment.cell_env();
+        ctx
+    };
+    let mut ctx = fresh();
+    walk(&mut ctx, std::mem::take(&mut out.items), away);
+    // A run that follows the ground needs the ground, which is whatever the
+    // items say it is: walk again with it.
+    if ctx.wants_ground {
+        let mut items = std::mem::take(&mut ctx.out.items);
+        // The ground is the whole scene's, the parts put away too: putting a
+        // file away moves no run of another.
+        if !away.is_empty() {
+            let mut all = fresh();
+            walk(&mut all, items, &[]);
+            items = std::mem::take(&mut all.out.items);
+        }
+        let ground = crate::kit::scene::ground_solids(lib, &items);
+        ctx = fresh();
+        ctx.ground = Some(ground);
+        walk(&mut ctx, items, away);
+        ctx.out.follows_ground = true;
     }
     let alone = ctx.out.warnings.len();
     link_portals(&mut ctx);
     ctx.out.stages = [alone, ctx.out.warnings.len()];
+    // With an exterior, what is in no cell is in it.
+    if let Some(exterior) = ctx.exterior {
+        for item in &mut ctx.out.items {
+            if item.cell == NO_CELL {
+                item.cell = exterior;
+            }
+        }
+    }
     link_props(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
@@ -686,11 +859,12 @@ fn settings(scene: &Scene) -> Resolved {
 /// Bring `out`, what [`resolve_for`] gave, up to date after a change of the
 /// scene's own fields (its environment, its groups) and of no entity (issue
 /// #329). False, with `out` untouched, when it reaches the entities: whether
-/// the light is linear, which a warning about one hangs on. Then resolve it
-/// all.
+/// the light is linear, which a warning about one hangs on, or a cell with an
+/// environment of its own, which takes what it leaves out from the scene's.
+/// Then resolve it all.
 pub fn resolve_environment(out: &mut Resolved, scene: &Scene) -> bool {
     let new = settings(scene);
-    if new.linear_light != out.linear_light {
+    if new.linear_light != out.linear_light || out.cell_envs.iter().any(Option::is_some) {
         return false;
     }
     out.take_settings(&new);
@@ -718,25 +892,42 @@ pub fn resolve_part(
     let mut list = &scene.entities;
     let (mut parent, mut p2, mut name) = (Mat34::IDENTITY, Parent2D::ROOT, String::new());
     let mut art = Inherited::default();
+    let mut unseen = false;
     for &i in above {
         let e = list.get(i)?;
-        parent = parent.mul(&e.transform.matrix());
         p2 = p2.place(&e.transform);
         art = art.with(e, e.platforms.get(target));
+        unseen |= !Variant::shows(e.platforms.get(target), e.visible);
         if !name.is_empty() {
             name.push('/');
         }
         name.push_str(&e.name);
+        parent = parent.mul(&e.transform.matrix());
+        if let Some(l) = e.loosen.filter(|_| e.run.is_none()) {
+            let (seed, limits) = crate::kit::scene::loosening(lib, e, &name, &l, None);
+            parent = crate::kit::loosen::loosen(&parent, seed, &limits);
+        }
         list = &e.children;
     }
     let mut ctx = Ctx::new(lib, time, target);
+    ctx.environment = scene.environment.cell_env();
     ctx.cell = first.cell;
     // (A proxy's root above is left unknown: its items then differ, and all
     // is resolved again.)
     ctx.art = art;
+    ctx.unseen = unseen;
     ctx.base = range.start;
     ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
+    // A run that follows the ground, here or elsewhere when this is ground.
+    let ground =
+        |i: &DrawItem| crate::kit::scene::is_ground(lib, &i.tags, i.collider.map(|c| c.layer));
+    if ctx.wants_ground
+        || (out.follows_ground
+            && (out.items[range.clone()].iter().any(ground) || ctx.out.items.iter().any(ground)))
+    {
+        return None;
+    }
     if !out.warns_the_same(path, &ctx) {
         return None;
     }
@@ -745,6 +936,12 @@ pub fn resolve_part(
     let items = std::mem::take(&mut ctx.out.items);
     (ctx.out.warnings, ctx.out.warned) = Default::default();
     ctx.out.props_errors.clear();
+    // A leaf of no door is said of the whole scene's doors.
+    let doorless =
+        |i: &DrawItem| i.tags.iter().any(|t| t.starts_with("leaf:")) && out.leaf_of(i).is_none();
+    if items.iter().any(doorless) {
+        return None;
+    }
     let mut pairs = out.items[range.clone()].iter().zip(&items);
     if items.len() != range.len()
         || ctx.out != Resolved::default()
@@ -850,12 +1047,76 @@ impl DrawItem {
     }
 }
 
+/// Has it a collision, which a platform that only hides it keeps? Such an
+/// entity is still there to be named ([`crate::clip::On`]).
+pub(crate) fn is_solid(e: &Entity) -> bool {
+    e.collider.is_some() || e.character.is_some()
+}
+
+/// What a platform that hides an entity keeps of it: its place, its
+/// collision and what is under it, loosened and laid along a run as where it
+/// is seen: a wall is in one place on every platform. The model stays for the
+/// bounds of an `Auto` collider, and is not drawn.
+fn collision_only(e: &Entity) -> Entity {
+    let mut bare = Entity::new(e.name.as_str());
+    bare.visible = e.visible;
+    bare.tags = e.tags.clone();
+    bare.transform = e.transform;
+    bare.platforms = e.platforms.clone();
+    bare.model = e.model.clone();
+    bare.collider = e.collider.clone();
+    bare.character = e.character.clone();
+    bare.prefab = e.prefab.clone();
+    bare.kit = e.kit.clone();
+    bare.run = e.run.clone();
+    bare.loosen = e.loosen;
+    bare.fixed = e.fixed;
+    bare.children = e.children.clone();
+    bare
+}
+
 /// World half extents of a local box (`size` = full size) under `m`: the
 /// axis-aligned box enclosing the transformed one.
 fn world_half(m: &Mat34, size: [f32; 3]) -> Vec3 {
     let h = [size[0] * 0.5, size[1] * 0.5, size[2] * 0.5];
     let row = |r: usize| (0..3).map(|c| m.m[r][c].abs() * h[c]).sum::<f32>();
     Vec3::new(row(0), row(1), row(2))
+}
+
+/// How a volume's box is turned.
+enum Turn {
+    /// Its world box is exact.
+    None,
+    /// About Y, by no multiple of 90°: these half extents, along its own axes.
+    About(Vec3),
+    /// Not about Y alone.
+    Tilted,
+}
+
+/// The world box that encloses a volume of `size` under `m`, and how `m`
+/// turns it.
+fn volume_box(m: &Mat34, size: [f32; 3]) -> (Vec3, Turn) {
+    const OFF: f32 = 1e-5;
+    let column = |c: usize| Vec3::new(m.m[0][c], m.m[1][c], m.m[2][c]);
+    let [x, y, z] = [0, 1, 2].map(column);
+    let [lx, ly, lz] = [x, y, z].map(|v| v.dot(v).sqrt());
+    let enclosing = world_half(m, size);
+    // A box whose every axis lies along one of the world's is its own.
+    let along = |v: Vec3, l: f32| [v.x, v.y, v.z].iter().filter(|c| c.abs() > OFF * l).count() <= 1;
+    if along(x, lx) && along(y, ly) && along(z, lz) {
+        return (enclosing, Turn::None);
+    }
+    let upright = y.y > 0.0
+        && y.x.abs() <= OFF * ly
+        && y.z.abs() <= OFF * ly
+        && x.y.abs() <= OFF * lx
+        && z.y.abs() <= OFF * lz
+        && x.dot(z).abs() <= OFF * lx * lz;
+    if !upright {
+        return (enclosing, Turn::Tilted);
+    }
+    let local = Vec3::new(size[0] * 0.5 * lx, size[1] * 0.5 * ly, size[2] * 0.5 * lz);
+    (enclosing, Turn::About(local))
 }
 
 /// Is `name` the path `full`, or its end?
@@ -885,11 +1146,21 @@ fn cells_named(cells: &[CellAt], within: &[u32], name: &str) -> Vec<usize> {
 /// Resolve portal cell names to indices (cells may come after portals).
 fn link_portals(ctx: &mut Ctx) {
     let portals = std::mem::take(&mut ctx.portals);
+    // Of a door the bake cannot hold as written: said after the loop.
+    let mut unfit = Vec::new();
     for portal in portals {
         let found = portal
             .ends
             .each_ref()
             .map(|n| cells_named(&ctx.cells, &portal.within, n));
+        // A door's portal number is its place among the portals, which an
+        // ignored one before it takes nothing from.
+        let index = portal.door.map(|_| {
+            let before = ctx.out.items[..portal.item].iter();
+            before
+                .filter(|i| i.vis.is_some_and(|v| !v.is_cell()))
+                .count()
+        });
         let item = &mut ctx.out.items[portal.item];
         let [Some(&ia), Some(&ib)] = found.each_ref().map(|f| f.first()) else {
             let missing = &portal.ends[usize::from(!found[0].is_empty())];
@@ -910,6 +1181,35 @@ fn link_portals(ctx: &mut Ctx) {
             &mut item.vis
         {
             (*a, *b) = (ia as u8, ib as u8);
+        }
+        if let (Some((preload, limit)), Some(index)) = (portal.door, index) {
+            let mut said = Vec::new();
+            for (what, value, max, unit) in [
+                ("preload", preload, 63.75, "m"),
+                ("limit", limit, 25.5, "s"),
+            ] {
+                if !(0.0..=max).contains(&value) {
+                    let kept = value.clamp(0.0, max);
+                    said.push(format!(
+                        "{}: {what} {value} is outside 0 to {max} {unit} — it is baked as {kept}",
+                        item.name
+                    ));
+                }
+            }
+            match u8::try_from(index) {
+                Ok(number) => ctx.out.doors.push(trino_core::DoorDef {
+                    item: portal.item as u32,
+                    portal: number,
+                    preload,
+                    limit,
+                }),
+                Err(_) => said.push(format!(
+                    "{}: portal {index} of the scene is past the 256 a door can name — it is \
+                     no door",
+                    item.name
+                )),
+            }
+            unfit.extend(said.into_iter().map(|w| (w, item.owner.clone())));
         }
         for (name, found) in portal.ends.iter().zip(&found) {
             let joined = &ctx.cells[found[0]];
@@ -945,6 +1245,31 @@ fn link_portals(ctx: &mut Ctx) {
             ctx.out.notes.push(note);
             ctx.out.noted.push(item.owner.clone());
         }
+    }
+    for (warning, owner) in unfit {
+        ctx.out.warnings.push(warning);
+        ctx.out.warn_of(&owner);
+    }
+    // (A door may be in what is away.)
+    if !ctx.away.is_empty() {
+        return;
+    }
+    for i in 0..ctx.out.items.len() {
+        let item = &ctx.out.items[i];
+        let Some(tag) = item.tags.iter().find(|t| t.starts_with("leaf:")) else {
+            continue;
+        };
+        if ctx.out.leaf_of(item).is_some() {
+            continue;
+        }
+        let warning = format!(
+            "{}: `{tag}` names no door — a portal that says `open: false`, `stand_in`, \
+             `preload` or `limit`",
+            item.name
+        );
+        let owner = item.owner.clone();
+        ctx.out.warnings.push(warning);
+        ctx.out.warn_of(&owner);
     }
 }
 
@@ -1151,9 +1476,25 @@ fn visit(
     from_prefab: bool,
 ) {
     let variant = e.platforms.get(ctx.target);
-    if !Variant::shows(variant, e.visible) {
+    // The eye and `disabled` leave an entity out. A platform's `visible:
+    // Some(false)` takes away its look, not its collision (ADR 0009 §1): the
+    // entity and what it holds stay as far as they have a collider or a
+    // character.
+    let shown = Variant::shows(variant, e.visible);
+    if Variant::removes(variant, e.visible) {
         return;
     }
+    let outer_unseen = ctx.unseen;
+    let unseen = outer_unseen || !shown;
+    ctx.unseen = unseen;
+    let whole = e;
+    let bare;
+    let e = if unseen {
+        bare = collision_only(e);
+        &bare
+    } else {
+        e
+    };
     let mut transform = e.transform;
     if let Some(scale) = variant.and_then(|v| v.scale) {
         transform.scale = scale;
@@ -1174,17 +1515,28 @@ fn visit(
         }
         (m, _) => m.as_ref(),
     };
-    // A scale variant changes this entity's own model (or instanced
-    // prefab) only; its children and cells/portals keep the base transform.
-    let base_matrix = parent.mul(&e.transform.matrix());
-    let matrix = match variant.and_then(|v| v.scale) {
-        None => base_matrix,
-        Some(_) => parent.mul(&transform.matrix()),
-    };
+    let model_c = model_c.filter(|_| !unseen);
     let name = if parent_name.is_empty() {
         e.name.clone()
     } else {
         format!("{parent_name}/{}", e.name)
+    };
+    // Loosen (issue #370) turns what is drawn, its collider and what it holds
+    // alike. A run's entity hands it to its pieces instead.
+    let loose = e
+        .loosen
+        .filter(|_| e.run.is_none())
+        .map(|l| crate::kit::scene::loosening(ctx.lib, e, &name, &l, ctx.art.hide));
+    let loosened = |m: Mat34| match &loose {
+        Some((seed, limits)) => crate::kit::loosen::loosen(&m, *seed, limits),
+        None => m,
+    };
+    // A scale variant changes this entity's own model (or instanced
+    // prefab) only; its children and cells/portals keep the base transform.
+    let base_matrix = loosened(parent.mul(&e.transform.matrix()));
+    let matrix = match variant.and_then(|v| v.scale) {
+        None => base_matrix,
+        Some(_) => loosened(parent.mul(&transform.matrix())),
     };
     if let Some(p) = e.transform.quat_problem() {
         ctx.out.warnings.push(format!("{name}: {p}"));
@@ -1481,8 +1833,8 @@ fn visit(
         lod = auto_levels(ctx.lib, ctx.target, &m.path, &matrix, auto, say);
     }
     // Variants are a look, not gameplay: the collider stays the PC one
-    // (the base model's bounds, the base scale), so a game's simulation is
-    // the same on every target. Only `disabled` removes it.
+    // (the base model's bounds, the base scale), hidden or not, so a game's
+    // simulation is the same on every target. Only `disabled` removes it.
     let collider = e.collider.as_ref().map(|c| {
         let c = resolve_collider(ctx, &name, e.model.as_ref(), c);
         let s = |i: usize| e.transform.scale[i] / transform.scale[i];
@@ -1516,7 +1868,12 @@ fn visit(
     };
     let outer_cell = ctx.cell;
     let vis = match &e.vis {
-        Some(crate::VisComponent::Cell { size, groups }) => {
+        Some(crate::VisComponent::Cell {
+            size,
+            groups,
+            exterior,
+            environment,
+        }) => {
             if ctx.cells.len() < MAX_CELLS {
                 ctx.cell = ctx.cells.len() as u8;
                 ctx.cells.push(CellAt {
@@ -1524,26 +1881,95 @@ fn visit(
                     within: ctx.within.clone(),
                 });
                 ctx.out.cell_groups.push(groups.clone());
-                Some(VisVolume::Cell {
-                    half: world_half(&base_matrix, *size),
+                ctx.out
+                    .cell_envs
+                    .push(environment.map(|e| e.over(&ctx.environment)));
+                let (mut half, turn) = volume_box(&base_matrix, *size);
+                let mut flags = 0;
+                match turn {
+                    Turn::None => {}
+                    Turn::About(local) => {
+                        half = local;
+                        flags |= VisFlags::TURNED;
+                    }
+                    Turn::Tilted => {
+                        ctx.out.notes.push(format!(
+                            "{name}: a tilted cell keeps the box that encloses it: turn it \
+                             about Y only"
+                        ));
+                        ctx.out.noted.push(owner.to_vec());
+                    }
+                }
+                if *exterior {
+                    flags |= VisFlags::EXTERIOR;
+                    if !ctx.within.is_empty() {
+                        ctx.out.warnings.push(format!(
+                            "{name}: the exterior is the scene's, not a prefab's: a house \
+                             placed twice would have two"
+                        ));
+                    }
+                    if ctx.exterior.is_some() {
+                        ctx.out
+                            .warnings
+                            .push(format!("{name}: a second exterior: a scene has one"));
+                    } else {
+                        ctx.exterior = Some(ctx.cell);
+                    }
+                }
+                Some(match flags {
+                    0 => VisVolume::Cell { half },
+                    _ => VisVolume::Room {
+                        half,
+                        flags: VisFlags(flags),
+                    },
                 })
             } else {
                 ctx.out.warnings.push(format!(
-                    "{name}: more than {MAX_CELLS} cells — this one is ignored"
+                    "{name}: more than {MAX_CELLS} cells — this one is ignored (give a house \
+                     that is placed often one cell)"
                 ));
                 None
             }
         }
-        Some(crate::VisComponent::Portal { size, a, b }) => {
+        Some(crate::VisComponent::Portal {
+            size,
+            a,
+            b,
+            open,
+            preload,
+            limit,
+            stand_in,
+        }) => {
+            let door = !*open
+                || *stand_in
+                || *preload != crate::PORTAL_PRELOAD
+                || *limit != crate::PORTAL_LIMIT;
             ctx.portals.push(PortalAt {
                 item: ctx.out.items.len(),
                 ends: [a.clone(), b.clone()],
                 within: ctx.within.clone(),
+                door: door.then_some((*preload, *limit)),
             });
-            Some(VisVolume::Portal {
-                half: world_half(&base_matrix, *size),
-                a: 0,
-                b: 0,
+            let (mut half, turn) = volume_box(&base_matrix, *size);
+            let mut flags = 0;
+            if let Turn::About(local) = turn {
+                half = local;
+                flags |= VisFlags::TURNED;
+            }
+            if !*open {
+                flags |= VisFlags::CLOSED;
+            }
+            if *stand_in {
+                flags |= VisFlags::STAND_IN;
+            }
+            Some(match flags {
+                0 => VisVolume::Portal { half, a: 0, b: 0 },
+                _ => VisVolume::Opening {
+                    half,
+                    a: 0,
+                    b: 0,
+                    flags: VisFlags(flags),
+                },
             })
         }
         None => None,
@@ -1582,11 +2008,20 @@ fn visit(
     for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
-    ctx.out.warnings.extend(crate::carried_problems(e, &name));
+    // (What its file says wrong is so on a platform that hides it too.)
+    ctx.out
+        .warnings
+        .extend(crate::carried_problems(whole, &name));
     let outer_art = ctx.art;
     ctx.art = outer_art.with(e, variant);
-    let art = art_of(ctx, e, &name, variant, outer_art);
-    ctx.out.items.push(DrawItem {
+    let mut art = art_of(ctx, whole, e, &name, variant, outer_art);
+    if unseen {
+        // (Nothing of it is merged, painted or stood in for.)
+        art = None;
+        ctx.art.proxy_root = outer_art.proxy_root;
+    }
+    let at = ctx.out.items.len() as u32;
+    let item = DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
         tags: e.tags.clone(),
@@ -1624,7 +2059,11 @@ fn visit(
         sets,
         alpha_cutoff,
         art,
-    });
+    };
+    // (What is not seen is an item only for its collision.)
+    if !unseen || is_solid(e) {
+        ctx.out.items.push(item);
+    }
 
     if let Some(inst) = &e.prefab {
         if ctx.around.is_circle(&inst.path) {
@@ -1681,6 +2120,11 @@ fn visit(
         }
     }
 
+    if let Some(run) = &e.run {
+        // (Its line is in its props, which an unseen one's copy has not.)
+        place_run(ctx, whole, run, owner, at, &base_matrix, &name);
+    }
+
     // (What a child warns about is the child's.)
     ctx.out.warn_of(owner);
     for (i, child) in e.children.iter().enumerate() {
@@ -1706,6 +2150,165 @@ fn visit(
     }
     ctx.cell = outer_cell;
     ctx.art = outer_art;
+    ctx.unseen = outer_unseen;
+}
+
+/// The pieces of the run of `e`, each an ordinary instance under it.
+fn place_run(
+    ctx: &mut Ctx,
+    e: &Entity,
+    run: &crate::art::RunDef,
+    owner: &[usize],
+    at: u32,
+    world: &Mat34,
+    name: &str,
+) {
+    if run.ground != crate::art::RunGround::None && ctx.ground.is_none() {
+        ctx.wants_ground = true;
+        return;
+    }
+    let ground = ctx.ground.as_deref().unwrap_or_default();
+    let expanded = match crate::kit::scene::run_pieces(ctx.lib, e, run, world, ground) {
+        Ok(x) => x,
+        Err(why) => {
+            ctx.out.warnings.push(format!("{name}: {why}"));
+            return;
+        }
+    };
+    let said = expanded.problems.into_iter();
+    ctx.out
+        .warnings
+        .extend(said.map(|p| format!("{name}: {p}")));
+    ctx.out.warn_of(owner);
+    let outer = ctx.art;
+    // (An index into the whole list, also when only a part of it is resolved.)
+    ctx.art.run = Some(ctx.base as u32 + at);
+    ctx.art.hide = ctx.lib.kits.get(&run.kit).map(crate::kit::Kit::hide);
+    let (mut segments, mut ends) = (0, 0);
+    // How the last segment was loosened: its cap goes with it.
+    let mut moved = None;
+    for piece in expanded.pieces {
+        let (kind, i) = match piece.kind {
+            crate::run::PieceKind::Segment => {
+                segments += 1;
+                ("segment", segments - 1)
+            }
+            crate::run::PieceKind::Cap => ("cap", segments - 1),
+            crate::run::PieceKind::End => {
+                ends += 1;
+                ("end", ends - 1)
+            }
+        };
+        let mut one = Entity::new(format!("{kind}-{i}"));
+        one.prefab = Some(crate::PrefabInstance::new(piece.prefab));
+        let mut matrix = piece.matrix;
+        if let Some(def) = &e.loosen {
+            if piece.kind != crate::run::PieceKind::Cap || moved.is_none() {
+                let path = format!("{name}/{}", one.name);
+                let hide = ctx.art.hide;
+                moved = Some(crate::kit::scene::loosening(
+                    ctx.lib, &one, &path, def, hide,
+                ));
+            }
+            if let Some((seed, limits)) = &moved {
+                matrix = crate::kit::loosen::loosen(&matrix, *seed, limits);
+            }
+        }
+        let from = ctx.out.items.len();
+        visit(ctx, &one, owner, &matrix, Parent2D::ROOT, name, true);
+        upright_colliders(ctx, from);
+    }
+    ctx.art = outer;
+}
+
+/// Give the run piece resolved from item `from` on boxes that collide as
+/// they are drawn ([`crate::kit::scene::run_boxes`]). An item that draws
+/// nothing takes the first box itself; one that draws keeps its sheared
+/// matrix and hands its collider to items of their own, `<name>#collider`
+/// (then `-2`, `-3`, ...), after the piece's, so no index into the list moves.
+fn upright_colliders(ctx: &mut Ctx, from: usize) {
+    let mut boxes = Vec::new();
+    for item in &mut ctx.out.items[from..] {
+        let Some(collider) = item.collider else {
+            continue;
+        };
+        let Shape::Box { half } = collider.shape else {
+            continue;
+        };
+        let Some(cut) = crate::kit::scene::run_boxes(&item.matrix, collider.offset, half) else {
+            continue;
+        };
+        let bare = item.model.is_none() && item.sprite.is_none();
+        for (k, (matrix, half)) in cut.into_iter().enumerate() {
+            let collider = Collider {
+                shape: Shape::Box { half },
+                offset: Vec3::ZERO,
+                ..collider
+            };
+            if k == 0 && bare {
+                item.matrix = matrix;
+                item.collider = Some(collider);
+                continue;
+            }
+            let mut of = collider_item(item, matrix, collider);
+            if k > 0 {
+                of.name = format!("{}-{}", of.name, k + 1);
+            }
+            boxes.push(of);
+        }
+        if !bare {
+            item.collider = None;
+        }
+    }
+    ctx.out.items.extend(boxes);
+}
+
+/// The collider of `of` as an item of its own at `matrix`: it collides and
+/// is found by `of`'s tags, and draws nothing.
+fn collider_item(of: &DrawItem, matrix: Mat34, collider: Collider) -> DrawItem {
+    DrawItem {
+        owner: of.owner.clone(),
+        name: format!("{}#collider", of.name),
+        tags: of.tags.clone(),
+        matrix,
+        model: None,
+        params: ModelParams::DEFAULT,
+        material: None,
+        sprite: None,
+        collider: Some(collider),
+        lod: Vec::new(),
+        sound: None,
+        cell: of.cell,
+        vis: None,
+        receiver: None,
+        glow: None,
+        light: None,
+        particles: None,
+        camera: None,
+        character: None,
+        anim_graph: None,
+        from_prefab: true,
+        semantic: [0; 4],
+        semantic_names: Default::default(),
+        outline: None,
+        props: None,
+        more_props: Vec::new(),
+        surfaces: Vec::new(),
+        liquid: None,
+        toon: None,
+        surface: None,
+        sets: Vec::new(),
+        alpha_cutoff: None,
+        art: of.art.as_ref().map(|a| {
+            Box::new(ArtItem {
+                fixed: a.fixed,
+                merge: a.merge,
+                proxy_root: a.proxy_root,
+                run: a.run,
+                ..ArtItem::default()
+            })
+        }),
+    }
 }
 
 /// Undo a variant's scale on a collider: `ratio` is base scale / variant

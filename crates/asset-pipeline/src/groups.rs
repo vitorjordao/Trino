@@ -284,6 +284,95 @@ pub fn scene_groups(scene: &Scene) -> Vec<String> {
     out
 }
 
+/// What a level can hold at once, each load with its name, for the budget. A
+/// scene with no exterior cell is one load, unnamed: every group it can ask
+/// for. A street with houses (issue #377) is one load per house: the street's
+/// cells and that house's (the rooms joined without passing the street), with
+/// every house whose door onto the street starts open, and every house whose
+/// shut door can be preloaded from where this one's can. A door the game
+/// leaves open behind the player is not counted.
+pub fn scene_loads(scene: &Scene, lib: &Library) -> Vec<(String, Vec<String>)> {
+    let resolved = resolve_for(scene, lib, 0.0, Target::Pc);
+    let cells: Vec<_> = resolved
+        .items
+        .iter()
+        .filter(|i| i.vis.is_some_and(|v| v.is_cell()))
+        .collect();
+    let exterior = cells.iter().position(|i| {
+        let vis = i.vis.unwrap();
+        vis.flags().has(trino_core::VisFlags::EXTERIOR)
+    });
+    let Some(street) = exterior else {
+        return vec![(String::new(), scene_groups(scene))];
+    };
+    // The house of each room: its rooms' lowest number.
+    let mut house: Vec<usize> = (0..cells.len()).collect();
+    fn root(house: &[usize], mut i: usize) -> usize {
+        while house[i] != i {
+            i = house[i];
+        }
+        i
+    }
+    let mut doors = Vec::new();
+    for (i, item) in resolved.items.iter().enumerate() {
+        let Some((a, b)) = item.vis.and_then(|v| v.ends()) else {
+            continue;
+        };
+        let (a, b) = (usize::from(a), usize::from(b));
+        if a >= cells.len() || b >= cells.len() {
+            continue;
+        }
+        if a != street && b != street {
+            let (x, y) = (root(&house, a), root(&house, b));
+            house[x.max(y)] = x.min(y);
+        } else if a != b {
+            let open = !item.vis.unwrap().flags().has(trino_core::VisFlags::CLOSED);
+            let preload = resolved
+                .doors
+                .iter()
+                .find(|d| d.item as usize == i)
+                .map_or(trino_scene::PORTAL_PRELOAD, |d| d.preload);
+            let at = item.matrix.transform_point(trino_core::Vec3::ZERO);
+            doors.push((if a == street { b } else { a }, open, at, preload));
+        }
+    }
+    let house: Vec<usize> = (0..cells.len()).map(|i| root(&house, i)).collect();
+    // Two doors a camera can be within the preload of at once.
+    let near = |x: usize, y: usize| {
+        doors.iter().filter(|d| house[d.0] == x).any(|p| {
+            doors.iter().filter(|d| house[d.0] == y).any(|q| {
+                let to = p.2 - q.2;
+                let reach = p.3 + q.3;
+                to.dot(to) <= reach * reach
+            })
+        })
+    };
+    let open: Vec<usize> = doors.iter().filter(|d| d.1).map(|d| house[d.0]).collect();
+    let mut loads: Vec<(String, Vec<String>)> = Vec::new();
+    for (h, cell) in cells.iter().enumerate() {
+        if h == street || house[h] != h {
+            continue;
+        }
+        let held = |c: usize| {
+            let of = house[c];
+            c == street || of == h || open.contains(&of) || near(h, of)
+        };
+        let mut groups = scene.requires.clone();
+        for (c, named) in resolved.cell_groups.iter().enumerate() {
+            if c < cells.len() && held(c) {
+                let more = named.iter().filter(|g| !groups.contains(g));
+                let more: Vec<String> = more.cloned().collect();
+                groups.extend(more);
+            }
+        }
+        loads.push((format!("the street and `{}`", cell.name), groups));
+    }
+    if loads.is_empty() {
+        return vec![(String::new(), scene_groups(scene))];
+    }
+    loads
+}
+
 /// Every `Asset` (and `Assets`) value of the entities' `props` as `target`
 /// resolves the scene, prefab parts and instance overrides included: (the
 /// entity's name path (with the block, when it has several), the key, the
@@ -693,6 +782,75 @@ impl BundleBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A street with two houses (issue #377): the budget is the street and one
+    /// house, not every house at once.
+    #[test]
+    fn a_street_is_budgeted_one_house_at_a_time() {
+        let scene = |b_at: i32, b_open: bool| {
+            let cell = |name: &str, x: i32, group: &str| {
+                format!(
+                    "(name: \"{name}\", transform: (pos: ({x}, 0, 0), rot: (0, 0, 0), \
+                     scale: (1, 1, 1)), vis: Some(Cell(size: (4, 3, 4), \
+                     groups: [\"{group}\"])))"
+                )
+            };
+            let door = |name: &str, x: i32, z: i32, a: &str, b: &str, open: bool| {
+                format!(
+                    "(name: \"{name}\", transform: (pos: ({x}, 0, {z}), rot: (0, 0, 0), \
+                     scale: (1, 1, 1)), vis: Some(Portal(size: (1, 2, 0.4), a: \"{a}\", \
+                     b: \"{b}\", open: {open}, preload: 4.0)))"
+                )
+            };
+            let entities = [
+                "(name: \"street\", vis: Some(Cell(size: (1, 1, 1), exterior: true, \
+                 groups: [\"out\"])))"
+                    .to_string(),
+                cell("a1", 0, "a1"),
+                cell("a2", 4, "a2"),
+                cell("b", b_at, "b"),
+                door("inner", 2, 0, "a1", "a2", false),
+                door("a-front", 0, 2, "a1", "street", false),
+                door("b-front", b_at, 2, "b", "street", b_open),
+            ];
+            let text = format!(
+                "(version: 18, name: \"t\", entities: [{}])",
+                entities.join(",\n")
+            );
+            Scene::from_ron(&text).unwrap()
+        };
+        let loads = |b_at, b_open| -> Vec<(String, String)> {
+            let loads = scene_loads(&scene(b_at, b_open), &Library::default());
+            let joined = |mut g: Vec<String>| {
+                g.sort();
+                g.join(" ")
+            };
+            loads.into_iter().map(|(n, g)| (n, joined(g))).collect()
+        };
+        let row = |n: &str, g: &str| (format!("the street and `{n}`"), g.to_string());
+        assert_eq!(
+            loads(40, false),
+            [row("a1", "a1 a2 boot out"), row("b", "b boot out")]
+        );
+        // A door that starts open shows its house from the street.
+        assert_eq!(
+            loads(40, true),
+            [row("a1", "a1 a2 b boot out"), row("b", "b boot out")]
+        );
+        // Two shut doors a camera can preload from one place load both.
+        assert_eq!(
+            loads(6, false),
+            [row("a1", "a1 a2 b boot out"), row("b", "a1 a2 b boot out")]
+        );
+        // With no street cell, everything at once.
+        let flat = Scene::from_ron(
+            "(version: 18, name: \"t\", entities: [(name: \"r\", \
+             vis: Some(Cell(size: (1, 1, 1), groups: [\"g\"])))])",
+        )
+        .unwrap();
+        let loads = scene_loads(&flat, &Library::default());
+        assert_eq!((loads.len(), loads[0].0.as_str()), (1, ""));
+    }
 
     fn manifest(text: &str) -> Result<Manifest, String> {
         let dir = tempfile::tempdir().unwrap();

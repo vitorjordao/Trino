@@ -66,7 +66,8 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "tscn",
-        formats: &["TSCN"],
+        // (DOOR and CENV are chunks of a TSCN, read only from one.)
+        formats: &["TSCN", "DOOR", "CENV"],
         run: c::tscn,
         max_len: 1 << 18,
         seeds: Seeds::Magic(&[b"TSCN"]),
@@ -135,6 +136,13 @@ pub const TARGETS: &[Target] = &[
         run: c::tuil,
         max_len: 1 << 16,
         seeds: Seeds::Magic(&[b"TUIL"]),
+    },
+    Target {
+        name: "tsto",
+        formats: &["TSTO"],
+        run: c::tsto,
+        max_len: 1 << 14,
+        seeds: Seeds::Magic(&[b"TSTO"]),
     },
     Target {
         name: "tstr",
@@ -342,6 +350,7 @@ pub const TARGETS: &[Target] = &[
             "i18n RON",
             "achievements RON",
             "tuning RON",
+            "trim RON",
         ],
         run: host_targets::ron,
         max_len: 1 << 15,

@@ -66,7 +66,8 @@ code translates, and how far the result is from the original.
 | Localization tables | `assets/i18n/<lang>.ron` | **By hand**: one small converter |
 | PlayerPrefs | Versioned saves | **By hand**: write a new format |
 | PlayMode tests and bots | The headless test mode | **Today** |
-| Timeline, NavMesh, Terrain | None | Not planned |
+| Timeline for a painted cutscene (images, camera moves, subtitles, voice) | `stories/*.story.ron` ([ADR 0136](../adr/0136-story-scenes.md)) | **By hand** |
+| Timeline for a 3D cutscene, NavMesh, Terrain | None | Not planned |
 | Touch controls with several fingers | `InputState::touches()`, up to five on the PC and the Web ([below](#touch-controls)) | **Today** |
 | WebGL build with your own page | The engine's page | **Not yet** ([#201](https://github.com/vitorjordao/Trino/issues/201)) |
 
@@ -775,6 +776,11 @@ the references of step 1.
 | B | One camera post, flat materials | Geometry and placement |
 | C | The same post with materials, light and post-processing | The light model |
 | D | A whole level, by eye, side by side | Everything |
+
+When a level fails, ask the surface before the light. `cargo trino scene shot <scene> --view normals
+--probe 320,180 --json` (also `base`, `gloss`, `metal`, `masks`, `depth`, `lod`: Unity's Rendering
+Debugger has most of them) says what Trino has at a pixel, and the editor shows the same under the
+pointer (View › Surface view). A material's own page draws it on four shapes at real size.
 
 Keep a list of what differs on purpose. When the port is done that list, with the
 numbers, is the proof.

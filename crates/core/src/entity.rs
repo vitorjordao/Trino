@@ -101,7 +101,9 @@ impl Entity {
             glow: node.glow,
             light: node.light,
             cell: node.cell,
-            visible: true,
+            // (A doorway's stand-in spawns hidden: show it while
+            // `Door::covered`.)
+            visible: !node.is_stand_in(),
             user: 0,
         }
     }
@@ -549,7 +551,11 @@ impl<const N: usize> EntityStore<N> {
             if let Some(state) = &mut state {
                 state.claim(self.generations[i]);
             }
-            let (pick, _, from) =
+            #[cfg_attr(
+                any(target_os = "none", target_os = "horizon"),
+                allow(unused_variables)
+            )]
+            let (pick, level, from) =
                 e.lod
                     .step_at::<REMEMBER>(e.model, e.position() - eye, scales, state, fade);
             // Culled by distance; a marker without a model may still glow.
@@ -564,13 +570,19 @@ impl<const N: usize> EntityStore<N> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             if let Some(f) = from {
                 renderer.set_lod_fade(Some(f.fade(true)));
+                renderer.set_draw_lod(crate::LodTag::level(f.level));
                 f.pick.draw(renderer, &matrix, &params, eye);
                 renderer.set_lod_fade(Some(f.fade(false)));
             }
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            renderer.set_draw_lod(crate::LodTag::level(level));
             pick.draw(renderer, &matrix, &params, eye);
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-            if from.is_some() {
-                renderer.set_lod_fade(None);
+            {
+                renderer.set_draw_lod(crate::LodTag::BASE);
+                if from.is_some() {
+                    renderer.set_lod_fade(None);
+                }
             }
             if let Some(glow) = &e.glow {
                 let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);

@@ -113,7 +113,7 @@ pub struct TextureSettings {
 
 /// Where the pixels come from: a font atlas is staged differently for the
 /// N64's intensity formats (`n64::stage`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Sprite,
     FontAtlas,
@@ -348,17 +348,85 @@ pub fn measure(
     Ok(c)
 }
 
+/// A master's texels, as [`measured`] remembers them.
+fn texels_hash(rgba: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::hash::DefaultHasher::new();
+    h.write(rgba);
+    h.finish()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many formats this thread's tests had measured, not remembered.
+    static MEASURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// [`measure`], once per picture and format in a process. The bake measures a
+/// texture to pick its format; the editor's totals, its memory plans and its
+/// texture page ask for the same numbers again each time an asset changes,
+/// several at once (one asked while another measures waits for it).
+fn measured(
+    platform: Platform,
+    (source, kind): (Source, TexKind),
+    format: &str,
+    (width, height, rgba): (u32, u32, &[u8]),
+    texels: u64,
+) -> Result<Candidate, String> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+    type Key = (&'static str, Source, TexKind, String, u32, u32, u64);
+    type Kept = Arc<OnceLock<Result<Candidate, String>>>;
+    static KEPT: OnceLock<Mutex<HashMap<Key, Kept>>> = OnceLock::new();
+    let key = (
+        platform.key(),
+        source,
+        kind,
+        format.to_string(),
+        width,
+        height,
+        texels,
+    );
+    let kept = {
+        let mut map = KEPT
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // (Numbers, not pictures: a few hundred bytes each. A thousand
+        // textures on four platforms, before it starts again.)
+        if map.len() >= 32 * 1024 {
+            map.clear();
+        }
+        map.entry(key).or_default().clone()
+    };
+    kept.get_or_init(|| {
+        #[cfg(test)]
+        MEASURES.with(|n| n.set(n.get() + 1));
+        measure(platform, (source, kind), format, width, height, rgba)
+    })
+    .clone()
+}
+
 /// Every format of `platform` measured on the master, smallest first.
 pub fn candidates(
     platform: Platform,
-    (source, kind): (Source, TexKind),
+    of: (Source, TexKind),
     width: u32,
     height: u32,
     rgba: &[u8],
 ) -> Vec<Candidate> {
-    formats(platform, kind)
+    all_measured(platform, of, (width, height, rgba), texels_hash(rgba))
+}
+
+fn all_measured(
+    platform: Platform,
+    of: (Source, TexKind),
+    picture: (u32, u32, &[u8]),
+    texels: u64,
+) -> Vec<Candidate> {
+    formats(platform, of.1)
         .into_iter()
-        .map(|f| measure(platform, (source, kind), f, width, height, rgba).expect("own format"))
+        .map(|f| measured(platform, of, f, picture, texels).expect("own format"))
         .collect()
 }
 
@@ -432,6 +500,7 @@ pub fn choose(
     let content = Content::of(rgba);
     let kind = settings.kind;
     let of = (source, kind);
+    let (picture, texels) = ((width, height, rgba), texels_hash(rgba));
     let what = match kind {
         TexKind::Color => content.describe(),
         _ => kind.describe(),
@@ -468,7 +537,7 @@ pub fn choose(
                 supported.join(", ")
             ));
         }
-        let c = measure(platform, of, &requested, width, height, rgba)?;
+        let c = measured(platform, of, &requested, picture, texels)?;
         if let (Platform::Pc | Platform::Web, Some(note)) = (platform, &c.note) {
             return Err(format!("`{logical}`: {requested}: {note}"));
         }
@@ -477,7 +546,7 @@ pub fn choose(
             angle: settings.max_angle.map(max_angle),
         };
         if (c.psnr.is_some() || c.angle.is_some()) && !limits.kept_by(&c) {
-            let all = candidates(platform, of, width, height, rgba);
+            let all = all_measured(platform, of, picture, texels);
             let pass: Vec<&str> = all
                 .iter()
                 .filter(|o| limits.kept_by(o))
@@ -554,7 +623,7 @@ pub fn choose(
                 .map_or(settings.quality.max_angle(kind, platform), max_angle)
         }),
     };
-    let all = candidates(platform, of, width, height, rgba);
+    let all = all_measured(platform, of, picture, texels);
     let Some(best) = pick(&all, limits).cloned() else {
         let best = all
             .iter()
@@ -682,6 +751,52 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    /// The editor asks for every texture's numbers after each change of an
+    /// asset, from two threads: a picture is measured once.
+    #[test]
+    fn a_picture_is_measured_once_in_a_process() {
+        // (A picture no other test has.)
+        let rgba: Vec<u8> = (0..32 * 32u32)
+            .flat_map(|i| [i as u8, (i / 7) as u8, 91, 255])
+            .collect();
+        let ask = |platform, rgba: &[u8]| {
+            let before = MEASURES.get();
+            let c = choose(
+                platform,
+                "sprites/once",
+                Source::Sprite,
+                &settings(Some("auto")),
+                32,
+                32,
+                rgba,
+            );
+            (c.unwrap(), MEASURES.get() - before)
+        };
+        for platform in Platform::ALL {
+            let formats = formats(platform, TexKind::Color).len() as u32;
+            let (first, second) = std::thread::scope(|s| {
+                let other = s.spawn(|| ask(platform, &rgba));
+                (ask(platform, &rgba), other.join().unwrap())
+            });
+            assert_eq!(first.1 + second.1, formats, "{platform:?}");
+            assert_eq!(first.0, second.0);
+            let again = ask(platform, &rgba);
+            assert_eq!((again.0, again.1), (first.0.clone(), 0), "{platform:?}");
+            // What is remembered is what a measure says.
+            for c in &first.0.candidates {
+                let of = (Source::Sprite, TexKind::Color);
+                assert_eq!(
+                    Ok(c),
+                    measure(platform, of, &c.format, 32, 32, &rgba).as_ref()
+                );
+            }
+            // One texel is another picture.
+            let mut other = rgba.clone();
+            other[0] ^= 1;
+            assert_eq!(ask(platform, &other).1, formats, "{platform:?}");
+        }
     }
 
     /// A report adds up a chain's bytes; it has nothing of it encoded.

@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
 use trino_core::{
@@ -180,6 +181,7 @@ struct Shot {
     instanced: bool,
     shadows: bool,
     cast: ShadowCast,
+    blade: ModelId,
 }
 
 const STILL: Shot = Shot {
@@ -189,6 +191,7 @@ const STILL: Shot = Shot {
     instanced: false,
     shadows: false,
     cast: ShadowCast::None,
+    blade: BLADE,
 };
 
 const BLOWN: Shot = Shot {
@@ -232,10 +235,10 @@ fn draw(r: &mut PcRenderer, shot: Shot) -> Vec<u8> {
     };
     if shot.instanced {
         let copies: Vec<Instance> = places().iter().map(|m| Instance::new(*m)).collect();
-        r.draw_model_instances(BLADE, &copies, &params);
+        r.draw_model_instances(shot.blade, &copies, &params);
     } else {
         for m in places() {
-            r.draw_model_matrix(BLADE, &m, Material::VertexLit, &params);
+            r.draw_model_matrix(shot.blade, &m, Material::VertexLit, &params);
         }
     }
     r.end_frame();
@@ -403,6 +406,66 @@ fn the_gpu_sways_as_the_cpu_reference_does() {
             let share = changed(&diff.gpu, &still);
             assert!(share > 0.02, "{name}: the wind moved only {share}");
         }
+    }
+}
+
+/// The blade with a flutter mask (`FLUT`): `leaf` of each vertex, 0..=254.
+fn masked(leaf: impl Fn(usize) -> u8) -> Vec<u8> {
+    let mut b = blade();
+    let n = Mesh::from_tmdl(&b).unwrap().vertex_count;
+    b.extend_from_slice(b"FLUT");
+    b.extend_from_slice(&(n as u32).to_le_bytes());
+    b.extend((0..n).map(leaf));
+    b
+}
+
+/// The flutter mask (issue #374): the GPU shakes what the model says as the
+/// CPU reference does, a mask of zero holds still but for the lean, and it
+/// is not the height's rule.
+#[test]
+fn a_flutter_mask_says_what_shakes_on_both_paths() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    const STIFF: ModelId = ModelId(77);
+    const LOOSE: ModelId = ModelId(78);
+    r.upload_mesh(STIFF, masked(|_| 0));
+    // Every other segment, and half as much near the root.
+    r.upload_mesh(
+        LOOSE,
+        masked(|i| {
+            if i < 6 {
+                127
+            } else {
+                254 * ((i / 2) % 2) as u8
+            }
+        }),
+    );
+    assert_eq!(Mesh::from_tmdl(&masked(|_| 9)).unwrap().flutter(3), Some(9));
+    assert_eq!(Mesh::from_tmdl(&blade()).unwrap().flutter(3), None);
+    // (A gale of shake, so that the mask shows in the picture.)
+    let wind = Wind {
+        flutter: 0.15,
+        ..WIND
+    };
+    let mut frames = Vec::new();
+    for (name, model) in [("stiff", STIFF), ("loose", LOOSE), ("plain", BLADE)] {
+        let shot = Shot {
+            wind: Some(wind),
+            blade: model,
+            ..BLOWN
+        };
+        let diff = tnl_oracle::compare(&mut r, |r| draw(r, shot)).expect("the GPU path");
+        assert!(diff.gpu_draws > 40, "{name}: {}", diff.gpu_draws);
+        let (dw, dh, side) = diff.side_by_side();
+        save(&format!("flutter_{name}_gpu_cpu.png"), dw, dh, &side);
+        diff.assert_within(name);
+        frames.push(diff.gpu);
+    }
+    for (a, b, what) in [(0, 2, "stiff"), (1, 2, "loose"), (0, 1, "the two masks")] {
+        let share = changed(&frames[a], &frames[b]);
+        assert!(share > 0.005, "{what}: only {share} differs");
     }
 }
 

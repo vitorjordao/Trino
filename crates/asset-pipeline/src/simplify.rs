@@ -1451,6 +1451,7 @@ impl<'a> Work<'a> {
             colors: take(&src.colors, count, shade()),
             uvs: take(&src.uvs, count, shade()),
             slots: take(&src.slots, count, shade()),
+            flutter: take(&src.flutter, count, shade()),
             toon_attrs: take(&src.toon_attrs, count, shade()),
             toon_normals: take(&src.toon_normals, count, shade()),
             blend: take(&src.blend, count, place()),

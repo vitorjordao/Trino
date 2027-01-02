@@ -121,6 +121,10 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
+/// - `FLUT` (issue #374, ADR 0130): per vertex `u8` leaf flutter mask,
+///   0..=254 (0 stiff, 254 shakes fully), glTF attribute `_FLUTTER`. Read on
+///   the PC and the Web, which alone sway; a mesh without it shakes by its
+///   height above the root.
 /// - `SUBM` (issue #177, ADR 0059): the index array split into **submeshes**,
 ///   one per material. `u32 count` (1..=[`MAX_SUBMESHES`]), then per submesh
 ///   [`SUBMESH_BYTES`] bytes: `u32 first_index, u32 index_count` (both
@@ -283,6 +287,9 @@ pub struct Mesh<'a> {
     wide: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
+    /// `FLUT`: how much each vertex shakes in the wind, 0..=254.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    flutter: Option<&'a [u8]>,
     /// `SUBM`: the submesh records (empty: one submesh, the whole mesh).
     submeshes: &'a [[u8; SUBMESH_BYTES]],
     /// `MRKR`: the section body, `u32 count` first (empty: no markers),
@@ -374,6 +381,8 @@ pub struct MeshLayout {
     toon_attrs: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    flutter: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -421,6 +430,8 @@ impl MeshLayout {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: None,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -711,6 +722,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: true,
@@ -876,6 +889,15 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.slots = Some(&body[..v]);
                 }
+                b"FLUT" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v || body[..v].iter().any(|&f| f > 254) {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.flutter = Some(&body[..v]);
+                    }
+                }
                 b"SUBM" => mesh.submeshes = mesh.parse_submeshes(body)?,
                 b"MRKR" => {
                     if !Self::check_markers(body, mesh.joint_count()) {
@@ -985,6 +1007,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: self.toon_attrs.map(|a| span(a.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: self.flutter.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -1041,6 +1065,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: l.toon_attrs.map(|a| a.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: l.flutter.map(|f| f.get(blob)),
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: l.opaque,
@@ -1105,6 +1131,8 @@ impl<'a> Mesh<'a> {
             wide: self.wide.map(|_| none),
             toon_attrs: self.toon_attrs.map(|_| none),
             toon_normals: self.toon_normals.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: self.flutter.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,
             skeleton,
@@ -1509,6 +1537,21 @@ impl<'a> Mesh<'a> {
     #[inline]
     pub fn slot(&self, i: usize) -> u8 {
         self.slots.map_or(0, |s| s[i])
+    }
+
+    /// How much vertex `i` shakes in the wind (`FLUT`, 0..=254); `None`
+    /// when the mesh has no mask, and on the consoles, which don't sway.
+    #[inline]
+    pub fn flutter(&self, i: usize) -> Option<u8> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.flutter.map(|f| f[i])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
+        }
     }
 
     /// Color slots present (`SLOT`): [`ModelParams::palette`] recolors

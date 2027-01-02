@@ -13819,8 +13819,8 @@ fn world_triangles(
     }));
     if let Some(s) = sway {
         let root = sway::root_of(matrix);
-        for p in world.iter_mut() {
-            *p = s.moved(root, *p);
+        for (i, p) in world.iter_mut().enumerate() {
+            *p = s.moved_leaf(root, *p, mesh.flutter(i));
         }
     }
     if let Some((pull, both)) = pull {

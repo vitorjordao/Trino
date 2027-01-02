@@ -419,6 +419,9 @@ pub struct MeshData {
     /// Color slot per vertex (0..=4, glTF `_SLOT`) -> `SLOT` (written only
     /// when some vertex has a non-zero slot). Empty = no slots.
     pub slots: Vec<u8>,
+    /// Leaf flutter mask per vertex (0..=254, glTF `_FLUTTER`) -> `FLUT`
+    /// (issue #374). Empty = no mask: the wind goes by height.
+    pub flutter: Vec<u8>,
     /// The index array split by material (`SUBM`, issue #177): ascending,
     /// disjoint, covering `indices`. Written only with two or more, so a
     /// model without them encodes as it always did. Empty = one submesh.
@@ -599,6 +602,7 @@ impl MeshData {
         permute(&mut self.blend, &order);
         permute(&mut self.wide, &order);
         permute(&mut self.slots, &order);
+        permute(&mut self.flutter, &order);
         permute(&mut self.toon_attrs, &order);
         permute(&mut self.toon_normals, &order);
         permute(&mut self.lod_priority, &order);
@@ -744,6 +748,9 @@ impl MeshData {
             for _ in 0..base_v {
                 self.slots.push(0);
             }
+        }
+        if self.flutter.len() == base_v {
+            self.flutter.extend_from_within(..);
         }
         if has_toon_attrs {
             self.toon_attrs.reserve(base_v);
@@ -974,6 +981,7 @@ impl MeshData {
         if mesh.slots_used() != 0 {
             out.slots = (0..n).map(|i| mesh.slot(i)).collect();
         }
+        out.flutter = (0..n).filter_map(|i| mesh.flutter(i)).collect();
         out.submeshes = (0..mesh.submesh_count())
             .filter_map(|i| mesh.submesh(i))
             .map(|s| SubmeshData {
@@ -1168,6 +1176,17 @@ impl MeshData {
                 return Err(format!("color slot {s} is out of range 0..={MAX_SLOT}"));
             }
             section(&mut blob, b"SLOT", &self.slots);
+        }
+
+        if !self.flutter.is_empty() {
+            if self.flutter.len() != self.positions.len() {
+                return Err(format!(
+                    "{} flutter values for {} vertices (one `_FLUTTER` per vertex expected)",
+                    self.flutter.len(),
+                    self.positions.len()
+                ));
+            }
+            section(&mut blob, b"FLUT", &self.flutter);
         }
 
         if !self.markers.is_empty() {
@@ -2806,6 +2825,11 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .map_err(|e| err(&e))?;
             let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
                 .map_err(|e| err(&e))?;
+            // (A part without the mask, beside one that has it, shakes fully.)
+            let prim_leaf = (primitive.get(&gltf::Semantic::Extras("FLUTTER".into())))
+                .map(|_| read_toon_scalar(&primitive, "FLUTTER", 255, buf, prim_pos.len()))
+                .transpose()
+                .map_err(|e| err(&e))?;
             let prim_lod =
                 read_lod_priority(&primitive, buf, prim_pos.len()).map_err(|e| err(&e))?;
 
@@ -2890,6 +2914,12 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .extend(prim_nrm.iter().map(|n| mat_dir(&xform, *n)));
             data.colors.extend(prim_col);
             data.slots.extend(prim_slots);
+            if prim_leaf.is_some() || !data.flutter.is_empty() {
+                data.flutter.resize(base as usize, 254);
+                let leaf =
+                    prim_leaf.unwrap_or_else(|| vec![254; data.positions.len() - base as usize]);
+                data.flutter.extend(leaf.into_iter().map(|f| f.min(254)));
+            }
             data.toon_attrs
                 .extend(prim_ramp.into_iter().zip(prim_line).map(|(r, l)| [r, l]));
             if let Some(lod_p) = prim_lod {

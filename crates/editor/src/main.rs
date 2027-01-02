@@ -101,6 +101,7 @@ mod selection;
 mod shipping;
 mod story_view;
 mod texel;
+mod text_watch;
 mod textures;
 mod theme;
 mod tools;

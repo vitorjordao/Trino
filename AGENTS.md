@@ -3147,6 +3147,11 @@ cargo test --workspace
   undo step from before it, or a save inside the half second between two polls) and
   over a file left unparsable. `GraphEdit::write_def` compares the disk with what it
   last read or wrote and refuses; an outside reload clears the undo history.
+- **`notify-debouncer-full` drops a file made and removed within its window**, and an
+  atomic save (a rename into place) counts as made: the editor never heard of a level
+  deleted right after its save (#373). The text files go through `text_watch` instead,
+  which pairs no events. The Game view also glows the selected entity when it first
+  shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and

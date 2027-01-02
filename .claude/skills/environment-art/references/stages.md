@@ -117,11 +117,29 @@ ns["elevation"]("side.png", height_m=4.7, yaw=90.0, name="side")
 - No drawing was given? Draw one. Plain rectangles at 1 px = 1 cm are enough to find a wrong
   proportion, and a script can write them.
 
-Gate: the openings and the ridge of the model fall on the drawing's. `cottage.py` takes the
-front and the side as its third and fourth arguments and puts each beside the house at one
-scale in `target/art/drawing.png` (the openings are red there). A person says yes.
+Gate: the openings and the ridge of the model fall on the drawing's. `references/review.py`
+lays any exported model half over its two drawings, and writes `overlay.png`, `silhouette.png`
+and `orient.png` (without `--front` and `--side`, the last two). In the engine's folder:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P .agents/skills/environment-art/references/review.py -- "$PWD" <model.glb> target/review --front front.png --side side.png --px-per-m 100
+```
+
+- `--at-front u,v` and `--at-side u,v` say which pixel of a drawing is the model's origin
+  (x 0, the floor): column and row from the top left. Without them the drawing's lowest line is
+  the floor and the model's middle is the drawing's. A figure, a ground line or a scale bar in
+  the drawing needs them.
+- A model whose front looks at +Y in Blender's import needs `--turn 180`: the old street's
+  exporter makes them so.
+
+`cottage.py` takes the front and the side as its third and fourth arguments and puts each
+beside the house at one scale in `target/art/drawing.png` (the openings are red there). A
+person says yes.
 
 ## 3. Kit
+
+A one-off house in a town that already has a kit needs no new one: model it, with the town's
+materials and density. A kit pays from the third house.
 
 A kit is a few parts that make many houses. A part is a prefab, a house is a prefab or a
 scene, and `kits/<name>.kit.ron` says which parts join (`scene-authoring`, kits; ADR 0126).
@@ -194,7 +212,9 @@ look the same in grey will look the same with textures.
   without it a far wall shimmers.
 - One part of a model has one texture (`submeshes`), and each part is a draw: three or four
   materials a house, not ten.
-- **Consoles:** 64×64 or less on the N64; the format decides (`texture inspect` says why).
+- **Consoles:** 64×64 or less on the N64; the format decides (`texture inspect` says why). A
+  house's light copy takes the town's low materials and flat color, **never the PC's maps and
+  textures**: they reach the N64 as 8×8, flat brown tiles and white plaster.
 - **Maps, PC and Web** (ADR 0121): a normal and an ORM picture beside the color (`kind` on the
   sprite), named in the material. `parallax` on the walls seen near (ADR 0122) reads the
   height. `bake_light` on the color sprite paints the shade in for the consoles. House A's stone
@@ -236,6 +256,11 @@ license = "CC0-1.0"
 `cargo xtask assets credits` lists them.
 
 ## 6. Model
+
+**Count the draws before you model.** A house costs a draw per material per model: make one
+shell model with at most six materials, and give its room a far level. A first house with
+its shell in three models and five materials in the room cost the old street 21 draw calls;
+as one shell of six materials, with a far level for the room, it cost 9.
 
 Run the example once, then change it:
 
@@ -519,8 +544,31 @@ cargo xtask scene budget scenes/hill.scene.ron
 cargo xtask assets report --platform n64
 ```
 
-`scene budget` looks from the scene's own `environment.camera`, not from a camera entity: put
-the worst view there (the longest, over the most roofs). Read, in order: `draws`; on the N64
+`scene budget` looks from the scene's own `environment.camera`: put the worst view there (the
+longest, over the most roofs). `--camera <entity>` looks from a camera entity instead, and
+`--camera x,y,z:x,y,z` from an eye to a target:
+
+```sh
+cargo xtask scene budget scenes/old-street.scene.ron --platform n64 --camera wall
+```
+
+**The old street's 300 is not `scene budget`'s `draws`.** It counts the PC's draw calls, after
+instancing, at `street`; `draws` counts items before it (a house that added 21 calls, with some
+tufts removed, lowered `draws`). The number is the Draws column of this table. In place of
+`wall`, name your house's camera:
+
+```sh
+TRINO_STREET=pc:street,wall cargo test -p xtask --test old_street_shots pictures -- --ignored --nocapture
+```
+
+`scene budget` gives no milliseconds for the PC or the 3DS. The PC's, at 1080p High, of the
+cameras named (run it alone on the machine, before and after):
+
+```sh
+TRINO_STREET=pc:street,wall cargo test -p xtask --test old_street_shots numbers -- --ignored --nocapture
+```
+
+Read, in order: `draws`; on the N64
 the milliseconds and the reasons under `off the RSP fast path`; `sent but unseen`; the
 shadows line. The reasons, and what to do:
 

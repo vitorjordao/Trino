@@ -363,6 +363,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`scene budget --camera <entity>`** (GitHub #364): the frame from a camera entity of the
+  scene, or from `x,y,z:x,y,z` (eye, target), also in `--json`. `old_street_shots` draws and
+  times any camera named in `TRINO_STREET`. The `environment-art` skill gained `review.py`: a
+  `.glb` in, its black shape, its face sides and the model over its drawings out.
+
 - **A material says when its draws are drawn** (PC and Web, ADR 0090 §6, GitHub #381):
   `order: -8..7` in `*.material.ron` (0 unless set) is `ModelParams::with_order` for the models
   that wear it. Give `order: 1` to what surrounds the camera and is mostly hidden (a sky, a far

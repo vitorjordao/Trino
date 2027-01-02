@@ -175,6 +175,19 @@ These work today, each with its limits:
 **Not there:** terrain. The ground is a mesh made in Blender, and whether the engine gets a terrain
 of its own is still undecided ([ADR 0131](adr/0131-ground-in-blender.md)).
 
+## A second house, from the skill alone
+
+A fresh agent got the skill and a front and a side drawing, and built a candle maker's house for
+the old street (GitHub #364). The pictures are the PC renderer's, the last one in its N64 look.
+
+![The model half over its two drawings; the house from the street, from before its door and in the N64 look](media/environment-art/second-house.jpg)
+
+From the `street` camera it costs 9 PC draw calls (286 to 295) and 5,316 triangles, and in the N64
+look 6 draws and 292 triangles. It is not in the street's scene: with its lawn the street draws 294
+of its 300, and the house would pass them. What it taught went into the skill: count a draw per
+material before modelling (its first try cost 21), the street is also a game with exported code,
+colliders of its own and goldens, and a console's copy of a house takes no PC map.
+
 ## Other people's work
 
 Study other games as much as you like, with notes: how many parts, how wide, how deep, how they

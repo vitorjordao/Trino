@@ -18,10 +18,11 @@ use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{
     Channel, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path, mask_blob,
-    named_paths, own_surfaces, paint_over, texts_without, transfer,
+    named_paths, own_surfaces, paint_over, push_mask, texts_without, transfer,
 };
 use trino_asset_pipeline::products::masks::auto_surfaces;
 use trino_asset_pipeline::products::{MapMeshes, World};
+use trino_core::paint::{PLAIN_SURF, own_section};
 use trino_core::{Mat34, ModelId, Vec3, asset_id};
 use trino_scene::Resolved;
 use trino_scene::art::AutoMask;
@@ -531,7 +532,12 @@ impl Brush {
                 paint_over(s, &i.paint, v);
             }
             let id = asset_id(&format!("brush/{}", i.path));
-            let blob = Some(mask_blob(i.model, &surf));
+            let mut blob = mask_blob(i.model, &surf);
+            // (A palette model's own surfaces, for a console view's twin.)
+            if i.base.iter().any(|&s| s != PLAIN_SURF) {
+                push_mask(&mut blob, own_section(i.model), &i.base);
+            }
+            let blob = Some(blob);
             self.version += 1;
             match self.previews.iter_mut().find(|p| p.item == i.item) {
                 Some(p) => (p.id, p.blob) = (id, blob),

@@ -57,6 +57,19 @@ TRINO_GAME=old-street cargo run -p trino-app-pc
 The left stick (WASD) walks, the right stick or L and R turn the camera, A (Z) opens and shuts house
 A's door from near it. `examples/old-street` is the game; it depends on `trino-core` only.
 
+![a grey robot opens house A's door, walks into the room, comes back out and walks down the street](media/old-street/walk.gif)
+
+The clip is 8 s of `walk.trec` on the PC's native profile at High (frames 312 to 791 of 896, at 12 a
+second), 288 pixels wide and shown at 640: with the camera moving, a wider one does not fit 2.5 MB.
+It is remade with ffmpeg:
+
+```sh
+cargo xtask headless run --game old-street --replay examples/old-street/walk.trec --video target/walk-clip
+ffmpeg -y -framerate 60 -start_number 312 -i target/walk-clip/frame_%06d.png -vf \
+  "trim=end_frame=480,fps=12,crop=640:360:0:60,hqdn3d=6:4:8:6,scale=288:162:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" \
+  docs/media/old-street/walk.gif
+```
+
 - **What is simulated** is in the crate, so a recording ends on one hash on every target, with or
   without assets: the walk's colliders (`scenes/walk-street.scene.ron`, baked to
   `src/walk.tscn`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
@@ -220,10 +233,10 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | | Budget | Measured at the start | | Before wave A | After wave A |
 |---|---|---|---|---|---|
 | PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | GPU 19.9 ms at `street`, 18.3 `wall`, 17.4 `threshold`, 15.6 `inside`; CPU 7.4 to 10.8. **Over at three views**, by 3.3, 1.7 and 0.8 ms (below) |
-| PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377) |
+| PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377). With the lawn: 294 and 366 |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
-| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | at the start, no browser host played a scene | not measured | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
+| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | at the start, no browser host played a scene | not measured | the walk, Medium: 10.8 ms mean, 18.4 p95; 348 GL draw calls: **missed** at p95 by 1.8 ms and by 48 calls (below) |
 | 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
 | 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
@@ -245,8 +258,8 @@ on a 1920×1080 canvas.
 | N64 without | — | 53.9 ms | 65.3 ms | |
 | 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 27.5 ms | 33.9 ms | **missed** at p95 |
 | 3DS, the presented frame | 33 ms | 34.7 ms | 50.1 ms | **missed** |
-| WebGL2, Medium | 16.6 ms | 12.8 ms | 17.3 ms | mean met, **p95 missed** by 0.7 ms |
-| WebGL2, High | 16.6 ms | 12.8 ms | 16.5 ms | |
+| WebGL2, Medium | 16.6 ms | 10.8 ms | 18.4 ms | mean met, **p95 missed** by 1.8 ms |
+| WebGL2, High | 16.6 ms | 11.2 ms | 19.2 ms | |
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
@@ -298,11 +311,14 @@ on a 1920×1080 canvas.
   33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes. The 3DS
   figures were taken before the N64 work's content changes, which its light models share (the far land's 32
   triangles, the white material, the house sides left out, one ground column less).
-- **Web.** The frame callback takes 12.2 ms of the 12.8 on WebGL2, part of it waiting on the GPU (8.7 ms
-  when each frame starts with an idle GPU). Waiting for the GPU after every frame (CPU, then GPU, with no
-  overlap) a WebGL2 Medium frame is 25.8 ms mean, 34.4 p95: the worst case, not what a player sees.
-  WebGPU's p95 is higher than WebGL2's; why was not measured. Draw calls are every `draw*` call of every
-  pass (the shadow map's too): 322 mean, 356 p95 on WebGL2; `scene budget` counts 166 for the camera's pass.
+- **Web.** The WebGL2 rows are two rounds (High one) of a release build of the walk with its lawn;
+  the frame callback takes 10.5 ms of the 10.8 at Medium. The same build with the 210 tufts the lawn
+  replaced measured 10.7 ms mean, 18.6 p95 and 343 calls: the lawn costs nothing that can be told
+  from the spread between rounds (p95 17.8 to 19.0). Draw calls are every `draw*` call of every pass
+  (the shadow map's too): 348 mean, 390 p95 on WebGL2 Medium (336 and 467 at High); `scene budget`
+  counts 166 for the camera's pass. Waiting for the GPU after every frame (CPU, then GPU, with no
+  overlap), before the street's wave A, a Medium frame was 25.8 ms mean, 34.4 p95: the worst case,
+  not what a player sees. WebGPU's p95 is higher than WebGL2's; why was not measured.
 
 What the file costs:
 
@@ -599,7 +615,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #370 kits | The prefabs were written by a script: 1,000 entities nobody would place by hand, with the curve, the lean and the hairline overlaps in `along()` and `pose_on_slope()`, and no check that two parts met. The walls, kerbs and houses are kit parts and runs since #370. |
 | #371 building helpers | Worn edges, crooked beams and dirt in the corners are our own code in `old_street_mesh.py`. |
 | #373 decals | No leak, crack or stain at first. Projected decals mark the walls, the door and the ground since #373. |
-| #374 foliage | At first 210 tufts of grass, 5 ivies and 126 trees and bushes were entities of their own, placed by the script, and nothing moved. Cards needed normals of a ball each to not turn black in the shade. The tufts are one lawn by rules since #374 (`assets/foliage/street.foliage.ron` over `models/street_lawn`), in a light wind; the PC and the Web draw it. The ivy and the trees stay entities (a wall lawn would need a mesh of its own), and no material sways, so the bushes and trees stand still. |
+| #374 foliage | At first 210 tufts of grass, 5 ivies and 126 trees and bushes were entities of their own, placed by the script, and nothing moved. Cards needed normals of a ball each to not turn black in the shade. The tufts are one lawn by rules since #374 (`assets/foliage/street.foliage.ron` over `models/street_lawn`, 7 a square metre), in a light wind; the PC and the Web draw it. It costs the GPU no more than the tufts did: at 1080p High, -0.3 to +0.0 ms at the six cameras (`street` 19.9 to 19.6, `wall` 18.4 to 18.1, `threshold` 17.3 to 17.1, medians of three rounds alternated), and 27,000 more triangles and 8 more draw calls at `street` (294 of 300; 5 more on WebGL2). The debug build's CPU records 0.6 to 0.7 ms more at `wall` and `threshold`; the release web build does not show it. The ivy and the trees stay entities (a wall lawn would need a mesh of its own), and no material sways, so the bushes and trees stand still. The consoles draw no grass. |
 | #375 ground | The round trip above. The near ground and the hills are two meshes, and the seam between them still shows a little in `birdseye`. |
 | #376, #378 detail and merging | At first no level of detail and nothing merged: 433,001 triangles in the street view from 1,428 pieces. The models have levels since #376. The street's pieces stay `merge: Never`: on the PC and the Web equal parts already draw as instanced calls ([ADR 0134](adr/0134-static-merging-and-proxies.md), Measured). |
 | #377 doors | The kit's walls belong to the street, so the room needs its own front and side walls to be there with the door shut. A room's box must reach the outer face of its doorway (`scene check` says by how much). The room's opening must be a hair wider than the street's jambs, or it shows as a second frame from outside. |

@@ -20,6 +20,11 @@
 *castle64, played by the engine's own test bot. The same crate boots as a `.z64` on the
 N64, a `.3dsx` on the 3DS, a native window on PC and a tab in your browser.*
 
+<img src="docs/media/old-street/walk.gif" width="640" alt="On a cobbled street of an old town, a grey robot opens a house's arched wooden door, walks into the room behind it, comes back out and walks down the street, in the engine's PC look" />
+
+*A recorded walk through [the old street](docs/OLD_STREET.md), the engine's environment art
+scene, which ends on one hash on PC, N64, 3DS and the Web.*
+
 [Quickstart](#quickstart) · [Why Trino](#why-trino) · [Games](#games-made-with-it) ·
 [The editor](#an-editor-for-humans-and-ai-agents) · [Features](#everything-in-the-box) ·
 [Learn](docs/LEARNING_PATH.md) · [Docs](docs/README.md)

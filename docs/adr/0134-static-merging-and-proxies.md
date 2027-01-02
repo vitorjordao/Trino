@@ -224,10 +224,16 @@ are unchanged:
 - A cluster is one caster with one sphere where its parts were several. It does
   not move, so it counts as standing still and its triangles are kept.
 - At a proxy's switch the building's casters leave and the proxy, another
-  model, comes with no successor. The maps over them are stale and are drawn
-  again; where that building is more than half of the casters, or of the still
-  ones, every map is drawn in that frame, as for another level. The picture is
-  right either way; the cost is the one frame.
+  model, comes with no successor, so the maps over them are stale and are
+  drawn again: keeping one would keep the old shadow. Above the Low preset
+  they are drawn twice. The proxy counts as a mover for 30 frames (the maps
+  over it may get a still layer), and when it settles among the still casters
+  they are drawn again; the far ones one a frame. Where the building is more
+  than half of the casters, or of the still ones, every map is drawn in the
+  frame of the switch, as for another level; more than half of all casters, and
+  the proxy is not counted as a mover either.
+  The picture is right either way; the cost is those frames (read from
+  `cascades.rs`, not measured).
 - On the targets without a map no caster merges, and the proxy casts its blob.
 
 ## Measured

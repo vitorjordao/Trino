@@ -13,8 +13,8 @@
 //! items.
 //!
 //! The stages run in this order, each from the original items and [`World`],
-//! never from a mesh an earlier stage made (merge takes the masks' results,
-//! proxies the clusters' nodes).
+//! never from a mesh an earlier stage made: merge leaves an item an earlier
+//! stage edits as it is, and proxies cull the clusters' nodes.
 
 pub(crate) mod bake;
 mod console;
@@ -360,7 +360,8 @@ pub struct Products {
     pub models: Vec<GenModel>,
     /// Ascending by name.
     pub blobs: Vec<GenBlob>,
-    /// Ascending by item index, at most one per item.
+    /// Ascending by item index, at most one per item, but for a painted one
+    /// that a proxy culls (a `Mask` and a `Cull`).
     pub edits: Vec<(u32, Edit)>,
     /// Appended after the items, in stage order then name order; [`apply`]
     /// makes each a draw item with an empty `owner`.

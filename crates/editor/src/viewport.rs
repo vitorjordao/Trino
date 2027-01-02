@@ -1491,8 +1491,15 @@ impl Viewport {
         // the item itself draws with the brush's mask, and its copy waits.)
         let painting =
             |i: usize| brush.mask(i).is_some() && overlay.is_some_and(|o| o.copies.contains(&i));
+        // (While it paints a piece a cluster draws for, the clusters are away
+        // and their pieces draw as they are: the two would lie on each other.)
+        let apart = overlay.is_some_and(|o| o.merged.iter().any(|&i| brush.mask(i).is_some()));
         let shown = shown
-            .filter(|(i, _)| painting(*i) || !overlay.is_some_and(|o| o.hidden.contains(i)))
+            .filter(|(i, _)| {
+                painting(*i)
+                    || overlay
+                        .is_none_or(|o| !o.hidden.contains(i) || apart && o.merged.contains(i))
+            })
             .map(|(i, item)| {
                 let mask = brush.mask(i);
                 let mask = mask.or_else(|| overlay.and_then(|o| o.masks.get(&i).copied()));
@@ -1502,7 +1509,10 @@ impl Viewport {
                 let masks = o.extra_masks.iter().copied().chain(std::iter::repeat(None));
                 let extra = masks.zip(&o.extra).enumerate();
                 extra
-                    .filter(move |(n, _)| !o.copies.get(*n).is_some_and(|&i| painting(i)))
+                    .filter(move |(n, (_, item))| {
+                        !o.copies.get(*n).is_some_and(|&i| painting(i))
+                            && !(apart && o.is_cluster(item))
+                    })
                     .map(|(_, drawn)| drawn)
             }));
         for (mask, item) in shown.filter(|_| *look == Look::Shaded) {

@@ -93,6 +93,9 @@ pub struct Overlay {
     /// The item each of the first [`Overlay::extra`] is a copy of, ascending:
     /// one that draws another model (a burned decal's) or leaves for a proxy.
     pub copies: Vec<usize>,
+    /// The items of [`Overlay::hidden`] that a cluster draws for (and any
+    /// other the products took a model from), not those a copy stands for.
+    pub merged: BTreeSet<usize>,
     /// The generated meshes, to upload.
     pub models: Vec<GenModel>,
     /// The painted mask an item draws over its model, by item (issue #372).
@@ -113,6 +116,7 @@ impl Overlay {
     /// The overlay of `made` over the items it was made from.
     fn new(resolved: &Resolved, made: Products) -> Overlay {
         let mut hidden = BTreeSet::new();
+        let mut merged = BTreeSet::new();
         // (An item with two edits is drawn once, with both.)
         let mut changed: BTreeMap<usize, DrawItem> = BTreeMap::new();
         let mut masks = BTreeMap::new();
@@ -123,6 +127,9 @@ impl Overlay {
             };
             match edit {
                 Edit::Drop | Edit::NoModel => {
+                    if original.model.is_some() {
+                        merged.insert(i);
+                    }
                     hidden.insert(i);
                     changed.remove(&i);
                 }
@@ -176,6 +183,7 @@ impl Overlay {
             hidden,
             extra,
             copies,
+            merged,
             models: made.models,
             masks,
             extra_masks,
@@ -194,6 +202,14 @@ impl Overlay {
                 .collect(),
             clusters,
         }
+    }
+}
+
+impl Overlay {
+    /// Whether `item` is a merged cluster's node.
+    pub fn is_cluster(&self, item: &DrawItem) -> bool {
+        let id = item.model.as_ref().map(|m| m.0);
+        (self.models.iter()).any(|m| m.kind == Kind::Cluster && Some(m.id) == id)
     }
 }
 

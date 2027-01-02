@@ -210,6 +210,53 @@ fn a_stroke_on_a_burned_instance_shows_while_the_button_is_down() {
     leave_temp_project(&repo);
 }
 
+/// A piece merged into a cluster is painted too: while the button is down the
+/// cluster is away, its pieces draw, and the stroke shows (issue #378).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_stroke_on_a_merged_piece_shows_while_the_button_is_down() {
+    // (Two meshes, or the PC instances them as they are; off the merge's
+    // grid lines, or they fall in two squares.)
+    let pieces = [("Left", "stone", 0.4), ("Right", "rock", 1.6)].map(|(name, model, x)| {
+        let mut e = crate_at(name, [x, 0.0, 1.0]);
+        e.model.as_mut().unwrap().path = format!("models/{model}");
+        e.fixed = Some(true);
+        e.merge = Some(trino_scene::art::MergeDef::Always);
+        e
+    });
+    let Some((mut h, _tmp, repo)) = editor(pieces.into(), WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    wait_up_to(&mut h, 60, "the cluster and no glow", |app| {
+        app.scene_overlay().is_some_and(|o| o.merged.len() == 2) && !app.scene_view.flashing()
+    });
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 0.3, 1.0)).expect("on screen");
+    h.hover_at(top(0.2));
+    h.run_steps(3);
+    let merged = h.state().scene_view.pixels();
+    h.drag_at(top(0.2));
+    h.run_steps(1);
+    h.hover_at(top(0.5));
+    wait_for(&mut h, "the stroke's instances", |app| {
+        app.scene_view.brush.previewing()
+    });
+    h.hover_at(top(0.2));
+    h.run_steps(3);
+    assert!(h.state().scene_view.brush.painting(), "still held");
+    assert!(h.state().scene_view.pixels() != merged, "the stroke shows");
+    h.drop_at(top(0.2));
+    h.run_steps(3);
+    leave_temp_project(&repo);
+}
+
 /// A duplicate carries its original's `paint:` line: painting it makes a file
 /// of its own, and the original's stays.
 #[test]

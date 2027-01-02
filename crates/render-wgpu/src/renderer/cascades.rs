@@ -45,6 +45,11 @@ const TURN_LOST: f32 = 1.5e-3;
 /// that pauses for less is still drawn over the still ones.
 const SETTLE: u32 = 30;
 
+/// Movers in one map past which it keeps no still layer (ADR 0135): drawing
+/// it whole costs less than the copy (measured with 40 and 300 swaying
+/// bushes). It needs a quarter fewer to keep one again.
+const FLOOD: usize = 32;
+
 /// A mover's rectangle is that much wider than its sphere (a pose may reach
 /// past it), and [`RECT_PAD`] texels more.
 const RECT_GROW: f32 = 1.25;
@@ -121,6 +126,8 @@ struct Kept {
     /// The movers drawn over the still layer, and whether there is one.
     movers: (u64, u32),
     layered: bool,
+    /// Too many movers for a layer ([`Cache::flooded`]).
+    flooded: bool,
     /// The frame it was drawn.
     drawn: u64,
 }
@@ -330,6 +337,26 @@ impl Cache {
         self.key.is_some_and(|k| k.layers) && self.young.contains_key(&state)
     }
 
+    /// Are there too many movers over `fit` for a still layer: more than
+    /// [`FLOOD`] of them, or rectangles as large as half the map? A map that
+    /// `was` flooded needs a quarter fewer.
+    fn flooded(&self, fit: &ShadowMapFit, seen: &[Seen], tile: u32, pad: f32, was: bool) -> bool {
+        let (count, texels) = seen
+            .iter()
+            .filter(|s| self.young.contains_key(&s.state) && casts_into(fit, s.sphere))
+            .filter_map(|s| rect(fit, tile, s.sphere, pad))
+            .fold((0, 0), |(n, t), [_, _, w, h]| {
+                (n + 1, t + u64::from(w) * u64::from(h))
+            });
+        let map = u64::from(tile) * u64::from(tile);
+        let (most, area) = if was {
+            (FLOOD * 3 / 4, map / 4)
+        } else {
+            (FLOOD, map / 2)
+        };
+        count > most || texels >= area
+    }
+
     /// What this frame copies from map `i`'s still layer into the atlas.
     pub fn copies(&self, i: usize) -> &[Rect] {
         &self.copies[i]
@@ -407,6 +434,8 @@ impl Cache {
         let mut lost = 0u8;
         // Of the stale maps, the one drawn longest ago.
         let mut waiting: Option<(u64, usize)> = None;
+        // A pull along the normal widens a caster by as many texels.
+        let pad = RECT_PAD + f32::from_bits(key.bias).max(0.0).ceil();
         for (i, kept) in self.kept.iter().enumerate().take(key.count) {
             let part = splits.sphere(camera, key.aspect, i);
             let Some(k) = *kept else {
@@ -418,7 +447,8 @@ impl Cache {
             };
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
-            let mover = |s: u64| key.layers && self.young.contains_key(&s);
+            let layers = key.layers && !self.flooded(&k.fit, seen, key.tile, pad, k.flooded);
+            let mover = |s: u64| layers && self.young.contains_key(&s);
             let casters = casters_over(&k.fit, seen, |s| !mover(s));
             let movers = casters_over(&k.fit, seen, mover);
             // (Movers came over a map drawn without a layer: it needs one.)
@@ -430,7 +460,7 @@ impl Cache {
                 }
                 continue;
             }
-            if key.layers {
+            if layers {
                 // A mover past the box's near side would be clipped off its
                 // own map: a new box.
                 let clipped = seen
@@ -483,8 +513,6 @@ impl Cache {
         }
         let mut fits = [None; MAX_CASCADES];
         let (mut layered, mut statics) = (0u8, 0u8);
-        // A pull along the normal widens a caster by as many texels.
-        let pad = RECT_PAD + f32::from_bits(key.bias).max(0.0).ceil();
         let movers_of = |fit: &ShadowMapFit, young: &HashMap<u64, u32>| -> Vec<Rect> {
             seen.iter()
                 .filter(|s| young.contains_key(&s.state) && casts_into(fit, s.sphere))
@@ -516,7 +544,9 @@ impl Cache {
                 key.tile as u16,
                 &spheres,
             );
-            let mover = |s: u64| key.layers && self.young.contains_key(&s);
+            let was = self.kept[i].is_some_and(|k| k.flooded);
+            let flooded = key.layers && self.flooded(&drawn, seen, key.tile, pad, was);
+            let mover = |s: u64| key.layers && !flooded && self.young.contains_key(&s);
             let movers = casters_over(&drawn, seen, mover);
             let with_layer = movers.1 > 0;
             self.rects[i] = if with_layer {
@@ -533,6 +563,7 @@ impl Cache {
                 casters: casters_over(&drawn, seen, |s| !mover(s)),
                 movers,
                 layered: with_layer,
+                flooded,
                 drawn: self.frame,
             });
             *fit = Some(drawn);
@@ -1273,10 +1304,10 @@ mod tests {
     }
 
     #[test]
-    fn many_movers_copy_the_tile_once() {
-        let mut cache = Cache::default();
+    fn many_movers_are_drawn_whole() {
         let post = caster(3.0, 30.0, 1);
-        let bushes = |f: u64| -> Vec<Seen> {
+        // 300 bushes, the first `n` swaying.
+        let bushes = |n: u64, f: u64| -> Vec<Seen> {
             (0..300)
                 .map(|i| Seen {
                     sphere: (
@@ -1285,26 +1316,34 @@ mod tests {
                             0.5,
                             2.0 + (i / 20) as f32 * 0.5,
                         ),
-                        1.0,
+                        0.2,
                     ),
                     model: 1,
-                    state: 1000 * f + i,
+                    state: if i < n { 1000 * f + i } else { 100 + i },
                 })
                 .chain([post])
                 .collect()
         };
-        for f in 1..6 {
-            layered(&mut cache, &bushes(f), f);
-        }
-        let area: u64 = cache.copies(0).iter().map(|r| u64::from(r[2] * r[3])).sum();
-        assert_eq!(cache.copies(0), [[0, 0, 1024, 1024]], "{area}");
-        // A few movers keep their rectangles.
-        let few = [post, caster(0.0, 8.0, 7)];
         let mut cache = Cache::default();
-        layered(&mut cache, &few, 1);
-        layered(&mut cache, &[post, caster(0.0, 8.0, 8)], 2);
-        layered(&mut cache, &[post, caster(0.1, 8.0, 9)], 3);
-        assert_eq!(cache.copies(0).len(), 2);
+        let mut f = 0;
+        // Each step lasts past [`SETTLE`], so the ones that stopped are still.
+        let mut run = |cache: &mut Cache, n: u64| {
+            let mut last = None;
+            for _ in 0..40 {
+                f += 1;
+                last = Some(layered(cache, &bushes(n, f), f));
+            }
+            let frame = last.unwrap();
+            (frame.layered & 1, frame.redraw & 1, cache.copies(0).len())
+        };
+        assert_eq!(run(&mut cache, 28), (1, 1, 28), "movers over the layer");
+        assert_eq!(run(&mut cache, 300), (0, 1, 0), "drawn whole");
+        assert_eq!(run(&mut cache, 28), (0, 1, 0), "and stays whole");
+        assert_eq!(run(&mut cache, 20), (1, 1, 20), "few again: a layer");
+        // Rectangles that add up to the tile are the tile, once.
+        let whole = [0, 0, 1024, 1024];
+        let two = [[0, 0, 800, 800]; 2];
+        assert_eq!(capped(two.iter(), whole), [whole]);
     }
 
     fn caster(x: f32, z: f32, state: u64) -> Seen {

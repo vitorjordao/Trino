@@ -100,12 +100,16 @@ character moved draws all of its still casters again, which is where the walking
 movers cast into keeps the depth of the still ones in a texture of its own. A frame in which
 only movers changed copies into the atlas the rectangles they touched now and in the frame
 before (the caster's sphere over the map, 1.25 times as wide and 4 texels more), and draws
-the movers over them: in every map, every frame, so no shadow of theirs lags. The still ones
+the movers over them: in every map, every frame, so their shadows do not lag (but in a farther map whose still casters changed and which waits its turn to be drawn whole, a frame or two). The still ones
 are drawn again only for a new box, and in the first two maps at once when one of them
 changes. A mover that reaches past the near side of a kept box, which was fitted to what
 cast into it then (a bird flying in, a lift), would be clipped off its own map: the map gets
-a new box at once (`a_mover_that_enters_high_up_casts`). Rectangles that add up to the tile
-or more are copied as the whole tile once: hundreds of swaying bushes are as many movers. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
+a new box at once (`a_mover_that_enters_high_up_casts`). A copy is not free either: it
+writes depth from the fragment shader, and with 300 swaying bushes it cost more than drawing
+their few still neighbors again. So a map with more than 32 movers, or whose movers'
+rectangles add up to half the tile, keeps no layer and is drawn as without one
+(`many_movers_are_drawn_whole`); it needs a quarter fewer to keep one again. Rectangles that
+add up to the tile (this frame's and the last's) are copied as the whole tile once. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
 subresources, and WebGL2 not at all. A caster that stops is drawn with the still ones after
 30 frames. A caster that sways is always a mover. A layer is made when a mover first casts
 into its map and stays until the atlas goes; it is one more map of memory, counted in
@@ -242,7 +246,8 @@ data, from the new settings fields; no cascade code is linked.
 
 - Up to four light passes instead of one when everything is redrawn; usually one or two.
 - The atlas takes up to 4 x the one map's memory (2 x 2 tiles of 2048²: 64 MB), and each
-  map that movers cast into one more map (2048²: 16 MB; three of them 48 MB).
+  map that movers cast into one more map (2048²: 16 MB; High's three 48 MB, Ultra's four
+  64 MB).
 - A game that sets the count follows the preset's cap, so Low draws one map.
 - Light along creases (an eave against a wall, seen on a trial house built from the
   kits): with one map a receiver within about two texels of its caster reads as lit (the

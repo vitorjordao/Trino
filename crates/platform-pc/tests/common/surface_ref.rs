@@ -235,10 +235,8 @@ struct Made {
 }
 
 /// The core's march at a `surface` level.
-fn march_at(
-    level: SurfaceSetting,
-) -> impl Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32, f32) -> set::Hit {
-    move |h, uv, f, v, p, left, dist| set::march(h, uv, f, v, p, left, dist, level)
+fn march_at(level: SurfaceSetting) -> Box<March> {
+    Box::new(move |h, uv, f, v, p, left, dist| set::march(h, uv, f, v, p, left, dist, level))
 }
 
 fn vec3(c: [f32; 3]) -> Vec3 {

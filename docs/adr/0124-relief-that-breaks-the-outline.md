@@ -115,6 +115,9 @@ relief, in the middle the march is, and across the band between them the two add
 
 ![the edge before and after the weight](../media/relief-parallax-weight.png)
 
+Left marched whole, right with the share. At that angle a few short dark lines, a pixel or two
+wide, are still left at some upright joints.
+
 - **Data:** TMDL section `RLFW`, a byte a vertex (255 all), written by the PC and Web bakes of a
   still model with `relief_edges`. Every other model bakes the bytes it did.
 - **Who reads it:** the march's shader variant alone. The GPU's vertex stream marks such a vertex

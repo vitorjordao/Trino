@@ -8096,10 +8096,14 @@ impl PcRenderer {
                     v.world = [sv.pos.x, sv.pos.y, sv.pos.z];
                     v.normal = [sv.normal.x, sv.normal.y, sv.normal.z];
                     v.base = rgba(sv.base);
-                    // The weights' alpha, which no layer reads: what of a
-                    // parallax the strip of `relief_edges` leaves the march.
-                    // (A painted liquid's is its border, and marches not.)
-                    if sv.march < 255.0 {
+                    // The weights' alpha, which no layer of a surface that
+                    // marches reads: what of a parallax the strip of
+                    // `relief_edges` leaves the march. (A painted liquid's is
+                    // its border, and it marches not.)
+                    let marched = tex.is_some_and(|t| {
+                        relief_of(&self.surfaces, t.layers) != surface::Relief::Flat
+                    });
+                    if marched && sv.march < 255.0 {
                         v.weights[3] = (sv.march + 0.5) as u8;
                     }
                     v.gloss = s.gloss;

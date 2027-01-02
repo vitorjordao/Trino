@@ -5,7 +5,14 @@
 //! one's fade ends before the eye, so it is read flat. Each probe lies well inside a cell of what the core says
 //! it shows. The PC and the browsers draw it and keep it as a golden
 //! (`parallax.png`); the consoles draw no parallax and compile none of it.
+//!
+//! A second frame lays a mark over the marched card, marked as over a march
+//! (`Parallax::UNDER`, ADR 0129 §8) and tinted: it shows the card's own cells,
+//! tinted, where the card's march finds them. The hosts that upload a model
+//! draw it (the PC's tests, and the browsers, WebGL2 too).
 
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+use trino_core::DrawFlags;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
@@ -117,23 +124,77 @@ pub fn share_model() -> Vec<u8> {
     blob
 }
 
+/// The mark over the marched card, for a host that can upload a model: the
+/// bytes of [`MARK_MODEL`].
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const MARK_MODEL: trino_core::ModelId =
+    trino_core::ModelId::from_path("runtime/selftest-parallax-mark");
+
+/// The mark's share of the card's picture, each way.
+const MARK: (f32, f32) = (0.1, 0.9);
+const MARK_TINT: [u8; 3] = [255, 128, 128];
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn mark_model() -> Vec<u8> {
+    let (right, up, out) = axes();
+    let middle = Vec3::new(CARDS[0], 0.0, 0.0);
+    let (lo, hi) = MARK;
+    let uv = [(lo, hi), (lo, lo), (hi, lo), (hi, hi)].map(|(u, v)| Vec2::new(u, v));
+    let vertices = uv.map(|uv| DynVertex {
+        uv,
+        ..DynVertex::new(
+            middle + right * ((uv.x * 2.0 - 1.0) * HALF) + up * ((1.0 - uv.y * 2.0) * HALF),
+            out,
+            Color::WHITE,
+        )
+    });
+    let mesh = DynamicMesh::new(&vertices, &[0, 1, 2, 0, 2, 3]).textured(COLOR);
+    let mut blob = vec![0; mesh.tmdl_len().unwrap_or(0)];
+    // (Four vertices always fit.)
+    let _ = mesh.write_tmdl(&mut blob);
+    // The card's coordinates, which here are the mark's own.
+    blob.extend_from_slice(b"UV2 ");
+    blob.extend_from_slice(&32u32.to_le_bytes());
+    for v in uv.iter().flat_map(|uv| [uv.x, uv.y]) {
+        blob.extend_from_slice(&v.to_le_bytes());
+    }
+    blob
+}
+
+/// What the step draws on the marched card.
+#[derive(Clone, Copy, PartialEq)]
+enum Draws {
+    Cards,
+    /// The card from [`SHARE_MODEL`].
+    Share,
+    /// [`MARK_MODEL`] over the card.
+    Mark,
+}
+
 /// One frame of the step, for a caller that reads it back itself.
 pub fn parallax_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
-    frame(renderer, false)
+    frame(renderer, Draws::Cards)
+}
+
+/// [`parallax_frame`] with [`MARK_MODEL`] over the marched card
+/// ([`check_mark`]).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn mark_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
+    frame(renderer, Draws::Mark)
 }
 
 /// [`parallax_frame`] with the marched card drawn from [`SHARE_MODEL`]: it
 /// is read flat ([`check_share`]).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn share_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
-    frame(renderer, true)
+    frame(renderer, Draws::Share)
 }
 
 #[cfg_attr(
     any(target_os = "none", target_os = "horizon"),
     allow(unused_variables)
 )]
-fn frame(renderer: &mut dyn Renderer, share: bool) -> Result<(), &'static str> {
+fn frame(renderer: &mut dyn Renderer, draws: Draws) -> Result<(), &'static str> {
     if !renderer.caps().surface_maps {
         return Ok(());
     }
@@ -177,12 +238,33 @@ fn frame(renderer: &mut dyn Renderer, share: bool) -> Result<(), &'static str> {
             return Err("parallax: no id where the caps have them");
         }
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if share && card == 0 {
+        if draws == Draws::Share && card == 0 {
             let lit = trino_core::Material::VertexLit;
             renderer.draw_model_matrix(SHARE_MODEL, &Mat34::IDENTITY, lit, &params);
             continue;
         }
         renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    }
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    if draws == Draws::Mark {
+        let mut under = surface_of(0);
+        under.parallax = under.parallax.map(|p| Parallax {
+            flags: Parallax::UNDER,
+            ..p
+        });
+        let [r, g, b] = MARK_TINT;
+        let flags = DrawFlags::DECAL
+            .with(DrawFlags::BLEND)
+            .with(DrawFlags::CLAMP);
+        let given = ModelParams {
+            texture: Some(COLOR),
+            tint: Color::rgb(r, g, b),
+            flags,
+            ..ModelParams::DEFAULT
+        };
+        let params = under.over(renderer, &given);
+        let lit = trino_core::Material::VertexLit;
+        renderer.draw_model_matrix(MARK_MODEL, &Mat34::IDENTITY, lit, &params);
     }
     renderer.end_frame();
     Ok(())
@@ -212,7 +294,7 @@ pub fn check_parallax(
     size: (u32, u32),
     read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<Option<u32>, &'static str> {
-    check(caps, size, false, read)
+    check(caps, size, Draws::Cards, read)
 }
 
 /// The pixels of a [`share_frame`]: the card with no march share shows its
@@ -224,13 +306,24 @@ pub fn check_share(
     size: (u32, u32),
     read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<Option<u32>, &'static str> {
-    check(caps, size, true, read)
+    check(caps, size, Draws::Share, read)
+}
+
+/// The pixels of a [`mark_frame`]: the mark shows the marched card's cells,
+/// tinted; the count is of probes the march moved to another cell.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_mark(
+    caps: &Caps,
+    size: (u32, u32),
+    read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<Option<u32>, &'static str> {
+    check(caps, size, Draws::Mark, read)
 }
 
 fn check(
     caps: &Caps,
     size: (u32, u32),
-    share: bool,
+    draws: Draws,
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<Option<u32>, &'static str> {
     if !caps.surface_maps {
@@ -239,7 +332,11 @@ fn check(
     let screen = Vec2::new(size.0 as f32, size.1 as f32);
     let (right, up, out) = axes();
     let mut moved = 0;
-    let cards = if share { 1 } else { CARDS.len() };
+    let cards = if draws == Draws::Cards {
+        CARDS.len()
+    } else {
+        1
+    };
     for (card, middle) in CARDS.into_iter().enumerate().take(cards) {
         let mut probed = 0;
         // Points of the card's face.
@@ -286,9 +383,12 @@ fn check(
                 dist,
                 SurfaceSetting::Medium,
             );
-            let shown = if share { uv } else { hit.uv };
-            // Where the read is near a cell's edge, filtering decides.
-            if inside(shown) < 0.2 {
+            let shown = if draws == Draws::Share { uv } else { hit.uv };
+            // Where the read is near a cell's edge, filtering decides; and
+            // the mark is not over the card's rim.
+            let rim = draws == Draws::Mark
+                && (uv.x.min(uv.y) < MARK.0 + 0.02 || uv.x.max(uv.y) > MARK.1 - 0.02);
+            if rim || inside(shown) < 0.2 {
                 continue;
             }
             let cells = |t: Vec2| {
@@ -302,13 +402,24 @@ fn check(
             let Some(got) = read(pixel.x as u32, pixel.y as u32) else {
                 return Ok(None);
             };
-            let [r, g, b] = cell(y as usize * CELLS + x as usize).0;
+            let mut want = cell(y as usize * CELLS + x as usize).0;
+            if draws == Draws::Mark {
+                for (c, t) in want.iter_mut().zip(MARK_TINT) {
+                    *c = ((u16::from(*c) * u16::from(t) + 127) / 255) as u8;
+                }
+            }
+            let [r, g, b] = want;
             let off = (got.r.abs_diff(r))
                 .max(got.g.abs_diff(g))
                 .max(got.b.abs_diff(b));
             if off > 3 {
                 return Err(match card {
-                    0 if share => "parallax: a mesh with no march share was marched",
+                    0 if draws == Draws::Share => {
+                        "parallax: a mesh with no march share was marched"
+                    }
+                    0 if draws == Draws::Mark => {
+                        "parallax: the mark over the march does not show the marched cells"
+                    }
                     0 => "parallax: wrong cell where the ray meets the height",
                     _ => "parallax: wrong cell past the fade",
                 });

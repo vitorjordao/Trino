@@ -131,8 +131,10 @@ at 1, 10 and 50 m is `crates/platform-pc/tests/decal_corner.rs`.
 
 On the PC and the Web a decal over a receiver that marches one height map (`maps.height`
 with a `parallax`, no layers, no palette, lit) marches it too, when the decal's material is
-lit and has no layers or palette of its own. The decal takes the receiver's height, depth,
-steps, fade, self shadow and `write_depth`, and stays on the stones as the camera moves.
+lit and has no layers or palette of its own. The receiver must be opaque or have an
+`alpha_cutoff`: its submesh's tint, blend mode and texture (a mask without a cutoff blends
+on the CPU path). The decal takes the receiver's height, depth, steps, fade, self shadow and
+`write_depth`, and stays on the stones as the camera moves.
 
 - **Data.** The decal's mesh carries the receiver's coordinates as well as its own (TMDL
   section `UV2 `, two `f32` a vertex, parsed on the PC and the Web), and its node a surface
@@ -150,24 +152,36 @@ steps, fade, self shadow and `write_depth`, and stays on the stones as the camer
   the offset in it turned into an offset of the decal's by the two coordinates' change
   from pixel to pixel, and the height's tilt of the light read where the ray ended. It
   reads the height through the layers' repeating sampler, since the decal's own is
-  clamped, so it needs no binding and no sampler of its own (WebGL2).
+  clamped, so it needs no binding and no sampler of its own (WebGL2). The GPU path's
+  coordinate is sign extended by shifts: `extractBits` translates to a function GLSL ES 3.00
+  lacks, so the translation test refuses every later built-in.
+- **Long marks.** The CPU path's vertex holds sixteen repeats from the whole repeat under a
+  triangle's least coordinate, so the bake cuts a mark's triangles that span more than
+  fifteen. A triangle over more than 240 repeats is not marched.
 - **Depth.** With `write_depth` the decal's blended pipelines give the depth of the point
   they show too, so the decal is tested where the receiver is, with its bias in front.
 - **Draw order.** A marched mark is another pipeline with other maps than the marks beside
   it, and in depth order among them the CPU path's stream would take a draw call at each
-  switch (the old street went from 286 to 560 calls in its widest view). So it is drawn
-  before everything else that blends, by its `order`, then grouped by surface and texture.
-  It lies on an opaque surface, so what blends in front of it still comes over it. Two
-  overlapping marks of the same `order`, one marched and one not, show the unmarched one
-  over.
+  switch (the old street went from 286 to 560 calls in its widest view). So within one
+  `order` the marked marks are drawn first, grouped by surface and texture, and the rest of
+  that order after them by depth, on both T&L paths: `order` always wins. A marked mark lies
+  on an opaque surface, so what blends in front of it still comes over it. Two overlapping
+  marks of the same `order`, one marched and one not, show the unmarched one over.
+- **Pipelines.** The first marched mark's are asked as a new fill's: warm-ups asked before
+  it build them for what frames draw with. A mark takes none of the shortcuts a surface's
+  own march may take far away (a relief without layers or self shadow, the flat pipeline
+  past the fade): it marches in full, to its fade.
 - **Quality.** `surface` off: the decal is a plain flat draw, as its receiver is. Low to
   High: the receiver's level.
+- **In the browsers** the self-test draws a tinted mark over its marched `parallax` card and
+  probes the card's cells under it, on WebGL2 and WebGPU.
 - **Consoles** march nothing: no `UV2 `, no surface, the same bytes and pipelines. The
   base N64 takes no code (everything is compiled for the PC and the Web alone).
 
-Not marched, and `scene check` says so: a receiver whose height is layers' or a palette's
-(their height is a blend of up to four pictures by a mask and vertex weights, which the
-decal's draw can't bind or carry), and a decal with an unlit, layered or palette material.
+Not marched, and `scene check` says so: a see-through receiver, one whose height is layers'
+or a palette's (their height is a blend of up to four pictures by a mask and vertex weights,
+which the decal's draw can't bind or carry), and a decal with an unlit, layered or palette
+material.
 Not carried: `relief_edges`' strip (the decal marches it whole), the receiver's normal map,
 and a receiver's `uv_scroll`. A decal's picture shifts inside its mesh, so one that is
 opaque at its `rect`'s edge shows some centimetres of the sheet beside it at a grazing
@@ -176,8 +190,8 @@ angle: marks need a clear border, as the starter's have.
 ## What doesn't work
 
 - **Order between decals that overlap** is their `order`, on the PC's native picture and
-  the Web (marched marks of one `order`: §8). The consoles and the PC's console profiles sort blended triangles by their
-  farthest corner, so two overlapping decals can come out the other way there.
+  the Web (marched marks of one `order`: §8). The consoles and the PC's console profiles
+  sort blended triangles by their farthest corner, so two overlapping decals can come out the other way there.
 - **A receiver with LODs**: the decal is cut from the base mesh, so it floats or sinks at
   a lighter level and stays when the receiver is culled. `scene check` says so.
 - **Dynamic, skinned and moving receivers** get nothing.

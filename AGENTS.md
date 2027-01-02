@@ -2477,7 +2477,10 @@ since #122.
   (`sprites/decals`). The Inspector's platform budgets cut the decals. Over a receiver that marches one
   height map (PC, Web; #366, ADR 0129 §8) the decal marches it too: TMDL `UV2 ` holds the
   receiver's coordinates and the node's surface its height and parallax (`Parallax::UNDER`,
-  `surface::Fill::Under`). Not done: run-time decals, characters, a march under layers or palettes,
+  `surface::Fill::Under`). A marked mark is drawn first among the blended draws of its
+  `order` (`batch_keys`); the bake leaves a see-through receiver flat and cuts a mark's
+  triangles to 15 repeats of the receiver's picture (the CPU path's vertex holds sixteen). Not
+  done: run-time decals, characters, a march under layers or palettes,
   receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
   Web, through `GenNode::surface`).
 - **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`

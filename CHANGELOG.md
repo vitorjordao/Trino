@@ -108,8 +108,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **A decal stays on a marched wall's stones** (PC and Web, ADR 0129 §8, issues #373 and #366): a
   decal cut from a wall whose material marches a height map marches it too, at the same depth,
   instead of lying flat over the relief. Nothing to change: the next bake does it. Over layered or
-  palette relief, and with an unlit or layered decal material, it still lies flat, and
-  `scene check` now says so.
+  palette relief or a see-through wall, and with an unlit or layered decal material, it still lies
+  flat, and `scene check` now says so.
 
 - **A scaled, sharpened picture costs less** (PC and Web, ADR 0023, GitHub #381): with post-processing on and
   the 3D drawn below the window's size, the tone map runs once a texel and not five times a pixel. Medium

@@ -307,9 +307,9 @@ A leak, a stain, a crack or a poster cut onto whatever static geometry is behind
   their bottom edge on the ground. Dropping one in the editor sets both.
 - Decals of one material, `order` and cell are one draw.
 - On a wall with `parallax` over one height map (PC, Web) the mark follows the stones: keep a
-  clear border in its `rect`, since the picture shifts inside the mesh. Over layers or a
-  palette, or with an unlit or layered decal material, it lies flat over the relief and
-  `scene check` says so.
+  clear border in its `rect`, since the picture shifts inside the mesh. Over layers, a
+  palette or a see-through wall, or with an unlit or layered decal material, it lies flat
+  over the relief and `scene check` says so.
 - Where water runs, where hands touch, where feet pass: a leak under a sill, damp at the foot
   of a wall, a crack across the seam of two kit pieces, wear on the floor before a door.
 - The N64 draws decals on the CPU (64 triangles at most each): leave the small ones out

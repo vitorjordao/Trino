@@ -258,7 +258,7 @@ TRINO_EDITOR_SCREENSHOT=target/launcher.png TRINO_EDITOR_SCREENSHOT_FRAME=10 car
 | `TRINO_EDITOR_SCREENSHOT=out.png` | save a PNG of the whole window, then exit |
 | `TRINO_EDITOR_SCREENSHOT_FRAME=N` | …after N frames (default 30; use ~60 so thumbnails finish) |
 | `TRINO_EDITOR_SELECT=<name>[,<name>…]` | start with those entities selected (the first is active; gizmo + inspector visible) |
-| `TRINO_EDITOR_TAB=scene\|game\|level\|animation\|mixer\|quality\|memory\|accessibility\|ui\|localization\|project\|profiler\|net\|saves` | focused center tab (`mixer`, `quality`, `memory`, `accessibility`: the bottom dock's Mixer, Quality or Memory tab; `project`: the Project tab; `profiler`: the Profiler tab; `net`: the Net tab, `saves`: the Saves tab, both opened on demand) |
+| `TRINO_EDITOR_TAB=scene\|game\|level\|animation\|kit\|mixer\|quality\|memory\|accessibility\|ui\|localization\|project\|profiler\|net\|saves` | focused center tab (`mixer`, `quality`, `memory`, `accessibility`: the bottom dock's Mixer, Quality or Memory tab; `project`: the Project tab; `profiler`: the Profiler tab; `net`: the Net tab, `saves`: the Saves tab, both opened on demand) |
 | `TRINO_EDITOR_REPLAY=<file.trec>` | Play here replays it in the Game view (`TRINO_EDITOR_REPLAY_FRAME=N`: seeks there, paused); `TRINO_EDITOR_PLAY=record` starts recording; `TRINO_EDITOR_PLAYERS=1..4` simulated local seats (issue #67) |
 | `TRINO_EDITOR_TRACE=<file>[@session]` | the Profiler tab opens that trace (relative to the project, e.g. `target/traces/n64-trace.json@n64-hub`) as trace A on that session, and comes to front |
 | `TRINO_EDITOR_TRACE_B=<file>[@session]` | …and that one as trace B (compare); without `@session` B pairs with A's session (`pair_sessions`) |
@@ -738,6 +738,16 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   products'. A painted draw is on the CPU T&L.
 - A prefab document has no brush.
 - Tests: `ui_tests_paint.rs` (ignored, run alone).
+
+## Kit tab (issue #370, ADR 0126, `kit.rs`, `panels/kit.rs`)
+
+Window › Kit (there only when the project has `kits/`), or `TRINO_EDITOR_TAB=kit`. It opens
+beside the Inspector. Pick a part, then click in the Scene view: it snaps into the nearest free
+socket it may join, else onto the kit's grid. `[` and `]` turn it, `B` takes the next variant,
+`N` makes the selected parts of the same kind the picked one (overrides kept), Esc stops.
+Arrange › Loosen gives the selection a seeded turn, offset and scale. Each place or replace is
+one undo step and writes the entity's `kit` field. The kit file, its checks and runs along a
+path: `scene-authoring`, kits.
 
 ## Surface views (issue #362, ADR 0119)
 

@@ -381,6 +381,15 @@ pitch, tiles and Bake). Both write:
   `N64_COST.us_per_billboard`). Most static meshes run on the RSP for less, so an impostor
   can make the N64 *slower* — give the N64 its own distance or `Never` in the LOD level.
 
+## Plants (foliage)
+
+A plant is an ordinary model: origin at the root, a few dozen triangles, vertex colors or a
+texture with `alpha_cutoff`. A rules file, `assets/foliage/<name>.foliage.ron`, names the species
+and a scene's `foliage` scatters them (`scene-authoring`, "Foliage rules"; ADR 0130). The
+engine's four plants (`tools/blender/foliage_models.py`) are PC and Web only
+(`platforms = ["pc"]`, group `foliage`). A console grows plants only from models baked for it,
+and only untextured ones: its merged patches hold vertex colors.
+
 ## Particle effects
 
 `assets/shared/particles/<name>.particles.ron` + `[particles.<name>] file =

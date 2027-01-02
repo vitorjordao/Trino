@@ -81,7 +81,7 @@ pub const RECEIVERS: &[ShadowPlane] = &[
 
 /// The scene's doors (`trino_core::Door`, `Cells::set_preload`).
 pub const DOORS: &[trino_core::DoorDef] = &[
-    trino_core::DoorDef { item: 125, portal: 0, preload: 4.0, limit: 2.0 },
+    trino_core::DoorDef { item: 127, portal: 0, preload: 4.0, limit: 2.0 },
 ];
 
 /// (cell, environment): what a room changes (`trino_core::vis::blend_env`).
@@ -247,6 +247,52 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+    },
+    SceneNode {
+        name: "walk-ground",
+        tags: Tags::List(&["ground"]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: Some(Collider {
+            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.8269997, 27.6838) },
+            offset: Vec3::new(-8.3229, 3.8742998, 13.6838),
+            trigger: false,
+            layer: 1,
+            one_way: false,
+        }),
         lod: Lods::NONE,
         sound: None,
         cell: 0,
@@ -3531,6 +3577,52 @@ pub static NODES: &[SceneNode] = &[
         sound: None,
         cell: 1,
         vis: Some(VisVolume::Cell { half: Vec3::new(3.1, 1.55, 3.0) }),
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+    },
+    SceneNode {
+        name: "house-a/house-a/room/floor-solid",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, 1.0, 6.0], [0.0, 1.0, 0.0, 1.764], [-1.0, 0.0, 0.0, 6.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: Some(Collider {
+            shape: Shape::Box { half: Vec3::new(3.0, 0.1, 3.1) },
+            offset: Vec3::new(0.0, 0.0, 0.0),
+            trigger: false,
+            layer: 1,
+            one_way: false,
+        }),
+        lod: Lods::NONE,
+        sound: None,
+        cell: 1,
+        vis: None,
         glow: None,
         character: None,
         access: None,
@@ -20741,7 +20833,7 @@ pub static NODES: &[SceneNode] = &[
         name: "house-a-ground",
         tags: Tags::List(&["ground"]),
         matrix: Mat34 {
-            m: [[0.0, 0.0, 1.0, 7.5], [0.0, 1.0, 0.0, -0.339], [-1.0, 0.0, 0.0, 6.0]],
+            m: [[0.0, 0.0, 1.0, 7.5], [0.0, 1.0, 0.0, -0.449], [-1.0, 0.0, 0.0, 6.0]],
         },
         model: None,
         params: ModelParams {
@@ -20787,7 +20879,7 @@ pub static NODES: &[SceneNode] = &[
         name: "house-b-ground",
         tags: Tags::List(&["ground"]),
         matrix: Mat34 {
-            m: [[0.298868, 0.0, 0.954303, 4.996], [0.0, 1.0, 0.0, 1.538], [-0.954303, 0.0, 0.298868, 16.81]],
+            m: [[0.298868, 0.0, 0.954303, 4.996], [0.0, 1.0, 0.0, 1.254], [-0.954303, 0.0, 0.298868, 16.81]],
         },
         model: None,
         params: ModelParams {
@@ -20833,7 +20925,7 @@ pub static NODES: &[SceneNode] = &[
         name: "house-c-ground",
         tags: Tags::List(&["ground"]),
         matrix: Mat34 {
-            m: [[0.95918405, 0.0, 0.28272387, -0.515], [0.0, 1.0, 0.0, 4.48], [-0.28272387, 0.0, 0.95918405, 27.988]],
+            m: [[0.95918405, 0.0, 0.28272387, -0.515], [0.0, 1.0, 0.0, 4.089], [-0.28272387, 0.0, 0.95918405, 27.988]],
         },
         model: None,
         params: ModelParams {
@@ -20879,7 +20971,7 @@ pub static NODES: &[SceneNode] = &[
         name: "house-d-ground",
         tags: Tags::List(&["ground"]),
         matrix: Mat34 {
-            m: [[0.05177256, 0.0, -0.9986392, -10.2], [0.0, 1.0, 0.0, 1.27], [0.9986392, 0.0, 0.05177256, 2.5]],
+            m: [[0.05177256, 0.0, -0.9986392, -10.2], [0.0, 1.0, 0.0, 1.221], [0.9986392, 0.0, 0.05177256, 2.5]],
         },
         model: None,
         params: ModelParams {
@@ -20925,7 +21017,7 @@ pub static NODES: &[SceneNode] = &[
         name: "house-e-ground",
         tags: Tags::List(&["ground"]),
         matrix: Mat34 {
-            m: [[-0.60828084, 0.0, -0.79481906, -10.555], [0.0, 1.0, 0.0, 3.369], [0.79481906, 0.0, -0.60828084, 17.016]],
+            m: [[-0.60828084, 0.0, -0.79481906, -10.555], [0.0, 1.0, 0.0, 1.535], [0.79481906, 0.0, -0.60828084, 17.016]],
         },
         model: None,
         params: ModelParams {
@@ -20971,7 +21063,7 @@ pub static NODES: &[SceneNode] = &[
         name: "house-f-ground",
         tags: Tags::List(&["ground"]),
         matrix: Mat34 {
-            m: [[0.7438934, 0.0, 0.66976, -10.024], [0.0, 1.0, 0.0, 6.393], [-0.66976, 0.0, 0.7438934, 35.174]],
+            m: [[0.7438934, 0.0, 0.66976, -10.024], [0.0, 1.0, 0.0, 5.733], [-0.66976, 0.0, 0.7438934, 35.174]],
         },
         model: None,
         params: ModelParams {
@@ -43819,23 +43911,23 @@ pub static NODES: &[SceneNode] = &[
 // its node's index in `NODES`. Read a node's first with `PROPS.props(node)` and
 // all of them with `PROPS.blocks(node)`; entity fields are node indices into
 // `NODES`.
-// node 603 "retaining/retaining/wall-1" kind "line": points: [8 x vec3]
-// node 647 "retaining/retaining/wall-2" kind "line": points: [5 x vec3]
-// node 673 "retaining/retaining/wall-3" kind "line": points: [5 x vec3]
-// node 701 "retaining/retaining/garden-1" kind "line": points: [2 x vec3]
-// node 707 "garden/garden/wall-1" kind "line": points: [5 x vec3]
-// node 721 "garden/garden/back-1" kind "line": points: [4 x vec3]
+// node 605 "retaining/retaining/wall-1" kind "line": points: [8 x vec3]
+// node 649 "retaining/retaining/wall-2" kind "line": points: [5 x vec3]
+// node 675 "retaining/retaining/wall-3" kind "line": points: [5 x vec3]
+// node 703 "retaining/retaining/garden-1" kind "line": points: [2 x vec3]
+// node 709 "garden/garden/wall-1" kind "line": points: [5 x vec3]
+// node 723 "garden/garden/back-1" kind "line": points: [4 x vec3]
 #[allow(unused_imports)]
 use trino_core::PropsSection;
 pub static PROPS_BYTES: [u8; 614] = [
     0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x57, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00,
-    0x5b, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x87, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xa1, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xbd, 0x02, 0x00, 0x00,
+    0x5d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x89, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xa3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x02, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-    0xc3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0xd1, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0xd3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
     0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x06, 0x00, 0x85, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
     0x06, 0x00, 0x85, 0x00, 0x18, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -43869,7 +43961,7 @@ pub static PROPS_BYTES: [u8; 614] = [
     0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73,
 ];
 pub static PROPS: PropsSection<'static> =
-    PropsSection::new(&PROPS_BYTES).for_nodes(1092);
+    PropsSection::new(&PROPS_BYTES).for_nodes(1094);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
 pub static SURFACE_SETS: [u8; 832] = [
@@ -43889,7 +43981,7 @@ pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
 // The nodes' lights: offer them to a `LightPicker` every frame.
 pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
     trino_core::SceneLight {
-        node: 99,
+        node: 101,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -43900,7 +43992,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 121,
+        node: 123,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -43911,7 +44003,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 122,
+        node: 124,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -43922,7 +44014,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 128,
+        node: 130,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -43936,10 +44028,10 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
 
 // The nodes' cameras: `CAMERAS.of(node)`, then `at` the node's matrix.
 pub static CAMERAS: trino_core::SceneCameras = trino_core::SceneCameras::List(&[
-    trino_core::SceneCamera { node: 1086, fov_y: 0.9075712, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1087, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1088, fov_y: 0.80285144, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1088, fov_y: 0.9075712, near: 0.1, far: 500.0 },
     trino_core::SceneCamera { node: 1089, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1090, fov_y: 1.0821041, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1091, fov_y: 0.7679449, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1090, fov_y: 0.80285144, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1091, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1092, fov_y: 1.0821041, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1093, fov_y: 0.7679449, near: 0.1, far: 500.0 },
 ]);

@@ -4380,6 +4380,10 @@ cargo test --workspace
   target, as water does (the CPU path's per-vertex water). It also leaves the GPU path,
   whose water is per pixel only. Check a new pass-reading effect with a draw inside a
   target on both T&L paths.
+- **A table by pipeline variant goes on the heap, never inside `PcRenderer`.** The renderer is built and moved
+  by value on a game's main thread, which has 1 MB of stack on Windows (8 MB here). The surface pipelines' array
+  (2,176 entries, 76 KB) took a run from 603 to 1,318 KB of stack: only CI's `Package (windows-2025)` saw it, as
+  "overflowed its stack". A test holds the size; find what a binary needs with `ulimit -s <KB>` and a smoke run.
 - **4× MSAA on the PC is opt-in and lazy** (`PcRenderer::set_msaa`, the native profile
   only; `trino-runner-pc` turns it on, `TRINO_MSAA=0` off). Its pipelines are built on
   the first `set_msaa(true)`: building them in every `PcRenderer::new` made parallel

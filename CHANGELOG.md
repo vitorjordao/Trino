@@ -105,6 +105,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A scaled, sharpened picture costs less** (PC and Web, ADR 0023, GitHub #381): with post-processing on and
+  the 3D drawn below the window's size, the tone map runs once a texel and not five times a pixel. Medium
+  under dynamic resolution saves about 1.1 to 1.4 ms at 1080p on an integrated GPU, and the picture moves by about 1 of 255.
 - **The PC reads an asset group on a thread of its own** (GitHub #380). A load took frames of 80 ms on a level's
   first step; a frame now uploads what is ready, one asset at a time, and stops at the budget.
 - **A surface without a parallax costs what it did before parallax** (PC and Web,

@@ -37,8 +37,8 @@ receiver's. Points are placed with `world::place`, as every product places them,
 and its receiver coincide bit for bit and the depth bias works. No offset is added.
 
 A receiver is `static`, opaque, not water and not a decal. A door's leaf (a `leaf:<portal>`
-tag) is never `static`, whatever it or its house says: it moves, and a mark cut from it would
-stay in the doorway. Only originals are cut, never a cluster, a proxy or foliage. What is not static is skipped, and `scene check` warns; a
+tag) is never `static`, nor is anything it holds, whatever it or its house says: it moves, and
+a mark cut from it would stay in the doorway. Only originals are cut, never a cluster, a proxy or foliage. What is not static is skipped, and `scene check` warns; a
 decal with nothing else under it is refused. Boxes smaller than a quarter unit (a world
 drawn at 1/64) weld and drop slivers in proportion.
 

@@ -1687,7 +1687,7 @@ impl Viewport {
         let make_static = match item.art.as_ref().is_some_and(|a| a.fixed) {
             true => None,
             false => {
-                if item.tags.iter().any(|t| t.starts_with("leaf:")) {
+                if input.resolved.of_a_leaf(item) {
                     return Some(Err(format!(
                         "no decal shows on `{}`, a door's leaf: it moves with the door",
                         item.name

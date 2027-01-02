@@ -1130,6 +1130,19 @@ fn a_doors_leaf_receives_no_decal() {
         said(&m)
     );
     assert!(decals(&m.out).is_empty());
+    // A panel of the leaf moves with it too, though it says `static`.
+    let panel = leaf.replace(
+        "model: Some((path: \"models/wall\"))),",
+        "children: [(name: \"panel\", static: true, model: Some((path: \"models/wall\")))]),",
+    );
+    assert_ne!(panel, leaf);
+    let m = made(dir.path(), &format!("{panel}{mark}"));
+    assert!(
+        matches!(said(&m)[..], [p] if p.contains("`shut/panel`, a door's leaf")),
+        "{:?}",
+        said(&m)
+    );
+    assert!(decals(&m.out).is_empty());
     // With the wall behind it the mark goes on the wall, and says so.
     let m = made(dir.path(), &format!("{ROOM}{leaf}{mark}"));
     assert_eq!(said(&m), [""; 0]);

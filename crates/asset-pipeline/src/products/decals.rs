@@ -699,7 +699,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             .loose
             .first()
             .map(|&i| &input.resolved.items[i as usize]);
-        let leaf = loose.is_some_and(|i| i.tags.iter().any(|t| t.starts_with("leaf:")));
+        let leaf = loose.is_some_and(|i| input.resolved.of_a_leaf(i));
         match (cut.tris(), loose.map(|i| i.name.as_str())) {
             (0, Some(other)) if leaf => say(format!(
                 "the decal would lie on `{other}`, a door's leaf: a mark would stay where the \

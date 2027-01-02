@@ -149,11 +149,8 @@ pub struct Shown {
     pub loaded: bool,
     /// A stand-in (or the shut leaf) covered the doorway.
     pub covered: bool,
-    /// Models the renderer drew for the street, and for the room's cell.
-    pub models: u32,
-    pub room: u32,
-    /// Draws of the frame whose asset was not loaded.
-    pub not_loaded: u32,
+    /// The room's cell was drawn.
+    pub room_drawn: bool,
     /// The eye is in the room.
     pub indoors: bool,
 }
@@ -302,8 +299,6 @@ impl OldStreetGame {
             access: &trino_core::scene::NodeAccess::NONE,
         };
         let sets = code::surface_sets();
-        let street = r.stats().models;
-        let mut room = 0;
         for node in code::NODES {
             if node.model.is_none() {
                 continue;
@@ -317,17 +312,12 @@ impl OldStreetGame {
                 }
                 node.matrix = node.matrix.mul(&swing(node.model, amount));
             }
-            let in_room = Some(node.cell) == v.room;
-            let before = if in_room { r.stats().models } else { 0 };
             trino_core::scene::draw_nodes_surfaced(
                 r,
                 core::slice::from_ref(&node),
                 &node_view,
                 sets,
             );
-            if in_room {
-                room += r.stats().models - before;
-            }
         }
         // While the door waits for its room, the stand-in fills the doorway.
         let mut covered = false;
@@ -342,9 +332,7 @@ impl OldStreetGame {
             open: amount > 0.0,
             loaded: self.room_ready,
             covered,
-            models: r.stats().models - street,
-            room,
-            not_loaded: r.stats().not_loaded,
+            room_drawn: v.room.is_some_and(|c| visible & (1 << c) != 0),
             indoors: v.indoors(camera.eye),
         };
     }

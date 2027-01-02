@@ -61,10 +61,12 @@ impl Platform for Held<'_> {
         self.platform.group_blob(id)
     }
     fn load_group(&mut self, group: GroupId) -> LoadState {
+        // It loads all the while: the game is told late.
+        let state = self.platform.load_group(group);
         if self.held(group) {
             return LoadState::Loading { progress: 0 };
         }
-        self.platform.load_group(group)
+        state
     }
     fn unload_group(&mut self, group: GroupId) {
         self.platform.unload_group(group);
@@ -157,8 +159,8 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
     let evidence = root().join("target/evidence/old-street-walk");
     std::fs::create_dir_all(&evidence).unwrap();
     let mut wanted = vec!["street", "threshold", "room"];
-    let (mut deepest, mut opened, mut room_seen) = (0.0f32, false, 0);
-    let mut fewest = u32::MAX;
+    let (mut deepest, mut opened) = (0.0f32, false);
+    let (mut fewest, mut room_seen, mut street_only) = (u32::MAX, 0, 0);
     replay(&mut h, |h, frames, shown| {
         let game = h.game();
         let feet = game.sim.feet();
@@ -168,22 +170,29 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
             deepest = deepest.max(feet.x);
         }
         opened |= game.sim.door.amount() == 1.0;
-        if game.street_ready() {
-            // The street is drawn, with everything it asks for.
-            fewest = fewest.min(shown.models);
-            assert_eq!(shown.not_loaded, 0, "frame {frames}");
+        let (ready, deep_in) = (game.street_ready(), feet.x > 4.9);
+        let stats = h.stats();
+        if ready {
+            // The street is drawn, with everything it asks for; only the
+            // room's may be coming, behind the stand-in.
+            fewest = fewest.min(stats.models);
+            assert!(
+                (!shown.loaded && shown.room_drawn) || stats.not_loaded == 0,
+                "frame {frames}: {} draws not loaded, {shown:?}",
+                stats.not_loaded
+            );
             // Shut, and seen from the street, the room costs nothing.
             assert!(
-                shown.open || shown.indoors || shown.room == 0,
-                "frame {frames}: {} draws of the room behind a shut door",
-                shown.room
+                shown.open || shown.indoors || !shown.room_drawn,
+                "frame {frames}: the room drawn behind a shut door"
             );
-            room_seen = room_seen.max(shown.room);
+            room_seen += (shown.room_drawn && shown.loaded) as u32;
+            street_only += !shown.room_drawn as u32;
         }
         let here = match wanted.first() {
             Some(&"street") => game.street_ready() && frames > 30,
             Some(&"threshold") => opened && (feet.x - HINGE.x).abs() < 0.3,
-            Some(&"room") => feet.x > 4.9,
+            Some(&"room") => deep_in,
             _ => false,
         };
         if here {
@@ -196,12 +205,15 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
     assert!(wanted.is_empty(), "never reached {wanted:?}");
     assert!(opened, "the door never opened");
     assert!(deepest > 4.9, "never deep in the room: {deepest}");
-    println!("at least {fewest} street models a frame, up to {room_seen} of the room");
+    println!("at least {fewest} models a frame, the room in {room_seen}, not in {street_only}");
     assert!(
         fewest > 20 && fewest < u32::MAX,
         "a frame drew {fewest} models"
     );
-    assert!(room_seen > 5, "the room drew {room_seen} models");
+    assert!(
+        room_seen > 30 && street_only > 30,
+        "the room drawn in {room_seen} frames, culled in {street_only}"
+    );
     let game = h.game();
     assert_eq!(game.sim.door.amount(), 0.0);
     let feet = game.sim.feet();
@@ -224,7 +236,7 @@ fn a_room_that_loads_late_is_covered_and_the_walk_does_not_wait() {
     // Every frame is held to the recording's hashes: nothing waits on a load.
     replay(&mut h, |_, _, shown| {
         covered += shown.covered as u32;
-        room_after |= covered > 0 && shown.loaded && !shown.covered && shown.room > 0;
+        room_after |= covered > 0 && shown.loaded && !shown.covered && shown.room_drawn;
     });
     assert!(covered > 10, "the stand-in covered only {covered} frames");
     assert!(room_after, "the room never came");

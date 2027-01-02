@@ -670,6 +670,11 @@ impl<G: Game> Headless<G> {
         })
     }
 
+    /// The renderer's counters for the last drawn frame.
+    pub fn stats(&self) -> trino_core::FrameStats {
+        trino_core::Renderer::stats(&self.renderer)
+    }
+
     /// The last drawn frame (the main screen).
     pub fn frame(&self) -> Frame {
         let (w, h) = self.renderer.internal_size();

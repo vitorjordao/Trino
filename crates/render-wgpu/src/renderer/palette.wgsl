@@ -151,6 +151,8 @@ fn pal_turn_hue(c: vec3<f32>, turns: f32) -> vec3<f32> {
     return max(c * k + 0.57735026 * (c.brg - c.gbr) * s + vec3<f32>(along), vec3<f32>(0.0));
 }
 
+// --- parallax -----------------------------------------------------------
+
 // What the march reads heights from (`surface_common.wgsl`'s `surf_march`):
 // the triangle's surfaces, of which the two that weigh most here are read
 // along the ray and the third keeps what it has at the pixel.
@@ -336,6 +338,7 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
     p.world = world;
     p.self_shadow = 1.0;
     var place = pal_plane(world, n);
+    //#march
     if (u32(surf_params.head.w + 0.5) & SURF_PARALLAX) != 0u {
         let f = surf_frame(dpx, dpy, dx, dy, n);
         if f.ok && surf_fade(length(eye - world)) < 1.0 {
@@ -356,6 +359,7 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
             place += pal_plane(f.t * moved.x - f.b * moved.y, n);
         }
     }
+    //#end
     let at = mat3x2<f32>(p.uv, dx, dy);
 
     let t0 = pal_tap(e0, share.x, at, planar, mixed);

@@ -198,7 +198,11 @@ pub fn boot_precompile(renderer: &mut PcRenderer, default: PrecompileAtBoot) {
 pub enum PrecompileAtBoot {
     #[default]
     Background,
-    /// Before the first frame (a longer start, never a hitch).
+    /// Before the first frame (a longer start, no hitch later for what was
+    /// there to see). The parallax march's pipelines are built only once a
+    /// surface with one is seen (ADR 0122 §6): for none later either, call
+    /// `Renderer::surface` with the level's parallax surfaces at load, then
+    /// `precompile` with a blocking request.
     Blocking,
     /// Only what the game asks for (`Renderer::precompile`).
     Off,
@@ -631,14 +635,16 @@ pub fn art_density(assets_root: &std::path::Path, renderer: &mut PcRenderer) {
     }
 }
 
-/// The mesh a profile draws of a baked model: its console-graded twin on
-/// the console profiles (the consoles' bake grades its colors, issue #64),
-/// else the model as baked.
+/// The mesh a profile draws of a baked model: on a console profile the twin
+/// that console's bake differs by (its graded colors, issue #64; its relief
+/// strip, issue #368), else the model as baked.
 pub fn model_for(renderer: &PcRenderer, model: trino_asset_pipeline::LoadedModel) -> Vec<u8> {
-    match (renderer.profile(), model.graded) {
-        (SimProfile::N64 | SimProfile::N3ds, Some(graded)) => graded,
-        _ => model.tmdl,
-    }
+    let twin = match renderer.profile() {
+        SimProfile::N64 => model.graded,
+        SimProfile::N3ds => model.graded_3ds.or(model.graded),
+        _ => None,
+    };
+    twin.unwrap_or(model.tmdl)
 }
 
 /// Linear-interpolation resampler (load-time, dev quality).

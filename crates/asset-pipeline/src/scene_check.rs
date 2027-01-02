@@ -10,7 +10,7 @@ use trino_scene::level::real_file;
 use trino_scene::prefab::Prefab;
 use trino_scene::props::KindTypes;
 use trino_scene::{
-    Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
+    Entity, Library, MapsDef, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
 use crate::products::{MeshSource, SourceMeshes};
@@ -459,7 +459,6 @@ impl<'a> Checker<'a> {
             });
         };
         let mut project = |message: String| say(Level::Error, message);
-        lib.errors.iter().cloned().for_each(&mut project);
         // A project may have no manifest yet; one that doesn't load is an
         // error (every check below that needs it would pass unseen).
         let path = root.join("assets/manifest.toml");
@@ -472,6 +471,10 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        lib.errors.iter().cloned().for_each(&mut project);
+        relief_problems(root, lib, manifest.as_ref())
+            .into_iter()
+            .for_each(&mut project);
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
             model_map_problems(root, m)
@@ -921,6 +924,34 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// A `relief_mm` beside a normal map that no model's `relief_edges` reads
+/// (issue #368): it does nothing.
+fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> Vec<String> {
+    // A manifest that does not load says so itself, and then nobody knows
+    // which materials a strip reads.
+    let Some(manifest) = manifest else {
+        return Vec::new();
+    };
+    let read = |logical: &str| {
+        manifest.models.values().any(|d| {
+            let edges = d.relief_edges.as_ref();
+            edges.is_some_and(|r| {
+                Library::material_file(root, &r.material) == Library::material_file(root, logical)
+            })
+        })
+    };
+    lib.materials
+        .iter()
+        .filter(|(logical, def)| {
+            def.maps.as_ref().is_some_and(MapsDef::relief_beside_normal) && !read(logical)
+        })
+        .map(|(logical, _)| {
+            let file = Library::material_file(root, logical);
+            format!("{}: {}", file.display(), MapsDef::RELIEF_BESIDE_NORMAL)
+        })
+        .collect()
 }
 
 /// The shell of a house with an interior (issue #377, ADR 0133), checked in

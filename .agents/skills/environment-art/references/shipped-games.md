@@ -44,7 +44,7 @@ test, not facts about the games.
 
 | Idea | Where | In Trino |
 |---|---|---|
-| A plain mesh for the outline, the surface for the small relief | [44PT8XRZRGA, 10:46](https://youtu.be/44PT8XRZRGA?t=646) | Outline yes; normal maps and parallax on the PC and Web (ADR 0122) |
+| A plain mesh for the outline, the surface for the small relief | [44PT8XRZRGA, 10:46](https://youtu.be/44PT8XRZRGA?t=646) | Outline yes; normal maps and parallax on the PC and Web (ADR 0122), `relief_edges` where the edge is read (ADR 0124) |
 | Three grades of one roof: flat, tiles on the edge only, all modeled | [YfbHUKu8kGM, 12:43](https://youtu.be/YfbHUKu8kGM?t=763) | Far, edge, near |
 | Buildings go on 3 to 4 m under the ground, 6 to 8 m on hills | [4:41](https://youtu.be/YfbHUKu8kGM?t=281), [6:30](https://youtu.be/YfbHUKu8kGM?t=390) | `DEEP` in `cottage.py` |
 | Openings off the grid on purpose | [1:16](https://youtu.be/YfbHUKu8kGM?t=76) | Stage 2 |

@@ -91,6 +91,9 @@ pub struct BakedEntry {
     /// the N64 draws it (PC bakes only), or a model's console-graded twin (when it names a
     /// `grading` LUT): what the PC's console profiles draw (issue #64).
     pub graded: Option<String>,
+    /// A model's twin for the PC's 3DS profile, where its relief strip
+    /// (issue #368) is not the one the N64 profile draws.
+    pub graded_3ds: Option<String>,
     /// True if this bake changed the output bytes on disk.
     pub changed: bool,
     /// The groups whose bundles hold it (issue #56); empty = `boot`.
@@ -438,6 +441,7 @@ fn bake_in(
                 compressed: t.compressed,
                 ktx2: t.ktx2,
                 graded,
+                graded_3ds: None,
                 changed: changed || lit_changed || t.changed,
                 groups: Vec::new(),
                 follows: None,
@@ -521,6 +525,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -562,6 +567,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -602,6 +608,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -636,6 +643,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -672,6 +680,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -715,6 +724,7 @@ fn bake_in(
                             compressed: None,
                             ktx2: None,
                             graded: None,
+                            graded_3ds: None,
                             changed,
                             groups: Vec::new(),
                             follows: None,
@@ -761,6 +771,15 @@ fn bake_in(
             .unwrap_or_default();
         let inputs = || {
             let mut files = model_inputs(assets_root, platform, &decl.file)?;
+            if let (Some(edges), Some(source)) = (&decl.relief_edges, &decl.relief_source) {
+                files.extend(source.inputs(platform, &edges.material)?);
+                // The consoles' twins read the height as theirs.
+                if twin {
+                    for p in [Platform::N64, Platform::N3ds] {
+                        files.extend(source.inputs(p, &edges.material)?);
+                    }
+                }
+            }
             if let Some((by, file)) = lut {
                 files.extend(chain(assets_root, by, file)?);
             }
@@ -790,26 +809,42 @@ fn bake_in(
             let (blob, lod_error) = sources.bake(&manifest, name, &source, &model_opts)?;
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
-            // The consoles' vertex colors, for the PC's console profiles:
-            // graded (issue #64) and with a palette's mean colors (issue
-            // #367); the PC itself does both when it draws.
-            let graded = if twin && (decl.grading.is_some() || decl.palette.is_some()) {
-                let mut graded_opts = decl.options_for(platform, name);
-                graded_opts.grading = decl
-                    .grading
-                    .as_deref()
-                    .map(|g| manifest.lut_blob(assets_root, Platform::N64, g))
-                    .transpose()?;
-                graded_opts.palette = manifest
-                    .palette_bake(assets_root, Platform::N64, decl, &palettes)
-                    .map_err(|e| format!("`{logical}`: {e}"))?;
-                let (mesh, _) = sources.bake(&manifest, name, &source, &graded_opts)?;
-                let file = format!("{id:08x}.graded.model");
-                changed |= session.write(&file, &mesh)?;
-                Some(file)
-            } else {
-                None
-            };
+            // What the PC's console profiles draw instead: the consoles'
+            // graded colors (issue #64) and a palette's mean colors (issue
+            // #367), both of which the PC itself does when it draws, and
+            // their relief strip (issue #368), each console's where they
+            // differ.
+            let (mut graded, mut graded_3ds) = (None, None);
+            if twin {
+                let lut = match &decl.grading {
+                    Some(g) => Some(manifest.lut_blob(assets_root, Platform::N64, g)?),
+                    None => None,
+                };
+                let [n64, n3ds] = [Platform::N64, Platform::N3ds].map(|p| decl.relief_on(p));
+                // (A level is cut without the strip, whatever the console.)
+                let level = decl.generated.is_some();
+                let own_3ds = !level && n3ds != n64;
+                let mut cut = |strip, suffix: &str| -> Result<String, String> {
+                    let mut twin_opts = decl.options_for(platform, name);
+                    twin_opts.grading = lut.clone();
+                    twin_opts.relief = strip;
+                    twin_opts.palette = manifest
+                        .palette_bake(assets_root, Platform::N64, decl, &palettes)
+                        .map_err(|e| format!("`{logical}`: {e}"))?;
+                    let (mesh, _) = sources.bake(&manifest, name, &source, &twin_opts)?;
+                    let file = format!("{id:08x}.{suffix}.model");
+                    changed |= session.write(&file, &mesh)?;
+                    Ok(file)
+                };
+                let colored = lut.is_some() || decl.palette.is_some();
+                if colored || own_3ds || (!level && n64 != model_opts.relief) {
+                    graded = Some(cut(n64, "graded")?);
+                }
+                // (Never alone: a bundle tells the two apart by their order.)
+                if own_3ds {
+                    graded_3ds = Some(cut(n3ds, "3ds")?);
+                }
+            }
             let entry = BakedEntry {
                 logical: logical.clone(),
                 id,
@@ -821,6 +856,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded,
+                graded_3ds,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -914,6 +950,7 @@ fn bake_in(
                     compressed: t.compressed,
                     ktx2: t.ktx2,
                     graded: None,
+                    graded_3ds: None,
                     changed: sprite_changed || t.changed,
                     groups: Vec::new(),
                     follows: None,
@@ -930,6 +967,7 @@ fn bake_in(
                     compressed: None,
                     ktx2: None,
                     graded: None,
+                    graded_3ds: None,
                     changed: table_changed,
                     groups: Vec::new(),
                     follows: None,
@@ -973,6 +1011,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -1011,6 +1050,7 @@ fn bake_in(
                     compressed: None,
                     ktx2: None,
                     graded: None,
+                    graded_3ds: None,
                     changed,
                     groups: Vec::new(),
                     follows: None,
@@ -1048,6 +1088,7 @@ fn bake_in(
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -1087,6 +1128,7 @@ fn bake_in(
                     compressed: None,
                     ktx2: None,
                     graded: None,
+                    graded_3ds: None,
                     changed,
                     groups: Vec::new(),
                     follows: None,
@@ -1200,6 +1242,7 @@ fn bake_in(
                 e.compressed.as_ref(),
                 e.ktx2.as_ref(),
                 e.graded.as_ref(),
+                e.graded_3ds.as_ref(),
             ]
             .into_iter()
             .flatten()
@@ -1248,6 +1291,9 @@ fn bake_in(
         }
         if let Some(g) = &e.graded {
             index.push_str(&format!("graded = \"{g}\"\n"));
+        }
+        if let Some(g) = &e.graded_3ds {
+            index.push_str(&format!("graded_3ds = \"{g}\"\n"));
         }
         if !e.groups.is_empty() {
             let names: Vec<String> = e.groups.iter().map(|g| format!("\"{g}\"")).collect();
@@ -1329,6 +1375,8 @@ fn write_bundles(
                 (K::SpriteBc, e.compressed.as_ref()),
                 (K::SpriteKtx2, e.ktx2.as_ref()),
                 (K::ModelGraded, e.graded.as_ref()),
+                // The 3DS profile's: the second of the kind.
+                (K::ModelGraded, e.graded_3ds.as_ref()),
             ];
             for (kind, file) in variants {
                 if let Some(f) = file {
@@ -1532,6 +1580,7 @@ fn blob_entry(logical: String, file: String, format: &str, changed: bool) -> Bak
         compressed: None,
         ktx2: None,
         graded: None,
+        graded_3ds: None,
         changed,
         groups: Vec::new(),
         follows: None,

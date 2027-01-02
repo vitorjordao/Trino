@@ -83,6 +83,17 @@ renderer restored; `TRINO_STEP:quality bench low=… pick=… elapsed_ms=…`), 
 (`TRINO_SE_HASH` must equal `solid_eleven::selftest::EXPECTED_HASH`), then the golden
 frames `showcase`, `castle64_hub`, `texture_formats`, `draw_2d` at 640×480, single-sampled.
 
+**The WebGPU run takes two browsers at once.** SwiftShader compiles the linear light's
+pipelines for minutes, one at a time (in CI: 540 s of an 876 s run), so `run.mjs` opens
+`?selftest&part=linear` (`BlendWarm`, then the linear blend's and the lamps' frames, which
+must build nothing: `built_ahead`) beside `?selftest&part=main` (every other step). Both
+must pass; together they run 485 s in CI. The main page's log is `console.log`, the other's
+`console-linear.log`, and the run prints both times. A new step goes in the main page unless
+it only probes what the warm-up builds; a new pipeline family the warm-up asks for grows
+the linear page (300 s in CI, so about 200 s of room under the main one). Without `part`,
+`?selftest` runs everything in one page (the other browsers, WebGL2, a browser by hand).
+The harness also times its own checks after the self-test as `harness ...` steps.
+
 The harness then reloads (`localStorage` save still there), clicks (audio `running`) and
 presses keys (`__trino.info.input` shows them). Runs: `chromium-webgl2`,
 `chromium-webgl2-noblocks` (every compressed texture extension hidden, #309: the self-test and

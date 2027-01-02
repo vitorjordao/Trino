@@ -52,7 +52,7 @@ pub(super) const PALETTE_WGSL: &str = concat!(
 );
 
 /// What fills a pixel of these modules.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Fill {
     /// A surface's maps (`surface.wgsl`).
     Maps,
@@ -72,16 +72,6 @@ impl Fill {
             Fill::Maps => WGSL.to_string(),
             Fill::Ground => ground_wgsl(),
             Fill::Palette => PALETTE_WGSL.to_string(),
-        }
-    }
-
-    /// What opens each block of the march in its code: a condition on the
-    /// surface's parallax, and in `surface.wgsl` the tilt read along a march
-    /// too.
-    fn march_gates(self) -> &'static [&'static str] {
-        match self {
-            Fill::Maps | Fill::Ground => &["SURF_PARALLAX) != 0u {", "if faded < 1.0 && "],
-            Fill::Palette => &["SURF_PARALLAX) != 0u {"],
         }
     }
 
@@ -164,29 +154,49 @@ pub(super) fn ground_wgsl() -> String {
     )
 }
 
-/// `source` without the march: the block of each of `fill`'s gates is cut, so
-/// no entry reaches a function of it. What the blocks would have set stays as
-/// declared (a surface read where the pixel is).
-fn without_march(mut source: String, fill: Fill) -> String {
-    for &gate in fill.march_gates() {
-        let mut cuts = 0;
-        while let Some(at) = source.find(gate) {
-            let start = source[..at].rfind('\n').map_or(0, |i| i + 1);
-            assert!(source[start..].trim_start().starts_with("if"), "{gate}");
-            let open = at + source[at..].find('{').expect("a block");
-            let mut deep = 0;
-            let close = source[open..]
-                .find(|c| {
-                    deep += i32::from(c == '{') - i32::from(c == '}');
-                    deep == 0
-                })
-                .expect("the block's end");
-            source.replace_range(start..open + close + 1, "");
-            cuts += 1;
+/// What counts a CPU path's surface pipeline among the pass's switches: one
+/// number per (`fill`, `rung`, `relief`, `slot`), from [`TRI_KEYS`] up.
+pub(super) fn tri_key(fill: Fill, rung: usize, relief: Relief, slot: usize) -> u8 {
+    let kind = 6 * fill as usize + 3 * rung + relief as usize;
+    // (The largest is `TRI_KEYS + 5 * 17 + 4`.)
+    TRI_KEYS + (5 * kind + slot) as u8
+}
+
+/// Past every other pipeline's number in the scene's passes.
+const TRI_KEYS: u8 = 100;
+
+/// `source` without the march: the lines between each `//#march` and its
+/// `//#end` (each alone on its line, any number of blocks) are cut, so no
+/// entry reaches a function of it. What they would have set stays as declared
+/// (a surface read where the pixel is), so only code that is dead without a
+/// parallax goes between them.
+fn without_march(source: String) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut inside = false;
+    for line in source.lines() {
+        match line.trim() {
+            "//#march" => {
+                assert!(!inside, "a //#march inside another");
+                inside = true;
+            }
+            "//#end" => {
+                assert!(inside, "an //#end without its //#march");
+                inside = false;
+            }
+            code => {
+                assert!(
+                    !code.contains("//#"),
+                    "not a marker alone on its line: {code}"
+                );
+                if !inside {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
         }
-        assert!(cuts > 0, "no {gate}");
     }
-    source
+    assert!(!inside, "a //#march without its //#end");
+    out
 }
 
 /// The entries that write depth: those that write it at all.
@@ -807,14 +817,14 @@ pub(crate) struct SurfaceSource {
     linear: Option<[[wgpu::PipelineLayout; 2]; 2]>,
 }
 
-/// The CPU path's module and the GPU path's. `marches`: a parallax's, which
-/// has the march and the entries that write depth.
+/// The CPU path's module and the GPU path's. Only a parallax's `relief` has
+/// the march and the entries that write depth.
 fn surface_wgsl(
     webgl2: bool,
     linear: Option<(Terms, bool)>,
     blend: bool,
     fill: Fill,
-    marches: bool,
+    relief: Relief,
 ) -> [String; 2] {
     let sources = match linear {
         None => [tri_base_wgsl(webgl2, fill), mesh_base_wgsl(fill)],
@@ -828,8 +838,8 @@ fn surface_wgsl(
     } else {
         sources
     };
-    if !marches {
-        return sources.map(|s| without_march(s, fill));
+    if !relief.marches() {
+        return sources.map(without_march);
     }
     // (After the twin: the depth entries return what the entries do.)
     let [tri, mesh] = sources;
@@ -890,7 +900,7 @@ impl SurfaceSource {
         fill: Fill,
         relief: Relief,
     ) -> [wgpu::ShaderModule; 2] {
-        let [tri, mesh] = surface_wgsl(self.webgl2, linear, blend, fill, relief.marches());
+        let [tri, mesh] = surface_wgsl(self.webgl2, linear, blend, fill, relief);
         [
             module(device, "surface_tri.wgsl", tri),
             module(device, "surface_mesh.wgsl", mesh),
@@ -1094,7 +1104,7 @@ mod tests {
         let flat: Vec<_> = all
             .iter()
             .map(|(name, s, fill)| {
-                let flat = without_march(s.clone(), *fill);
+                let flat = without_march(s.clone());
                 (format!("{name}, no march"), flat, *fill)
             })
             .collect();
@@ -1156,40 +1166,64 @@ mod tests {
             .collect()
     }
 
+    /// The march's functions in `fill`'s modules: all of the parallax's parts
+    /// of `surface_common.wgsl` and of the fill's own file.
+    fn march_functions(fill: Fill) -> Vec<&'static str> {
+        let part = |source: &'static str| {
+            source
+                .split_once("// --- parallax ---")
+                .expect("its header")
+                .1
+        };
+        let (own, end) = match fill {
+            Fill::Maps | Fill::Ground => (include_str!("surface.wgsl"), "fn surf_pixel("),
+            Fill::Palette => (include_str!("palette.wgsl"), "fn pal_turn("),
+        };
+        let own = part(own).split_once(end).expect("what follows it").0;
+        let parts = [part(include_str!("surface_common.wgsl")), own];
+        let named = |l: &'static str| Some(l.strip_prefix("fn ")?.split_once('(')?.0);
+        parts
+            .into_iter()
+            .flat_map(str::lines)
+            .filter_map(named)
+            .collect()
+    }
+
     /// What a surface doesn't use is not in its shader: a module without a
     /// parallax links no function of the march and writes no depth.
     #[test]
     fn a_surface_without_parallax_links_no_march() {
-        const MARCH: [&str; 5] = [
-            "surf_parallax",
-            "surf_march",
-            "surf_self_shadow",
-            "surf_fade",
-            "surf_depth",
-        ];
-        for webgl2 in [false, true] {
-            for (linear, blend) in tiers().into_iter().flat_map(|t| [(t, false), (t, true)]) {
-                for fill in Fill::ALL {
-                    // A palette's march reads heights of its own.
-                    let (pixel, heights) = match fill {
-                        Fill::Maps | Fill::Ground => ("surf_pixel", "surf_heights"),
-                        Fill::Palette => ("pal_pixel", "pal_heights"),
-                    };
+        for fill in Fill::ALL {
+            let march = march_functions(fill);
+            let (pixel, heights) = match fill {
+                Fill::Maps | Fill::Ground => ("surf_pixel", "surf_heights"),
+                Fill::Palette => ("pal_pixel", "pal_heights"),
+            };
+            for name in [heights, "surf_height_at", "surf_march", "surf_depth"] {
+                assert!(march.contains(&name), "{fill:?}: {march:?}");
+            }
+            for webgl2 in [false, true] {
+                for (linear, blend) in tiers().into_iter().flat_map(|t| [(t, false), (t, true)]) {
                     let what = format!("{fill:?} {linear:?} {blend}");
-                    let march = || MARCH.into_iter().chain([heights, "surf_height_at"]);
-                    for source in surface_wgsl(webgl2, linear, blend, fill, false) {
+                    for source in surface_wgsl(webgl2, linear, blend, fill, Relief::Flat) {
                         let there = linked(&source);
-                        let has = |n: &str| there.iter().any(|f| f == n);
-                        assert!(has(pixel), "{what}: {there:?}");
-                        let found: Vec<_> = march().filter(|n| has(n)).collect();
+                        assert!(there.iter().any(|f| f == pixel), "{what}: {there:?}");
+                        let found: Vec<_> = there
+                            .iter()
+                            .filter(|f| march.contains(&f.as_str()))
+                            .collect();
                         assert!(found.is_empty(), "{what}: {found:?}");
                     }
                     // (The names above are the march's: a parallax links them.)
-                    for source in surface_wgsl(webgl2, linear, blend, fill, true) {
-                        let there = linked(&source);
-                        let has = |n: &str| there.iter().any(|f| f == n);
-                        for f in march() {
-                            assert!(has(f), "{what}: no {f}");
+                    for relief in [Relief::March, Relief::Depth] {
+                        for source in surface_wgsl(webgl2, linear, blend, fill, relief) {
+                            let there = linked(&source);
+                            for name in &march {
+                                let has = there.iter().any(|f| f == name);
+                                // (The depth's is the depth entries' alone.)
+                                let wanted = *name != "surf_depth" || relief == Relief::Depth;
+                                assert!(has || !wanted, "{what}: no {name}");
+                            }
                         }
                     }
                 }
@@ -1211,8 +1245,11 @@ mod tests {
         ];
         for webgl2 in [false, true] {
             for (linear, blend) in tiers().into_iter().flat_map(|t| [(t, false), (t, true)]) {
-                for (fill, marches) in Fill::ALL.into_iter().flat_map(|f| [(f, false), (f, true)]) {
-                    for source in surface_wgsl(webgl2, linear, blend, fill, marches) {
+                for (fill, relief) in Fill::ALL
+                    .into_iter()
+                    .flat_map(|f| Relief::ALL.map(|r| (f, r)))
+                {
+                    for source in surface_wgsl(webgl2, linear, blend, fill, relief) {
                         let there = linked(&source);
                         for name in GROUND {
                             let has = there.iter().any(|f| f == name);
@@ -1223,6 +1260,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_cpu_paths_surface_pipelines_have_a_number_each() {
+        let mut seen = std::collections::BTreeSet::new();
+        for fill in Fill::ALL {
+            for rung in 0..2 {
+                for relief in Relief::ALL {
+                    for slot in 0..5 {
+                        let key = tri_key(fill, rung, relief, slot);
+                        assert!(
+                            key >= TRI_KEYS && seen.insert(key),
+                            "{fill:?} {relief:?} {key}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(seen.len(), Fill::ALL.len() * 2 * Relief::ALL.len() * 5);
     }
 
     #[test]

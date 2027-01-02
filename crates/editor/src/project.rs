@@ -120,11 +120,16 @@ pub struct ModelAsset {
     pub ao: Option<pipeline::AoBake>,
     /// Manifest `lods` (the levels of detail the bake makes of it).
     pub lods: Option<pipeline::simplify::LodGenDecl>,
+    /// Manifest `relief_edges`, and the triangles of its strip (issue #368).
+    pub relief: Option<pipeline::relief::ReliefEdgesDecl>,
+    pub relief_triangles: usize,
     /// The LUT the consoles' bake grades its colors through (the manifest's
     /// `grading`, issue #64), and that graded twin: what the Game view's
     /// console profiles draw.
     pub grading: Option<String>,
     pub graded: Option<Vec<u8>>,
+    /// The 3DS profile's, where its relief strip is not the N64's.
+    pub graded_3ds: Option<Vec<u8>>,
     /// The sprite each submesh samples unless a material says otherwise (one
     /// entry for a model without submeshes): what the bake stored.
     pub slot_textures: Vec<Option<String>>,
@@ -136,13 +141,15 @@ pub struct ModelAsset {
 }
 
 impl ModelAsset {
-    /// The mesh `r`'s profile draws: the console-graded twin on the
-    /// console profiles, else the model as baked.
+    /// The mesh `r`'s profile draws: that console's twin where its bake
+    /// differs (graded colors, relief strip), else the model as baked.
     pub fn tmdl_for(&self, r: &PcRenderer) -> Vec<u8> {
-        match (r.profile(), &self.graded) {
-            (SimProfile::N64 | SimProfile::N3ds, Some(g)) => g.clone(),
-            _ => self.tmdl.to_vec(),
-        }
+        let twin = match r.profile() {
+            SimProfile::N64 => self.graded.as_ref(),
+            SimProfile::N3ds => self.graded_3ds.as_ref().or(self.graded.as_ref()),
+            _ => None,
+        };
+        twin.map_or_else(|| self.tmdl.to_vec(), Clone::clone)
     }
 
     pub fn is_proxy(&self) -> bool {
@@ -420,6 +427,7 @@ impl Project {
             let opts = decl.map(|d| d.options()).unwrap_or_default();
             let ao = opts.ao.clone();
             let asked = decl.and_then(|d| d.lods.clone());
+            let relief = decl.and_then(|d| d.relief_edges.clone());
             let grading = decl.and_then(|d| d.grading.clone());
             let src_path = self.resolve_source(&source);
             let proxy = if source.ends_with(".prim.ron") {
@@ -464,6 +472,14 @@ impl Project {
                         .collect()
                 }
             };
+            // What the strip added: the master's own triangles are without.
+            let relief_triangles = match (&opts.relief, &src_path) {
+                (Some(_), Some(p)) => pipeline::model::load_mesh_with(p, &opts)
+                    .map_or(0, |plain| {
+                        (mesh.index_count / 3).saturating_sub(plain.indices.len() / 3)
+                    }),
+                _ => 0,
+            };
             let sprite = |id: trino_core::SpriteId| {
                 let mut all = self.sprites.values();
                 all.find(|s| s.id == id.0).map(|s| s.logical.clone())
@@ -501,9 +517,12 @@ impl Project {
                 proxy,
                 ao,
                 lods: asked,
+                relief,
+                relief_triangles,
                 grading,
                 slot_textures,
                 graded: m.graded,
+                graded_3ds: m.graded_3ds,
                 root_motion: opts.root_motion,
                 events: opts.events,
                 thumb: None,
@@ -820,6 +839,19 @@ impl Project {
         let value = ao.map(|a| a.to_toml());
         self.edit_manifest(&[("models", name)], |t| {
             edit::set_model_ao(t, name, value.as_deref())
+        })
+    }
+
+    /// Cut and move a strip along a model's sharp edges (`Some`) or stop
+    /// (`None`): its manifest `relief_edges` line (live: the watcher rebakes).
+    pub fn set_model_relief_edges(
+        &self,
+        name: &str,
+        edges: Option<&pipeline::relief::ReliefEdgesDecl>,
+    ) -> Result<(), String> {
+        let value = edges.map(|e| e.to_toml());
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_relief_edges(t, name, value.as_deref())
         })
     }
 

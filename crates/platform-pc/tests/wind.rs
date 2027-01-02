@@ -503,6 +503,28 @@ fn bend(r: &mut PcRenderer, cascades: u8) {
         .count();
     assert!(moved > 400, "the shadows moved: {moved}");
     let shot = shadowed(Some(WIND), ShadowCast::Mesh);
+    // The wind comes over kept maps, with nothing else drawn between: the
+    // picture is the one of maps drawn anew. (The second frame is for the
+    // far map, which waits its turn.)
+    for _ in 0..2 {
+        draw(r, shadowed(None, ShadowCast::Mesh));
+    }
+    draw(r, shot);
+    let kept = draw(r, shot);
+    draw(r, shadowed(Some(WIND), ShadowCast::None));
+    draw(r, shot);
+    let fresh = draw(r, shot);
+    let stale = kept
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(fresh.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 8))
+        .count();
+    assert!(
+        stale <= 40,
+        "{cascades} maps: {stale} pixels of a still shadow"
+    );
     let diff = tnl_oracle::compare(r, |r| draw(r, shot)).expect("the GPU path");
     let (dw, dh, side) = diff.side_by_side();
     save(&format!("shadows_gpu_cpu_{cascades}.png"), dw, dh, &side);

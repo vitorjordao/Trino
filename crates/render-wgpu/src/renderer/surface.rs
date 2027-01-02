@@ -156,8 +156,8 @@ pub(super) fn ground_wgsl() -> String {
 /// What counts a CPU path's surface pipeline among the pass's switches: one
 /// number per (`fill`, `rung`, `relief`, `slot`), from [`TRI_KEYS`] up.
 pub(super) fn tri_key(fill: Fill, rung: usize, relief: Relief, slot: usize) -> u8 {
-    let kind = 6 * fill as usize + 3 * rung + relief as usize;
-    // (The largest is `TRI_KEYS + 5 * 17 + 4`.)
+    let kind = (2 * fill as usize + rung) * Relief::COUNT + relief as usize;
+    // (The largest is `TRI_KEYS + 5 * 23 + 4`.)
     TRI_KEYS + (5 * kind + slot) as u8
 }
 
@@ -725,14 +725,30 @@ pub(crate) enum Relief {
     March,
     /// Marched, and writing the depth of what it shows (`write_depth`).
     Depth,
+    /// Marched, of a surface with no layers and no shadow of its own: its
+    /// shader has neither. The picture is the march's; the module needs
+    /// fewer registers, so the GPU runs more of its pixels at once (ADR
+    /// 0122 §12). Maps alone ([`Fill::Maps`]).
+    Plain,
 }
 
 impl Relief {
-    pub(crate) const ALL: [Relief; 3] = [Relief::Flat, Relief::March, Relief::Depth];
+    pub(crate) const ALL: [Relief; 4] = [Relief::Flat, Relief::March, Relief::Depth, Relief::Plain];
+    pub(crate) const COUNT: usize = Self::ALL.len();
 
     /// Whether its module has the march.
     fn marches(self) -> bool {
         self != Relief::Flat
+    }
+
+    /// Which of a fill's modules it takes: the flat one, the march's (the
+    /// depth entries are in it) or the plain march's.
+    fn module(self) -> usize {
+        match self {
+            Relief::Flat => 0,
+            Relief::March | Relief::Depth => 1,
+            Relief::Plain => 2,
+        }
     }
 }
 
@@ -740,7 +756,9 @@ impl Relief {
 const TIERS: usize = 1 + Maps::ALL.len() * Terms::COUNT;
 
 impl Variant {
-    pub(crate) const COUNT: usize = TIERS * 24 * Fill::ALL.len();
+    const PER_FILL: usize = Relief::COUNT * 8;
+    const PER_TIER: usize = Self::PER_FILL * Fill::ALL.len();
+    pub(crate) const COUNT: usize = TIERS * Self::PER_TIER;
 
     fn tier(linear: Option<(Terms, Maps)>) -> usize {
         match linear {
@@ -750,8 +768,8 @@ impl Variant {
     }
 
     pub(crate) fn slot(self) -> usize {
-        Self::tier(self.linear) * 72
-            + self.fill as usize * 24
+        Self::tier(self.linear) * Self::PER_TIER
+            + self.fill as usize * Self::PER_FILL
             + self.relief as usize * 8
             + self.blend as usize * 4
             + self.hdr as usize * 2
@@ -761,15 +779,15 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            fill: Fill::ALL[(i / 24) % 3],
-            linear: (i / 72).checked_sub(1).map(|t| {
+            fill: Fill::ALL[(i / Self::PER_FILL) % Fill::ALL.len()],
+            linear: (i / Self::PER_TIER).checked_sub(1).map(|t| {
                 let sets = Maps::ALL.len();
                 (Terms::ALL[t / sets], Maps::ALL[t % sets])
             }),
             blend: i & 4 != 0,
             hdr: i & 2 != 0,
             ms: i & 1 != 0,
-            relief: Relief::ALL[(i / 8) % 3],
+            relief: Relief::ALL[(i / 8) % Relief::COUNT],
         })
     }
 
@@ -853,7 +871,10 @@ fn surface_wgsl(
         return sources.map(without_march);
     }
     // (After the twin: the depth entries return what the entries do.)
-    let [tri, mesh] = sources;
+    let [tri, mesh] = match relief {
+        Relief::Plain if fill != Fill::Palette => sources.map(|s| plain_march(&s)),
+        _ => sources,
+    };
     // Under a march, a mesh's vertex says how much of the depth is left to it
     // (`gpu_tnl::MARCH_MARK`); the CPU path's triangles carry it in the same
     // alpha already.
@@ -872,6 +893,19 @@ fn surface_wgsl(
         ],
         Some(_) => [tri, mesh].map(|s| with_depth(s, &["fs_linear", "fs_linear_cut"])),
     }
+}
+
+/// `source` with the march of a surface that has no layers and no shadow of
+/// its own ([`Relief::Plain`]): both are dead at run time for it, and cut so
+/// that the driver holds no registers for them.
+fn plain_march(source: &str) -> String {
+    let heights = patched(
+        source,
+        "surf_height_at",
+        &[("if !h.layered {", "if true {")],
+    );
+    let shadow = "if (maps & SURF_SHADOW) != 0u && sun_long > 1e-8 {";
+    patched(&heights, "surf_parallax", &[(shadow, "if false {")])
 }
 
 /// `groups`: the globals', the textures' and the lights' layouts.
@@ -1010,9 +1044,9 @@ impl SurfaceSource {
     }
 }
 
-/// The two T&L paths' modules of one tier, by [`Fill`], then without or with
-/// the march.
-type TierModules = [[Option<[wgpu::ShaderModule; 2]>; 2]; Fill::ALL.len()];
+/// The two T&L paths' modules of one tier, by [`Fill`], then by
+/// [`Relief::module`].
+type TierModules = [[Option<[wgpu::ShaderModule; 2]>; 3]; Fill::ALL.len()];
 
 /// What the renderer keeps to draw surfaces, from the first one on.
 pub(super) struct SurfaceGpu {
@@ -1022,7 +1056,7 @@ pub(super) struct SurfaceGpu {
     pub pal_bgl: wgpu::BindGroupLayout,
     source: SurfaceSource,
     /// By tier, then plain or returning linear color, then [`Fill`], then
-    /// without or with the march.
+    /// [`Relief::module`].
     shaders: [[TierModules; 2]; TIERS],
     pipes: [Option<SurfacePipes>; Variant::COUNT],
 }
@@ -1070,7 +1104,7 @@ impl SurfaceGpu {
             return;
         }
         let slot = &mut self.shaders[Variant::tier(v.linear)][v.blend as usize];
-        let shaders = slot[v.fill as usize][v.relief.marches() as usize].get_or_insert_with(|| {
+        let shaders = slot[v.fill as usize][v.relief.module()].get_or_insert_with(|| {
             let source = &self.source;
             source.shaders(device, v.linear, v.blend, v.fill, v.relief)
         });
@@ -1134,7 +1168,14 @@ mod tests {
                 (format!("{name}, no march"), flat, *fill)
             })
             .collect();
+        // The plain march: maps alone take it.
+        let plain: Vec<_> = all
+            .iter()
+            .filter(|(_, _, fill)| *fill == Fill::Maps)
+            .map(|(name, s, fill)| (format!("{name}, plain march"), plain_march(s), *fill))
+            .collect();
         all.extend(flat);
+        all.extend(plain);
         all.into_iter().map(|(name, s, _)| (name, s)).collect()
     }
 
@@ -1244,7 +1285,7 @@ mod tests {
                         assert!(found.is_empty(), "{what}: {found:?}");
                     }
                     // (The names above are the march's: a parallax links them.)
-                    for relief in [Relief::March, Relief::Depth] {
+                    for relief in [Relief::March, Relief::Depth, Relief::Plain] {
                         for source in surface_wgsl(webgl2, linear, blend, fill, relief) {
                             let there = linked(&source);
                             for name in &march {
@@ -1308,6 +1349,24 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), Fill::ALL.len() * 2 * Relief::ALL.len() * 5);
+    }
+
+    /// Two reliefs share a compiled module only where their sources are one.
+    #[test]
+    fn reliefs_of_one_module_are_of_one_source() {
+        let terms = Some((Terms::ALL[0], Maps::ALL[0]));
+        for fill in Fill::ALL {
+            for linear in [None, terms] {
+                let sources = Relief::ALL.map(|r| surface_wgsl(false, linear, false, fill, r));
+                for (a, of_a) in Relief::ALL.iter().zip(&sources) {
+                    for (b, of_b) in Relief::ALL.iter().zip(&sources) {
+                        if a.module() == b.module() {
+                            assert!(of_a == of_b, "{fill:?} {linear:?}: {a:?} and {b:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

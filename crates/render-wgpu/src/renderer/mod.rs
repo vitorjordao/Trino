@@ -1241,6 +1241,9 @@ pub struct PcRenderer {
     gpu_zones_tried: bool,
     /// Opaque draws from near to far (`set_opaque_bands`).
     opaque_bands: bool,
+    /// A march past its fade is left out (`set_march_cut`).
+    march_cut: bool,
+    plain_march: bool,
     host_frame_us: Option<u32>,
     last_gpu_us: u32,
     /// Bilinear 3D textures' sampler with the quality's anisotropy (`None`
@@ -1789,6 +1792,9 @@ fn liquid_of(liquids: &[trino_core::Liquid], slot: u16) -> Option<&trino_core::L
 struct SurfaceEntry {
     set: trino_core::Surface,
     layers: u16,
+    /// Its march may take the plain module ([`surface::Relief::Plain`]);
+    /// `false` by [`PcRenderer::set_plain_march`] alone.
+    plain: bool,
 }
 
 /// The surface slot `slot` names, when it names one.
@@ -1882,7 +1888,9 @@ fn palette_draw(
 /// Whether the surface slot `slot` names writes the depth its parallax
 /// shows (it takes the depth pipelines).
 fn writes_depth(surfaces: &[SurfaceEntry], slot: u16) -> bool {
-    relief_of(surfaces, slot) == surface::Relief::Depth
+    surface_of(surfaces, slot)
+        .and_then(|s| s.set.parallax)
+        .is_some_and(|p| p.depth_mm > 0 && p.writes_depth())
 }
 
 /// The id a palette draw's key marches by: its material's `surface` where
@@ -1894,11 +1902,24 @@ fn march_of(surfaces: &[SurfaceEntry], surface: Option<SurfaceDraw>) -> u16 {
 }
 
 /// How the pipelines of surface slot `slot` read its height: a surface
-/// without a parallax has none of the march in its shader.
-fn relief_of(surfaces: &[SurfaceEntry], slot: u16) -> surface::Relief {
+/// without a parallax has none of the march in its shader, and one with no
+/// layers and no shadow of its own has neither in its march.
+fn relief_of(
+    surfaces: &[SurfaceEntry],
+    layer_sets: &[trino_core::SurfaceLayers],
+    slot: u16,
+) -> surface::Relief {
     use surface::Relief;
-    match surface_of(surfaces, slot).and_then(|s| s.set.parallax) {
+    let Some(entry) = surface_of(surfaces, slot) else {
+        return Relief::Flat;
+    };
+    // (The layers its uniform would say: `SurfUniform`.)
+    let layered = || layer_set(layer_sets, entry.layers).is_some();
+    match entry.set.parallax {
         Some(p) if p.depth_mm > 0 && p.writes_depth() => Relief::Depth,
+        Some(p) if p.depth_mm > 0 && entry.plain && !p.casts_shadow() && !layered() => {
+            Relief::Plain
+        }
         Some(p) if p.depth_mm > 0 => Relief::March,
         _ => Relief::Flat,
     }
@@ -1925,7 +1946,12 @@ fn kind_of(
         false if ground() => Fill::Ground,
         false => Fill::Maps,
     };
-    (fill, relief_of(surfaces, slot))
+    // (A palette marches its own heights: its module has no plain form.)
+    let relief = match relief_of(surfaces, layer_sets, slot) {
+        surface::Relief::Plain if fill != Fill::Maps => surface::Relief::March,
+        relief => relief,
+    };
+    (fill, relief)
 }
 
 /// A draw's surface, where it shades with one.
@@ -3976,6 +4002,8 @@ impl PcRenderer {
             gpu_zones: None,
             gpu_zones_tried: false,
             opaque_bands: true,
+            march_cut: true,
+            plain_march: true,
             host_frame_us: None,
             last_gpu_us: 0,
             tex3d_aniso: None,
@@ -4502,9 +4530,9 @@ impl PcRenderer {
     /// [`surface::Relief`]: the flat maps' always, a palette's flat ones once
     /// a palette is loaded, the others once a surface takes them. (A depth
     /// surface takes the march's too, while its own are on their way.)
-    fn surfaces_seen(&self) -> [[bool; 3]; 3] {
+    fn surfaces_seen(&self) -> [[bool; surface::Relief::COUNT]; 3] {
         use surface::{Fill, Relief};
-        let mut seen = [[false; 3]; 3];
+        let mut seen = [[false; Relief::COUNT]; 3];
         seen[Fill::Maps as usize][Relief::Flat as usize] = true;
         seen[Fill::Palette as usize][Relief::Flat as usize] = !self.palettes.is_empty();
         for (i, s) in self.surfaces.iter().enumerate() {
@@ -4515,8 +4543,11 @@ impl PcRenderer {
             of[Relief::Flat as usize] = true;
             match relief {
                 Relief::Flat => {}
-                Relief::March => of[Relief::March as usize] = true,
-                Relief::Depth => *of = [true; 3],
+                Relief::March | Relief::Plain => of[relief as usize] = true,
+                Relief::Depth => {
+                    of[Relief::March as usize] = true;
+                    of[Relief::Depth as usize] = true;
+                }
             }
         }
         seen
@@ -5666,7 +5697,7 @@ impl PcRenderer {
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
         use surface::{Fill, Relief};
         // By fill, by tier (base, linear) and by relief.
-        let mut needed = [[[false; 3]; 2]; 3];
+        let mut needed = [[[false; Relief::COUNT]; 2]; 3];
         let kind = |t: TexKey| {
             let palette = t.palette != 0;
             kind_of(&self.surfaces, &self.layer_sets, t.layers, palette)
@@ -5724,15 +5755,21 @@ impl PcRenderer {
                     needed[depth] = false;
                     needed[next as usize] = true;
                 }
-                let march = Relief::March as usize;
-                if needed[march] && next == Relief::Flat {
-                    needed[march] = false;
-                    needed[Relief::Flat as usize] = true;
+                for march in [Relief::March, Relief::Plain] {
+                    let waits = blocking || !flat || !coming(march);
+                    if needed[march as usize] && !waits {
+                        needed[march as usize] = false;
+                        needed[Relief::Flat as usize] = true;
+                    }
                 }
             }
         }
-        for i in 0..18 {
-            let (fill, tier, relief) = (i / 6, i / 3 % 2, i % 3);
+        for i in 0..6 * Relief::COUNT {
+            let (fill, tier, relief) = (
+                i / (2 * Relief::COUNT),
+                i / Relief::COUNT % 2,
+                i % Relief::COUNT,
+            );
             if !needed[fill][tier][relief] {
                 continue;
             }
@@ -6275,6 +6312,41 @@ impl PcRenderer {
     /// alone, as before ADR 0090, and not from near to far.
     pub fn set_opaque_bands(&mut self, on: bool) {
         self.opaque_bands = on;
+    }
+
+    /// **Test hook:** `false`: a surface with no layers and no shadow of its
+    /// own marches with the whole march's module, which draws the same.
+    pub fn set_plain_march(&mut self, on: bool) {
+        self.plain_march = on;
+        for s in &mut self.surfaces {
+            s.plain = on;
+        }
+    }
+
+    /// **Test hook:** `false`: a marched surface takes its marched
+    /// pipeline however far it is.
+    pub fn set_march_cut(&mut self, on: bool) {
+        self.march_cut = on;
+    }
+
+    /// **Test hook:** the GPU path's draw calls of this frame that left
+    /// their march out, being past its fade.
+    pub fn marches_cut(&self) -> u32 {
+        self.gpu.as_ref().map_or(0, |g| g.marches_cut)
+    }
+
+    /// The distance from the eye past which the march of a draw reading
+    /// `texture` does nothing (ADR 0122): infinite where there is no march,
+    /// and for a surface that writes depth, which keeps its pipeline.
+    fn march_end(&self, texture: Option<TexKey>) -> f32 {
+        texture
+            .filter(|t| self.march_cut && t.has_maps())
+            .and_then(|t| surface_of(&self.surfaces, t.layers)?.set.parallax)
+            .filter(|p| p.depth_mm > 0 && !p.writes_depth())
+            .map_or(f32::INFINITY, |p| {
+                let (from, to) = p.fade();
+                to.max(from + 1e-3)
+            })
     }
 
     /// **Test hook:** the copy targets linear blending made so far.
@@ -8450,7 +8522,8 @@ impl PcRenderer {
                     // occlusion are there too: none of the three takes it.)
                     let marched = !s.palette
                         && tex.is_some_and(|t| {
-                            relief_of(&self.surfaces, t.layers) != surface::Relief::Flat
+                            relief_of(&self.surfaces, &self.layer_sets, t.layers)
+                                != surface::Relief::Flat
                         });
                     if marched && sv.march < 255.0 {
                         v.weights[3] = (sv.march + 0.5) as u8;
@@ -11021,9 +11094,10 @@ impl PcRenderer {
                 surface::Relief::ALL.map(|relief| rung.and_then(|r| maps(fill, r, relief))),
             ];
             // (A march or depth pipeline on its way: `ensure_surface`.)
-            tiers.map(|[flat, march, deep]| {
+            tiers.map(|[flat, march, deep, plain]| {
                 let march = march.or(flat);
-                [flat, march, deep.or(march)]
+                // (A march draws the plain one's picture.)
+                [flat, march, deep.or(march), plain.or(march)]
             })
         });
         let mut draws = 0;
@@ -11655,6 +11729,7 @@ impl PcRenderer {
             &[],
             eye,
         );
+        let march_end = self.march_end(accepted[0].1);
         let _pipes = pipes::scope(&self.pipe_entry);
         let wind = self.wind_rows();
         let gpu = self.gpu.get_or_insert_with(|| {
@@ -11690,6 +11765,7 @@ impl PcRenderer {
                 back_faces: self.back_faces,
                 pass: accepted[0].3,
                 view: self.view.note(),
+                march_end,
             },
             &insts,
         );
@@ -11715,6 +11791,7 @@ impl PcRenderer {
                     back_faces: false,
                     pass: gpu_tnl::MeshPass::Opaque,
                     view: self.view.note(),
+                    march_end: f32::INFINITY,
                 },
                 &insts,
             );
@@ -12766,6 +12843,7 @@ impl Renderer for PcRenderer {
                 self.surfaces.push(SurfaceEntry {
                     set: kept,
                     layers: layers.0,
+                    plain: self.plain_march,
                 });
                 self.surface_slots.insert(set, i as u16);
                 // The first surface of a kind (a ground, a palette; one that
@@ -13206,6 +13284,7 @@ impl Renderer for PcRenderer {
                         back_faces: false,
                         pass: gpu_tnl::MeshPass::Water,
                         view: self.view.note(),
+                        march_end: f32::INFINITY,
                     },
                     &[inst],
                 );
@@ -13555,6 +13634,7 @@ impl Renderer for PcRenderer {
                 let inst = gpu_tnl::swaying_instance(inst, sway.map_or(0, |s| s.steps));
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let inst = moded_instance(inst, drawn, linear.is_some(), cutout, cutoff);
+                let march_end = self.march_end(texkey);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let wind = self.wind_rows();
                 let gpu = self.gpu.get_or_insert_with(|| {
@@ -13618,6 +13698,7 @@ impl Renderer for PcRenderer {
                         back_faces: self.back_faces,
                         pass: drawn,
                         view: self.view.note(),
+                        march_end,
                     },
                     &[inst],
                 );
@@ -13645,6 +13726,7 @@ impl Renderer for PcRenderer {
                             back_faces: false,
                             pass: gpu_tnl::MeshPass::Opaque,
                             view: self.view.note(),
+                            march_end: f32::INFINITY,
                         },
                         &[inst],
                     );
@@ -15868,6 +15950,7 @@ mod relief_tests {
                 ..Surface::NONE
             },
             layers: 0,
+            plain: true,
         };
         let entries = [
             entry(None, 0),
@@ -15875,18 +15958,32 @@ mod relief_tests {
             entry(Some(0), Parallax::WRITE_DEPTH),
             entry(Some(40), Parallax::SHADOW),
             entry(Some(40), Parallax::WRITE_DEPTH),
+            // No shadow of its own: nothing of it in the shader, unless layers
+            // of the surface keep the march whole.
+            entry(Some(40), 0),
+            SurfaceEntry {
+                layers: 1,
+                ..entry(Some(40), 0)
+            },
         ];
-        let of = |i| relief_of(&entries, LayersId::of_surface(i).0);
+        let sets = [trino_core::SurfaceLayers::painted()];
+        let of = |i| relief_of(&entries, &sets, LayersId::of_surface(i).0);
         let want = [
             Relief::Flat,
             Relief::Flat,
             Relief::Flat,
             Relief::March,
             Relief::Depth,
+            Relief::Plain,
+            Relief::March,
         ];
-        assert_eq!(std::array::from_fn::<_, 5, _>(of), want);
+        assert_eq!(std::array::from_fn::<_, 7, _>(of), want);
+        // A palette has no plain march.
+        let kind = |palette| kind_of(&entries, &sets, LayersId::of_surface(5).0, palette).1;
+        assert_eq!([kind(false), kind(true)], [Relief::Plain, Relief::March]);
         // A slot that names no surface, and plain layers.
-        assert_eq!(relief_of(&entries, 0), Relief::Flat);
-        assert_eq!(relief_of(&entries, LayersId::of_surface(9).0), Relief::Flat);
+        assert_eq!(relief_of(&entries, &sets, 0), Relief::Flat);
+        let none = LayersId::of_surface(9).0;
+        assert_eq!(relief_of(&entries, &sets, none), Relief::Flat);
     }
 }

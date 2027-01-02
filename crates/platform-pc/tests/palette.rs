@@ -1518,3 +1518,53 @@ fn every_surface_and_palette_variant_builds() {
         assert!(count(with) > count(without), "{counts:?}");
     }
 }
+
+/// A palette's march past its fade takes the palette's pipeline without one
+/// and draws the same bytes (`march_past`, ADR 0122), on the GPU path.
+#[test]
+fn a_palette_past_the_fade_draws_the_same_without_its_march() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    upload_bricks(&mut r);
+    let tri = model("models/marched-far");
+    // (With its sphere, which a mesh without one is never past.)
+    let mut blob = mesh([0, 0, 0]);
+    blob.extend_from_slice(b"BNDS");
+    blob.extend_from_slice(&16u32.to_le_bytes());
+    for v in [0.05f32, 0.05, 0.0, 1.5] {
+        blob.extend_from_slice(&v.to_le_bytes());
+    }
+    r.upload_mesh(tri, blob);
+    // The march ends 0.5 m from the eye: the triangle is all past it.
+    let layers = r.surface(&Surface {
+        palette: Some(PaletteRef {
+            id: id(),
+            tints: [Color::WHITE; 4],
+        }),
+        parallax: Some(Parallax {
+            depth_mm: 200,
+            steps: 48,
+            fade_dm: [1, 5],
+            flags: 0,
+        }),
+        ..Surface::NONE
+    });
+    let params = ModelParams {
+        double_sided: true,
+        layers,
+        ..ModelParams::DEFAULT
+    };
+    let mut frames = Vec::new();
+    for cut in [false, true] {
+        r.set_march_cut(cut);
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&at_a_slant());
+        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &params);
+        r.end_frame();
+        assert_eq!(r.marches_cut(), cut as u32);
+        frames.push(r.read_offscreen());
+    }
+    assert!(frames[0] == frames[1], "the cut moved pixels");
+}

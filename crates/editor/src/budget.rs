@@ -702,8 +702,9 @@ mod tests {
             let budgets = super::budgets_of(&scene, &lib, decals, &meshes);
             super::BUDGET_TARGETS.map(|t| super::budget_of(&budgets, t).draws)
         };
-        assert_eq!(count(None), [1; 6]);
-        assert_eq!(count(Some((&manifest, root.as_path()))), [2; 6]);
+        // (The scene's corner is the two walls and the sill.)
+        assert_eq!(count(None), [3; 6]);
+        assert_eq!(count(Some((&manifest, root.as_path()))), [4; 6]);
     }
 
     #[test]

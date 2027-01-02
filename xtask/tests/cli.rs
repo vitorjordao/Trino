@@ -517,6 +517,9 @@ fn assets_pc_bakes_the_repo_manifest() {
     // The plants a baked scene's rules put down (issue #374), a blob each.
     let plants = index.matches("/gen/foliage-").count();
     assert!(plants > 0, "the old street's lawn");
+    // A baked scene's proxies (issue #378), one mesh each.
+    let proxies = index.matches("/gen/proxy-").count();
+    assert!(proxies > 0, "the old street's far house");
     assert_eq!(
         count,
         all + fonts
@@ -530,6 +533,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + masks
             + products
             + plants
+            + proxies
             + stories
             + levels
             - unbaked,
@@ -539,7 +543,7 @@ fn assets_pc_bakes_the_repo_manifest() {
     let kind = |k: &str| index.matches(&format!("kind = \"{k}\"")).count();
     assert_eq!(
         kind("model"),
-        declared(&["models"]) - not_pc + levels + products
+        declared(&["models"]) - not_pc + levels + products + proxies
     );
     assert_eq!(kind("sound"), declared(&["sounds"]));
     assert_eq!(kind("music"), declared(&["music"]));

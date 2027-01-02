@@ -2258,7 +2258,7 @@ since #122.
 
 - **Debug views (2027-01-01, ADR 0119, GitHub #362):** what a surface is made of, in the lit frame's place.
   - `trino_core::DebugView` (`base`, `normals`, `depth`, `gloss`, `metal`, `occlusion`, `masks`, `lod`,
-    `batches`, `overdraw`, `wire`) and its table `VIEW_INFO`; `sample_value`, `view_color`, `read_value` and
+    `batches`, `overdraw`, `wire`, `steps`, `density`) and its table `VIEW_INFO`; `sample_value`, `view_color`, `read_value` and
     `legend` are the reference.
   - `PcRenderer::{set_debug_view, set_debug_view_range, read_view, offers_view}`, `TRINO_VIEW=<view>[:near,far]`
     (the Web: `?view=`), `cargo xtask scene shot --view <view> [--range] [--probe x,y].. [--json]`, `TRINO_EDITOR_VIEW`. A console's
@@ -2490,14 +2490,14 @@ since #122.
   check|stress|list`: pure checks over the baked TMDL per platform (origin, footprint,
   foundation, borders, coplanar faces), and a deterministic stress scene with its sheet.
   A scene's `run` (scene 18) is expanded by the resolve (`run::expand`) into ordinary pieces,
-  following entities tagged or layered `ground` (not mesh colliders). `loosen` turns matrix,
+  following entities tagged or layered `ground` (boxes, ramps and mesh colliders). `loosen` turns matrix,
   collider and children together, cut so no socket drifts past what the parts hide.
   `scene check` names floating `foundation` parts (the entity's `kit`) and cut limits. The
   editor's **Kit** tab (Window menu) snaps parts by socket, turns, changes variant and
   replaces, and Arrange has Loosen, one undo step each. Nothing of the kit format reaches a
   console. The engine's own kit is `kits/old_town.kit.ron` (18 parts and a garden wall run,
   `cargo xtask blender old-town`, CC0), with `scenes/old_town_kit.scene.ron`; its models are
-  in the asset group `old_town`.
+  in the asset group `old_town`. The old street has its own, `kits/old_street.kit.ron`.
 - **Trim sheets (2027-01-01, ADR 0125, GitHub #369, skills `add-asset`,
   `blender-asset`):** `assets/trims/<layout>.trim.ron` (`trino_scene::trim`: size,
   density, maps, strips with padding, sheets) is the one place strips are written.
@@ -2579,7 +2579,7 @@ since #122.
     bytes of the GPU vertex (no new stream location).
   - **Exported code:** `scene export` writes `PLANTS`, drawn by `foliage::draw_plants`.
   - **Play here** draws the plants in the scene's wind, as the Game view's preset thins them.
-  - **Not yet:** impostors far away (measured, ADR 0130 §13).
+  - **No impostors** for the far plants: measured and decided against (ADR 0130 §13).
 - **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
   panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
   `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no
@@ -4380,6 +4380,10 @@ cargo test --workspace
   target, as water does (the CPU path's per-vertex water). It also leaves the GPU path,
   whose water is per pixel only. Check a new pass-reading effect with a draw inside a
   target on both T&L paths.
+- **A table by pipeline variant goes on the heap, never inside `PcRenderer`.** The renderer is built and moved
+  by value on a game's main thread, which has 1 MB of stack on Windows (8 MB here). The surface pipelines' array
+  (2,176 entries, 76 KB) took a run from 603 to 1,318 KB of stack: only CI's `Package (windows-2025)` saw it, as
+  "overflowed its stack". A test holds the size; find what a binary needs with `ulimit -s <KB>` and a smoke run.
 - **4× MSAA on the PC is opt-in and lazy** (`PcRenderer::set_msaa`, the native profile
   only; `trino-runner-pc` turns it on, `TRINO_MSAA=0` off). Its pipelines are built on
   the first `set_msaa(true)`: building them in every `PcRenderer::new` made parallel

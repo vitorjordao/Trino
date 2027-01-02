@@ -15426,6 +15426,16 @@ fn window_to_game(
 
 #[cfg(test)]
 mod headless_tests {
+    /// The renderer is built and moved by value, several times over, on the
+    /// main thread of a Windows game, whose stack is 1 MB. Tables by variant
+    /// belong on the heap: one inside it took it to 105 KB and the packaged
+    /// game overflowed before its first frame.
+    #[test]
+    fn the_renderer_is_small_enough_to_be_moved_on_a_small_stack() {
+        let bytes = std::mem::size_of::<super::PcRenderer>();
+        assert!(bytes <= 40 * 1024, "{bytes} bytes");
+    }
+
     /// Headless renderers name nothing for the driver (GitHub #94) unless
     /// the run asks with `WGPU_DEBUG`, and keep the build's other flags.
     #[test]

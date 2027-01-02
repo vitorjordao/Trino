@@ -96,7 +96,7 @@ when the module is made.
   the metal `blue · maps.metal`, through the formulas there were. No new light model.
 - **Base tier:** the light arrives per vertex, so the surface takes it apart: the sun's share is
   judged again with the tilted normal, the ambient's with the occlusion.
-- **A height alone is a relief** (`relief_mm`). With a normal map it does nothing until #366.
+- **A height alone is a relief** (`relief_mm`). With a normal map it does nothing but the parallax's march (ADR 0122).
 
 `trino_core::surface_set` is the reference, and `crates/platform-pc/tests/common/surface_ref.rs`
 works a whole frame out of it, pixel by pixel.
@@ -133,8 +133,8 @@ and the Web. `Renderer::draw_model` in a game's code does not know them: it says
 
 ### 5. The quality level
 
-`QualitySettings::surface`: `Off` (Low), `Medium` and `High` with the same maps today, the
-step for parallax (#366). `Off` draws the layers alone, as they drew before: the same frame.
+`QualitySettings::surface`: `Off`, `Low`, `Medium` and `High`, the last three with the same
+maps; they differ in the parallax (ADR 0122). `Off` draws the layers alone, as they drew before: the same frame.
 The graphics page (`GraphicsOptions`) has it as the `Surface maps` row, where the host offers
 presets.
 

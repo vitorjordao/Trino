@@ -159,6 +159,8 @@ fn a_room_around_the_eye_drawn_late_is_the_same_picture_shaded_less() {
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
+    // (The CPU path draws opaque triangles far to near, whatever their order.)
+    r.set_hw_tnl(true);
     let eye = Vec3::new(0.0, 0.0, -5.0);
     r.upload_mesh(ROOM, room(eye, 20.0));
     let material = |text: &str| {

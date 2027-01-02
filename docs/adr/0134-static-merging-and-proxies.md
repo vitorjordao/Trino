@@ -28,6 +28,8 @@ the reason printed:
   door's leaf (tagged `leaf:<portal>`), which the game moves (ADR 0133);
 - water, a liquid, a toon surface, an outline, semantic colors, texture layers,
   decals;
+- a model with a palette's surfaces, leaf flutter or a decal's second coordinate (TMDL `SURF`, `FLUT`,
+  `UV2 `): a joined mesh would lose them. Equal copies still draw as one instanced call;
 - anything translucent or additive: tint or vertex alpha below 255, a blend
   mode, or a texture whose master has partial alpha (the order of such draws is
   the picture);
@@ -342,7 +344,7 @@ Not measured: WebGPU times, an old 3DS, a real console.
 
 - A scene without `static` bakes the same bytes as before.
 - The N64 image does not grow: no console code, no self-test step (the base
-  console has 8 KB of slack for the whole epic). The pixel tests run on the PC
+  console's slack was short then). The pixel tests run on the PC
   (`xtask/tests/merge.rs`), which draws the console looks with the same rules.
 - An entity a game finds by name must not be `static`, or needs a tag: a piece
   with nothing else on it leaves the export.

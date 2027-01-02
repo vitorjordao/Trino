@@ -871,6 +871,8 @@ fn a_refused_draw_of_a_released_mesh_asks_for_it() {
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
+    // (Only the GPU path lets a mesh go.)
+    r.set_hw_tnl(true);
     r.set_memory_policy(MemoryPolicy {
         release_meshes: Some(1),
         ..MemoryPolicy::SAVE
@@ -1429,9 +1431,10 @@ fn a_palette_draws_shadow_has_no_holes_its_picture_lacks() {
 }
 
 /// What to warm, one renderer each, and whether under MSAA. A whole warm-up
-/// holds up to 2,100 pipelines at once. A virtual Mac's GPU (CI's) refuses
-/// the next one somewhere past 1,000 of these, so there it goes in parts of
-/// at most about 600: a frame's settings, without the post stack's twins.
+/// holds thousands of pipelines at once. A virtual Mac's GPU (CI's) refuses
+/// the next one somewhere past 1,000 of these, and a software driver (CI's on
+/// Linux and Windows) keeps megabytes of each, which ended a 16 GB machine. So
+/// there it goes in parts: a frame's settings, without the post stack's twins.
 fn whole_warm_up(adapter: &str) -> Vec<(PrecompileRequest, bool)> {
     let passes = trino_core::LinearPasses {
         reflection: true,
@@ -1442,7 +1445,10 @@ fn whole_warm_up(adapter: &str) -> Vec<(PrecompileRequest, bool)> {
     let blend = trino_core::lit::LinearBlend::ALL;
     let all = PrecompileRequest::EVERYTHING.with_surfaces().blocking();
     let current = PrecompileRequest::CURRENT.with_surfaces().blocking();
-    if adapter.contains("Paravirtual") {
+    if ["Paravirtual", "llvmpipe", "Basic Render"]
+        .iter()
+        .any(|a| adapter.contains(a))
+    {
         vec![
             (current.with_linear(passes), true),
             (current.with_linear_blend(blend), true),
@@ -1564,6 +1570,8 @@ fn a_palette_past_the_fade_draws_the_same_without_its_march() {
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
+    // (Only the GPU path cuts a march.)
+    r.set_hw_tnl(true);
     upload_bricks(&mut r);
     let tri = model("models/marched-far");
     // (With its sphere, which a mesh without one is never past.)

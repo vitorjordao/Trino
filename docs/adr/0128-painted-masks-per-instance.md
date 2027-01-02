@@ -178,6 +178,9 @@ two painted runs of the street camera had the GPU's clock down and is not counte
 [how](0118-old-street.md#a-features-time-in-a-browser)): a palette card painted against plain, eight
 layers over the whole picture: no difference (under 0.3 ms). It stays on the GPU path.
 
+The base N64's image grew by 2,016 bytes (1,536 of `.text`) and its self-test's least slack went from
+65,536 to 61,440 bytes, against a gate of 32,768 (ares, one code layout each).
+
 ## What this leaves
 
 - A palette draw that can't take the palette (a toon ramp, a liquid, no light set left)

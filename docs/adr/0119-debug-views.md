@@ -194,7 +194,7 @@ so that water, liquids, cutoffs, toon bands and outlines are in it. The thumbnai
   `TRINO_VIEW_COST=steps,density`, on a later tree whose lit frame took 9.3 ms (GPU
   T&L) and 13.9 ms (CPU T&L), median clock 2,000 MHz: `steps` added 0.65 and 3.65 ms,
   `density` 1.22 and 3.64 ms. The scene has no parallax surface, so `steps` marched
-  nothing: that is the cost of the view, not of a march.
+  nothing: that is the cost of the view, not of a march. In WebGL2 no view was timed.
 - A new kind of `Segment` or `MeshPass` must be drawn by `draw_view` too, or it is missing from every
   view. `crates/platform-pc/tests/debug_view.rs` holds each view to a ray cast against the scene on
   both T&L paths.

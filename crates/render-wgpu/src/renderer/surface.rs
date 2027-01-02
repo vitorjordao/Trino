@@ -1158,9 +1158,12 @@ pub(super) struct SurfaceGpu {
     pub pal_bgl: wgpu::BindGroupLayout,
     source: SurfaceSource,
     /// By tier, then plain or returning linear color, then [`Fill`], then
-    /// [`Relief::module`].
-    shaders: [[TierModules; 2]; TIERS],
-    pipes: [Option<SurfacePipes>; Variant::COUNT],
+    /// [`Relief::module`]. (Both tables are on the heap: 76 KB inside the
+    /// renderer, which is moved by value, ended the 1 MB stack of a Windows
+    /// game's main thread.)
+    shaders: Vec<[TierModules; 2]>,
+    /// By [`Variant::slot`].
+    pipes: Vec<Option<SurfacePipes>>,
 }
 
 impl SurfaceGpu {
@@ -1175,8 +1178,8 @@ impl SurfaceGpu {
             source: SurfaceSource::new(device, [globals, lights], [&bgl, &pal_bgl], webgl2),
             bgl,
             pal_bgl,
-            shaders: Default::default(),
-            pipes: std::array::from_fn(|_| None),
+            shaders: (0..TIERS).map(|_| Default::default()).collect(),
+            pipes: (0..Variant::COUNT).map(|_| None).collect(),
         }
     }
 

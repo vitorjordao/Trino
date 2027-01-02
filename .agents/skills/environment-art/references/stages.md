@@ -221,7 +221,7 @@ look the same in grey will look the same with textures.
   (`assets/materials/old-street/stone-deep.material.ron`):
 
   ```ron
-  (version: 1, maps: (normal: "sprites/street_stone_n", orm: "sprites/street_stone_orm", height: "sprites/street_stone_h"), parallax: (depth_mm: 50, steps: 24, fade: (10.0, 16.0), shadow: true))
+  (version: 1, maps: (normal: "sprites/street_stone_n", orm: "sprites/street_stone_orm", height: "sprites/street_stone_h"), parallax: (depth_mm: 50, steps: 16, fade: (5.0, 9.0), shadow: false))
   ```
 - **Borders on one strip texture:** a trim sheet (ADR 0125). **Several surfaces in one draw:** a
   palette (ADR 0123). Both are in `add-asset`.
@@ -231,7 +231,7 @@ cargo xtask texture inspect sprites/stone
 cargo xtask texture report --platform n64
 ```
 
-`texture report` counts the top level only: a mipmap chain adds a third on the PC and the Web.
+`texture report` counts the whole mipmap chain, a third over the top level on the PC and the Web.
 
 In the engine's folder: the density view (grey is within tolerance, blue under, red over), the
 trim sheets and the palettes.

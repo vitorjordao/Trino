@@ -149,7 +149,7 @@ entries of `surfaces/selftest-console`; the N64 and 3DS self-tests draw it in th
 mean colors, probe each square (`castle64::palette_mean::picture`) and keep the
 frame as `tests/golden/{n64,3ds}/palette_mean.png`.
 
-### 6. The editor writes the same file
+### 7. The editor writes the same file
 
 The palette panel (Assets › Materials) edits the fields of `*.palette.ron`; there is no
 second store. A change is written when the interaction ends, over the file's own text
@@ -259,6 +259,16 @@ waves, and 2.7 times the instructions of the unmarched.
 three-surface palette took 2.1 ms more than the same eight with one texture (two of the four rounds
 gave a time). The one-surface palette: not measured, the timer queries of its windows were
 discarded.
+
+**On a street that already draws instances** (the old street, 2027-01-02,
+[table](../OLD_STREET.md#a-surface-palette-and-painted-masks-measured-and-left-out-367-372)):
+a palette saved up to 36 of 296 draws and at most 0.5 ms of CPU, and added GPU time where it
+covered the picture (0.4 to 0.6 ms with the upper walls on it). Draws do not fall per house
+there: a part's copies are one call already, so what a palette merges is a part's material
+ranges and its tints. It was not adopted.
+
+A palette has no `groups`: it is in the boot group, so every game that shares the manifest
+loads its arrays.
 
 ## Changes of level
 

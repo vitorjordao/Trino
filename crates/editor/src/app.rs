@@ -4295,7 +4295,19 @@ impl App {
                 }
             }
             Cmd::Export(out) => {
-                let (code, warnings) = trino_scene::codegen::to_rust(&self.doc.flat()?, &self.lib);
+                let flat = self.doc.flat()?;
+                let (code, mut warnings) = trino_scene::codegen::to_rust(&flat, &self.lib);
+                // (Only `scene export` runs the stages that make them.)
+                let resolved = trino_scene::resolve(&flat, &self.lib, 0.0);
+                if resolved
+                    .items
+                    .iter()
+                    .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()))
+                {
+                    warnings.push(
+                        "plants left out: export this scene with `cargo xtask scene export`".into(),
+                    );
+                }
                 for w in warnings {
                     self.log.warn(w);
                 }

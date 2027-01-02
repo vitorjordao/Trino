@@ -1065,7 +1065,7 @@ fn scene_budget_draws_the_levels_of_each_platforms_master() {
 }
 
 #[test]
-fn scene_export_says_that_it_leaves_the_plants_out() {
+fn scene_export_names_the_blobs_of_its_plants() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     for folder in ["assets/shared", "assets/foliage", "scenes"] {
@@ -1113,9 +1113,27 @@ fn scene_export_says_that_it_leaves_the_plants_out() {
         "yard_gen.rs",
     ]);
     assert!(o.status.success(), "{}", text(&o.stderr));
+    let code = std::fs::read_to_string(dir.join("yard_gen.rs")).unwrap();
     assert!(
-        text(&o.stderr).contains("warning: 1 area(s) of plants left out"),
-        "{}",
-        text(&o.stderr)
+        code.contains("pub static PLANTS: trino_core::foliage::PlantList")
+            && code.contains("trino_core::BlobId::from_path(\"scenes/yard/gen/foliage-")
+            && code.contains("cell: 255,"),
+        "{code}"
     );
+    // Without plants there is no list, and the module is as it was.
+    let bare = r#"(version: 18, name: "yard", entities: [
+        (name: "ground", model: Some((path: "models/ground"))),
+    ])"#;
+    write(dir, "scenes/yard.scene.ron", bare);
+    let o = xtask(&[
+        "--project",
+        project,
+        "scene",
+        "export",
+        "scenes/yard.scene.ron",
+        "bare_gen.rs",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let code = std::fs::read_to_string(dir.join("bare_gen.rs")).unwrap();
+    assert!(!code.contains("PLANTS"), "{code}");
 }

@@ -10,6 +10,14 @@ version = 1
 [assets]
 licenses = ["CC0-1.0", "Apache-2.0"]
 
+# ---- the old street's pixels per meter (ADR 0120 §8) ----
+# Pixels per meter, taken from the old street: its repeating
+# textures are 1024 px (3DS 256, N64 64) over 2 to 3 m. It holds the street's
+# models alone: the older examples' 32 px tiles were not made for it.
+[art]
+texel_density = { pc = 430, n3ds = 104, n64 = 26 }
+tolerance = 0.25
+
 [sprites.player]
 file = "sprites/player.png"
 formats = { n64 = "CI4" }
@@ -636,6 +644,61 @@ groups = ["selftest_level2"]
 [sounds.selftest_level]
 file = "sounds/beep.wav"
 groups = ["selftest_level2"]
+
+# ---- plants (issue #374, ADR 0130) ----
+# The engine's original foliage, made by tools/blender/foliage_models.py.
+# Flat vertex colors, open leaves of a few triangles (drawn double-sided),
+# roots at the origin. In their own group and on the PC and Web only: nothing
+# loads them at boot, and no console bake changes.
+[groups.foliage]
+
+[models.foliage_grass]
+file = "models/foliage/grass.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "eight open blades" }
+
+[models.foliage_grass.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_fern]
+file = "models/foliage/fern.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders"], reason = "open leaflets on arched fronds" }
+
+[models.foliage_fern.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_ivy]
+file = "models/foliage/ivy.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaves lying flat" }
+
+[models.foliage_ivy.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_bush]
+file = "models/foliage/bush.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaf cards over a closed core" }
+
+[models.foliage_bush.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
 
 # ---- scenes (editor scenes baked to TSCN, loaded at runtime) ----
 
@@ -1354,16 +1417,13 @@ groups = ["story_behind"]
 # (`cargo xtask blender old-street`). A model lists a range for each material. Each texture
 # set keeps its normal, roughness, occlusion and height maps beside its color, for the
 # surface sets of issue #365 (`tools/old_street_textures.py` fetches and resizes them).
-[groups.old_street]
-# Packing it took 15 s of CPU at every change of a model; the price is a PC bake folder that holds
-# the street twice, 73 MB in loose files and 73 MB in the bundle (ADR 0118 § Cost).
+[groups.old_street_room]
 compression = { pc = "none" }
 
 [sprites.street_stone]
 file = "old_street/stone_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_stone.origin]
 kind = "downloaded"
@@ -1371,11 +1431,53 @@ author = "Rob Tuytel"
 source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (color resized and toned)"
 license = "CC0-1.0"
 
+# The street's copy of the doorway's stone sheet (issue #361): the same strips, paler pits.
+[sprites.street_dressed]
+file = "old_street/dressed.png"
+formats = { n64 = "CI4", 3ds = "ETC1" }
+mipmaps = true
+
+[sprites.street_dressed.origin]
+kind = "original"
+source = "painted by tools/blender/trim_doorway.py"
+
+[sprites.street_stone_n]
+file = "old_street/stone_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_stone_n.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_stone_orm]
+file = "old_street/stone_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_stone_orm.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
+[sprites.street_stone_h]
+file = "old_street/stone_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+
+[sprites.street_stone_h.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (displacement map resized, levels stretched)"
+license = "CC0-1.0"
+
 [sprites.street_plaster]
 file = "old_street/plaster_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_plaster.origin]
 kind = "downloaded"
@@ -1383,11 +1485,32 @@ author = "Amal Kumar"
 source = "Poly Haven: painted_plaster_wall, https://polyhaven.com/a/painted_plaster_wall (color resized and toned)"
 license = "CC0-1.0"
 
+[sprites.street_plaster_n]
+file = "old_street/plaster_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_plaster_n.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: painted_plaster_wall, https://polyhaven.com/a/painted_plaster_wall (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_plaster_orm]
+file = "old_street/plaster_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_plaster_orm.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: painted_plaster_wall, https://polyhaven.com/a/painted_plaster_wall (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
 [sprites.street_brick]
 file = "old_street/brick_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_brick.origin]
 kind = "downloaded"
@@ -1395,11 +1518,32 @@ author = "Rob Tuytel"
 source = "Poly Haven: church_bricks_03, https://polyhaven.com/a/church_bricks_03 (color resized and toned)"
 license = "CC0-1.0"
 
+[sprites.street_brick_n]
+file = "old_street/brick_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_brick_n.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: church_bricks_03, https://polyhaven.com/a/church_bricks_03 (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_brick_orm]
+file = "old_street/brick_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_brick_orm.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: church_bricks_03, https://polyhaven.com/a/church_bricks_03 (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
 [sprites.street_cobbles]
 file = "old_street/cobbles_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_cobbles.origin]
 kind = "downloaded"
@@ -1407,11 +1551,43 @@ author = "Rob Tuytel"
 source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (color resized and toned)"
 license = "CC0-1.0"
 
+[sprites.street_cobbles_n]
+file = "old_street/cobbles_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_cobbles_n.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_cobbles_orm]
+file = "old_street/cobbles_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_cobbles_orm.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
+[sprites.street_cobbles_h]
+file = "old_street/cobbles_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+
+[sprites.street_cobbles_h.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (displacement map resized, levels stretched)"
+license = "CC0-1.0"
+
 [sprites.street_tiles]
 file = "old_street/tiles_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_tiles.origin]
 kind = "downloaded"
@@ -1419,11 +1595,32 @@ author = "Amal Kumar"
 source = "Poly Haven: clay_roof_tiles_03, https://polyhaven.com/a/clay_roof_tiles_03 (color resized and toned)"
 license = "CC0-1.0"
 
+[sprites.street_tiles_n]
+file = "old_street/tiles_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_tiles_n.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: clay_roof_tiles_03, https://polyhaven.com/a/clay_roof_tiles_03 (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_tiles_orm]
+file = "old_street/tiles_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_tiles_orm.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: clay_roof_tiles_03, https://polyhaven.com/a/clay_roof_tiles_03 (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
 [sprites.street_planks]
 file = "old_street/planks_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_planks.origin]
 kind = "downloaded"
@@ -1431,11 +1628,32 @@ author = "Dimitrios Savva, Rico Cilliers"
 source = "Poly Haven: weathered_brown_planks, https://polyhaven.com/a/weathered_brown_planks (color resized and toned)"
 license = "CC0-1.0"
 
+[sprites.street_planks_n]
+file = "old_street/planks_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_planks_n.origin]
+kind = "downloaded"
+author = "Dimitrios Savva, Rico Cilliers"
+source = "Poly Haven: weathered_brown_planks, https://polyhaven.com/a/weathered_brown_planks (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_planks_orm]
+file = "old_street/planks_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_planks_orm.origin]
+kind = "downloaded"
+author = "Dimitrios Savva, Rico Cilliers"
+source = "Poly Haven: weathered_brown_planks, https://polyhaven.com/a/weathered_brown_planks (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
 [sprites.street_timber]
 file = "old_street/timber_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_timber.origin]
 kind = "downloaded"
@@ -1443,11 +1661,32 @@ author = "Rob Tuytel"
 source = "Poly Haven: rough_wood, https://polyhaven.com/a/rough_wood (color resized and toned)"
 license = "CC0-1.0"
 
+[sprites.street_timber_n]
+file = "old_street/timber_normal.png"
+kind = "normal"
+formats = { pc = "BC5", web = "KTX2-UASTC" }
+
+[sprites.street_timber_n.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: rough_wood, https://polyhaven.com/a/rough_wood (normal map resized)"
+license = "CC0-1.0"
+
+[sprites.street_timber_orm]
+file = "old_street/timber_orm.png"
+kind = "orm"
+formats = { pc = "BC1", web = "KTX2-UASTC" }
+
+[sprites.street_timber_orm.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: rough_wood, https://polyhaven.com/a/rough_wood (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
 [sprites.street_grass]
 file = "old_street/grass_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_grass.origin]
 kind = "downloaded"
@@ -1459,7 +1698,6 @@ license = "CC0-1.0"
 file = "old_street/leaf_color.png"
 formats = { pc = "BC3", n64 = "CI4", 3ds = "RGBA5551", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_leaf.origin]
 kind = "original"
@@ -1470,7 +1708,6 @@ source = "painted by tools/blender/old_street_paint.py"
 file = "old_street/low_upper.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_low_upper.origin]
 kind = "downloaded"
@@ -1482,7 +1719,6 @@ license = "CC0-1.0"
 file = "old_street/low_lower.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_low_lower.origin]
 kind = "downloaded"
@@ -1494,7 +1730,6 @@ license = "CC0-1.0"
 file = "old_street/low_tiles.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
-groups = ["old_street"]
 
 [sprites.street_low_tiles.origin]
 kind = "downloaded"
@@ -1506,18 +1741,20 @@ license = "CC0-1.0"
 file = "models/old_street/street_foundation.glb"
 mirror_x = true
 submeshes = true
-textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster" }
+textures = { stone = "sprites/street_stone", dressed = "sprites/street_dressed" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_foundation_corner]
 file = "models/old_street/street_foundation_corner.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster" }
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_wall_stone_a]
@@ -1525,8 +1762,9 @@ file = "models/old_street/street_wall_stone_a.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone", plaster = "sprites/street_plaster" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_stone_b]
@@ -1534,26 +1772,29 @@ file = "models/old_street/street_wall_stone_b.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone", plaster = "sprites/street_plaster" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_stone_window]
 file = "models/old_street/street_wall_stone_window.glb"
 mirror_x = true
 submeshes = true
-textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster", plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
+textures = { stone = "sprites/street_stone", dressed = "sprites/street_dressed", plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, dressed = { normal = "sprites/trim_doorway_n" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_door]
 file = "models/old_street/street_wall_door.glb"
 mirror_x = true
 submeshes = true
-textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster", plaster = "sprites/street_plaster" }
+textures = { stone = "sprites/street_stone", dressed = "sprites/street_dressed", plaster = "sprites/street_plaster" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, dressed = { normal = "sprites/trim_doorway_n" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_door_leaf]
@@ -1561,17 +1802,19 @@ file = "models/old_street/street_door_leaf.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_corner_stone]
 file = "models/old_street/street_corner_stone.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster" }
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_wall_a]
@@ -1579,8 +1822,9 @@ file = "models/old_street/street_wall_a.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_b]
@@ -1588,8 +1832,9 @@ file = "models/old_street/street_wall_b.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", brick = "sprites/street_brick", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, brick = { normal = "sprites/street_brick_n", orm = "sprites/street_brick_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_c]
@@ -1597,8 +1842,9 @@ file = "models/old_street/street_wall_c.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_wall_window]
@@ -1606,8 +1852,9 @@ file = "models/old_street/street_wall_window.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_corner_timber]
@@ -1615,8 +1862,9 @@ file = "models/old_street/street_corner_timber.glb"
 mirror_x = true
 submeshes = true
 textures = { timber = "sprites/street_timber" }
+maps = { timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_beams]
@@ -1624,8 +1872,9 @@ file = "models/old_street/street_beams.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_band]
@@ -1633,8 +1882,9 @@ file = "models/old_street/street_band.glb"
 mirror_x = true
 submeshes = true
 textures = { timber = "sprites/street_timber" }
+maps = { timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "the ends of the beam touch the next one" }
 
 [models.street_floor]
@@ -1642,8 +1892,10 @@ file = "models/old_street/street_floor.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
+groups = ["old_street_room"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_gable]
@@ -1651,26 +1903,32 @@ file = "models/old_street/street_gable.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# A roof's tiles are at 335 px/m, as its texture has the courses the geometry models (12
+# over 3 m); its boards and timbers at 445 to 510.
 [models.street_roof_a]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_a.glb"
 mirror_x = true
 submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_b]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_b.glb"
 mirror_x = true
 submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_edge]
@@ -1678,26 +1936,33 @@ file = "models/old_street/street_roof_edge.glb"
 mirror_x = true
 submeshes = true
 textures = { tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_verge_a]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_verge_a.glb"
 mirror_x = true
 submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
+# As `street_roof_a`: the texture's courses are the geometry's.
 [models.street_roof_verge_b]
+texel_density = { pc = 420 }
 file = "models/old_street/street_roof_verge_b.glb"
 mirror_x = true
 submeshes = true
 textures = { tiles = "sprites/street_tiles", planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_roof_ridge]
@@ -1705,71 +1970,74 @@ file = "models/old_street/street_roof_ridge.glb"
 mirror_x = true
 submeshes = true
 textures = { tiles = "sprites/street_tiles" }
+maps = { tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ridge_end_a]
 file = "models/old_street/street_ridge_end_a.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
+textures = { dressed = "sprites/street_dressed", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" }, tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ridge_end_b]
 file = "models/old_street/street_ridge_end_b.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
+textures = { dressed = "sprites/street_dressed", tiles = "sprites/street_tiles", timber = "sprites/street_timber" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" }, tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_chimney]
 file = "models/old_street/street_chimney.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster", brick = "sprites/street_brick", tiles = "sprites/street_tiles" }
+textures = { dressed = "sprites/street_dressed", brick = "sprites/street_brick", tiles = "sprites/street_tiles" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" }, brick = { normal = "sprites/street_brick_n", orm = "sprites/street_brick_orm" }, tiles = { normal = "sprites/street_tiles_n", orm = "sprites/street_tiles_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_stair]
 file = "models/old_street/street_stair.glb"
 mirror_x = true
 submeshes = true
-textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster" }
+textures = { stone = "sprites/street_stone", dressed = "sprites/street_dressed" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, dressed = { normal = "sprites/trim_doorway_n" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_kerb]
 file = "models/old_street/street_kerb.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster" }
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_garden_wall]
 file = "models/old_street/street_garden_wall.glb"
 mirror_x = true
 submeshes = true
-textures = { stone = "sprites/street_stone", dressed = "sprites/street_plaster" }
+textures = { stone = "sprites/street_stone", dressed = "sprites/street_dressed" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_garden_corner]
 file = "models/old_street/street_garden_corner.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster" }
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_retaining_a]
@@ -1777,8 +2045,9 @@ file = "models/old_street/street_retaining_a.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_retaining_b]
@@ -1786,26 +2055,29 @@ file = "models/old_street/street_retaining_b.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_retaining_cap]
 file = "models/old_street/street_retaining_cap.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster" }
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_retaining_end]
 file = "models/old_street/street_retaining_end.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster" }
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_barrel]
@@ -1813,8 +2085,9 @@ file = "models/old_street/street_barrel.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_plank]
@@ -1822,16 +2095,17 @@ file = "models/old_street/street_plank.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 
 [models.street_cart]
 file = "models/old_street/street_cart.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_table]
@@ -1839,8 +2113,9 @@ file = "models/old_street/street_table.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
+groups = ["old_street_room"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_stool]
@@ -1848,8 +2123,9 @@ file = "models/old_street/street_stool.glb"
 mirror_x = true
 submeshes = true
 textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
+groups = ["old_street_room"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 [models.street_lantern]
@@ -1857,7 +2133,6 @@ file = "models/old_street/street_lantern.glb"
 mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_lantern_glow]
@@ -1865,16 +2140,16 @@ file = "models/old_street/street_lantern_glow.glb"
 mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "the glass between the four posts of the lantern" }
 
 [models.street_hearth]
 file = "models/old_street/street_hearth.glb"
 mirror_x = true
 submeshes = true
-textures = { dressed = "sprites/street_plaster", plaster = "sprites/street_plaster", brick = "sprites/street_brick", timber = "sprites/street_timber" }
+textures = { dressed = "sprites/street_dressed", plaster = "sprites/street_plaster", brick = "sprites/street_brick", timber = "sprites/street_timber" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, brick = { normal = "sprites/street_brick_n", orm = "sprites/street_brick_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
+groups = ["old_street_room"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_embers]
@@ -1882,7 +2157,7 @@ file = "models/old_street/street_embers.glb"
 mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
-groups = ["old_street"]
+groups = ["old_street_room"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ivy_card]
@@ -1891,7 +2166,6 @@ mirror_x = true
 submeshes = true
 textures = { leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_grass_card]
@@ -1900,7 +2174,6 @@ mirror_x = true
 submeshes = true
 textures = { leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_tree]
@@ -1908,8 +2181,9 @@ file = "models/old_street/street_tree.glb"
 mirror_x = true
 submeshes = true
 textures = { timber = "sprites/street_timber", leaf = "sprites/street_leaf" }
+maps = { timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+lods = { levels = 3 }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_bush]
@@ -1918,7 +2192,6 @@ mirror_x = true
 submeshes = true
 textures = { leaf = "sprites/street_leaf" }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_ground]
@@ -1927,25 +2200,33 @@ mirror_x = true
 submeshes = true
 textures = { grass = "sprites/street_grass" }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+
+# What a walker stands on: 2 m a step, drawn nowhere. A model of its own, on every platform,
+# because the ground that is drawn is not baked for the consoles.
+[models.street_walk]
+file = "models/old_street/street_walk.glb"
+mirror_x = true
+collision = "visual"
+topology = { allow = ["islands", "open-borders"], reason = "a strip a step wide, open at its edges, its steps' rows apart" }
 
 [models.street_cobbles]
 file = "models/old_street/street_cobbles.glb"
 mirror_x = true
 submeshes = true
 textures = { cobbles = "sprites/street_cobbles" }
+maps = { cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
+# The hills, seen from 40 m and more.
 [models.street_far]
+texel_density = { pc = 255 }
 file = "models/old_street/street_far.glb"
 mirror_x = true
 submeshes = true
 textures = { grass = "sprites/street_grass" }
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
 [models.street_sky]
@@ -1953,7 +2234,6 @@ file = "models/old_street/street_sky.glb"
 mirror_x = true
 submeshes = true
 platforms = ["pc", "web"]
-groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a dome, seen from inside" }
 
 [models.street_far_low]
@@ -1962,7 +2242,6 @@ mirror_x = true
 submeshes = true
 textures = { grass = "sprites/street_grass" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a ground, seen from above" }
 
 [models.street_low_0]
@@ -1970,8 +2249,8 @@ file = "models/old_street/street_low_0.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone", cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_1]
@@ -1979,8 +2258,8 @@ file = "models/old_street/street_low_1.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone", cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_2]
@@ -1988,8 +2267,8 @@ file = "models/old_street/street_low_2.glb"
 mirror_x = true
 submeshes = true
 textures = { stone = "sprites/street_stone", cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
+maps = { stone = { normal = "sprites/street_stone_n", orm = "sprites/street_stone_orm" }, cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_3]
@@ -1997,8 +2276,8 @@ file = "models/old_street/street_low_3.glb"
 mirror_x = true
 submeshes = true
 textures = { cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
+maps = { cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_4]
@@ -2006,8 +2285,8 @@ file = "models/old_street/street_low_4.glb"
 mirror_x = true
 submeshes = true
 textures = { cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
+maps = { cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_low_5]
@@ -2015,8 +2294,8 @@ file = "models/old_street/street_low_5.glb"
 mirror_x = true
 submeshes = true
 textures = { cobbles = "sprites/street_cobbles", grass = "sprites/street_grass" }
+maps = { cobbles = { normal = "sprites/street_cobbles_n", orm = "sprites/street_cobbles_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_a_low]
@@ -2025,7 +2304,6 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_b_low]
@@ -2034,7 +2312,6 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_c_low]
@@ -2043,7 +2320,6 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_d_low]
@@ -2052,7 +2328,6 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_e_low]
@@ -2061,7 +2336,6 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_f_low]
@@ -2070,7 +2344,6 @@ mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_house_g_low]
@@ -2078,7 +2351,6 @@ file = "models/old_street/street_house_g_low.glb"
 mirror_x = true
 submeshes = true
 textures = { low_upper = "sprites/street_low_upper", low_lower = "sprites/street_low_lower", low_tiles = "sprites/street_low_tiles" }
-groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 [models.street_room_low]
@@ -2086,8 +2358,43 @@ file = "models/old_street/street_room_low.glb"
 mirror_x = true
 submeshes = true
 textures = { plaster = "sprites/street_plaster", planks = "sprites/street_planks" }
+maps = { plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" } }
 platforms = ["n64", "3ds"]
-groups = ["old_street"]
+groups = ["old_street_room"]
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+
+[models.street_room_walls]
+file = "models/old_street/street_room_walls.glb"
+mirror_x = true
+submeshes = true
+textures = { dressed = "sprites/street_dressed", plaster = "sprites/street_plaster", timber = "sprites/street_timber" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" }, plaster = { normal = "sprites/street_plaster_n", orm = "sprites/street_plaster_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+platforms = ["pc", "web"]
+groups = ["old_street_room"]
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+
+[models.street_door_leaf_in]
+file = "models/old_street/street_door_leaf_in.glb"
+mirror_x = true
+submeshes = true
+textures = { planks = "sprites/street_planks", timber = "sprites/street_timber" }
+maps = { planks = { normal = "sprites/street_planks_n", orm = "sprites/street_planks_orm" }, timber = { normal = "sprites/street_timber_n", orm = "sprites/street_timber_orm" } }
+platforms = ["pc", "web"]
+groups = ["old_street_room"]
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+
+[models.street_door_low]
+file = "models/old_street/street_door_low.glb"
+mirror_x = true
+submeshes = true
+textures = { low_lower = "sprites/street_low_lower" }
+platforms = ["n64", "3ds"]
+topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+
+[models.street_door_dark]
+file = "models/old_street/street_door_dark.glb"
+mirror_x = true
+submeshes = true
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
 # ---- the old town kit (kits/old_town.kit.ron, issue #370) ----
@@ -2403,3 +2710,27 @@ topology = { allow = ["open-borders", "islands"], reason = "a doorway against a 
 [models.trim_doorway.origin]
 kind = "original"
 source = "built by tools/blender/trim_doorway.py"
+
+[scenes.zz-plain-street]
+file = "scenes/zz-plain-street.scene.ron"
+
+[scenes.zz-static-street]
+file = "scenes/zz-static-street.scene.ron"
+
+[scenes.zz-proxy-street]
+file = "scenes/zz-proxy-street.scene.ron"
+
+[scenes.zz-tuned-street]
+file = "scenes/zz-tuned-street.scene.ron"
+
+[scenes.zz-plain-wall]
+file = "scenes/zz-plain-wall.scene.ron"
+
+[scenes.zz-static-wall]
+file = "scenes/zz-static-wall.scene.ron"
+
+[scenes.zz-proxy-wall]
+file = "scenes/zz-proxy-wall.scene.ron"
+
+[scenes.zz-tuned-wall]
+file = "scenes/zz-tuned-wall.scene.ron"

@@ -1,0 +1,2 @@
+// House A's rubble stone with its depth (issue #366): the mortar lies up to 5 cm under the stones.
+(version: 1, maps: (normal: "sprites/street_stone_n", orm: "sprites/street_stone_orm", height: "sprites/street_stone_h"), parallax: (depth_mm: 50, steps: 24, fade: (10.0, 16.0), shadow: true))

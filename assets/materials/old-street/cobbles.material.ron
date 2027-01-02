@@ -1,0 +1,2 @@
+// The cobbles with their depth (issue #366): the joints lie up to 4 cm under the stones.
+(version: 1, maps: (normal: "sprites/street_cobbles_n", orm: "sprites/street_cobbles_orm", height: "sprites/street_cobbles_h"), parallax: (depth_mm: 40, steps: 20, fade: (12.0, 20.0), shadow: true))

@@ -1,0 +1,8 @@
+// The starter soot mark (issue #373): the `soot` strip of
+// assets/trims/decals.trim.ron. On a decal:
+// rect: (0.0, 0.4375, 1.0, 0.625), size: (2.0, 0.75, 0.5).
+(
+    version: 1,
+    texture: Some("sprites/decal_marks"),
+    decal: true,
+)

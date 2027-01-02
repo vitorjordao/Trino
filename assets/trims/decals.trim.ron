@@ -1,0 +1,22 @@
+// The starter decal marks' trim layout (issue #373, ADR 0129): one strip a
+// mark, two metres wide at 512 px/m. A decal takes a strip with its `rect`:
+// (0, y / 2048, 1, (y + h) / 2048), and a box as wide to high as the strip
+// (2 x 1 m for the leak, 2 x 0.75 for the damp foot and the soot, 2 x 0.5 for
+// the rest). tools/decal_marks.py draws the sheets; the consoles' are smaller
+// copies in the same arrangement.
+(
+    size: (1024, 2048),
+    density: 512,
+    maps: [normal],
+    strips: [
+        (name: "leak", y: 0, h: 512, pad: 16),
+        (name: "damp", y: 512, h: 384, pad: 16),
+        (name: "soot", y: 896, h: 384, pad: 16),
+        (name: "crack", y: 1280, h: 256, pad: 16),
+        (name: "moss", y: 1536, h: 256, pad: 16),
+        (name: "wear", y: 1792, h: 256, pad: 16),
+    ],
+    sheets: [
+        (color: "sprites/decal_marks", normal: "sprites/decal_marks_n"),
+    ],
+)

@@ -242,6 +242,52 @@ mod n64 {
         castle64::story_check::release(host.platform);
     }
 
+    /// The `decals` step's corner (issue #373), kept as the `decals_corner`
+    /// golden.
+    #[inline(never)]
+    fn decals_golden(renderer: &mut N64Renderer, audio: &mut N64Audio, platform: &mut N64Platform) {
+        runtime::log("TRINO_STEP:decals golden frame\n");
+        let mut host = GroupHost {
+            renderer,
+            audio,
+            platform,
+        };
+        if let Err(e) = castle64::selftest::decals_picture(&mut host) {
+            runtime::log(&format!("TRINO_TEST_FAIL:{e}\n"));
+            return;
+        }
+        host.renderer.dump_framebuffer();
+        decals_cost(host.renderer);
+        trino_core::Platform::unload_group(host.platform, castle64::selftest::DECALS_GROUP);
+    }
+
+    /// What the corner's mark adds to its frame, on the console's clock, less
+    /// the vsync wait (`TRINO_DECAL_COST:`, ADR 0129).
+    #[inline(never)]
+    fn decals_cost(renderer: &mut N64Renderer) {
+        const CALLS: u32 = 8;
+        let mut measure = |mark: bool| {
+            castle64::selftest::decals_frames(renderer, mark);
+            renderer.start_profile();
+            let t0 = runtime::now_us();
+            for _ in 0..CALLS {
+                castle64::selftest::decals_frames(renderer, mark);
+            }
+            let total = runtime::now_us().wrapping_sub(t0);
+            let wait = renderer.take_profile().map_or(0, |p| p.stages.begin);
+            let stats = trino_core::Renderer::stats(renderer);
+            // (Three frames a call.)
+            let us = total.saturating_sub(wait) / (3 * CALLS);
+            (us, stats.tris + stats.tnl.rsp_tris)
+        };
+        let (off, walls) = measure(false);
+        let (on, all) = measure(true);
+        runtime::log(&format!(
+            "TRINO_DECAL_COST: tris={} frame_us={off}->{on}\n",
+            all.saturating_sub(walls)
+        ));
+    }
+
     /// The animation steps with the strider's group (issue #65).
     #[inline(never)]
     fn anim_steps(renderer: &mut N64Renderer, audio: &mut N64Audio, platform: &mut N64Platform) {
@@ -1095,6 +1141,7 @@ mod n64 {
                         // 10) The cross-platform replay (issue #67): also a
                         // group load, so after every big allocation (#110).
                         replay_step(game, renderer, audio, platform);
+                        decals_golden(renderer, audio, platform);
                         // The demo story (issue #380): its panels' groups
                         // in and out, and a golden frame.
                         #[cfg(feature = "story-check")]

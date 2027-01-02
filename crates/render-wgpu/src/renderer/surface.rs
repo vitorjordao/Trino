@@ -26,7 +26,7 @@ use trino_core::{SpriteId, Surface, SurfaceLayers, SurfaceSetting};
 
 use super::blend::module;
 use super::family::{Family, Filler};
-use super::linear::{self, Terms};
+use super::linear::{self, Maps, Terms};
 use super::{MSAA_SAMPLES, OFFSCREEN_FORMAT, gpu_tnl};
 
 /// The maps and what reads them, appended to each module.
@@ -276,22 +276,14 @@ pub(crate) fn mesh_base_wgsl() -> String {
     lit + WGSL
 }
 
-fn with_lamps(source: String, lamps: bool) -> String {
-    if lamps {
-        linear::lamps_on(source)
-    } else {
-        source
-    }
-}
-
 /// The CPU path's module in the linear tier.
-pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, lamps: bool) -> String {
-    linear_patched(&with_lamps(linear::tri_wgsl(webgl2, terms), lamps)) + WGSL
+pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, maps: Maps) -> String {
+    linear_patched(&maps.on(linear::tri_wgsl(webgl2, terms))) + WGSL
 }
 
 /// The GPU T&L path's module in the linear tier.
-pub(crate) fn mesh_linear_wgsl(terms: Terms, lamps: bool) -> String {
-    linear_patched(&with_lamps(linear::mesh_wgsl(terms), lamps)) + WGSL
+pub(crate) fn mesh_linear_wgsl(terms: Terms, maps: Maps) -> String {
+    linear_patched(&maps.on(linear::mesh_wgsl(terms))) + WGSL
 }
 
 /// What the shader reads of a surface (`SurfParams`).
@@ -418,9 +410,9 @@ pub(super) fn surf_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 /// Which set of pipelines a draw with a surface needs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Variant {
-    /// `None`: the base tier; else the linear one's rung, and whether marked
-    /// lamps cast shadows.
-    pub linear: Option<(Terms, bool)>,
+    /// `None`: the base tier; else the linear one's rung, and the shadow
+    /// maps it reads beyond the sun's one.
+    pub linear: Option<(Terms, Maps)>,
     /// Returning linear color, for a target that blends in linear light.
     pub blend: bool,
     /// Over the post stack's float target.
@@ -451,16 +443,16 @@ impl Relief {
     }
 }
 
-/// The base tier, and the linear one's rungs without and with the lamps.
-const TIERS: usize = 1 + 2 * Terms::COUNT;
+/// The base tier, and the linear one's rungs with each set of maps.
+const TIERS: usize = 1 + Maps::ALL.len() * Terms::COUNT;
 
 impl Variant {
     pub(crate) const COUNT: usize = TIERS * 24;
 
-    fn tier(linear: Option<(Terms, bool)>) -> usize {
+    fn tier(linear: Option<(Terms, Maps)>) -> usize {
         match linear {
             None => 0,
-            Some((terms, lamps)) => 1 + terms as usize * 2 + lamps as usize,
+            Some((terms, maps)) => 1 + terms as usize * Maps::ALL.len() + maps.index(),
         }
     }
 
@@ -475,9 +467,10 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            linear: (i / 24)
-                .checked_sub(1)
-                .map(|t| (Terms::ALL[t / 2], t % 2 == 1)),
+            linear: (i / 24).checked_sub(1).map(|t| {
+                let sets = Maps::ALL.len();
+                (Terms::ALL[t / sets], Maps::ALL[t % sets])
+            }),
             blend: i & 4 != 0,
             hdr: i & 2 != 0,
             ms: i & 1 != 0,
@@ -533,15 +526,15 @@ pub(crate) struct SurfaceSource {
 /// the march and the entries that write depth.
 fn surface_wgsl(
     webgl2: bool,
-    linear: Option<(Terms, bool)>,
+    linear: Option<(Terms, Maps)>,
     blend: bool,
     relief: Relief,
 ) -> [String; 2] {
     let sources = match linear {
         None => [tri_base_wgsl(webgl2), mesh_base_wgsl()],
-        Some((terms, lamps)) => [
-            tri_linear_wgsl(webgl2, terms, lamps),
-            mesh_linear_wgsl(terms, lamps),
+        Some((terms, maps)) => [
+            tri_linear_wgsl(webgl2, terms, maps),
+            mesh_linear_wgsl(terms, maps),
         ],
     };
     let sources = if blend {
@@ -604,7 +597,7 @@ impl SurfaceSource {
     pub(crate) fn shaders(
         &self,
         device: &wgpu::Device,
-        linear: Option<(Terms, bool)>,
+        linear: Option<(Terms, Maps)>,
         blend: bool,
         relief: Relief,
     ) -> [wgpu::ShaderModule; 2] {
@@ -786,15 +779,15 @@ mod tests {
             ("surface mesh".to_string(), mesh_base_wgsl()),
         ];
         for terms in Terms::ALL {
-            for lamps in [false, true] {
-                let name = format!("{terms:?}, lamps {lamps}");
+            for maps in Maps::ALL {
+                let name = format!("{terms:?}, {maps:?}");
                 all.push((
                     format!("surface tri, {name}"),
-                    tri_linear_wgsl(webgl2, terms, lamps),
+                    tri_linear_wgsl(webgl2, terms, maps),
                 ));
                 all.push((
                     format!("surface mesh, {name}"),
-                    mesh_linear_wgsl(terms, lamps),
+                    mesh_linear_wgsl(terms, maps),
                 ));
             }
         }
@@ -873,8 +866,11 @@ mod tests {
             names.collect()
         };
         let mut tiers = vec![None];
-        tiers.extend(Terms::ALL.map(|t| Some((t, false))));
-        tiers.extend(Terms::ALL.map(|t| Some((t, true))));
+        tiers.extend(
+            Maps::ALL
+                .iter()
+                .flat_map(|&m| Terms::ALL.map(|t| Some((t, m)))),
+        );
         for webgl2 in [false, true] {
             for (linear, blend) in tiers.iter().flat_map(|&t| [(t, false), (t, true)]) {
                 for source in surface_wgsl(webgl2, linear, blend, Relief::Flat) {

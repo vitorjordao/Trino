@@ -124,10 +124,17 @@ impl Mark {
     }
 }
 
-/// What a step did besides its scene: to a prefab's file, which had one text
-/// and has another.
+/// What a step did besides its scene, to files.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Beside {
+pub enum Beside {
+    /// To a prefab's file, which had one text and has another.
+    Prefab(PrefabBeside),
+    /// A brush stroke's paint files (issue #372).
+    Paint(Vec<PaintBeside>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrefabBeside {
     pub logical: String,
     pub file: PathBuf,
     /// The text it had and has; `None`: there was no file.
@@ -138,10 +145,32 @@ pub struct Beside {
     pub known: Option<Box<Prefab>>,
 }
 
+/// A `.tpnt` file: its `paint:` path, and what it held and holds (`None`:
+/// there was no file).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintBeside {
+    pub path: String,
+    pub was: Option<Vec<u8>>,
+    pub now: Option<Vec<u8>>,
+}
+
 impl Beside {
     fn back(self) -> Beside {
-        let (was, now) = (self.now, self.was);
-        Beside { was, now, ..self }
+        match self {
+            Beside::Prefab(p) => {
+                let (was, now) = (p.now, p.was);
+                Beside::Prefab(PrefabBeside { was, now, ..p })
+            }
+            Beside::Paint(files) => Beside::Paint(
+                files
+                    .into_iter()
+                    .map(|f| {
+                        let (was, now) = (f.now, f.was);
+                        PaintBeside { was, now, ..f }
+                    })
+                    .collect(),
+            ),
+        }
     }
 }
 
@@ -155,6 +184,9 @@ pub struct Doc {
     pub path: PathBuf,
     pub scene: Tracked,
     pub sel: Selection,
+    /// Brush strokes whose paint file couldn't be written (issue #372): every
+    /// save tries them again, and the document is unsaved until one does.
+    pub unwritten: Vec<crate::tools::brush::PaintedFile>,
     /// The edit in progress moves things by as much ([`Doc::begin_move`]).
     moving: bool,
     /// An entity somebody holds on to while the scene is edited
@@ -232,6 +264,7 @@ impl Doc {
             saved: Mark::new(&scene, files.shown(), true),
             scene: Tracked::new(scene),
             sel: Selection::default(),
+            unwritten: Vec::new(),
             moving: false,
             before: None,
             edits: 0,
@@ -536,7 +569,7 @@ impl Doc {
     /// Is anything here not what the files have? No with nothing to lose, yes
     /// while a file lacks an edit, is gone, or has a text that is not shown.
     pub fn dirty(&self) -> bool {
-        self.differs(&self.saved) || self.own_is_lost()
+        !self.unwritten.is_empty() || self.differs(&self.saved) || self.own_is_lost()
     }
 
     /// The text a save writes in the document's own file. What didn't change
@@ -641,6 +674,23 @@ impl Doc {
         self.beside = Some(beside);
         if !self.commit(true) {
             self.beside = None;
+        }
+    }
+
+    /// A step of `beside` alone, or with the edits not committed yet: a
+    /// stroke on an entity the scene names already changes no line of it.
+    pub fn commit_beside(&mut self, beside: Beside) {
+        self.beside = Some(beside);
+        if !self.commit(true) {
+            self.push_undo();
+            self.let_go();
+        }
+    }
+
+    /// The step just recorded did this besides: what its undo turns back.
+    pub fn amend_beside(&mut self, beside: Beside) {
+        if let Some(step) = self.undo.last_mut() {
+            step.3 = Some(beside);
         }
     }
 

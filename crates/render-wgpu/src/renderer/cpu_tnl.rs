@@ -70,7 +70,7 @@ impl JobKind {
 }
 
 /// One recorded CPU draw.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CpuJob {
     pub kind: JobKind,
     pub model: u32,
@@ -99,6 +99,9 @@ pub struct CpuJob {
     /// (`Renderer::set_alpha_cutoff`, ADR 0085), or to the other level of a
     /// change of detail (ADR 0132).
     pub cutoff: Option<Cut>,
+    /// A painted instance's vertex colors, in place of the mesh's
+    /// (issue #372).
+    pub mask: Option<std::sync::Arc<[[u8; 4]]>>,
     /// A debug view is on, and asks for the surfaces too ([`ChunkOut::view`]).
     pub view: Option<ViewNote>,
 }
@@ -333,6 +336,10 @@ fn run_job(
         return TnlStats::default();
     };
     let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
+    let mesh = match &job.mask {
+        Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
+        None => mesh,
+    };
     let mesh = poses.attach(mesh, job.model, job.params.anim);
     if let JobKind::HullOutline { outline, linear } = job.kind {
         let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
@@ -355,7 +362,7 @@ fn run_job(
     // Stretched or mirrored: from here on a still mesh in the world. (What
     // sways keeps the root its own matrix gives it.)
     let root = sway::root_of(&job.matrix);
-    let mut job = *job;
+    let mut job = job.clone();
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
     let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
@@ -1022,6 +1029,7 @@ mod tests {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    mask: None,
                     view: None,
                 }
             })
@@ -1071,6 +1079,7 @@ mod tests {
             offset: [0, 0],
             back_faces: false,
             cutoff: None,
+            mask: None,
             view: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]

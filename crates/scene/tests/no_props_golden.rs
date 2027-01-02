@@ -36,6 +36,10 @@ const EMPTY_PROPS: &str = "\n// Typed game data of the nodes (`props`): none in 
 const NO_LIGHTS: &str = "\n// The nodes' lights: offer them to a `LightPicker` every frame.\n\
     pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[\n]);\n";
 
+/// What every node gained with painted masks (issue #372): compiled out on the
+/// consoles, `None` where a baked scene names the mask.
+const MASK_LINES: &str = "        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n";
+
 fn golden_path(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -82,6 +86,7 @@ fn a_scene_without_props_bakes_as_it_did_before() {
         )
         .replace("            submesh: 0,\n", "")
         .replace("        surfaces: None,\n", "")
+        .replace(MASK_LINES, "")
         // Issue #176 (ADR 0088): no light on any node, an empty table.
         .replace("        light: 0,\n", "")
         .replace(NO_LIGHTS, "")

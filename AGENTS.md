@@ -2406,6 +2406,34 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **The sun's map in cascades (2027-01, ADR 0135, GitHub #379):** up to four maps in one
+  atlas on the PC and the Web, so shadows are sharp near and reach far.
+  `ShadowSettings::{cascades, cascade_split}` (1 by default: the old path, byte for byte; 0
+  the preset's), capped by `QualitySettings::shadow_cascades` (Low 1 to Ultra 4); scene v18
+  `environment.shadows`. The core's `shadow_cascades` holds the splits and the CPU reference
+  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (every map, the first
+  too, 20 % wider than its slice: standing still none is drawn; a changed caster near the
+  first or second slice draws its map at once, at most one stale map a frame, any turn of
+  the sun is stale) and the casters per map. A baked scene carries the count (TSCN v28,
+  a `CASC` chunk, only for a scene that sets it; the consoles leave it). Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
+  `cascades_kept`. A warm-up builds them when asked (`PrecompileRequest::with_cascades`, the runner's
+  `RunConfig::warm_cascades`) or once a frame asked for cascades. The `cascades` self-test
+  step runs on the PC and in the browsers (not in the consoles' images).
+  Inspector › Shadows shows the texel size; the shadow debug view paints the cascades.
+  Tests: `crates/platform-pc/tests/cascades.rs` (golden `cascades_street`), `cascades_off.rs`.
+- **Projected decals (2027-01, ADR 0129, GitHub #373):** `decal: Some((material: .., size:
+  ..))` on an entity cuts the static triangles in its box into one mesh per (order,
+  material, cell), a scene product (`products/decals.rs`, `cut_one` public), on every
+  target; `platforms.*.decal: Burn` paints the receivers' vertex colors instead. The mesh
+  takes its receiver's cell; baked scenes keep its blend and order (TSCN node flag bits 20
+  to 25). Materials with `decal: true` dropped on a wall in the editor make a projector and
+  the wall `static` (Shift: the material goes on the model). Six starter marks, a trim of one
+  strip each (`assets/trims/decals.trim.ron`, `tools/decal_marks.py`, materials
+  `decal-{leak,damp,soot,crack,moss,wear}`, group `decal_marks`; a dropped one takes its
+  strip), with small console copies in the same arrangement; self-test step `decals`
+  (`sprites/decals`). The Inspector's platform budgets cut the decals. Not done: run-time decals, characters,
+  receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
+  Web, through `GenNode::surface`).
 - **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
   (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
   `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
@@ -2847,6 +2875,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A file the editor writes at a gesture, beside a document saved later, needs its undo at
+  discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
+  (`App::unsaved_paint`), and a file written since the gesture started is never written over.
+- **A path made from names is not one owner's** (#372): duplicates, renames and `a/b` versus
+  `a.b` share it. Check who else names a file before writing to it (`paint::instance_path`).
+
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
@@ -2940,6 +2974,25 @@ cargo test --workspace
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge
   per-part materials there.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
+  `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
+  instance, the mesh shared.
+  - **Data:** `paint/<scene>/<entity>.tpnt` named by the entity's `paint:` line, tied to
+    the mesh by a hash; a changed model takes its paint by nearest point and says what was
+    lost. `auto_masks: [Ground(..), Occlusion(..), Wet(..), Moss(..)]` come from the placed
+    scene at the bake; paint goes over them.
+  - **Targets:** PC/Web a `TPNM` mask per instance (`PNTM`, TSCN v25,
+    `Renderer::set_draw_mask`); consoles a recolored copy of the model per distinct mask,
+    counted by `scene check`.
+  - **Tools:** `cargo xtask paint fill|info|transfer [--json]`; the editor's brush (B in
+    the Scene view: one undo step a stroke, every selected instance, `doc::Beside::Paint`).
+  - **Tests:** `crates/asset-pipeline/tests/paint{,_stage}.rs`, the editor's
+    `ui_tests_paint`, the `painted masks` self-test step (`scenes/selftest-paint`).
+  - The mask rides on `SceneNode`/`Entity` (a host-only field, `mask`): code that exports
+    scenes is written again (`cargo xtask scene export`).
 - **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
   below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
   models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
@@ -2951,6 +3004,12 @@ cargo test --workspace
   `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
   (#365–#377) updates the skill's "What Trino does today" table in the same PR.
 
+- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
+  pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L
+  (`PcGpuReject::Painted`) until the palette's shader binds the second stream.
+- **Paint files are tied to the baked mesh's vertex order.** A bake change that reorders
+  vertices moves every file through the transfer by place; a lossy one fails the PC bake
+  until `cargo xtask paint transfer`.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.
@@ -3122,6 +3181,11 @@ cargo test --workspace
   undo step from before it, or a save inside the half second between two polls) and
   over a file left unparsable. `GraphEdit::write_def` compares the disk with what it
   last read or wrote and refuses; an outside reload clears the undo history.
+- **`notify-debouncer-full` drops a file made and removed within its window**, and an
+  atomic save (a rename into place) counts as made: the editor never heard of a level
+  deleted right after its save (#373). The text files go through `text_watch` instead,
+  which pairs no events. The Game view also glows the selected entity when it first
+  shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and
@@ -3872,6 +3936,19 @@ cargo test --workspace
 - **`platforms = [...]` keeps big PC-only models out of console RAM.** A console loads
   every model at boot: animated rigs once made the N64 fail `display_init` (allocation
   failed).
+- **A kept shadow map is only as fresh as its casters' state.** A draw the sun's map does not
+  see through `SunCasters` (`add` or `see`) leaves a cascade with its old shadow. And a
+  frame planned but not encoded (no 3D drawn) must call `Atlas::forget`, or the plan thinks
+  the maps hold what was never drawn (ADR 0135).
+- **A moving caster changes its state every frame.** Any rule over "how many casters
+  changed" must look for the successor (same model, nearby), or a crowd reads as another
+  level and every kept map is drawn every frame (ADR 0135 §5).
+- **A bake takes any `to_tscn` warning for a refusal** (`write_tscn`, `bake_scene_for`,
+  Play here). A note about what a baked scene leaves out goes in `scene check`
+  (`scene_check.rs`), not in the bake's warnings.
+- **A pipeline-side variant of the sun's map is a new dimension, not a branch** (ADR 0135):
+  one map's shaders stay the same source (`linear::Maps`, `cascades_on`); the rewrite asserts
+  each line it replaces, so a change to `sun_visible` or `SunMap` fails loudly there.
 - **A layered pose's `AnimRef` slot lives one frame** (`Renderer::push_pose`, #112): push
   after `begin_frame`, never keep the `AnimRef` across frames, and build every mesh a draw
   path poses with `Mesh::with_poses(&self.poses)`, or that path silently draws the folded
@@ -4135,6 +4212,14 @@ cargo test --workspace
   - The editor measures memory plans on a worker keyed on the manifest's text and the
     bake generation (`groups::Groups::plans`); a UI test waits on `measured()` after the
     Memory tab drew once.
+- **A group the self-test loads inside one call goes in `STEP_GROUPS`**
+  (`castle64::selftest`): a browser answers no request in the middle of one, and the step
+  fails with "a group never got ready" there alone (#373). After the asset-group soak
+  (`keep_bundles(false)`) a bundle is asked for again, so a later step, such as a golden's
+  frame, loads its group in a stage before and waits for it over frames (`StoryWarm`).
+- **A TSCN node keeps the `DrawFlags` the encoder names and no other** (bits 10, 11 and
+  20 to 25): a mark added there without its bit works in the editor and from exported code
+  and is lost in every baked game (#373).
 - **On the N64, `FrameStats::tris` leaves out RSP triangles** (the 3DS and PC count their
   hardware paths; GitHub #129). A self-test that proves "something was drawn" sums
   `tris + tnl.rsp_tris`; a CPU-vs-RSP pixel check also asserts `tnl.rsp_draws > 0`, or a

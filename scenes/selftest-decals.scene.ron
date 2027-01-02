@@ -1,0 +1,44 @@
+// The `decals` self-test step (issue #373): the corner of two walls and a
+// sill, with one mark over all three, cut at the bake on every platform.
+(
+    version: 18,
+    name: "selftest-decals",
+    requires: ["boot", "decals"],
+    environment: (
+        clear: (0, 0, 0),
+        camera: (eye: (0.5, 0.35, 1.7), target: (-0.3, -0.2, 0.2), fov: 60.0),
+        light: (dir: (-0.45, -0.7, -0.55), color: (255, 255, 255), ambient: 0.35, ambient_color: (255, 255, 255)),
+    ),
+    entities: [
+        (
+            name: "wall",
+            static: true,
+            model: Some((path: "models/selftest_decal_wall")),
+        ),
+        (
+            name: "side",
+            static: true,
+            transform: (pos: (-0.6, 0.0, 2.1), rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/selftest_decal_wall")),
+        ),
+        (
+            name: "sill",
+            static: true,
+            transform: (pos: (0.1, -0.3, 0.25), rot: (0.0, 0.0, 0.0), scale: (0.3, 0.05, 1.5)),
+            model: Some((path: "models/selftest_decal_wall")),
+        ),
+        (
+            name: "mark",
+            static: true,
+            transform: (pos: (-0.15, -0.125, 0.45), rot: (-30.0, 45.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            decal: Some((
+                material: "materials/selftest-decal",
+                size: (1.0, 0.8, 1.8),
+                // A solid block of the sheet (the stain's middle, half a texel in
+                // from its edges), so a gap in the mesh shows in the picture.
+                rect: (0.3203125, 0.6328125, 0.4921875, 0.6484375),
+                angle: 75.0,
+            )),
+        ),
+    ],
+)

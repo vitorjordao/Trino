@@ -159,3 +159,26 @@ fn asset_groups_load_draw_and_unload_on_pc() {
     assert!(r.cycles >= 1_000, "{r:?}");
     println!("soak: {r:?}");
 }
+
+/// The browser self-test downloads, before the check, each group the check
+/// loads inside one call: one left out never gets ready there (issue #373).
+#[test]
+fn the_browser_downloads_every_group_the_self_test_loads() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let manifest = read("assets/manifest.toml");
+    let check = read("examples/castle64/src/selftest.rs");
+    let named: Vec<&str> = check
+        .split("GroupId::from_name(\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|name| manifest.contains(&format!("\n[groups.{name}]")))
+        .collect();
+    assert!(named.contains(&"decals"), "{named:?}");
+    for name in named {
+        assert!(
+            selftest::STEP_GROUPS.contains(&trino_core::GroupId::from_name(name)),
+            "the self-test loads `{name}`, which `STEP_GROUPS` leaves out"
+        );
+    }
+}

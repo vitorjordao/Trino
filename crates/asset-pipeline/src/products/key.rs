@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
 
 use trino_core::VisVolume;
 use trino_core::props::NO_NODE;
@@ -77,6 +78,11 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     // The other models an item's fields name.
     let mut others: BTreeMap<String, Option<u64>> = BTreeMap::new();
     for (i, item) in resolved.items.iter().enumerate() {
+        // (A source may bake each model as it is asked. A key cut short is
+        // never used: `generate_or_stop` looks again.)
+        if req.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let model = item.model.as_ref().and_then(|(_, name)| {
             *models.entry(name.as_str()).or_insert_with(|| {
                 // (The hash counts even for bytes that hold no mesh.)
@@ -101,6 +107,20 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
         }
     }
     let grows = |i: &DrawItem| i.art.as_ref().is_some_and(|a| a.foliage.is_some());
+    // (Products and warnings are named by the cells: a renamed cell makes
+    // them again.)
+    if resolved
+        .items
+        .iter()
+        .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()))
+    {
+        for item in &resolved.items {
+            if item.vis.is_some_and(|v| v.is_cell()) {
+                h.bytes(&[item.cell]);
+                h.str(&item.name);
+            }
+        }
+    }
     if resolved.items.iter().any(grows) {
         hash_foliage_inputs(&mut h, resolved, req);
     }
@@ -192,7 +212,16 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     }
     let Some(art) = &item.art else { return };
     if let Some(decal) = &art.decal {
-        let _ = write!(h, "{:?}", req.lib.materials.get(&decal.material));
+        let material = req.lib.materials.get(&decal.material);
+        let _ = write!(h, "{material:?}{:?}", req.lib.physics.layers);
+        // (A burned decal's texels are in the receivers' colors.)
+        if art.burn
+            && let Some(path) = material.and_then(|m| m.texture.as_deref())
+            && let Some((_, bytes)) = super::decals::master(req, path)
+        {
+            h.u32(bytes.len() as u32);
+            h.bytes(&bytes);
+        }
     }
     for path in side_files(art) {
         h.str(&path);

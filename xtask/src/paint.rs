@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
+use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::paint::{
     Channel, Paint, PaintMesh, Texel, Where, files_ending, fill, instance_path, named_in,
     texts_without, transfer,
 };
 use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
-use trino_asset_pipeline::{Manifest, Platform};
 use trino_scene::level::Level;
 use trino_scene::{DrawItem, Entity, Resolved, Scene, Target, resolve_for};
 
@@ -110,7 +110,7 @@ struct Project {
     resolved: Resolved,
     /// The project's other scenes and prefabs, which may name a paint file.
     others: Vec<String>,
-    manifest: Manifest,
+    manifest: std::sync::Arc<Manifest>,
 }
 
 impl Project {
@@ -126,7 +126,7 @@ impl Project {
         files.extend(files_ending(&root.join("prefabs"), ".prefab.ron"));
         Ok(Project {
             others: texts_without(&files, &level.files(&file)),
-            manifest: Manifest::load(&root.join("assets/manifest.toml"))?,
+            manifest: Manifest::load(&root.join("assets/manifest.toml"))?.into(),
             root: root.to_path_buf(),
             file,
             name,
@@ -171,7 +171,8 @@ impl Project {
     fn mesh(&self, item: &DrawItem) -> Result<PaintMesh, String> {
         let (_, model) = item.model.as_ref().ok_or("no model")?;
         let assets = self.root.join("assets");
-        let meshes = SourceMeshes::new(&assets, Platform::Pc, &self.manifest);
+        let manifest = self.manifest.clone();
+        let meshes = SourceMeshes::new(&assets, Target::Pc, manifest);
         let tmdl = meshes
             .tmdl(model)
             .ok_or_else(|| format!("`{model}` does not bake: see `cargo xtask assets pc`"))?;

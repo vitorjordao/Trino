@@ -169,6 +169,8 @@ pub enum AssetSel {
 pub enum Cmd {
     Select(Option<Vec<usize>>),
     SelectAsset(AssetSel),
+    /// A dropped decal: the projector, and the entity it makes `static`.
+    AddDecal(Box<Entity>, Option<Vec<usize>>),
     Create {
         parent: Option<Vec<usize>>,
         entity: Box<Entity>,
@@ -582,6 +584,29 @@ pub enum Leave {
     Tab,
 }
 
+/// What the products of the open scene are made from (issue #381), for
+/// `target`; `assets` counts the project's baked files.
+fn products_work(
+    project: &Project,
+    lib: &Noted<Library>,
+    doc: &Doc,
+    (sources, assets): (&mut crate::products::Sources, (u64, u64)),
+    target: trino_scene::Target,
+) -> crate::products::Work {
+    let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
+    let models = project.models.values();
+    crate::products::Work {
+        lib: lib.shared(),
+        models: models
+            .map(|m| (m.logical.clone(), m.tmdl.clone()))
+            .collect(),
+        meshes: sources.get(assets, &project.root, target),
+        root: project.root.clone(),
+        file: file.to_string_lossy().into_owned(),
+        target,
+    }
+}
+
 /// The project's name for the window title: `trino.toml`'s `[project]
 /// name`, else the folder's.
 fn project_name(root: &Path) -> String {
@@ -863,11 +888,12 @@ pub struct Tally {
     pub filtered: usize,
     /// Pictures of assets made.
     pub pictures: usize,
+    /// Platform budgets made in the frame.
+    pub budgets: usize,
 }
 
-/// The folders the scene's products read (issue #381) that nothing else
-/// watches.
-const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
+/// The manifest the budgets cut decals with, by what the assets were.
+type ManifestKept = ((u64, u64), Option<std::sync::Arc<pipeline::Manifest>>);
 
 /// Where a stroke's entity is, and that entity with its `paint:` line (`None`
 /// when the scene names the file already). An error when no entity has its name
@@ -1068,9 +1094,19 @@ pub struct App {
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
     pub(crate) asset_events: Receiver<pipeline::watch::Changed>,
+    /// Counts the changes of a master of `assets/` a console's bake may read
+    /// (its override, which rebakes nothing of the PC's), for
+    /// [`crate::products::Sources`].
+    sources_rev: u64,
+    /// Counts changes of the files the products read beside the scene
+    /// ([`crate::products::FOLDERS`]); not the assets' generation, which
+    /// uploads and bakes everything again.
+    products_rev: u64,
+    product_sources: crate::products::Sources,
     _asset_watcher: Box<dyn std::any::Any>,
     pub(crate) file_events: Receiver<Vec<PathBuf>>,
-    /// The text files' watcher.
+    /// The text files' watcher, asked to follow one more folder (a scene
+    /// opened from outside `scenes/`). It owns the watcher.
     pub(crate) watch_folder: WatchFolder,
     /// What the file watcher follows: what `App::new` registered, and the
     /// folders [`App::watch_folder`] added since.
@@ -1182,6 +1218,7 @@ pub struct App {
     /// it is for.
     pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
     budget_job: crate::later::Later<crate::budget::Budgets>,
+    manifest_kept: Option<ManifestKept>,
     /// The scene's products as the Scene and Game views draw them (#381).
     products: [crate::products::Shown; 2],
     /// Ripples dropped on water surfaces from the material inspector
@@ -1553,18 +1590,18 @@ impl App {
                 }
             }
         }
-        // What the scene's products read beside these (issue #381), where the
-        // project has it.
-        for dir in PRODUCT_DIRS {
-            let path = Path::new(dir);
-            if !path.is_dir() {
-                continue;
-            }
-            if let Err(e) = file_watcher.watch(path, RecursiveMode::Recursive) {
-                log.warn(format!("cannot watch {dir}: {e}"));
-            }
-            watched.trees.push(PathBuf::from(dir));
+        // What the scene's products read beside these (issue #381). The
+        // project's own folder tells when one of them is made.
+        crate::products::follow_folders(Path::new(""), &mut watched, &mut |dir| {
+            file_watcher
+                .watch(dir, RecursiveMode::Recursive)
+                .inspect_err(|e| log.warn(format!("cannot watch {}: {e}", dir.display())))
+                .is_ok()
+        });
+        if let Err(e) = file_watcher.watch(Path::new("."), RecursiveMode::NonRecursive) {
+            log.warn(format!("cannot watch the project's folder: {e}"));
         }
+        watched.folders.push(PathBuf::new());
         // trino.toml (the Project tab's Packaging page, issue #61).
         let toml = Path::new("trino.toml");
         if toml.is_file()
@@ -1672,19 +1709,21 @@ impl App {
             game_cmd: None,
             export: None,
             asset_events,
+            sources_rev: 0,
+            products_rev: 0,
+            product_sources: Default::default(),
             _asset_watcher: Box::new(watcher),
             file_events,
-            watch_folder: Box::new(move |dir: &Path, deep: bool| {
+            watch_folder: Box::new(move |dir: &Path, recursive: bool| {
                 // (The project's root is the working directory.)
                 let dir = if dir.as_os_str().is_empty() {
                     Path::new(".")
                 } else {
                     dir
                 };
-                let mode = if deep {
-                    RecursiveMode::Recursive
-                } else {
-                    RecursiveMode::NonRecursive
+                let mode = match recursive {
+                    true => RecursiveMode::Recursive,
+                    false => RecursiveMode::NonRecursive,
                 };
                 file_watcher.watch(dir, mode).is_ok()
             }),
@@ -1776,6 +1815,7 @@ impl App {
             console_models: (u64::MAX, Default::default()),
             texel: Default::default(),
             budget_job: Default::default(),
+            manifest_kept: None,
             products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
@@ -2036,12 +2076,74 @@ impl App {
     /// where a console has its own.
     pub fn platform_budgets(&self) -> crate::budget::Budgets {
         let consoles = &self.console_models.1;
-        crate::budget::budgets_of(&self.doc.scene, &self.lib, &|t, id| match consoles
+        let manifest = self.budget_manifest();
+        let decals = manifest
+            .as_deref()
+            .map(|m| (m, self.project.root.as_path()));
+        crate::budget::budgets_of(&self.doc.scene, &self.lib, decals, &|t, id| match consoles
             .get(&(t, id.0))
         {
             Some(own) => own.as_deref(),
             None => self.project.model_by_id(id).map(|m| m.tmdl.as_slice()),
         })
+    }
+
+    /// The manifest the budgets cut decals with: kept while the assets are
+    /// the same, read again otherwise.
+    fn budget_manifest(&self) -> Option<std::sync::Arc<pipeline::Manifest>> {
+        let of = (self.project.generation, self.sources_rev);
+        match &self.manifest_kept {
+            Some((kept, manifest)) if *kept == of => manifest.clone(),
+            _ => pipeline::Manifest::load(&self.project.manifest_path())
+                .ok()
+                .map(std::sync::Arc::new),
+        }
+    }
+
+    /// A mark whose texture is in a group the scene does not load would draw
+    /// white in the game (issue #373): the scene requires its group, in the
+    /// step of what put the mark there. A prefab has no `requires`.
+    fn require_textures(&mut self, material: &str) {
+        if matches!(self.doc.kind, DocKind::Prefab { .. }) {
+            return;
+        }
+        let Some(manifest) = self.budget_manifest() else {
+            return;
+        };
+        let Some(def) = self.lib.materials.get(material) else {
+            return;
+        };
+        let known = manifest.logicals();
+        let mut loaded = self.doc.whole().requires.clone();
+        for (_, path) in def.sprites() {
+            if !known.iter().any(|k| k == path) || manifest.in_boot(path) {
+                continue;
+            }
+            let groups = manifest.groups_of(path);
+            if groups.iter().any(|g| loaded.contains(g)) {
+                continue;
+            }
+            if let Some(group) = groups.into_iter().next() {
+                self.log.info(format!(
+                    "the scene now requires the group `{group}`, for {path}"
+                ));
+                loaded.push(group.clone());
+                self.doc.scene.requires.push(group);
+            }
+        }
+    }
+
+    /// The budgets' manifest is of the assets as they are.
+    #[cfg(test)]
+    pub fn manifest_is_current(&self) -> bool {
+        let of = (self.project.generation, self.sources_rev);
+        self.manifest_kept.as_ref().is_some_and(|(k, _)| *k == of)
+    }
+
+    /// A master of the assets changed, as the watcher counts it.
+    #[cfg(test)]
+    pub fn sources_changed(&mut self) {
+        self.sources_rev += 1;
     }
 
     /// The budgets are the scene's as it is, and no thread works on more.
@@ -2080,19 +2182,11 @@ impl App {
             ViewKind::Game => &self.resolved_game,
         };
         let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
-        let said = self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
-            let file = doc.path.strip_prefix(&project.root).unwrap_or(&doc.path);
-            let models = project.models.values();
-            crate::products::Work {
-                resolved: resolved.clone(),
-                lib: lib.shared(),
-                models: models
-                    .map(|m| (m.logical.clone(), m.tmdl.clone()))
-                    .collect(),
-                root: project.root.clone(),
-                file: file.to_string_lossy().into_owned(),
-                target,
-            }
+        let sources = &mut self.product_sources;
+        let assets = (project.generation, self.sources_rev);
+        let rev = self.products_rev;
+        let said = self.products[i].frame(ctx, doc.id(), content, rev, resolved, target, || {
+            products_work(project, lib, doc, (sources, assets), target)
         });
         for problem in said {
             self.log
@@ -2107,13 +2201,37 @@ impl App {
         if self.budget_job.turn_to(self.doc.id()) {
             self.budgets = None;
         }
-        let have = self.budgets.as_ref().map(|b| b.0);
-        if self.resolved.items.len() <= crate::later::IN_FRAME {
+        let mut have = self.budgets.as_ref().map(|b| b.0);
+        // The manifest is read once per state of the assets, and budgets made
+        // with the one before are made again.
+        let of = (self.project.generation, self.sources_rev);
+        if self.manifest_kept.as_ref().is_none_or(|(k, _)| *k != of) {
+            let manifest = self.budget_manifest();
+            self.manifest_kept = Some((of, manifest));
+            self.budget_job.drop_running();
+            have = None;
+            if let Some(budgets) = &mut self.budgets {
+                budgets.0 = (u64::MAX, u64::MAX, u64::MAX);
+            }
+        }
+        // A scene with decals cuts each platform's meshes: never in the frame
+        // a projector is dragged in.
+        let items = &self.resolved.items;
+        let in_frame = items.len() <= crate::later::IN_FRAME
+            && !items
+                .iter()
+                .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()));
+        if in_frame {
             if have != Some(content) {
+                #[cfg(test)]
+                {
+                    self.tally.budgets += 1;
+                }
                 self.budgets = Some((content, self.platform_budgets()));
             }
             return;
         }
+        let (manifest, root) = (self.budget_manifest(), self.project.root.clone());
         let made = self.budget_job.frame(ctx, content, have, || {
             let (scene, lib) = (self.doc.scene.clone(), self.lib.shared());
             let consoles = self.console_models.1.clone();
@@ -2121,7 +2239,10 @@ impl App {
             let models: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =
                 models.map(|m| (m.id, m.tmdl.clone())).collect();
             move || {
-                crate::budget::budgets_of(&scene, &lib, &|t, id| match consoles.get(&(t, id.0)) {
+                let decals = manifest.as_deref().map(|m| (m, root.as_path()));
+                crate::budget::budgets_of(&scene, &lib, decals, &|t, id| match consoles
+                    .get(&(t, id.0))
+                {
                     Some(own) => own.as_deref(),
                     None => models.get(&id.0).map(|m| m.as_slice()),
                 })
@@ -2496,9 +2617,7 @@ impl App {
         if refused {
             // The view shows what the file has, not the stroke.
             self.scene_view.brush.forget();
-            for shown in &mut self.products {
-                shown.stale();
-            }
+            self.products_rev += 1;
         }
     }
 
@@ -2647,9 +2766,7 @@ impl App {
         let file = format!("{path}.tpnt");
         self.painted.insert(file.clone(), bytes.map(<[u8]>::to_vec));
         self.follow_folder(Path::new(&file));
-        for shown in &mut self.products {
-            shown.stale();
-        }
+        self.products_rev += 1;
         Ok(())
     }
 
@@ -2844,6 +2961,11 @@ impl App {
         let before = self.project.generation;
         let mut masters = false;
         while let Ok(changed) = self.asset_events.try_recv() {
+            // (Text under `assets/` is no master, but a fake object.)
+            let master = |f: &String| {
+                f.starts_with("assets/") && (!f.ends_with(".ron") || f.ends_with(".prim.ron"))
+            };
+            self.sources_rev += changed.files.iter().any(master) as u64;
             changed_ids.extend(changed.ids);
             masters |= changed.files.iter().any(|f| is_mesh_master(f));
         }
@@ -3060,6 +3182,16 @@ impl App {
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
                 }
+            } else if crate::products::FOLDERS.iter().any(|d| s == *d) {
+                // One of the folders the products read came or went.
+                let watch = &mut self.watch_folder;
+                let came =
+                    crate::products::follow_folders(Path::new(""), &mut self.watched, &mut |d| {
+                        watch(d, true)
+                    });
+                if came {
+                    self.products_rev += 1;
+                }
             } else if s.ends_with(trino_scene::kit::KIT_EXT) {
                 // A kit (issue #370): the tab and every run follow it. Before
                 // the products' folders, which `kits/` is one of.
@@ -3075,17 +3207,21 @@ impl App {
                     Ok(None) => {}
                     Err(e) => self.log.toast(Level::Error, e),
                 }
-            } else if PRODUCT_DIRS
+            } else if crate::products::FOLDERS
                 .iter()
                 .any(|d| s.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
             {
                 // A painted mask, a kit, the foliage rules: what the
                 // products are made from is new.
+                // (The rules are read into the library, which the scene is
+                // resolved with; the rest only makes the products again.)
                 if s.starts_with("assets/foliage/") {
                     let root = self.project.root.clone();
                     self.lib.load_foliage(&root);
+                    self.project.generation += 1;
+                } else {
+                    self.products_rev += 1;
                 }
-                self.project.generation += 1;
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -3583,6 +3719,26 @@ impl App {
                 }
                 self.doc.select_only(Some(path));
                 self.asset_sel = None;
+            }
+            Cmd::AddDecal(entity, make_static) => {
+                // (Before the projector goes in: the path is of the scene as
+                // it is. One undo step, both.)
+                if let Some(path) = make_static {
+                    let e = self.doc.scene.get_mut(&path).ok_or("the surface is gone")?;
+                    e.fixed = Some(true);
+                    self.log.info(format!("{} is now static", e.name));
+                }
+                let material = entity.decal.as_ref().map(|d| d.material.clone());
+                self.run(
+                    Cmd::Create {
+                        parent: None,
+                        entity,
+                    },
+                    ctx,
+                )?;
+                if let Some(material) = material {
+                    self.require_textures(&material);
+                }
             }
             Cmd::Delete(path) => {
                 if self.doc.is_root(&path) {
@@ -6290,6 +6446,9 @@ impl App {
     fn start_play_here(&mut self) {
         let screen = self.game_view.internal_size();
         let target = self.game_view.target();
+        let assets = (self.project.generation, self.sources_rev);
+        let sources = (&mut self.product_sources, assets);
+        let work = products_work(&self.project, &self.lib, &self.doc, sources, target);
         match crate::play::PlaySession::start_with(
             &self.doc.scene,
             &self.lib,
@@ -6297,10 +6456,11 @@ impl App {
             screen,
             (&self.project.collision, &self.particles),
             self.simulate_controller,
+            Some(work),
         ) {
             Ok(session) => {
                 let left_out = session.left_out;
-                self.game_view.play = Some(session);
+                self.game_view.play_here(session);
                 self.focus_tab = Some(Tab::Game);
                 self.log.toast(
                     Level::Ok,
@@ -8442,6 +8602,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::PutMaterial(target, material) => {
                 app.cmds.push(Cmd::PutMaterial(target, material))
             }
+            ViewAction::AddDecal(entity, make_static) => {
+                app.cmds.push(Cmd::AddDecal(entity, make_static))
+            }
             ViewAction::Refused(why) => app.log.toast(Level::Error, why),
             ViewAction::ToggleAnimate => app.animate = !app.animate,
             ViewAction::ToggleEffects => app.effects = !app.effects,
@@ -8809,10 +8972,11 @@ mod tests {
             own_lods: m.own_lods(&project),
             ..Library::default()
         };
-        let budgets = crate::budget::budgets_of(&scene, &lib, &|t, id| match m.get(&(t, id.0)) {
-            Some(own) => own.as_deref(),
-            None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
-        });
+        let budgets =
+            crate::budget::budgets_of(&scene, &lib, None, &|t, id| match m.get(&(t, id.0)) {
+                Some(own) => own.as_deref(),
+                None => project.model_by_id(id).map(|m| m.tmdl.as_slice()),
+            });
         let level = |t| crate::budget::budget_of(&budgets, t).lod[1];
         for t in [Target::N64, Target::N64Expanded] {
             assert_eq!(level(t), u32::from(n64 < as_pc), "{t:?}");

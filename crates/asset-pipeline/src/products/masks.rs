@@ -11,11 +11,14 @@
 //! ([`trino_core::paint::MaskBlob`], then `painted_color` over the model's
 //! own colors), on a console the model of its [`Edit::Model`].
 
+use std::collections::BTreeMap;
+
 use trino_core::paint::painted_color;
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
 use trino_scene::{DrawItem, LodDraw, LodItem, Target};
 
+use super::decals::Burns;
 use super::key::Fnv;
 use super::world::World;
 use super::{Edit, GenBlob, GenModel, Input, Kind, Problem, Products, StageReport, gen_name};
@@ -524,7 +527,65 @@ fn one(
     Ok(())
 }
 
-pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
+/// A receiver a burned decal colored (issue #373) draws its own copy of its
+/// mesh: the painted masks go over it, into the same copy.
+fn burned(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
+    // (Pieces of a run share a name.)
+    let mut named: BTreeMap<&str, u32> = BTreeMap::new();
+    for (&index, colors) in burns {
+        if input.stopped() {
+            return;
+        }
+        let item = &input.resolved.items[index as usize];
+        let Some(mesh) = input.world.mesh(index) else {
+            continue;
+        };
+        let nth = named.entry(item.name.as_str()).or_default();
+        let identity = match *nth {
+            0 => item.name.clone(),
+            n => format!("{}|{n}", item.name),
+        };
+        *nth += 1;
+        let name = gen_name(input.req.scene, Kind::Paint, &identity);
+        let mut mesh = mesh.clone();
+        mesh.colors.clone_from(colors);
+        let tmdl = match mesh.encode() {
+            Ok(tmdl) => tmdl,
+            Err(message) => {
+                out.problems.push(Problem {
+                    owner: item.owner.clone(),
+                    message: format!("{}: {message}", item.name),
+                });
+                continue;
+            }
+        };
+        out.edits.push((
+            index,
+            Edit::Model {
+                model: out.models.len(),
+                lod: item.lod.clone(),
+            },
+        ));
+        out.models.push(GenModel {
+            id: ModelId(asset_id(&name)),
+            name,
+            kind: Kind::Paint,
+            hash: hash(&tmdl),
+            groups: super::groups_for(
+                input.req.manifest,
+                &format!("scenes/{}", input.req.scene),
+                &input.resolved.cell_groups,
+                Some(item.cell),
+            ),
+            tris: (mesh.indices.len() / 3) as u32,
+            tmdl,
+            from: 1,
+        });
+    }
+}
+
+pub(crate) fn run(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
+    burned(input, burns, out);
     let mut report = StageReport {
         stage: "masks".to_string(),
         ..StageReport::default()
@@ -549,6 +610,10 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             .is_some_and(|a| a.paint.is_some() || !a.auto_masks.is_empty());
         if !painted {
             continue;
+        }
+        // (A rebake told to stop asks no more of a stage.)
+        if input.stopped() {
+            return;
         }
         if let Err(message) = one(input, index as u32, item, out, &mut report) {
             out.problems.push(Problem {
@@ -670,7 +735,7 @@ mod tests {
             });
             let lod = resolved.items[0].lod.clone();
             out.edits.push((0, Edit::Model { model: 0, lod }));
-            run(&input, &mut out);
+            run(&input, &Burns::new(), &mut out);
             finish(&mut out, &resolved);
             assert_eq!(out.problems, [], "{target:?}");
             let [(0, Edit::Model { model, .. })] = &out.edits[..] else {

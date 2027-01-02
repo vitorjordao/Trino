@@ -1361,6 +1361,11 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// (a v13 reader takes bit 10 for shading), bits 6 and 7 of a surface's flags
 /// and the scroll in a node's first water word.
 ///
+/// Flag bits 20 to 25 (issue #373) have no version: they are zero in every older
+/// file, and a reader before them takes them as unset. They hold a draw's
+/// [`DrawFlags`](crate::DrawFlags) past `DECAL` and `CLAMP`: no shadow received,
+/// blend, order.
+///
 /// v15 (issue #259, ADR 0073): some node is a stylized liquid. v14's layout;
 /// what is new is a block of the surfaces section that holds a liquid
 /// ([`node_liquid`]), which a v14 reader would call damaged: the version says
@@ -2592,7 +2597,7 @@ impl BakedScene {
             }),
             emissive_strength: strength_of(d[at + SHADOW_AT + 2]),
             metal: d[at + SHADOW_AT + 3],
-            flags: crate::DrawFlags((flags >> 10) as u8 & 3),
+            flags: crate::DrawFlags((flags >> 10) as u8 & 3 | ((flags >> 20) as u8) << 2),
             uv_scroll: if flags & (1 << 19 | 64) == 1 << 19 {
                 let s = |k: usize| i16::from_le_bytes([d[surf + 8 + k], d[surf + 9 + k]]);
                 crate::UvScroll([s(0), s(2)])

@@ -3,7 +3,8 @@
 //! edited: picking, the Inspector and the budget read the entities.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,6 +17,68 @@ use trino_scene::{DrawItem, Library, Resolved, Target};
 
 use crate::kept::Content;
 use crate::later::Later;
+use crate::scenes::Watched;
+
+/// The folders the scene's products read (issue #381) that nothing else
+/// watches.
+pub const FOLDERS: [&str; 3] = ["paint", "kits", "assets/foliage"];
+
+/// Watch those that are there, at start and whenever one comes or goes (the
+/// first stroke of a project makes `paint/`). True when one did.
+pub fn follow_folders(
+    root: &Path,
+    watched: &mut Watched,
+    watch: &mut dyn FnMut(&Path) -> bool,
+) -> bool {
+    let mut changed = false;
+    for dir in FOLDERS {
+        let path = Path::new(dir);
+        let there = root.join(path).is_dir();
+        let known = watched.trees.iter().any(|t| t == path);
+        if there && !known {
+            // (One that cannot be watched is not asked again.)
+            watch(path);
+            watched.trees.push(path.to_path_buf());
+            changed = true;
+        } else if !there && known {
+            watched.trees.retain(|t| t != path);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The console meshes baked for the jobs, by platform, kept while the assets
+/// are the same.
+#[derive(Default)]
+pub struct Sources {
+    of: Option<(u64, u64)>,
+    by_platform: BTreeMap<&'static str, SourceMeshes>,
+}
+
+impl Sources {
+    /// The meshes `target` draws, of the assets as `of` counts them. `None`
+    /// for the PC, whose meshes are the project's loaded ones, and for a
+    /// manifest that does not load (the job says why).
+    pub fn get(&mut self, of: (u64, u64), root: &Path, target: Target) -> Option<SourceMeshes> {
+        if self.of != Some(of) {
+            self.of = Some(of);
+            self.by_platform.clear();
+        }
+        if target == Target::Pc {
+            return None;
+        }
+        let key = Platform::of(target).key();
+        if let Some(meshes) = self.by_platform.get(key) {
+            return Some(meshes.of(target));
+        }
+        let assets = root.join("assets");
+        let manifest = Manifest::load(&assets.join("manifest.toml")).ok()?;
+        let meshes = SourceMeshes::new(&assets, target, Arc::new(manifest));
+        self.by_platform.insert(key, meshes.clone());
+        Some(meshes)
+    }
+}
 
 /// What the viewport draws instead of, and besides, the resolved items.
 #[derive(Default)]
@@ -102,17 +165,23 @@ impl Overlay {
                 .filter(|b| b.format == "TFOL")
                 .map(|b| b.bytes)
                 .collect(),
-            problems: made.problems.into_iter().map(|p| p.message).collect(),
+            problems: made
+                .problems
+                .into_iter()
+                .chain(made.warnings)
+                .map(|p| p.message)
+                .collect(),
         }
     }
 }
 
-/// What the job reads, handed to its thread.
+/// What the job reads besides the resolved scene, handed to its thread.
 pub struct Work {
-    pub resolved: Resolved,
     pub lib: Arc<Library>,
     /// The PC's baked models by logical path, shared with the project.
     pub models: Vec<(String, Arc<Vec<u8>>)>,
+    /// A console's ([`Sources`]).
+    pub meshes: Option<SourceMeshes>,
     pub root: PathBuf,
     /// The open scene's file, relative to the project.
     pub file: String,
@@ -121,59 +190,98 @@ pub struct Work {
 
 impl Work {
     /// `None` when `cancel` stopped it.
-    fn make(self, cancel: &AtomicBool) -> Option<Overlay> {
-        let assets = self.root.join("assets");
-        let manifest = match Manifest::load(&assets.join("manifest.toml")) {
-            Ok(manifest) => manifest,
-            Err(e) => {
-                return Some(Overlay {
-                    problems: vec![e.to_string()],
-                    ..Overlay::default()
-                });
-            }
-        };
+    fn make(self, resolved: &Resolved, cancel: &AtomicBool) -> Option<Overlay> {
+        match self.products(resolved, Some(cancel)) {
+            Ok(made) => Some(Overlay::new(resolved, made?)),
+            Err(e) => Some(Overlay {
+                problems: vec![e],
+                ..Overlay::default()
+            }),
+        }
+    }
+
+    /// The products themselves, as Play here applies them; `None` when
+    /// `cancel` stopped it, an error for a manifest that does not load.
+    pub fn products(
+        self,
+        resolved: &Resolved,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<Products>, String> {
+        let loaded;
         let models: BTreeMap<String, Arc<Vec<u8>>> = self.models.into_iter().collect();
         let baked = MapMeshes {
             models: &models,
             project: &self.root,
         };
         // (Another target's meshes are its own: its overrides, its grading.)
-        let own;
-        let meshes: &dyn MeshSource = match self.target {
-            Target::Pc => &baked,
-            target => {
-                own = SourceMeshes::new(&assets, Platform::of(target), &manifest);
-                &own
+        let (manifest, meshes): (&Manifest, &dyn MeshSource) = match &self.meshes {
+            Some(own) => (own.manifest(), own),
+            None => {
+                loaded = Manifest::load(&self.root.join("assets/manifest.toml"));
+                match &loaded {
+                    Ok(manifest) => (manifest, &baked),
+                    Err(e) => return Err(e.to_string()),
+                }
             }
         };
         let req = Request {
-            scene: products::scene_name(&manifest, &self.file),
+            scene: products::scene_name(manifest, &self.file),
             target: self.target,
             lib: &self.lib,
-            manifest: &manifest,
+            manifest,
             meshes,
             stages: Stages::ALL,
-            cancel: Some(cancel),
+            cancel,
         };
-        let made = products::generate_or_stop(&self.resolved, &req)?;
-        Some(Overlay::new(&self.resolved, made))
+        Ok(products::generate_or_stop(resolved, &req))
     }
+}
+
+/// `held` made what `now` is, by copying the items that differ: a copy of
+/// 10,000 items is 4.5 ms of the UI thread, and a drag changes a few.
+fn follow(held: Option<Resolved>, now: &Resolved) -> Resolved {
+    match held {
+        Some(held) if held.items.len() == now.items.len() => {
+            let mut to = now.but_items();
+            to.items = held.items;
+            for (to, from) in to.items.iter_mut().zip(&now.items) {
+                if to != from {
+                    to.clone_from(from);
+                }
+            }
+            to
+        }
+        _ => now.clone(),
+    }
+}
+
+/// The items' count, owners and names: equal while an index names the item
+/// it did.
+fn items_of(resolved: &Resolved) -> u64 {
+    let mut h = DefaultHasher::new();
+    resolved.items.len().hash(&mut h);
+    for item in &resolved.items {
+        (&item.owner, &item.name).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// A view's products: made on a thread, the originals drawn until they come.
 #[derive(Default)]
 pub struct Shown {
-    job: Later<(Target, u64, Option<Overlay>)>,
-    /// A file the products read changed with no change to the scene: what is
-    /// shown stays until the new ones come. And the count of such changes.
-    stale: bool,
-    changes: u64,
+    job: Later<(Target, u64, Option<Overlay>, Resolved)>,
+    /// The scene as the last job read it, back from its thread ([`follow`]).
+    held: Option<Resolved>,
     /// What runs is of, and what stops it.
     running: Option<((Content, Target), Arc<AtomicBool>)>,
-    /// The content and target the overlay is of: its item indices say
-    /// nothing of any other.
+    /// The content and target the products are up to date with.
     have: Option<(Content, Target)>,
     overlay: Option<Overlay>,
+    /// What the overlay's item indices stand on ([`items_of`]), and its
+    /// target.
+    over: Option<(u64, Target)>,
+    /// [`items_of`] the content last seen.
+    seen: Option<(Content, u64)>,
     /// The problems last said.
     said: Vec<String>,
 }
@@ -192,23 +300,17 @@ impl Shown {
         }
     }
 
-    /// A file the products read was written (a paint file): make them again,
-    /// drawing these until they come.
-    pub fn stale(&mut self) {
-        self.cancel(None);
-        self.running = None;
-        self.stale = true;
-        self.changes += 1;
-    }
-
-    /// Follow the scene `resolved`, of `content`. `work` takes what the job
-    /// needs, asked only when one starts. Gives the problems to say, when
-    /// they are new ones.
+    /// Follow the scene `resolved`, of `content`; `rev` counts the changes
+    /// of the files beside it (a painted mask, a kit). `work` takes what the
+    /// job needs, asked only when one starts. Gives the problems to say,
+    /// when they are new ones.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
         ctx: &egui::Context,
         doc: u64,
         content: Content,
+        rev: u64,
         resolved: &Resolved,
         target: Target,
         work: impl FnOnce() -> Work,
@@ -218,49 +320,82 @@ impl Shown {
             self.running = None;
             self.have = None;
             self.overlay = None;
+            self.over = None;
+            self.seen = None;
+            self.held = None;
             self.said.clear();
         }
+        // (Both counts only grow.)
+        let content = (content.0, content.1, content.2.wrapping_add(rev));
         let now = (content, target);
-        if self.have == Some(now) && !self.stale {
+        if self.have == Some(now) {
             return Vec::new();
         }
-        if self.have != Some(now) {
-            self.have = None;
-            self.overlay = None;
-        }
-        self.cancel(Some(now));
+        self.have = None;
         if !products::wanted(resolved) {
-            self.have = Some(now);
+            self.cancel(Some(now));
             self.overlay = None;
-            self.stale = false;
+            self.over = None;
+            self.held = None;
+            self.have = Some(now);
             self.said.clear();
             return Vec::new();
+        }
+        // The old overlay is drawn until the new one comes, while its item
+        // indices still name the same items: a decal stays while it moves.
+        let items = match self.seen {
+            Some((of, items)) if of == content => items,
+            _ => items_of(resolved),
+        };
+        self.seen = Some((content, items));
+        // While it does, a running job is left to finish and another starts
+        // at once: what is drawn follows a drag, a job behind.
+        let live = self.over == Some((items, target));
+        if !live {
+            self.cancel(Some(now));
+            self.overlay = None;
+            self.over = None;
         }
         let mut started = None;
-        let changes = self.changes;
-        let got = self.job.frame(ctx, content, None, || {
+        let mut held = self.held.take();
+        let got = self.job.start(ctx, content, None, live, || {
             let work = work();
+            let scene = follow(held.take(), resolved);
             let stop = Arc::new(AtomicBool::new(false));
             started = Some(stop.clone());
-            move || (target, changes, work.make(&stop))
+            move || {
+                let made = work.make(&scene, &stop);
+                (target, rev, made, scene)
+            }
         });
+        self.held = held;
         if let Some(stop) = started {
             self.running = Some((now, stop));
         }
-        let Some((of, (made_for, before, made))) = got else {
+        let Some((of, (made_for, read, made, scene))) = got else {
             return Vec::new();
         };
+        self.held = Some(scene);
         self.running = None;
-        let fresh = (of, made_for) == now && before == self.changes;
-        let Some(overlay) = made.filter(|_| fresh) else {
+        let current = (of, made_for) == now;
+        // (A job begun before a stroke would put the old paint back.)
+        let old = read != rev;
+        let Some(overlay) = made.filter(|_| !old && (current || (live && made_for == target)))
+        else {
             // Of what was before: the next frame starts one of what is.
             ctx.request_repaint();
             return Vec::new();
         };
+        if !current {
+            // Where the drag was: shown, and made again.
+            self.overlay = Some(overlay);
+            ctx.request_repaint();
+            return Vec::new();
+        }
         let new = overlay.problems != self.said;
         self.said.clone_from(&overlay.problems);
         self.have = Some(now);
-        self.stale = false;
+        self.over = Some((items, target));
         self.overlay = Some(overlay);
         match new {
             true => self.said.clone(),
@@ -312,17 +447,21 @@ mod tests {
         }
 
         fn frame(&mut self, rev: u64, target: Target) {
+            self.frame_with(rev, 0, target);
+        }
+
+        fn frame_with(&mut self, rev: u64, files: u64, target: Target) {
             let work = || Work {
-                resolved: self.resolved.clone(),
                 lib: Arc::new(Library::default()),
                 models: Vec::new(),
+                meshes: None,
                 root: self.dir.path().to_path_buf(),
                 file: "scenes/s.scene.ron".into(),
                 target,
             };
             let content = (rev, 0, 0);
             self.shown
-                .frame(&self.ctx, 1, content, &self.resolved, target, work);
+                .frame(&self.ctx, 1, content, files, &self.resolved, target, work);
         }
 
         fn until_shown(&mut self, rev: u64, target: Target) {
@@ -335,6 +474,82 @@ mod tests {
             }
             panic!("the products never came");
         }
+    }
+
+    /// What the UI thread does for the products while a projector is dragged
+    /// in a scene of 10,000 entities, each part timed (ADR 0129):
+    /// `cargo test --release -p trino-editor --bin trino-editor
+    /// the_ui_threads_share -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing, printed"]
+    fn the_ui_threads_share_of_a_drag() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = Library::load(&root);
+        let mut entities = String::from(
+            r#"(name: "mark", static: true, decal: Some((material: "materials/grime", size: (1.0, 1.0, 1.0)))),"#,
+        );
+        for i in 0..10_000 {
+            let (x, z) = (i % 100, i / 100);
+            entities.push_str(&format!(
+                r#"(name: "e{i}", static: true, transform: (pos: ({x}.0, 0.0, {z}.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/crate"))),"#
+            ));
+        }
+        let text = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);
+        let scene = Scene::from_ron(&text).unwrap();
+        let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+        let time = |what: &str, f: &mut dyn FnMut()| {
+            let mut took: Vec<_> = (0..9)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    f();
+                    start.elapsed()
+                })
+                .collect();
+            took.sort();
+            println!(
+                "drag of {} items: {what} {:?}",
+                resolved.items.len(),
+                took[4]
+            );
+        };
+        time("wanted", &mut || {
+            std::hint::black_box(products::wanted(&resolved));
+        });
+        time("items_of", &mut || {
+            std::hint::black_box(items_of(&resolved));
+        });
+        let mut held = Some(resolved.clone());
+        let mut moved = resolved.clone();
+        moved.items[0].matrix.m[0][3] += 1.0;
+        let mut flip = false;
+        time("the job's copy brought up to date, one moved", &mut || {
+            flip = !flip;
+            let now = if flip { &moved } else { &resolved };
+            held = Some(follow(held.take(), now));
+        });
+        assert!(held == Some(if flip { moved } else { resolved.clone() }));
+        time("copy of the resolved scene", &mut || {
+            std::hint::black_box(resolved.clone());
+        });
+        // (The editor's own resolve of the dragged scene, for scale.)
+        time("resolve", &mut || {
+            std::hint::black_box(resolve_for(&scene, &lib, 0.0, Target::Pc));
+        });
+    }
+
+    #[test]
+    fn the_jobs_copy_follows_the_scene() {
+        let (_dir, mut now) = project(3);
+        let mut held = follow(None, &now);
+        assert!(held == now);
+        now.items[2].matrix.m[0][3] += 1.0;
+        now.items[3].name = "renamed".into();
+        now.linear_light = true;
+        held = follow(Some(held), &now);
+        assert!(held == now, "a moved item, a renamed one, a setting");
+        now.items.pop();
+        held = follow(Some(held), &now);
+        assert!(held == now, "one fewer");
     }
 
     #[test]
@@ -350,9 +565,119 @@ mod tests {
         // (Its item indices would hide the wrong neighbours.)
         let mut view = View::new(crate::later::IN_FRAME + 1);
         view.until_shown(1, Target::Pc);
+        view.resolved.items.remove(1);
         view.frame(2, Target::Pc);
         assert!(view.shown.overlay().is_none());
         view.until_shown(2, Target::Pc);
+    }
+
+    #[test]
+    fn an_edit_that_moves_no_index_keeps_the_overlay() {
+        // (A decal has nothing else to draw while its job runs.)
+        let mut view = View::new(crate::later::IN_FRAME + 1);
+        view.until_shown(1, Target::Pc);
+        view.resolved.items[0].matrix.m[0][3] += 1.0;
+        view.frame(2, Target::Pc);
+        assert!(view.shown.overlay().is_some(), "it blinked");
+        view.resolved.items[1].name = "renamed".into();
+        view.frame(3, Target::Pc);
+        assert!(view.shown.overlay().is_none());
+    }
+
+    #[test]
+    fn a_drag_is_followed_while_it_still_moves() {
+        let mut view = View::new(crate::later::IN_FRAME + 1);
+        view.until_shown(1, Target::Pc);
+        // A content of its own every frame: nothing ever settles, and jobs
+        // still come through.
+        let mut came = 0;
+        for rev in 2..2_000 {
+            view.resolved.items[0].matrix.m[0][3] += 0.001;
+            view.frame(rev, Target::Pc);
+            came += (view.shown.running.is_none() && view.shown.overlay().is_some()) as u32;
+            if came > 2 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("no job of the drag ever came");
+    }
+
+    #[test]
+    fn a_new_side_file_makes_the_products_again() {
+        let mut view = View::new(0);
+        view.until_shown(1, Target::Pc);
+        view.frame_with(1, 1, Target::Pc);
+        assert_ne!(view.shown.have, Some(((1, 0, 1), Target::Pc)));
+        for _ in 0..2_000 {
+            view.frame_with(1, 1, Target::Pc);
+            if view.shown.have == Some(((1, 0, 1), Target::Pc)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("never made again");
+    }
+
+    #[test]
+    fn what_a_job_read_before_a_file_was_written_is_not_shown() {
+        // (Issue #372: it would put the old paint back on screen.)
+        let mut view = View::new(crate::later::IN_FRAME + 1);
+        view.until_shown(1, Target::Pc);
+        let before = view.shown.overlay().expect("shown").key;
+        // A drag starts a job at once, which ends before the next frame.
+        view.resolved.items[0].matrix.m[0][3] += 1.0;
+        view.frame(2, Target::Pc);
+        assert!(view.shown.running.is_some());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // A file is written before that frame takes the job's result.
+        view.frame_with(2, 1, Target::Pc);
+        assert_eq!(view.shown.overlay().expect("still shown").key, before);
+        for _ in 0..2_000 {
+            view.frame_with(2, 1, Target::Pc);
+            if view.shown.overlay().is_some_and(|o| o.key != before) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("never made again");
+    }
+
+    #[test]
+    fn the_console_meshes_are_baked_once_while_the_assets_stay() {
+        let (dir, _) = project(0);
+        let mut sources = Sources::default();
+        let mut get = |of, target| sources.get(of, dir.path(), target);
+        assert!(get((1, 0), Target::Pc).is_none());
+        let n64 = get((1, 0), Target::N64).unwrap();
+        assert!(n64.shares(&get((1, 0), Target::N64).unwrap()));
+        assert!(n64.shares(&get((1, 0), Target::N64Expanded).unwrap()));
+        assert!(!n64.shares(&get((1, 0), Target::N3ds).unwrap()));
+        assert!(!n64.shares(&get((1, 1), Target::N64).unwrap()));
+    }
+
+    #[test]
+    fn a_folder_made_later_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut watched = Watched::default();
+        let mut asked: Vec<PathBuf> = Vec::new();
+        let mut follow = |watched: &mut Watched| {
+            follow_folders(dir.path(), watched, &mut |d| {
+                asked.push(d.to_path_buf());
+                true
+            })
+        };
+        assert!(!follow(&mut watched));
+        std::fs::create_dir_all(dir.path().join("paint")).unwrap();
+        std::fs::create_dir_all(dir.path().join("assets/foliage")).unwrap();
+        assert!(follow(&mut watched));
+        assert!(!follow(&mut watched), "once");
+        std::fs::remove_dir(dir.path().join("paint")).unwrap();
+        assert!(follow(&mut watched));
+        std::fs::create_dir_all(dir.path().join("paint")).unwrap();
+        assert!(follow(&mut watched), "and again");
+        let folders = ["paint", "assets/foliage", "paint"];
+        assert_eq!(asked, folders.map(PathBuf::from));
     }
 
     #[test]

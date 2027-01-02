@@ -2397,6 +2397,19 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Projected decals (2027-01, ADR 0129, GitHub #373):** `decal: Some((material: .., size:
+  ..))` on an entity cuts the static triangles in its box into one mesh per (order,
+  material, cell), a scene product (`products/decals.rs`, `cut_one` public), on every
+  target; `platforms.*.decal: Burn` paints the receivers' vertex colors instead. The mesh
+  takes its receiver's cell; baked scenes keep its blend and order (TSCN node flag bits 20
+  to 25). Materials with `decal: true` dropped on a wall in the editor make a projector and
+  the wall `static` (Shift: the material goes on the model). Six starter marks, a trim of one
+  strip each (`assets/trims/decals.trim.ron`, `tools/decal_marks.py`, materials
+  `decal-{leak,damp,soot,crack,moss,wear}`, group `decal_marks`; a dropped one takes its
+  strip), with small console copies in the same arrangement; self-test step `decals`
+  (`sprites/decals`). The Inspector's platform budgets cut the decals. Not done: run-time decals, characters,
+  receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
+  Web, through `GenNode::surface`).
 - **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
   (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
   `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
@@ -4129,6 +4142,14 @@ cargo test --workspace
   - The editor measures memory plans on a worker keyed on the manifest's text and the
     bake generation (`groups::Groups::plans`); a UI test waits on `measured()` after the
     Memory tab drew once.
+- **A group the self-test loads inside one call goes in `STEP_GROUPS`**
+  (`castle64::selftest`): a browser answers no request in the middle of one, and the step
+  fails with "a group never got ready" there alone (#373). After the asset-group soak
+  (`keep_bundles(false)`) a bundle is asked for again, so a later step, such as a golden's
+  frame, loads its group in a stage before and waits for it over frames (`StoryWarm`).
+- **A TSCN node keeps the `DrawFlags` the encoder names and no other** (bits 10, 11 and
+  20 to 25): a mark added there without its bit works in the editor and from exported code
+  and is lost in every baked game (#373).
 - **On the N64, `FrameStats::tris` leaves out RSP triangles** (the 3DS and PC count their
   hardware paths; GitHub #129). A self-test that proves "something was drawn" sums
   `tris + tnl.rsp_tris`; a CPU-vs-RSP pixel check also asserts `tnl.rsp_draws > 0`, or a

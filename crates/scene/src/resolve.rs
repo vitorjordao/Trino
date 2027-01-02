@@ -325,6 +325,16 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// Whether `item` is a door's leaf or part of one.
+    pub fn of_a_leaf(&self, item: &DrawItem) -> bool {
+        let leaf = |i: &DrawItem| i.tags.iter().any(|t| t.starts_with("leaf:"));
+        let holds = |i: &DrawItem| {
+            let rest = item.name.strip_prefix(i.name.as_str());
+            rest.is_some_and(|r| r.starts_with('/'))
+        };
+        leaf(item) || self.items.iter().any(|i| leaf(i) && holds(i))
+    }
+
     /// The entity warning `i` is about: its index path, `None` when it is
     /// the scene's own.
     pub fn warned(&self, i: usize) -> Option<&[usize]> {
@@ -657,6 +667,8 @@ impl<'a> Ctx<'a> {
 struct Inherited {
     /// `static`.
     fixed: bool,
+    /// Under a door's leaf, or one.
+    leaf: bool,
     merge: MergeDef,
     /// Item index of the proxy's root above.
     proxy_root: Option<u32>,
@@ -667,9 +679,12 @@ struct Inherited {
 }
 
 impl Inherited {
-    /// With what `e`, drawn with `variant`, says of it.
+    /// With what `e`, drawn with `variant`, says of it. A door's leaf (a
+    /// `leaf:<portal>` tag) moves with its door, and what it holds with it:
+    /// none of it is `static`, whatever it or the house above says.
     fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
-        self.fixed = e.fixed.unwrap_or(self.fixed);
+        self.leaf |= e.tags.iter().any(|t| t.starts_with("leaf:"));
+        self.fixed = !self.leaf && e.fixed.unwrap_or(self.fixed);
         self.merge = variant
             .and_then(|v| v.merge)
             .or(e.merge)

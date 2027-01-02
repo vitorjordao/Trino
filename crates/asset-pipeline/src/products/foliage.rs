@@ -6,7 +6,6 @@
 //! the target grows nothing).
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use trino_core::math3d::Quat;
 use trino_core::physics::Aabb;
@@ -353,7 +352,7 @@ fn density_map(input: &Input<'_, '_>, file: &str) -> Result<DensityMap, String> 
         .meshes
         .side(&path)
         .ok_or_else(|| format!("no density map `{path}`"))?;
-    let (width, height, rgba) = crate::bake::decode_png_bytes(&bytes, Path::new(&path))?;
+    let (width, height, rgba) = crate::bake::decode_png_bytes(&bytes, &path)?;
     Ok(DensityMap {
         width,
         height,
@@ -809,6 +808,7 @@ fn merged(
                     double_sided: true,
                     ..ModelParams::DEFAULT
                 },
+                surface: None,
                 lod: vec![(CONSOLE_FAR, 0.0, None)],
                 blob: None,
             });

@@ -306,7 +306,8 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Tiling and offset | In the mesh's UVs | Bake into the mesh |
 | Scrolling UVs from a script | `uv_scroll` (repeats per second, the whole draw), on the clock of `set_water` | **Today** |
 | Texture wrap mode Clamp | `wrap: Clamp` | **Today** (both axes at once) |
-| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
+| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today** |
+| Decal Projector (URP/HDRP) | `decal: Some((material: .., size: ..))` on an entity, or drop a `decal: true` material on a wall in the editor. Cut into a mesh at the bake, on every target ([ADR 0129](../adr/0129-projected-decals.md)) | **Today**, on static surfaces; no run-time decals, none on characters |
 | Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
 | Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
 | Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map; `parallax: (depth_mm: 40)` reads the textures where the view meets the height (URP's Parallax node, HDRP's per-pixel displacement) | **Today** (PC and Web) |

@@ -382,6 +382,20 @@ shipping a 3D game first**, then by cost:
     - Real-hardware numbers for the rollback cost (Azahar doesn't time the 3DS's
       clocks).
 
+## Left by projected decals (GitHub #373, ADR 0129)
+
+- The Inspector's component reset puts a starter mark's decal back to 1 × 1 m with no `rect`:
+  only a drop and Add component take the strip.
+- The N64's marks are 32 × 64 in all, with one-bit alpha: hard dithered edges.
+- The editor cuts a dragged decal with the whole product job, so the picture is a job
+  behind the box (about 21 ms of job on 10,000 entities).
+- Overlapping decals of different `order` can swap on the painter-sorted targets.
+- A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
+- A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
+  parallax (nothing warns of the last).
+- A project's own game on a scene the manifest does not list shows no decals or plants (M):
+  the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
+  products, upload their meshes and hand over their blobs.
 21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
     - The old street (#361) built with `kits/old_town.kit.ron`.
     - Parts inside a prefab instance offer no sockets in the editor's Kit tab.

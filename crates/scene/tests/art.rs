@@ -264,6 +264,7 @@ fn an_item_has_what_it_inherits_and_what_its_platform_says() {
             fade: 0.1,
             order: 1,
             on: vec!["world".into()],
+            rect: None,
         })
     );
     // `proxy: false` is of the entity it is said on.
@@ -425,6 +426,24 @@ fn a_lod_error_is_at_the_files_line() {
     .unwrap_err();
     assert!(e.contains("3:"), "{e}");
     assert!(!e.contains("lod: 1:"), "{e}");
+}
+
+#[test]
+fn a_lod_error_is_at_the_bad_levels_line() {
+    // (Not at the end of the list, four lines further down.)
+    let e = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "a", model: Some((path: "m", lod: [
+                (distance: 10.0),
+                (distanse: 20.0),
+                (distance: 30.0),
+                (distance: 40.0),
+            ]))),
+        ])"#,
+    )
+    .unwrap_err();
+    assert!(e.contains(" 4:"), "{e}");
+    assert!(!e.contains("lines-up"), "{e}");
 }
 
 #[test]

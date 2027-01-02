@@ -100,7 +100,7 @@ fn a_scene_without_products_bakes_the_same_bytes() {
 }
 
 /// None of the repository's scenes asks for products, but the self-test's
-/// painted one.
+/// painted one and the `decals` step's (left out here).
 #[test]
 fn a_scene_without_the_fields_wants_no_products() {
     let root = repo();
@@ -108,6 +108,9 @@ fn a_scene_without_the_fields_wants_no_products() {
     let files = trino_asset_pipeline::scene_check::scene_files(&root);
     assert!(!files.is_empty());
     for file in files {
+        if file.ends_with("scenes/selftest-decals.scene.ron") {
+            continue;
+        }
         let scene = Scene::load(&file).unwrap();
         let paints = file.ends_with("selftest-paint.scene.ron");
         for target in Target::EVERY {
@@ -139,6 +142,7 @@ fn made(drop: u32) -> Products {
             cell: trino_core::NO_CELL,
             material: None,
             params: ModelParams::DEFAULT,
+            surface: None,
             lod: Vec::new(),
             blob: None,
         }],
@@ -292,6 +296,27 @@ fn the_key_follows_what_an_item_is_drawn_as() {
         pixels: 2.0,
     };
     assert_ne!(changed(&|i| i.outline = Some(outline)), base);
+}
+
+/// A product with decals is named by its cell, and so is what it says: a
+/// renamed cell makes them again.
+#[test]
+fn the_key_follows_a_cells_name_where_there_are_decals() {
+    const CELLS: &str = r#"(version: 18, name: "s", entities: [
+        (name: "hall", vis: Some(Cell(size: (1.0, 1.0, 1.0)))),
+        (name: "mark", decal: Some((material: "materials/m", size: (1.0, 1.0, 1.0)))),
+    ])"#;
+    let (manifest, lib, root) = (manifest(), Library::default(), repo());
+    let models = BTreeMap::new();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &root,
+    };
+    let key = |text: &str| {
+        let resolved = resolve_for(&Scene::from_ron(text).unwrap(), &lib, 0.0, Target::Pc);
+        products::key(&resolved, &request(&manifest, &lib, &meshes, Target::Pc))
+    };
+    assert_ne!(key(CELLS), key(&CELLS.replace("hall", "lobby")));
 }
 
 /// A generated node's levels are as `lod: Auto`'s of a model: nearer on a
@@ -585,7 +610,6 @@ fn the_world_finds_a_mesh_over_a_kilometre_wide() {
 /// A console's meshes are its own, baked when asked.
 #[test]
 fn a_platforms_meshes_come_from_its_own_masters() {
-    use trino_asset_pipeline::Platform;
     use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
     let dir = project();
     let assets = dir.path().join("assets");
@@ -596,10 +620,108 @@ fn a_platforms_meshes_come_from_its_own_masters() {
     )
     .unwrap();
     let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
-    let pc = SourceMeshes::new(&assets, Platform::Pc, &manifest);
-    let n64 = SourceMeshes::new(&assets, Platform::N64, &manifest);
+    let manifest = std::sync::Arc::new(manifest);
+    let pc = SourceMeshes::new(&assets, Target::Pc, manifest.clone());
+    let n64 = SourceMeshes::new(&assets, Target::N64, manifest);
     assert!(pc.hash("models/crate").is_some());
     assert_ne!(pc.hash("models/crate"), n64.hash("models/crate"));
     assert_ne!(pc.tmdl("models/crate"), n64.tmdl("models/crate"));
     assert_eq!(pc.tmdl("models/none"), None);
+}
+
+/// A model the manifest leaves out of a platform is not in its build, so no
+/// stage may read it there; the tiers of a platform share their bakes.
+#[test]
+fn a_platforms_meshes_leave_out_what_its_build_does() {
+    use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
+    let dir = project();
+    let assets = dir.path().join("assets");
+    let path = assets.join("manifest.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let only = text.replace(
+        "[models.crate]\n",
+        "[models.crate]\nplatforms = [\"pc\", \"n64\"]\n",
+    );
+    assert_ne!(only, text);
+    std::fs::write(&path, only).unwrap();
+    let manifest = std::sync::Arc::new(Manifest::load(&path).unwrap());
+    let pc = SourceMeshes::new(&assets, Target::Pc, manifest.clone());
+    let n3ds = SourceMeshes::new(&assets, Target::N3ds, manifest.clone());
+    let n64 = SourceMeshes::new(&assets, Target::N64, manifest);
+    assert!(pc.tmdl("models/crate").is_some());
+    assert_eq!(n3ds.tmdl("models/crate"), None);
+    assert_eq!(n3ds.hash("models/crate"), None);
+    assert_eq!(n3ds.baked_count(), 0);
+    assert!(n64.tmdl("models/crate").is_some());
+    let pak = n64.of(Target::N64Expanded);
+    assert!(pak.shares(&n64));
+    assert!(pak.tmdl("models/crate").is_some());
+    assert_eq!(pak.baked_count(), 1);
+}
+
+/// A run cancelled while its key bakes the meshes asks for no more of them.
+#[test]
+fn a_cancelled_run_reads_no_more_models() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    struct Cancels<'a> {
+        stop: &'a AtomicBool,
+        asked: AtomicUsize,
+    }
+    impl products::MeshSource for Cancels<'_> {
+        fn tmdl(&self, _: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            self.stop.store(true, Ordering::Relaxed);
+            None
+        }
+        fn side(&self, _: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+            None
+        }
+    }
+    let lib = Library::default();
+    let manifest = manifest();
+    let scene = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "mark", decal: Some((material: "materials/x", size: (1.0, 1.0, 1.0)))),
+            (name: "a", static: true, model: Some((path: "models/a"))),
+            (name: "b", static: true, model: Some((path: "models/b"))),
+            (name: "c", static: true, model: Some((path: "models/c"))),
+        ])"#,
+    )
+    .unwrap();
+    let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+    let stop = AtomicBool::new(false);
+    let meshes = Cancels {
+        stop: &stop,
+        asked: AtomicUsize::new(0),
+    };
+    let req = Request {
+        scene: "s",
+        target: Target::Pc,
+        lib: &lib,
+        manifest: &manifest,
+        meshes: &meshes,
+        stages: Stages::ALL,
+        cancel: Some(&stop),
+    };
+    assert_eq!(products::generate_or_stop(&resolved, &req), None);
+    // (One model's hash and mesh.)
+    assert_eq!(meshes.asked.load(Ordering::Relaxed), 1);
+}
+
+/// A blob format the side file could not read back is refused on the bake
+/// that makes it, not on every one after.
+#[test]
+fn a_side_file_refuses_a_format_it_cannot_read_back() {
+    let made = Products {
+        blobs: vec![GenBlob {
+            name: "scenes/s/gen/paint-00000000".into(),
+            id: 1,
+            format: "XXXX",
+            bytes: vec![1],
+            groups: Vec::new(),
+        }],
+        ..Products::default()
+    };
+    let said = products::save_text(&made).unwrap_err();
+    assert_eq!(said, "products: no format `XXXX`");
 }

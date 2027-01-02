@@ -1478,25 +1478,26 @@ fn bake_texture(
 
 pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    decode_png_bytes(&bytes, path)
+    decode_png_bytes(&bytes, path.display())
 }
 
-/// [`decode_png`] of bytes already read; `path` only names them in errors.
-pub(crate) fn decode_png_bytes(bytes: &[u8], path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+/// [`decode_png`] of bytes already read; `path` names them in an error.
+pub(crate) fn decode_png_bytes(
+    bytes: &[u8],
+    path: impl std::fmt::Display,
+) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     // Palette (an N64 override keeps its CI palette as an indexed PNG),
     // low-bit gray and 16-bit masters all come out 8 bits a channel.
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder
-        .read_info()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut reader = decoder.read_info().map_err(|e| format!("{path}: {e}"))?;
     let size = reader
         .output_buffer_size()
-        .ok_or_else(|| format!("{}: image too large", path.display()))?;
+        .ok_or_else(|| format!("{path}: image too large"))?;
     let mut buf = vec![0; size];
     let info = reader
         .next_frame(&mut buf)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| format!("{path}: {e}"))?;
     buf.truncate(info.buffer_size());
     let rgba = match info.color_type {
         png::ColorType::Rgba => buf,
@@ -1514,10 +1515,7 @@ pub(crate) fn decode_png_bytes(bytes: &[u8], path: &Path) -> Result<(u32, u32, V
             .flat_map(|&[v, a]| [v, v, v, a])
             .collect(),
         other => {
-            return Err(format!(
-                "{}: unsupported PNG color type {other:?}",
-                path.display()
-            ));
+            return Err(format!("{path}: unsupported PNG color type {other:?}"));
         }
     };
     Ok((info.width, info.height, rgba))

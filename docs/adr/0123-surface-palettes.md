@@ -146,6 +146,9 @@ upload about 100 s.
 - `waterline: true` in `layers:` with `Renderer::set_waterline(Some(y))`: below `y` the
   surface keeps 0.55 of its color and shines at least 0.8, over a 5 cm edge. It is opt-in
   per set, so a game's other layered draws keep their pipelines.
+- Layers and water blocks are written in material files, and a scene entity gets them by naming
+  a material (#188 point 5): there is no `layers` or `water` block on an entity. That is the
+  chosen way, so a surface is described in one place.
 - A set with any of the three takes the surface path (`SurfaceLayers::is_extended`): lit
   draws only. An unlit draw, or quality `surface: Off`, draws the three UV slots alone.
 - `TSCN` 24, v23's layout: written when a set has a palette or one of these.
@@ -190,8 +193,8 @@ Ten houses with ten tints, against ten materials:
   palette, 360 once a palette is loaded; drawing it then builds none
   (`a_palettes_pipelines_are_built_once_one_is_loaded`).
 
-Shader statistics (RADV Renoir, `RADV_DEBUG=shaderstats`, env/wave4-next `e4a95e78` against
-env/wave5 `6b14696c`). The plain mapped surface did not grow: one frame of the street builds it
+Shader statistics (RADV Renoir, `RADV_DEBUG=shaderstats`, commit `e4a95e78` against
+`6b14696c`). The plain mapped surface did not grow: one frame of the street builds it
 at 1330 instructions, 6940 B, 64 VGPRs and 4 waves on both, and the other surface variants are
 the same on both too. The palette's own variants, which only a palette draw builds:
 

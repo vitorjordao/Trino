@@ -1,5 +1,5 @@
 //! Scenes that existed before doors bake and export the bytes they did
-//! (issue #377): hashes of what the epic's base (88fe6c0c) gave for every
+//! (issue #377): hashes of what the engine before epic #381 (commit 88fe6c0c) gave for every
 //! committed scene, on each target. A scene added since has nothing to
 //! compare with and is left out; one of these that goes away fails.
 

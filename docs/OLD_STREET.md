@@ -218,7 +218,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 
 | | Budget | Measured at the start | | Before wave A | After wave A |
 |---|---|---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | GPU 20.2 ms at `street`, 18.7 `wall`, 22.2 `threshold`, 15.8 `inside`; CPU 7.5 to 10.5. **Over at three views**: the scene pass is fill (4x MSAA, `threshold` shades a pixel about 3 times) |
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | GPU 19.9 ms at `street`, 18.3 `wall`, 17.4 `threshold`, 15.6 `inside`; CPU 7.4 to 10.8. **Over at three views**, by 3.3, 1.7 and 0.8 ms (below) |
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377) |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
@@ -307,7 +307,7 @@ What the file costs:
 
 | | |
 |---|---|
-| In the repository | 12.5 MB (11.9 MiB): texture sets 9.2, models 2.7, the consoles' small textures 0.4, prefabs and scene 0.2; besides, 1.0 MB of goldens and 2.1 MB of pictures |
+| In the repository | 13.6 MB (13.0 MiB): texture sets 9.7, models 3.1, the consoles' small textures 0.3, prefabs, scene and kit 0.3, the Blender scripts 0.2; besides, the goldens and pictures |
 | On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains. In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
 | On the 3DS | 8 textures at most 256² (the 4 no console model wears are 8²), 1.1 MB with the models in RAM |
 | On the N64 | the same 8 in CI4 at 64² and a white 4², 106 KB with the models in RAM |
@@ -417,7 +417,8 @@ marks, planting, AO Low, a 1024 sun map in three cascades; 286 / 205 / 145 / 361
 House A's rubble stone is 5 cm deep (24 steps, faded out from 10 to 16 m), with its own shadow;
 the height map is the Poly Haven displacement map with its levels stretched, BC4. At `wall`,
 where that stone fills the frame, the mortar reads as sunk and the stones cast their edges, at
-arm's length. It was measured with parallax on the cobbles too (High, 1920x1080, `trun --bench`,
+arm's length. Since wave A it marches 16 steps, faded out from 5 to 9 m, without its own shadow
+([below](#the-street-at-the-end-of-wave-a)). It was measured with parallax on the cobbles too (High, 1920x1080, `trun --bench`,
 5 rounds, variants alternated), on the engine after the parallax, foliage and paint work was
 merged:
 
@@ -523,6 +524,40 @@ apart.
 The marks and the fallen leaves are both decals, sorted by distance among each other: textured,
 they alternated and `street` took 400 draws. The marks have `order: 1`: every leaf first, then
 every mark.
+
+## The street at the end of wave A
+
+High at 1920x1080 on the same integrated Radeon, `trun --bench`, medians of 5 rounds with the
+variants alternated, on the street as committed (286 / 205 / 145 / 361 draws at `street`, `wall`,
+`threshold` and `inside`; 16.6 ms is the budget):
+
+| | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| **GPU ms** | **19.9** | **18.3** | **17.4** | **15.6** |
+| over 16.6 ms | 3.3 | 1.7 | 0.8 | none |
+| CPU ms (draw recording) | 10.8 | 7.9 | 7.4 | 9.1 |
+| Overdraw, fragments a pixel | 1.80 | 1.58 | 2.00 | 1.50 |
+
+House A's parallax, each march against the others in the same session:
+
+| GPU ms | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| 24 steps, 10 to 16 m, own shadow (before) | 20.0 | 18.4 | 17.7 | 15.8 |
+| **16 steps, 5 to 9 m, no shadow (committed)** | 19.9 | 18.3 | 17.4 | 15.6 |
+| 24 steps, 5 to 9 m, no shadow | 20.2 | 18.4 | 17.5 | 15.7 |
+| no parallax | 19.5 | 16.2 | 15.8 | 15.6 |
+| committed march, without the three `order: 1` | 20.0 | 18.7 | 22.3 | 15.5 |
+
+- **No cheaper march reaches the budget.** At `wall` the stones fill the frame within 5 m, so the
+  march runs on them whatever it fades to: 16 steps and no shadow take back 0.1 to 0.3 ms, within the
+  noise, and parallax still costs 2.1 ms at `wall`. It is kept: it is the only depth the joints
+  have.
+- **What is over, and why.** The scene pass is fill under 4x MSAA: `wall` is the parallax, `street`
+  is the most geometry (312,000 triangles) with the planting and the sun's cascades, and `threshold`
+  the same march on the doorway's stone. Without parallax `wall` and `threshold` meet 16.6 ms;
+  `street` does not.
+- **`order: 1`** on the ground, the far ring and the sky takes `threshold` from 22.3 to 17.4 ms and
+  from 3.03 to 2.00 fragments a pixel.
 
 ## The ground's round trip (for #375)
 

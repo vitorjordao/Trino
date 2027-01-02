@@ -692,3 +692,137 @@ fn plants_keep_off_a_tagged_entitys_children_and_never_stand_on_a_leaf() {
         "the ground under the gate, not its top: {under_gate:?}"
     );
 }
+
+/// The yard's scene with the lawn painted by hand.
+fn hand_painted(seed: Option<u32>, road_x: f32) -> String {
+    let seed = seed.map_or(String::new(), |s| format!("seed: Some({s}), "));
+    SCENE
+        .replace(
+            "area: Box((18.0, 4.0, 18.0))",
+            &format!("area: Box((18.0, 4.0, 18.0)), {seed}paint: Some(\"paint/yard/lawn\")"),
+        )
+        .replace(
+            "pos: (0.0, 0.01, 0.0)",
+            &format!("pos: ({road_x:?}, 0.01, 0.0)"),
+        )
+}
+
+#[test]
+fn what_was_painted_by_hand_outlasts_a_new_scatter() {
+    use trino_asset_pipeline::paint::Tool;
+    use trino_asset_pipeline::plant_paint::{PlantPaint, PlantStroke, pick_plant};
+
+    let yard = Yard::new();
+    let (_, plain) = yard.make(SCENE, Target::Pc);
+    let all = plants(&plain);
+    // Bare a disc, and take out the plant nearest (5, 5).
+    let bare = Vec3::new(-4.0, 0.0, 3.0);
+    let mut paint = PlantPaint::default();
+    PlantStroke::new(&paint, Tool::Paint, 0).dab(&mut paint, bare, 2.0, 0.0, 1.0);
+    let (taken, r) = pick_plant(&all, 5.0, 5.0, 2.0).expect("a plant there");
+    // (The lawn stands 1 m up: its paint is in its own units.)
+    assert!(paint.take(taken - Vec3::new(0.0, 1.0, 0.0), r));
+    let file = yard.dir.path().join("paint/yard/lawn.plants.ron");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, paint.write()).unwrap();
+
+    let far = |p: &Vec3, q: Vec3| (p.x - q.x).hypot(p.z - q.z);
+    for (seed, road) in [(None, 0.0), (Some(77), 0.0), (None, 3.0)] {
+        let (_, made) = yard.make(&hand_painted(seed, road), Target::Pc);
+        assert!(made.problems.is_empty(), "{:?}", made.problems);
+        let now = plants(&made);
+        assert!(now.iter().all(|p| far(p, bare) > 1.6), "{seed:?} {road}");
+        assert!(now.iter().all(|p| far(p, taken) > r), "{seed:?} {road}");
+        assert!(now.len() * 10 > all.len() * 8, "the rest grows");
+    }
+    // Unmoved, the paint takes plants away and moves none.
+    let (_, made) = yard.make(&hand_painted(None, 0.0), Target::Pc);
+    let now = plants(&made);
+    let kept: Vec<Vec3> = all
+        .iter()
+        .filter(|p| far(p, bare) > 2.4 && far(p, taken) > r)
+        .copied()
+        .collect();
+    assert!(kept.iter().all(|p| now.contains(p)));
+    assert!(now.iter().all(|p| all.contains(p)));
+    // Without the file the scene says so.
+    std::fs::remove_file(&file).unwrap();
+    let (_, made) = yard.make(&hand_painted(None, 0.0), Target::Pc);
+    assert!(
+        made.problems
+            .iter()
+            .any(|p| p.message.contains("lawn.plants.ron")),
+        "{:?}",
+        made.problems
+    );
+}
+
+/// Counts the instances of plants sent to it.
+struct Sent {
+    caps: trino_core::Caps,
+    plants: u32,
+}
+
+impl trino_core::Renderer for Sent {
+    fn caps(&self) -> &trino_core::Caps {
+        &self.caps
+    }
+    fn begin_frame(&mut self, _: trino_core::Color) {}
+    fn draw_sprite(
+        &mut self,
+        _: trino_core::SpriteId,
+        _: trino_core::Vec2,
+        _: &trino_core::SpriteParams,
+    ) {
+    }
+    fn draw_model(
+        &mut self,
+        _: trino_core::ModelId,
+        _: &trino_core::Transform3,
+        _: trino_core::Material,
+        _: &trino_core::ModelParams,
+    ) {
+    }
+    fn draw_model_matrix(
+        &mut self,
+        _: trino_core::ModelId,
+        _: &trino_core::Mat34,
+        _: trino_core::Material,
+        _: &trino_core::ModelParams,
+    ) {
+        self.plants += 1;
+    }
+    fn end_frame(&mut self) {}
+}
+
+#[test]
+fn a_game_draws_a_baked_scenes_plants_with_the_exteriors_cell() {
+    use trino_core::foliage::FoliageView;
+    let scene = SCENE.replace(
+        "(name: \"ground\"",
+        "(name: \"outdoors\", vis: Some(Cell(size: (40.0, 10.0, 40.0), exterior: true))),\n    \
+         (name: \"ground\"",
+    );
+    let yard = Yard::new();
+    let (resolved, made) = yard.make(&scene, Target::Pc);
+    let source = Scene::from_ron(&scene).expect("scene");
+    let (tscn, _) = to_tscn_of(&source, &resolved, &made.chunks);
+    let baked = trino_core::BakedScene::parse(Box::leak(tscn.into_boxed_slice())).expect("TSCN");
+    let exterior = resolved.exterior_cell().expect("the outdoors");
+    let blob = &made.blobs[0];
+    let mut draw = |visible: u64| {
+        let mut sent = Sent {
+            caps: trino_core::Caps::PC,
+            plants: 0,
+        };
+        let view = FoliageView::new(Vec3::new(0.0, 2.0, 0.0));
+        let n = baked.draw_plants(&mut sent, &view, visible, |id| {
+            (id.0 == blob.id).then_some(&blob.bytes[..])
+        });
+        assert_eq!(n, sent.plants);
+        n
+    };
+    assert!(draw(u64::MAX) > 100);
+    assert!(draw(1 << exterior) > 100);
+    assert_eq!(draw(!(1 << exterior)), 0, "indoors, no plant is drawn");
+}

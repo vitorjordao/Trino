@@ -398,13 +398,51 @@ pub const CASTING_PARAMS: ModelParams = ModelParams {
     ..PLANT_PARAMS
 };
 
+impl crate::scene::BakedScene {
+    /// Draw the plants of a baked scene (its `FOLI` chunk) as `view` sees
+    /// them, after the scene's nodes: `blob` answers a blob
+    /// (`|id| platform.blob(id)`), and `visible` is the cells drawn
+    /// ([`Visibility::visible`](crate::vis::Visibility::visible); all of
+    /// them: `u64::MAX`). Plants grow outdoors alone, so they are the
+    /// exterior room's. Returns the plants sent; allocates nothing.
+    ///
+    /// The consoles' plants are merged patches, which are nodes of the scene:
+    /// their bakes name no blob, and there this does nothing.
+    pub fn draw_plants<'a, R: Renderer + ?Sized>(
+        &self,
+        renderer: &mut R,
+        view: &FoliageView,
+        visible: u64,
+        mut blob: impl FnMut(crate::BlobId) -> Option<&'a [u8]>,
+    ) -> u32 {
+        // (Keep the instancing of plants out of the consoles' images.)
+        if cfg!(any(target_os = "none", target_os = "horizon")) {
+            return 0;
+        }
+        let Some(ids) = self.chunk(FOLI_TAG).and_then(foli_ids) else {
+            return 0;
+        };
+        let exterior = (self.nodes())
+            .find(|n| {
+                n.vis
+                    .is_some_and(|v| v.flags().has(crate::vis::VisFlags::EXTERIOR))
+            })
+            .map_or(crate::vis::NO_CELL, |n| n.cell);
+        if !crate::vis::in_view(exterior, visible) {
+            return 0;
+        }
+        ids.filter_map(|id| Foliage::parse(blob(crate::BlobId(id))?).ok())
+            .map(|plants| plants.draw(renderer, view))
+            .sum()
+    }
+}
+
 /// The tag of the TSCN chunk that names a scene's foliage blobs.
 pub const FOLI_TAG: [u8; 4] = *b"FOLI";
 
 /// The blob ids a `FOLI` chunk names: `u32 count`, then that many `u32`.
 /// `None` when its size and count disagree. A game draws a baked scene's
-/// plants from them: `scene.chunk(FOLI_TAG)`, then for each id
-/// [`Foliage::parse`] of `platform.blob(id)` and [`Foliage::draw`].
+/// plants with [`BakedScene::draw_plants`](crate::scene::BakedScene::draw_plants).
 pub fn foli_ids(chunk: &[u8]) -> Option<impl Iterator<Item = u32> + '_> {
     let (count, ids) = chunk.split_first_chunk::<4>()?;
     let count = u32::from_le_bytes(*count) as usize;

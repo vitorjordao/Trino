@@ -5,6 +5,7 @@
 //! Only where there is an editor: a console's build and the Web's leave the
 //! module out, and a shipped game has no link.
 
+use trino_core::foliage::{FOLI_TAG, foli_ids};
 use trino_core::math3d::atan2;
 use trino_core::{BakedScene, BlobId, Platform, StartPoint, Vec3};
 
@@ -20,7 +21,12 @@ pub(crate) struct Follow {
     scene: BlobId,
     own: bool,
     bytes: Option<&'static [u8]>,
+    /// The scene shown, and its blobs of plants (issue #374).
+    pub(crate) plants: Option<(BakedScene, [Option<(BlobId, &'static [u8])>; PLANTS])>,
 }
+
+/// The areas of plants a played scene draws.
+const PLANTS: usize = 8;
 
 impl Follow {
     pub(crate) const NEW: Follow = Follow {
@@ -28,6 +34,7 @@ impl Follow {
         scene: BlobId::from_path(OWN_SCENE),
         own: true,
         bytes: None,
+        plants: None,
     };
 }
 
@@ -72,10 +79,27 @@ impl ShowcaseGame {
         } else if first {
             // The game's own start; its scene is followed from here on.
             self.follow.bytes = bytes;
+            let baked = bytes.and_then(|b| BakedScene::parse(b).ok());
+            self.follow.plants = baked.map(|b| (b, [None; PLANTS]));
         } else if saved && bytes != self.follow.bytes && self.reshow(bytes) {
             platform.log("the scene was saved: playing the new one");
         }
+        self.keep_plants(platform);
         step
+    }
+
+    /// Fetch the blobs of the shown scene's plants: `render` has no platform.
+    fn keep_plants(&mut self, platform: &mut dyn Platform) {
+        let Some((scene, blobs)) = &mut self.follow.plants else {
+            return;
+        };
+        let ids = scene.chunk(FOLI_TAG).and_then(foli_ids);
+        let mut ids = ids.into_iter().flatten().map(BlobId);
+        for slot in blobs {
+            *slot = ids
+                .next()
+                .and_then(|id| platform.blob(id).map(|bytes| (id, bytes)));
+        }
     }
 
     /// Play the scene in `bytes` from its beginning. False (and nothing
@@ -85,6 +109,7 @@ impl ShowcaseGame {
             return false;
         };
         self.follow.bytes = bytes;
+        self.follow.plants = Some((baked, [None; PLANTS]));
         // A baked scene says nothing of these; the game's own has them in
         // its exported code.
         let look = (

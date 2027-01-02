@@ -1617,6 +1617,17 @@ impl ShowcaseGame {
                 }
             }
         }
+        // The plants of the baked scene the editor plays (issue #374): the
+        // exported code of the game's own has none.
+        #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+        if let Some((scene, blobs)) = &self.follow.plants {
+            let view = trino_core::foliage::FoliageView::new(camera.eye);
+            r.set_wind(self.time, scene.wind().as_ref());
+            scene.draw_plants(r, &view, u64::MAX, |id| {
+                let found = blobs.iter().flatten().find(|(b, _)| *b == id);
+                found.map(|(_, bytes)| *bytes)
+            });
+        }
         self.sparks.draw(r);
         self.splash.draw(r);
         more(r);

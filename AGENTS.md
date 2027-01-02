@@ -3802,6 +3802,9 @@ cargo test --workspace
   N64's heap layout and castle64's palette meshes then failed a 10 KB
   allocation with 55 KB free. List the frames with `mips64-elf-objdump -d -C`
   (the `addiu sp,sp,-N` prologues).
+  Nor move the renderer and the platform by value into a function of their own:
+  `apps/n64`'s castle64 boot in `castle64_rom(..)` took the peak from 56 192 to
+  65 048 bytes (#361).
 - **Renderer state (camera, light) outlives frames and games.** A game that never
   calls `set_light` inherits the last one. On consoles the self-test's showcase
   fog leaked into castle64. Set both every frame.

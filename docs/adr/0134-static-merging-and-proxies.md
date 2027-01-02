@@ -355,3 +355,10 @@ Not measured: WebGPU times, an old 3DS, a real console.
   goldens and the self-test's budget. Not merged.
 - Merged meshes cost memory the instanced originals shared: the budget is the
   guard.
+- **An empty opening can show a hole past `D`.** A face is asked for at four
+  points from the sixteen directions, so a large one seen only through a doorway
+  may be dropped. In `xtask/tests/merge.rs` the back wall loses one of its two
+  triangles and the ground shows through: 290 pixels of 640 × 480 on the PC's
+  look at 30 m, 28 with a leaf in the doorway. A leaf, a `stand_in` card or a
+  pane of glass hides it. More points on large faces would mend it, and change
+  the bytes of the proxies that are baked today.

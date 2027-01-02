@@ -2291,10 +2291,14 @@ since #122.
     limits; vertices baked as that target's T&L would draw them (the consoles keep a mirrored piece's
     winding and normals).
   - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml` (proxies first, and the
-    lone parts a merged item brings counted); the PC and the Web only pieces to 2 m of meshes with at most
-    eight copies in the scene. On the N64 long edges and local lights keep pieces apart. `merge: Always |
-    Never` skips the test. The same rules hold under a proxy, and no cluster spans two cells.
-  - A proxy culls only what its mesh holds (static pieces, glass as opaque): the rest stays drawn.
+    lone parts a merged item brings counted). The PC and the Web merge only where the scene's calls drop
+    (`merge.rs::costing_calls`: copies of a mesh are one call as long as one stays), pieces to 2 m of
+    meshes with at most eight copies. Long edges (N64) and local lights (N64, 3DS) keep pieces apart.
+    `merge: Always | Never` skips the test. The same rules hold under a proxy, and no cluster spans two
+    cells.
+  - A proxy culls only what its mesh holds (static pieces, glass as opaque; no cutout, nothing culled by
+    hand): the rest stays drawn. `At(d)` that can't fit the vertex limit keeps the pieces.
+  - The products' key holds what a bake reads: a new input of a stage goes in `products/key.rs`.
   - A proxy starts at one distance; what is measured from its own origin leaves later by its offset
     (`merge.rs::farther`: an automatic level in its reach, one placed by hand in its distance). A console
     caster under a proxy is baked alone about the proxy's origin.

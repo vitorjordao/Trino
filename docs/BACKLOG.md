@@ -396,7 +396,9 @@ shipping a 3D game first**, then by cost:
 building from its distance with one mesh of what can be seen of it.
 
 Follow-ups: the street (#361) marked `static` and `proxy`, with its times in Azahar; N64 cells that
-split a cluster near the camera (the bake cannot know the near plane); mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
+split a cluster near the camera (the bake cannot know the near plane); a check by vertex in the 3DS's
+`gpu_check_mv`, which would let its clusters be 16 m again (the street's 3DS merges nothing at 8 m);
+the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
 a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
 budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 

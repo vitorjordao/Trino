@@ -271,9 +271,9 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
-- **The old street on the N64, the last 3.4 ms** (M, #361). The walk takes 53.4 ms a frame in ares (67.3
+- **The old street on the N64, the last 3.2 ms** (M, #361). The walk takes 53.2 ms a frame in ares (67.0
   at p95, mean over 4 code layouts, on the rebuilt light street) against 50, from 280. Layout alone moves
-  the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more, in
+  the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more that time, in
   render stages it did not touch. What is left, by measured cost (`docs/OLD_STREET.md`):
   - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
     (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).

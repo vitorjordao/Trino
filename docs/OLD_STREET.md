@@ -245,7 +245,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar, before the light street's rebuild: frames 27.2 ms mean, 33.5 p95 (CPU 17.8 and 22.8): met but for the p95 presented frame (below) |
 | 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.4 ms mean, 67.3 p95: **missed** by 3.4 ms (below) |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.2 ms mean, 67.0 p95: **missed** by 3.2 ms (below) |
 | N64 draws | 60 | 47 | met | 45, met | 45 on the PC's N64 look, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged | unchanged |
 
@@ -260,7 +260,7 @@ ones were taken before it, and not again since; the WebGL2 ones are of the walk 
 
 | Target | Budget | Frame, mean | p95 | |
 |---|---|---|---|---|
-| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.4 ms | 67.3 ms | **missed** by 3.4 ms |
+| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.2 ms | 67.0 ms | **missed** by 3.2 ms |
 | 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 17.8 ms | 22.8 ms | met |
 | 3DS, the presented frame | 33 ms | 27.2 ms | 33.5 ms | mean met; p95 is two screen refreshes (33.4 ms) |
 | WebGL2, Medium | 16.6 ms | 10.8 ms | 18.4 ms | mean met, **p95 missed** by 1.8 ms |
@@ -268,7 +268,7 @@ ones were taken before it, and not again since; the WebGL2 ones are of the walk 
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
-- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.4, the same recording and hash
+- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.2, the same recording and hash
   (frames 61 on, with the Pak; on the earlier tree the Pak made no difference, 53.7 against 53.9):
 
   | Step | Mean | p95 |
@@ -284,8 +284,9 @@ ones were taken before it, and not again since; the WebGL2 ones are of the walk 
   | textured draws moved from the memo (engine, ADR 0018 §7), mean over the same 4 layouts (52.1 to 54.1) | 53.0 | 66.6 |
   | the same code on the rebuilt light street (wave A), same 4 layouts (51.1 to 53.8) | 52.7 | 66.8 |
   | the collision mesh's records read in one checked step (engine), the camera once a frame (51.8 to 54.7) | 53.4 | 67.3 |
+  | the same on the tree with the lawn and the warm-up, which the N64 does not draw (51.6 to 54.5) | 53.2 | 67.0 |
 
-  The last step took the update from 5.66 to 5.26 ms (p95 12.0 to 11.1), with pictures byte-identical,
+  The mesh and camera step took the update from 5.66 to 5.26 ms (p95 12.0 to 11.1), with pictures byte-identical,
   the same hash and the same draws. **The frame's mean did not follow**: it measured 0.6 ms more, in the
   CPU T&L and submit stages (1.2 ms more), whose code did not change. The same with the no-op function of
   `perf ab --control` on both sides (52.9 before, 53.6 after). One half at a time: the camera alone 52.6

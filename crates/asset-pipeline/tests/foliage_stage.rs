@@ -219,11 +219,11 @@ fn a_console_merges_patches_under_its_triangle_ceiling() {
     assert_eq!(tris, from * 4);
     assert!((1..=3000).contains(&tris), "{tris}");
     // Each node draws inside its own 8 m patch, on the ground.
-    for (node, model) in made
-        .nodes
-        .iter()
-        .zip(made.nodes.iter().map(|n| &made.models[n.model]))
-    {
+    for (node, model) in made.nodes.iter().zip(
+        made.nodes
+            .iter()
+            .filter_map(|n| Some(&made.models[n.model?])),
+    ) {
         let mesh = Mesh::from_tmdl(&model.tmdl).expect("TMDL");
         let centre = node.matrix.transform_point(Vec3::ZERO);
         for i in 0..mesh.vertex_count {

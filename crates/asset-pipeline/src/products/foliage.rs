@@ -801,7 +801,7 @@ fn merged(
             out.nodes.push(GenNode {
                 name: format!("{} plants {px},{pz}", item.name),
                 matrix: Mat34::from_trs(centre, Quat::IDENTITY, Vec3::new(1.0, 1.0, 1.0)),
-                model,
+                model: Some(model),
                 cell: input.resolved.exterior_cell().unwrap_or(NO_CELL),
                 material: None,
                 params: ModelParams {
@@ -811,6 +811,9 @@ fn merged(
                 surface: None,
                 lod: vec![(CONSOLE_FAR, 0.0, None)],
                 blob: None,
+                alpha_cutoff: None,
+                root: None,
+                authored: None,
             });
             out.models.push(GenModel {
                 id: ModelId(asset_id(&name)),

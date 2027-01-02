@@ -12,6 +12,8 @@ pub struct ViewChoice {
     pub level_lights: bool,
     /// The pins of entities that draw nothing. A selected one shows either way.
     pub pins: bool,
+    /// The box of each cluster the bake merges (issue #378).
+    pub clusters: bool,
 }
 
 impl Default for ViewChoice {
@@ -19,6 +21,7 @@ impl Default for ViewChoice {
         ViewChoice {
             level_lights: true,
             pins: true,
+            clusters: false,
         }
     }
 }
@@ -47,7 +50,8 @@ impl ViewChoice {
     fn to_text(self) -> String {
         let lights = if self.level_lights { "level" } else { "plain" };
         let pins = if self.pins { "shown" } else { "hidden" };
-        format!("lights {lights}\npins {pins}\n")
+        let clusters = if self.clusters { "shown" } else { "hidden" };
+        format!("lights {lights}\npins {pins}\nclusters {clusters}\n")
     }
 
     /// (A line it does not know says nothing.)
@@ -56,6 +60,7 @@ impl ViewChoice {
         ViewChoice {
             level_lights: !says("lights plain"),
             pins: !says("pins hidden"),
+            clusters: says("clusters shown"),
         }
     }
 }
@@ -67,7 +72,11 @@ mod tests {
     #[test]
     fn a_choice_reads_back_and_the_default_shows_everything() {
         for (level_lights, pins) in [(true, true), (false, true), (true, false), (false, false)] {
-            let choice = ViewChoice { level_lights, pins };
+            let choice = ViewChoice {
+                level_lights,
+                pins,
+                clusters: !pins,
+            };
             assert_eq!(ViewChoice::parse(&choice.to_text()), choice);
         }
         assert_eq!(ViewChoice::parse("something else\n"), ViewChoice::default());

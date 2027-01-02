@@ -281,6 +281,33 @@ mod n3ds {
             alloc::boxed::Box::new(showcase::ShowcaseGame::with_screen(Vec2::new(400.0, 240.0)));
         gpu_tnl_frame(renderer, "showcase-fog", &mut |r| demo.render(r))?;
         drop(demo);
+        // A floor that runs to near the eye (issue #378): its bounding
+        // sphere crosses the near plane, its vertices don't, and the GPU
+        // takes it, clipping in hardware what leaves the screen.
+        let camera = trino_core::Camera3 {
+            eye: trino_core::Vec3::new(0.0, 3.0, -1.0),
+            target: trino_core::Vec3::new(0.0, 0.0, 6.0),
+            ..trino_core::Camera3::default()
+        };
+        let floor = trino_core::Mat34::from_rotation_scale_translation(
+            trino_core::Vec3::ZERO,
+            trino_core::Vec3::new(12.0, 0.2, 12.0),
+            trino_core::Vec3::new(0.0, 0.0, 6.0),
+        );
+        let block = trino_core::ModelId::from_path("models/c64_block_stone");
+        gpu_tnl_frame(renderer, "near-floor", &mut |r| {
+            use trino_core::Renderer;
+            r.begin_frame(trino_core::Color::BLACK);
+            r.set_camera(&camera);
+            r.set_light(&trino_core::render3d::DEFAULT_LIGHT);
+            r.draw_model_matrix(
+                block,
+                &floor,
+                trino_core::Material::VertexLit,
+                &trino_core::ModelParams::DEFAULT,
+            );
+            r.end_frame();
+        })?;
         // Water (ADR 0015): the sheet through water.v.pica against the CPU's
         // water T&L (swell, a ripple, fog-free sky, glint, both layers).
         let (camera, params, time, ripples) = castle64::selftest::gpu_water_scene();

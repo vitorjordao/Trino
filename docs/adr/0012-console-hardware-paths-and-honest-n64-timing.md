@@ -24,8 +24,9 @@ PC's GPU vertex path is not in this round.
   vertices) is copied once, at register, to linear memory: position and normal as floats,
   color as bytes, 28 bytes a vertex, plus its u16 indices (`trino_gpu_mesh`).
 - Per draw, `gpu_check` decides. It accepts what the CPU path would draw without fog,
-  flat shading, translucency, textures, palettes, skeletons or local lights. The sphere
-  must also be wholly past the near plane, so the CPU path would have clipped nothing.
+  flat shading, translucency, textures, palettes, skeletons or local lights. The mesh
+  must also be wholly past the near plane, so the CPU path would have clipped nothing:
+  its bounding sphere, or, for one centered ahead, every vertex (ADR 0134).
   Unlike the RSP rules, it takes colored lights, emissive and double-sided draws, and any
   size and position: the PICA lights in floats and clips in hardware.
 - An accepted draw becomes 36 floats of uniforms (`trino_gpu_draw`) and one

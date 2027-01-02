@@ -259,7 +259,22 @@ The denominator is about 2.5 ms of a 25 ms frame, so 0.2 ms of noise is 0.1 of a
 Walking with a character went from 3.69 to about 1 and walkers from 3.14 to 1.1: #379's 1.5
 is met there.
 
+**A crowd and a truck** (the fifth review; one session of 100-frame runs, its first flood
+rule patched back for "before"): 40 walkers, and one mover of 5 m, 8 m ahead.
+
+| 3 maps over one map, sun's shadow | 40 walkers | one 5 m mover |
+|---|---|---|
+| with the area test (before) | 2.85 to 3.10 | 1.53 to 1.71 |
+| movers no fewer than the still casters (now) | 1.54, 1.65 | 1.64 to 1.99 |
+
+The walkers' maps went from 4.65 ms a frame to 1.65 (one map: 1.81). The truck's cascade 0
+is 0.32 ms dearer now (1.56 against 1.24): copying most of a tile costs more than drawing
+its few still casters whole. In both, most of what is left above 1 is the scene pass reading
+three cascades, 1.4 to 1.9 ms more than reading one map.
+
 **What stays above 1.5**, known limits:
+
+- **A big mover or a big crowd: 1.5 to 2.0** (the table above).
 
 - **A moving sun: 1.9** (1.88, 1.97). Every map is stale at every frame, one is drawn a
   frame and the still layers cannot help.

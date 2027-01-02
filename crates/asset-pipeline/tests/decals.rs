@@ -129,7 +129,7 @@ fn decals(out: &Products) -> Vec<&GenModel> {
 fn placed(m: &Made, model: &GenModel) -> MeshData {
     let mut mesh = MeshData::from_tmdl(&model.tmdl).unwrap();
     let at = m.out.models.iter().position(|x| x.name == model.name);
-    let node = m.out.nodes.iter().find(|n| Some(n.model) == at).unwrap();
+    let node = m.out.nodes.iter().find(|n| n.model == at).unwrap();
     assert!(node.params.flags.decal() && node.params.flags.has(DrawFlags::BLEND));
     // Flat on what it lies on: it casts no shadow of its own.
     assert_eq!(node.params.shadow, trino_core::ShadowCast::None);
@@ -933,7 +933,7 @@ fn a_decal_over_a_painted_model_takes_no_mask() {
     assert_eq!(said(&painted), [""; 0]);
     let cut = |m: &Made| -> Vec<(Vec<u8>, [[f32; 4]; 3])> {
         (m.out.nodes.iter())
-            .map(|n| (m.out.models[n.model].tmdl.clone(), n.matrix.m))
+            .filter_map(|n| Some((m.out.models[n.model?].tmdl.clone(), n.matrix.m)))
             .collect()
     };
     assert!(!cut(&painted).is_empty());

@@ -561,6 +561,9 @@ fn without_street(manifest: &str) -> String {
             }
             !inside
         })
+        // What the street shares with the demos (a trim sheet) keeps its
+        // other groups.
+        .map(|line| line.replace(r#", "old_street"]"#, "]"))
         .collect()
 }
 

@@ -3046,22 +3046,12 @@ cargo test --workspace
   Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
   A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
   and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
-- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
-  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
-  --drop x,y,z`.
 - **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
   Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
   `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
   portals and props leave with the look (`prefab_told` holds that). What else asks "is it there"
   takes the same rule: references name a hidden solid entity (`clip::On`, `follow_random`), and a
   bake needs the bounds of a model its platform does not bake (`model::pc_bounds`).
-- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
-  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
-  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
-  per-part materials there.
-- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
-  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
-  --drop x,y,z`.
 - **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
   `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
   instance, the mesh shared.
@@ -4531,9 +4521,6 @@ cargo test --workspace
 - **A "do the sides tile" check must compare the seam with the sharpest column step
   inside, not a percentile:** a joint drawn on the sheet's edge failed a p99 rule
   though the same joint tiled inside.
-- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
-  any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
-  measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - **A palette draw is a variant of the surface pipeline family, not of layer sets.** What
   ensures or warms that family asks for `palettes` too: `ensure_surface` once ran only with
   layer sets, and a game with a palette and none drew nothing, with no wgpu error
@@ -4707,11 +4694,6 @@ cargo test --workspace
   (2 ms of an iGPU's frame). What a surface doesn't use goes in another variant
   (`surface::Relief`, and `surface::Fill` for a ground's slots and a palette); compare
   `RADV_DEBUG=shaderstats` of a scene that doesn't use a feature.
-- **A shader pays for all it links, taken or not, and a uniform branch does not help** (ADR 0122,
-  #381): the parallax march behind one took every mapped surface from 1330 to 4474 instructions and
-  cost a wave per SIMD (4 to 3): 2 ms of an iGPU's frame. What a surface doesn't use goes in
-  another variant (`surface::Relief`, `//#march`); compare `RADV_DEBUG=shaderstats` of a scene that
-  doesn't use a feature.
 - **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
   can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
   parallax depth variants). Draw without the feature while the job is still to come, if what it

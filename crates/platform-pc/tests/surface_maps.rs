@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use common::{headless, model, sprite, write_png};
 use surface_ref::{Panel, Picture, RefScene, blob_of, compare};
 use trino_asset_pipeline::rig::{Binding, chain};
-use trino_core::debug_view::{DebugProbe, DebugView, LodTag, depth_of, sample_value};
+use trino_core::debug_view::{DebugProbe, DebugView, LodTag, density_of, depth_of, sample_value};
 use trino_core::lit::{Ambient, LinearLight, Reflection};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
@@ -362,7 +362,8 @@ fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize,
                 (meters(got) - meters(want)).abs()
             } else if view == DebugView::Density {
                 assert_eq!(got[1], want[1], "a texture at {x},{y}");
-                (got[0] - want[0]).abs() / want[0].max(1.0)
+                let texels = |v: [f32; 4]| density_of([v[0], v[1], v[2]]).unwrap_or(0.0);
+                (texels(got) - texels(want)).abs() / texels(want).max(1.0)
             } else {
                 (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f))
             };

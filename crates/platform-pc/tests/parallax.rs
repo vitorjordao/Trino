@@ -832,10 +832,10 @@ fn a_fourth_or_a_projected_slot_is_drawn_without_the_parallax() {
     ];
     for (what, layers, marched) in cases {
         let surface = Surface::NONE.with_layers(layers);
-        let mut flat = wall(surface);
+        let flat = wall(surface);
         flat.upload(&mut r);
         let flat = flat.draw(&mut r);
-        let mut deep = wall(with(surface, parallax(80, 32)));
+        let deep = wall(with(surface, parallax(80, 32)));
         deep.upload(&mut r);
         let deep = deep.draw(&mut r);
         let moved = count(&apart(&flat, &deep, 4));

@@ -8,6 +8,7 @@ mod common;
 mod surface_ref;
 
 use common::{headless, model, px};
+use trino_core::debug_view::density_of;
 use trino_core::lit::LinearLight;
 use trino_core::palette::{
     ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
@@ -1045,7 +1046,10 @@ fn a_palette_marches_by_its_surfaces_parallax() {
         // The density is the heaviest layer's: its texels over the meters.
         let density = view(&mut r, DebugView::Density, &deep);
         assert!(density.iter().all(|v| v[1] == 1.0), "textured");
-        let texels = mean(&density, 0);
+        let texels = density
+            .iter()
+            .map(|v| density_of([v[0], v[1], v[2]]).unwrap());
+        let texels = texels.sum::<f32>() / density.len() as f32;
         assert!(texels > 5.0 && texels < 50.0, "{texels} texels a meter");
     }
     let apart = moved(&paths[0], &paths[1]);

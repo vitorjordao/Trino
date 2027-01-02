@@ -41,6 +41,8 @@ impl Walk for OldStreetGame {
 struct Late {
     game: OldStreetGame,
     open_frames: u32,
+    /// Every group the game asked for.
+    asked: Vec<GroupId>,
 }
 
 const LATE_FRAMES: u32 = 40;
@@ -48,6 +50,7 @@ const LATE_FRAMES: u32 = 40;
 struct Held<'a> {
     platform: &'a mut dyn Platform,
     hold: bool,
+    asked: &'a mut Vec<GroupId>,
 }
 
 impl Held<'_> {
@@ -70,6 +73,9 @@ impl Platform for Held<'_> {
         self.platform.group_blob(id)
     }
     fn load_group(&mut self, group: GroupId) -> LoadState {
+        if !self.asked.contains(&group) {
+            self.asked.push(group);
+        }
         // It loads all the while: the game is told late.
         let state = self.platform.load_group(group);
         if self.held(group) {
@@ -102,6 +108,7 @@ impl Game for Late {
         let mut held = Held {
             platform,
             hold: self.open_frames < LATE_FRAMES,
+            asked: &mut self.asked,
         };
         self.game.update_with(&mut held, input, audio, dt);
         self.open_frames += (self.game.sim.door.amount() > 0.0) as u32;
@@ -271,6 +278,7 @@ fn late_room(name: &str, stride: u32, size: (u32, u32)) {
     let late = |screen| Late {
         game: OldStreetGame::new(screen),
         open_frames: 0,
+        asked: Vec::new(),
     };
     let Some(mut h) = harness(name, size, late) else {
         return;
@@ -286,4 +294,8 @@ fn late_room(name: &str, stride: u32, size: (u32, u32)) {
         "the stand-in covered only {covered} frames"
     );
     assert!(room_after, "the room never came");
+    // The marks' textures are in their own group: without it they draw white.
+    for group in old_street::REQUIRES {
+        assert!(h.game().asked.contains(group), "never asked for {group:?}");
+    }
 }

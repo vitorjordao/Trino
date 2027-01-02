@@ -405,8 +405,8 @@ impl Foliage<'_> {
                 return;
             }
             for r in runs {
-                visit_run(&r.run, r.count, view, &mut |species, instance| {
-                    waiting.push(renderer, species, instance);
+                r.visit(|instance| {
+                    waiting.push(renderer, r.run.species, instance);
                     drawn += 1;
                 });
             }
@@ -414,33 +414,38 @@ impl Foliage<'_> {
         let mut runs: Option<[PlantRun<'_>; RUNS]> = None;
         let mut len = 0;
         for patch in self.patches() {
-            let Some(run) = patch.runs().find(|r| usize::from(r.species) == index) else {
-                continue;
-            };
+            // (A blob may hold more than one run of a species in a patch.)
+            let mine = || patch.runs().filter(|r| usize::from(r.species) == index);
             let (min, max) = self.patch_box(&patch);
-            if !renderer.box_in_view(min, max) {
+            if mine().next().is_none() || !renderer.box_in_view(min, max) {
                 continue;
             }
-            let Some(count) = patch_limit(&patch, view).map(|l| run.shown(l)) else {
+            let Some(limit) = patch_limit(&patch, view) else {
                 continue;
             };
-            if count == 0 {
-                continue;
-            }
-            let run = PlantRun {
-                model: species.model,
-                run,
-                count,
-                centre: (patch.min + patch.max) * 0.5,
-                view: *view,
-            };
-            runs.get_or_insert([run; RUNS])[len] = run;
-            len += 1;
-            if len == RUNS {
-                if let Some(runs) = &runs {
-                    send(renderer, runs);
+            let grow = Vec3::new(species.reach, species.reach, species.reach);
+            for run in mine() {
+                let count = run.shown(limit);
+                if count == 0 {
+                    continue;
                 }
-                len = 0;
+                let run = PlantRun {
+                    model: species.model,
+                    run,
+                    count,
+                    min: patch.min - grow,
+                    max: patch.max + grow,
+                    reach: species.reach,
+                    view: *view,
+                };
+                runs.get_or_insert([run; RUNS])[len] = run;
+                len += 1;
+                if len == RUNS {
+                    if let Some(runs) = &runs {
+                        send(renderer, runs);
+                    }
+                    len = 0;
+                }
             }
         }
         if let Some(runs) = runs.as_ref().filter(|_| len > 0) {
@@ -490,9 +495,21 @@ pub struct PlantRun<'a> {
     /// The first `count` plants are all that `view` may show (each is still
     /// thinned by its own distance).
     pub count: u32,
-    /// The middle of the patch's box, for the draw's place in the order.
-    pub centre: Vec3,
+    /// The patch's box of roots, grown by [`reach`](Self::reach): what
+    /// holds the run's plants (the wind aside).
+    pub min: Vec3,
+    pub max: Vec3,
+    /// [`Species::reach`] of its species.
+    pub reach: f32,
     pub view: FoliageView,
+}
+
+impl PlantRun<'_> {
+    /// Each instance of the run that `view` draws, as [`Foliage::visit`]
+    /// gives them: for the runs a renderer keeps no copy of after all.
+    pub fn visit(&self, mut f: impl FnMut(Instance)) {
+        visit_run(&self.run, self.count, &self.view, &mut |_, i| f(i));
+    }
 }
 
 /// The box around `min..max` placed by `world`.

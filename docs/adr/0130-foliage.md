@@ -139,8 +139,12 @@ The PC and the Web keep each patch's run of a species in an instance buffer of i
 (`Renderer::draw_plant_runs`), written once and dropped after 240 frames unused. A run's
 plants are in the order they thin away, so a distance is a prefix: one instanced draw of
 `0..n`, and presence, widening and the view matrix are the vertex shader's
-(`shaders_tnl.wgsl`). Casting species, per-pixel lamps, stereo, a debug view and a blob drawn
-under a matrix send plant by plant.
+(`shaders_tnl.wgsl`), measured from `FoliageView::eye`. A buffer is keyed by the run's plants
+and by what the draw writes into every instance (light set, shadow receiving, palette): one
+drawn into a render target and on the screen has two, each written once. They count in the
+video memory and in the mesh upload budget. Sent plant by plant: casting species, a species
+with a skeleton or submeshes, the runs a per-pixel lamp reaches (the others stay kept),
+stereo, a debug view, a blob drawn under a matrix, and what the upload budget holds back.
 
 **Shadows** are a species option, `shadow: true`, off by default:
 

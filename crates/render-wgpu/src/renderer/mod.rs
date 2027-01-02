@@ -293,7 +293,7 @@ impl FontEntry {
 
 /// What a run of plants is made of, as one number: its records, the box they
 /// are quantized in and its model.
-fn run_key(run: &trino_core::foliage::PlantRun<'_>) -> u64 {
+fn run_key(run: &trino_core::foliage::PlantRun<'_>, words: gpu_tnl::PlantWords) -> u64 {
     const PRIME: u64 = 0x9e37_79b9_7f4a_7c15;
     let (plants, min, max) = run.run.content();
     let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(PRIME).rotate_left(29);
@@ -302,8 +302,14 @@ fn run_key(run: &trino_core::foliage::PlantRun<'_>) -> u64 {
         let bits = [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
         lanes = core::array::from_fn(|k| mix(lanes[k], u64::from(bits[k % 3])));
     }
-    let (words, rest) = plants.as_chunks::<8>();
-    for (i, w) in words.iter().enumerate() {
+    // What the draw writes into every instance: its light set, whether it
+    // receives shadows, its palette. Another state, another buffer.
+    let (a, b, palette) = words;
+    for (i, v) in [a, b].into_iter().chain(palette).enumerate() {
+        lanes[i & 3] = mix(lanes[i & 3], u64::from(v));
+    }
+    let (eights, rest) = plants.as_chunks::<8>();
+    for (i, w) in eights.iter().enumerate() {
         lanes[i & 3] = mix(lanes[i & 3], u64::from_le_bytes(*w));
     }
     for &b in rest {
@@ -339,6 +345,8 @@ pub struct PcFrameTimes {
     /// Bytes of foliage runs written to the GPU (a run is written once and
     /// kept while it is drawn).
     pub plant_upload_bytes: u32,
+    /// Plants drawn from those runs (before the shader thins them).
+    pub kept_plants: u32,
     /// Draws left out: their mesh waits for a frame with room
     /// ([`PcRenderer::set_mesh_upload_budget`]).
     pub meshes_waiting: u32,
@@ -3909,9 +3917,31 @@ impl PcRenderer {
     }
 
     /// Bytes of mesh vertices resident on the GPU (the GPU T&L path's
-    /// buffers, uploaded once per mesh).
+    /// buffers, uploaded once per mesh), and of the plants kept there.
     pub fn resident_mesh_bytes(&self) -> u64 {
         self.gpu.as_ref().map_or(0, |g| g.resident_bytes())
+    }
+
+    /// Whether one of the frame's per-pixel lamps may light a plant of `run`.
+    fn lamp_reaches(&self, run: &trino_core::foliage::PlantRun<'_>) -> bool {
+        if self.caps.light_tier != LightTier::PerPixel {
+            return false;
+        }
+        // The box holds the roots grown by the plants' reach; a plant's
+        // sphere, and the wind, reach that much farther.
+        let wind = self.wind.map_or(0.0, |f| f.reach(run.max.y - run.min.y));
+        let grow = run.reach + wind;
+        self.locals.as_slice().iter().any(|l| {
+            // (Not `clamp`: a damaged blob's box may be inside out.)
+            let near = |v: f32, lo: f32, hi: f32| v - v.max(lo).min(hi);
+            let d = Vec3::new(
+                near(l.pos.x, run.min.x, run.max.x),
+                near(l.pos.y, run.min.y, run.max.y),
+                near(l.pos.z, run.min.z, run.max.z),
+            );
+            let within = l.radius + grow;
+            d.dot(d) < within * within
+        })
     }
 
     /// Whether a run of plants is kept on the GPU and thinned there (the
@@ -13208,7 +13238,8 @@ impl Renderer for PcRenderer {
                 let sway = self.sway_of(&mesh, &p);
                 let mesh = sway.map_or(mesh, |s| s.bounds(mesh, &i.matrix));
                 let unlit = p.shading == trino_core::Shading::Unlit;
-                let reach = if per_pixel && !unlit && !self.locals.is_empty() {
+                // (A probe stands for plants no lamp reaches.)
+                let reach = if per_pixel && !unlit && !self.probing && !self.locals.is_empty() {
                     lights::reach_mask(&mesh, &i.matrix, self.locals.as_slice())
                 } else {
                     0
@@ -13384,36 +13415,35 @@ impl Renderer for PcRenderer {
     }
 
     fn draw_plant_runs(&mut self, runs: &[trino_core::foliage::PlantRun<'_>]) -> bool {
-        // Per-pixel lamps light copies one by one; a debug view tags them.
-        let lamps = self.caps.light_tier == LightTier::PerPixel && !self.locals.is_empty();
+        // (A debug view tags copies one by one.)
         if !self.kept_plants
             || !self.gpu_tnl_active()
             || (self.screen == 0 && self.stereo.recording)
             || self.view.on()
             || self.fading == Fading::Nothing
-            || lamps
         {
             return false;
         }
         let Some(model) = runs.first().map(|r| r.model) else {
             return true;
         };
-        let Some(gpu) = self.gpu.as_ref() else {
-            return false;
-        };
-        let bytes: usize = (runs.iter().map(|r| (r, run_key(r))))
-            .filter(|(_, key)| !gpu.keeps_plants(*key))
-            .map(|(r, _)| r.run.len() * core::mem::size_of::<gpu_tnl::GpuInstance>())
-            .sum();
-        if bytes > 0 && !self.memory.admits(bytes as u32, &mut self.times) {
-            return false;
-        }
+        // (A skeleton is posed from the instance's model-view matrix, which
+        // a kept plant has none of.)
         let tris = match self.meshes.get(&model.0) {
             Some((tmdl, layout)) if layout.submesh_count() == 0 => {
-                (Mesh::from_layout(tmdl, layout).index_count / 3) as u32
+                let mesh = Mesh::from_layout(tmdl, layout);
+                if mesh.joint_count() != 0 {
+                    return false;
+                }
+                (mesh.index_count / 3) as u32
             }
             _ => return false,
         };
+        // The runs a lamp reaches are lit copy by copy.
+        let lit: Vec<bool> = runs.iter().map(|r| self.lamp_reaches(r)).collect();
+        if lit.iter().all(|&l| l) {
+            return false;
+        }
         let near = self.camera.near_plane();
         // One plant in front of the camera, drawn the usual way, decides the
         // pipeline, the texture, the light and the context; each run's draw
@@ -13424,39 +13454,62 @@ impl Renderer for PcRenderer {
         let turn = trino_core::math3d::Quat::IDENTITY;
         let probe = [Instance::new(Mat34::from_trs(at, turn, one))];
         let mark = self.gpu.as_ref().map_or(0, |g| g.waiting());
+        let stats = self.frame_stats;
         self.probing = true;
         self.draw_model_instances_with(model, &probe, &[], &trino_core::foliage::PLANT_PARAMS);
         self.probing = false;
-        let (Some(gpu), Some((tmdl, layout))) = (self.gpu.as_mut(), self.meshes.get(&model.0))
+        let probe = self.gpu.as_mut().and_then(|g| g.take_probe(mark));
+        let (Some(probe), Some(gpu), Some((tmdl, layout))) =
+            (probe, self.gpu.as_mut(), self.meshes.get(&model.0))
         else {
-            return false;
-        };
-        let Some(probe) = gpu.take_probe(mark) else {
+            self.frame_stats = stats;
             return false;
         };
         let mesh = Mesh::from_layout(tmdl, layout);
         let view = self.camera.view();
         let mut drawn = 0;
-        for run in runs {
-            let place = view.mul(&Mat34::from_trs(run.centre, turn, one));
+        let mut by_copy = Vec::new();
+        for (run, lit) in runs.iter().zip(lit) {
+            let key = run_key(run, probe.words());
+            let bytes = run.run.len() * core::mem::size_of::<gpu_tnl::GpuInstance>();
+            // One that is not on the GPU yet goes up within the frame's
+            // upload budget, as a mesh does; past it, copy by copy.
+            if lit || !(gpu.keeps_plants(key) || self.memory.has_room(bytes as u32, &self.times)) {
+                by_copy.push(run);
+                continue;
+            }
+            let centre = (run.min + run.max) * 0.5;
+            let place = view.mul(&Mat34::from_trs(centre, turn, one));
             let depth = trino_core::render3d::pc_sort_depth(&mesh, &place, near);
-            let sent = gpu.push_plants(
-                (&self.device, &self.queue),
-                &probe,
-                run_key(run),
-                run,
-                depth,
-            );
-            self.times.plant_upload_bytes += sent;
+            let t0 = Instant::now();
+            let sent = gpu.push_plants((&self.device, &self.queue), &probe, key, run, depth);
+            if sent > 0 {
+                self.times.mesh_uploads += 1;
+                self.times.mesh_upload_bytes += sent;
+                self.times.mesh_upload_us += t0.elapsed().as_micros() as u32;
+                self.times.plant_upload_bytes += sent;
+            }
             drawn += run.count;
         }
         // The probe counted one copy.
-        let more = drawn.saturating_sub(1);
-        self.draw_report.copies(model.0, more, tris);
-        self.frame_stats.models += more;
-        self.frame_stats.tnl.instanced += more;
-        self.frame_stats.tnl.pc_gpu_draws += more;
-        self.frame_stats.tnl.pc_gpu_tris += more * tris;
+        match drawn.checked_sub(1) {
+            Some(more) => {
+                self.times.kept_plants += drawn;
+                self.draw_report.copies(model.0, more, tris);
+                self.frame_stats.models += more;
+                self.frame_stats.tnl.instanced += more;
+                self.frame_stats.tnl.pc_gpu_draws += more;
+                self.frame_stats.tnl.pc_gpu_tris += more * tris;
+            }
+            None => self.frame_stats = stats,
+        }
+        let mut copies = Vec::new();
+        for run in by_copy {
+            copies.clear();
+            run.visit(|i| copies.push(i));
+            let params = &trino_core::foliage::PLANT_PARAMS;
+            self.draw_model_instances_with(model, &copies, &[], params);
+        }
         true
     }
 

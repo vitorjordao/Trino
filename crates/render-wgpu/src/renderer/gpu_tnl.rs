@@ -127,7 +127,8 @@ struct MeshCtx {
     /// The camera's world position (the rim's view direction).
     eye: [f32; 4],
     /// The world's x and z axes in view space, beside `view_up`: what a
-    /// swayed vertex moves along.
+    /// swayed vertex moves along. (For kept plants, the three's `w` is the
+    /// eye they are thinned from.)
     view_x: [f32; 4],
     view_z: [f32; 4],
     /// The wind ([`trino_core::wind::WindFrame::rows`]), zero without one.
@@ -544,14 +545,22 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
 /// instance says that every kept plant says too.
 pub(super) struct Probe {
     draw: GpuDraw,
-    words: (u32, u32, [u32; 4]),
+    words: PlantWords,
 }
+
+impl Probe {
+    pub fn words(&self) -> PlantWords {
+        self.words
+    }
+}
+
+/// What every instance of a kept run says alike: `misc[2]`, `misc[3]` and the
+/// palette.
+pub(super) type PlantWords = (u32, u32, [u32; 4]);
 
 /// One patch's plants of one species, written once and drawn from.
 struct PlantBuf {
     buf: wgpu::Buffer,
-    /// What every instance says alike: `misc[2]`, `misc[3]`, the palette.
-    words: (u32, u32, [u32; 4]),
     /// The last frame that drew it.
     used: u64,
 }
@@ -1533,9 +1542,11 @@ impl GpuTnl {
         self.meshes.contains_key(&key)
     }
 
-    /// Resident vertex and index bytes (every uploaded mesh).
+    /// Resident vertex and index bytes (every uploaded mesh), and the kept
+    /// plants' instances.
     pub fn resident_bytes(&self) -> u64 {
-        self.meshes.values().map(|m| m.bytes).sum()
+        let meshes: u64 = self.meshes.values().map(|m| m.bytes).sum();
+        meshes + self.plants.values().map(|p| p.buf.size()).sum::<u64>()
     }
 
     /// [`shares_vertices`], but under a view that tells a triangle's corners
@@ -1727,8 +1738,8 @@ impl GpuTnl {
     }
 
     /// Draw `run`'s plants as `probe` was drawn, from their own buffer,
-    /// kept under `key` and written here when they are new or what they all
-    /// say changed. Returns the bytes written.
+    /// kept under `key` (the plants and [`PlantWords`]) and written here when
+    /// it is new. Returns the bytes written.
     pub(super) fn push_plants(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
@@ -1739,7 +1750,7 @@ impl GpuTnl {
     ) -> u32 {
         let (d, words) = (probe.draw, probe.words);
         let mut sent = 0;
-        if self.plants.get(&key).is_none_or(|k| k.words != words) {
+        if !self.plants.contains_key(&key) {
             let plants: Vec<GpuInstance> = run
                 .run
                 .plants()
@@ -1759,7 +1770,7 @@ impl GpuTnl {
             queue.write_buffer(&buf, 0, bytemuck::cast_slice(&plants));
             sent = buf.size() as u32;
             let used = self.frame;
-            self.plants.insert(key, PlantBuf { buf, words, used });
+            self.plants.insert(key, PlantBuf { buf, used });
         }
         if let Some(k) = self.plants.get_mut(&key) {
             k.used = self.frame;
@@ -1769,6 +1780,8 @@ impl GpuTnl {
         let mut c = self.ctxs[d.ctx as usize];
         c.origin[3] = 1.0;
         c.thin = [v.near, v.far, v.thin, v.density];
+        // Thinned from the view's eye, which need not be the camera's.
+        (c.view_x[3], c.view_up[3], c.view_z[3]) = (v.eye.x, v.eye.y, v.eye.z);
         if self.last_ctx != Some(c) {
             self.ctxs.push(c);
             self.last_ctx = Some(c);

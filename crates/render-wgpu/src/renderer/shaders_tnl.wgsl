@@ -387,7 +387,8 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         if plant {
             // Thinned and widened by its own distance (`FoliageView::plant`).
             let root = vec3<f32>(inst.m0.w, inst.m1.w, inst.m2.w);
-            let s = plant_size(length(root - ctx.eye.xyz), f32(inst.misc.y));
+            let eye = vec3<f32>(ctx.view_x.w, ctx.view_up.w, ctx.view_z.w);
+            let s = plant_size(length(root - eye), f32(inst.misc.y));
             hidden = s.y <= 0.0;
             let size = vec3<f32>(s.x * s.y, s.y, s.x * s.y);
             pos = pos * size;

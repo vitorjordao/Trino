@@ -23,6 +23,7 @@ mod street;
 
 use core::fmt::Write as _;
 
+use trino_core::math::clamp_or;
 use trino_core::math3d::{cos, sin, sqrt};
 use trino_core::physics::{Aabb, MeshInstance, Solid};
 #[cfg(feature = "draw")]
@@ -79,7 +80,8 @@ fn skyline(camera: &Camera3, height: f32) -> f32 {
     // (Looking all but straight down, the denominator would cross zero.)
     let above = (SKYLINE - pitch) / (1.0 + SKYLINE * pitch).max(1e-3);
     let half = sin(camera.fov_y * 0.5) / cos(camera.fov_y * 0.5);
-    (height * 0.5 * (1.0 - above / half)).clamp(0.0, height)
+    // (`f32::clamp` would link its panic's float printing: 27 KB of N64 RAM.)
+    clamp_or(height * 0.5 * (1.0 - above / half), 0.0, height)
 }
 
 /// Sky while the street is not loaded.

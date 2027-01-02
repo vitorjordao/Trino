@@ -9,6 +9,11 @@ mod defaults {
     pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
         trino_core::SurfaceSets::NONE
     }
+    pub const WIND: Option<trino_core::wind::Wind> = None;
+    pub static PLANTS: trino_core::foliage::PlantList = trino_core::foliage::PlantList {
+        blobs: &[],
+        cell: trino_core::vis::NO_CELL,
+    };
 }
 
 /// `cargo xtask scene export scenes/old-street.scene.ron

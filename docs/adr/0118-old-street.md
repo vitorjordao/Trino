@@ -126,3 +126,11 @@ Each feature was measured alone, and [OLD_STREET.md](../OLD_STREET.md) has the t
   without them; #378 measures against this.
 - **A second scene for the consoles.** Two files drift apart, and "the same place" would be a
   claim instead of a file.
+
+## A feature's time in a browser
+
+The ADRs of this epic give what their feature costs in WebGL2. Those times are of 2027-01-02:
+Chromium 153, WebGL2 over ANGLE's Vulkan, a Radeon Renoir iGPU, 1920 × 1080, the GPU time of each
+frame by a timer query, the feature off and on alternated in one page over four rounds of 40
+frames. The GPU's clock was not pinned (400 to 1600 MHz sampled), so a difference under about
+0.3 ms says nothing.

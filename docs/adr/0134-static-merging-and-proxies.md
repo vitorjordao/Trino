@@ -256,32 +256,28 @@ In ares with the Expansion Pak (emulated N64 time, the scene alone, one code
 layout): 16.8 ms a frame plain, 10.3 ms merged (43 to 60 fps); the CPU's T&L and
 submit 8.7 ms to 0.45 ms, RSP draws 60 to 6.
 
-**Where it earns little: the street of #361** as it was at commit `372ed7a8`
-(it has changed since), its seven houses marked `static` (and the consoles'
-own looks of the street):
+**Where it earns little: the street of #361.** Today's street (2027-01-02), `scene budget`,
+from its camera:
 
-| from the street camera | plain | `static` | `static` + `proxy: Auto` |
+| | PC, Web | 3DS | N64 |
 |---|---|---|---|
-| PC, Web draws / calls | 1445 / 194 | 1445 / 194 | 1445 / 194 |
-| 3DS draws | 45 | 33 | 42 |
-| N64 draws | 45 | 45 | 42 |
-| N64 frame in ares, street camera | 317.6 ms | 317.6 ms | 311.5 ms |
-| N64 frame in ares, wall camera | 234.8 ms | 234.8 ms | 235.1 ms |
+| static entities merged | 0 of 480 | 6 of 14 | 0 of 14 |
+| draws, plain / `static` | 1493 / 1493 | 45 / 33 | 45 / 45 |
+| model bytes, plain / `static` | same | 77,486 / 76,958 | 77,486 / 77,486 |
 
-- PC and Web: merging earns nothing here. The street's parts repeat and already
-  draw as instanced calls; 7 of 485 static entities merge (64.1 KB), none of
-  them in this view. The proxies take over from 177 to 298 m (15 508
-  triangles, 1.2 MB).
-- The first rule counted draws, not calls, and is why this one counts calls: it
-  took 17 entities (112.5 KB) for 12 draws fewer (1445 to 1433), and the calls
-  went **up**, 194 to 206 (207 with proxies).
-- N64: nothing merges. Each house is a few big meshes on the consoles (the far
-  house is one model already): of 18 static entities, 11 have edges the N64
-  would split, 4 are past a cluster's vertices and 3 are the doorway's. The
-  proxies are 19 KB. The street as a whole is far past the N64 (textured draws
-  split on the CPU), with or without this stage.
-- 3DS: 6 of 18 static entities merge (45 to 33 draws, 41.2 KB); the numbers are
-  below.
+- PC and Web: 479 entities say `merge: Never` (the street's parts already draw as instanced
+  calls) and one is past a cluster's size, so the frame is the same with the stage and there is
+  nothing to time. `static` itself can't be taken off there: the decals need static receivers.
+- N64: nothing merges (10 have edges it would split, 4 are past a cluster's vertices); the frame
+  is the same.
+- 3DS: 35 draws of the six entities become 23 in 34 KB of merged meshes.
+- The memory and ms of today's street on a 3DS or in ares were not measured. The timings below
+  are of the street as first built, and were not repeated.
+
+Of that first street: 317.6 ms a frame in ares from the street camera, plain and `static` alike,
+311.5 ms with proxies; 234.8 to 235.1 ms at a wall. The first rule counted draws, not calls, and
+is why this one counts calls: it took 17 entities (112.5 KB) for 12 draws fewer (1445 to 1433),
+and the calls went **up**, 194 to 206 (207 with proxies).
 
 **The 3DS: the check by vertex and its 16 m clusters.** `cpu_us` of the ARM11 in
 Azahar as a New 3DS, the sphere test and 8 m clusters against what ships. Two
@@ -320,7 +316,7 @@ piece up to the cluster radius (24 m). On the street that was slower: 7.81 to
 main pass. A cluster is drawn at one depth, so the front-to-back order no longer
 puts the wall before what it hides, and culling and levels of detail get
 coarser. The rule as it ships was not timed on the PC or the Web: on the street
-it leaves the camera's calls as they were.
+it merges nothing there.
 
 **Pictures.** The consoles' looks are not exact to the bit: a vertex placed and
 a normal turned at the bake round their last bit the other way from the

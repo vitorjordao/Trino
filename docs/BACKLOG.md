@@ -292,10 +292,8 @@ shipping a 3D game first**, then by cost:
   - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
 - **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
   (`GpuReject::TexturedMesh`): 17.8 ms of CPU mean, 22.8 p95 in Azahar since the N64 work's content
-  changes (27.2 ms presented, 33.5 p95, 16 of 835 frames past two screen refreshes).
-- **The old street on the 3DS** (M, #361). Its 47 draws all go through the CPU
-  (`GpuReject::TexturedMesh`): 27.5 ms mean, 33.9 p95 in Azahar, against a 33.3 ms frame. The way
-  out is item 15, textured meshes on the GPU path.
+  changes (27.2 ms presented, 33.5 p95, 16 of 835 frames past two screen refreshes). The way out is item 15, textured
+  meshes on the GPU path.
 - **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
   356 at p95, against 300, and 17.3 ms at p95 against 16.6 at Medium. Static merging (#378) does not
   help: the street's repeating parts already draw as instanced calls (ADR 0134 › Measured).

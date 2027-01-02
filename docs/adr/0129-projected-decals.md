@@ -142,7 +142,8 @@ the browsers keep the frame as a golden, `decals_corner`.
 - Decals born at run time are not part of this.
 - **A project's own game on a scene its manifest does not list** (Play from the editor,
   ADR 0100) shows no decals and no plants: that scene is baked from its entities alone, and
-  the run says so on the terminal. List the scene in the manifest. Play here shows both.
+  the run says so on the terminal, and `scene check` warns of such a scene. List it in the
+  manifest. Play here shows both.
 
 ## Measured
 

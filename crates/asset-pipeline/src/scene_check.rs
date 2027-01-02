@@ -858,6 +858,9 @@ impl<'a> Checker<'a> {
         }
         floating(lib, &r, &mut found);
         plant_problems(self.root, lib, &r, &mut found);
+        if let Some(manifest) = &self.manifest {
+            unlisted_products(self.root, manifest, &r, &mut found);
+        }
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -1352,6 +1355,26 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
             found.error(Some(&item.owner), message);
         }
     }
+}
+
+/// A project's own game bakes a scene the manifest does not list from its
+/// entities alone (ADR 0129): said, so that nobody finds it out by eye.
+fn unlisted_products(root: &Path, manifest: &Manifest, r: &Resolved, found: &mut FileProblems) {
+    let made = |i: &trino_scene::DrawItem| {
+        let art = i.art.as_ref();
+        art.is_some_and(|a| a.decal.is_some() || a.foliage.is_some())
+    };
+    if !r.items.iter().any(made) {
+        return;
+    }
+    let file = real_file(found.places.file);
+    let mut listed = manifest.scenes.values();
+    if listed.any(|d| real_file(&root.join(&d.file)) == file) {
+        return;
+    }
+    let message = "has decals or plants, and the manifest does not list it: a project's own game \
+        does not show them. List it under `[scenes]` in assets/manifest.toml (ADR 0129)";
+    found.say(Level::Warning, None, message.to_string());
 }
 
 /// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it

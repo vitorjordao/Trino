@@ -182,17 +182,17 @@ A game sets the wind. The scene player and the editor draw the plants still: a s
 ## The 3 ms budget is not met
 
 Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms. On a Renoir iGPU (RADV,
-low-power adapter) the engine's lawn (23 318 plants) costs 6.87 ms seen from an edge (16 885
-drawn) and 5.57 ms from the middle (12 362 drawn), the frame with plants less the frame without:
+low-power adapter) the engine's lawn (23 318 plants) costs 6.98 ms seen from an edge (16 885
+drawn) and 5.72 ms from the middle (12 362 drawn), the frame with plants less the frame without:
 
 | Part | Edge ms | Middle ms |
 |---|---|---|
-| CPU: one draw call a patch and species | 0.93 | 0.60 |
-| Vertex work (453 366 / 332 334 triangles) | 1.18 | 0.95 |
-| Raster and shading at one sample | 0.98 | 0.84 |
-| 4x MSAA on top | 3.79 | 3.18 |
+| CPU: one draw call a patch and species | 0.91 | 0.61 |
+| Vertex work (453 366 / 332 334 triangles) | 1.21 | 0.92 |
+| Raster and shading at one sample | 0.96 | 0.86 |
+| 4x MSAA on top | 3.91 | 3.34 |
 
-Overdraw is low (1.43 and 2.08 shaded fragments per covered pixel with the plants) and the
+Overdraw is low (1.54 and 2.07 shaded fragments per covered pixel with the plants) and the
 plants have no alpha test. `xtask --test foliage_bench` measures it.
 
 What would meet it, or come near, is a choice for the project's owner, as each changes the
@@ -200,8 +200,8 @@ look. High's preset is left as it is.
 
 | Choice | Edge / middle ms |
 |---|---|
-| High without MSAA | 3.12 / 2.38 |
-| Half the plants, to 30 m, with MSAA | 3.42 / 3.00 |
+| High without MSAA | 3.04 / 2.33 |
+| Half the plants, to 30 m, with MSAA | 3.31 / 2.85 |
 
 ## Rejected
 

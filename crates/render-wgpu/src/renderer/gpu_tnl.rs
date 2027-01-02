@@ -133,7 +133,7 @@ struct MeshCtx {
     view_z: [f32; 4],
     /// The wind ([`trino_core::wind::WindFrame::rows`]), zero without one.
     wind: [[f32; 4]; 3],
-    /// `view · (0, 0, 0)`; w: 1 for kept plants ([`GpuTnl::adopt`]), whose
+    /// `view · (0, 0, 0)`; w: 1 for kept plants ([`GpuTnl::push_plants`]), whose
     /// instances hold no model-view matrix.
     origin: [f32; 4],
     /// Kept plants' thinning (`FoliageView`): near, far, thin, density.
@@ -1715,7 +1715,7 @@ impl GpuTnl {
             })
     }
 
-    /// How many draws wait: [`GpuTnl::adopt`]'s mark.
+    /// How many draws wait: [`GpuTnl::take_probe`]'s mark.
     pub fn waiting(&self) -> usize {
         self.pending.len()
     }

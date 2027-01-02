@@ -22,7 +22,7 @@ assets/
   the game at compile time, by the bake and by the platform loader:
   `SpriteId::from_path("sprites/hero")`. Renaming a path changes the handle.
 - Kinds: `[sprites.*]`, `[sounds.*]`, `[music.*]`, `[models.*]`, `[fonts.*]`, `[blobs.*]`,
-  `[scenes.*]`, `[particles.*]`.
+  `[scenes.*]`, `[particles.*]`, `[palettes.*]`. `[art]` sets the project's limits (texel density).
 - **Resolution rule:** an override wins, else the shared master, else a bake error. A
   format the target cannot represent is also an error, never a silent fallback. The N64
   has no default sprite format (TMEM is 4 KB), so each sprite declares one
@@ -47,6 +47,8 @@ assets/
 | `assets/quality.ron` + `trino.toml [pc.quality]` (the presets) | `quality/presets` text blob | nothing (fixed quality) | nothing (fixed quality) | `quality/presets` in the pack |
 | UI screen (`ui/<name>.ui.ron`, no manifest entry) | `TUIL` blob `ui/<name>` | `TUIL` blob | `TUIL` blob | `TUIL` blob in the pack |
 | String table (`assets/i18n/<lang>.ron`, no manifest entry; `[i18n]` optional) | `TSTR` blob `i18n/<lang>` + `i18n/languages` | `TSTR` blob (no pseudo-locales) | `TSTR` blob (no pseudo-locales) | `TSTR` blob in the pack |
+| Story scene (`stories/<name>.story.ron`, no manifest entry) | `TSTO` blob `stories/<name>` | `TSTO` blob | `TSTO` blob | `TSTO` blob in the pack |
+| Surface palette (`*.palette.ron`) | `TPAL` blob and one texture blob per layer | nothing (mean colors in the vertices) | nothing (mean colors in the vertices) | `TPAL` blob and layers in the pack |
 
 `cargo xtask assets pc|n64|3ds|web` runs the bake alone. `cargo xtask build n64|3ds|web`
 runs it as part of the build (the Web packs every asset of a game into one
@@ -445,7 +447,9 @@ optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a ske
 (`SKEL`), clips (`ANIM`, or compressed `ANMC`), smooth-skin weights (`SKW2`, or `SKW4` on the PC and the Web), color slots
 (`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`), timeline events (`AEVT`),
 submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-joint boxes
-(`JBND`), the share of a parallax left to the march under `relief_edges` (`RLFW`, PC and Web).
+(`JBND`), a palette's surface, dirt and occlusion per vertex (`SURF`, PC and Web), what shakes in
+the wind (`FLUT`) and the share of a parallax left to the march under `relief_edges` (`RLFW`, PC
+and Web).
 New data goes into new sections; unknown tags are skipped.
 
 - **Markers (glTF empties):** a named empty (Blender: Add > Empty) is baked as a marker
@@ -962,6 +966,54 @@ workflow (moving an approved part back to `Review` whenever a vertex changes).
     no bloom (`Always`: everywhere); TSCN v6 and codegen carry it.
   - **Before/after:** `cargo xtask scene shot <scene.ron> --platform pc|n64|3ds|web
     --post game|on|off|bloom`; `cargo xtask post check` validates the references.
+
+## Environment art: new files, fields and versions
+
+Scenes are at version 18 and prefabs at 15. As before, a file is written with the lowest version
+that holds it. `PRODUCTS_VERSION` is 7 (`trino_asset_pipeline::products`): it is part of the key
+of what the bake makes from a scene (clusters, proxies, decals, painted copies, plants), and goes
+up when any of those would come out different for the same input.
+
+Files (the skill has the fields, the ADR the reasons):
+
+| File | What it is | See |
+|---|---|---|
+| `assets/surfaces/<name>.palette.ron`, `[palettes.<name>]` | up to 16 surfaces a vertex picks from (`SURF`); blob `TPAL` | [ADR 0123](adr/0123-surface-palettes.md), [add-asset](../.agents/skills/add-asset/SKILL.md) |
+| `assets/trims/<layout>.trim.ron` | the strips of a trim sheet, read by the tools; the sheets are sprites | [ADR 0125](adr/0125-trim-sheets.md), [environment-art](../.agents/skills/environment-art/SKILL.md) |
+| `kits/<name>.kit.ron` | parts of a modular kit over prefabs; an entity's `kit`, `run` and `loosen` | [ADR 0126](adr/0126-modular-kits.md), [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) |
+| `assets/foliage/<name>.foliage.ron` | what grows, and how densely; an entity's `foliage` and the scene's `environment.wind`. PC and Web: blob `TFOL`; consoles: merged meshes | [ADR 0130](adr/0130-foliage.md), [environment-art](../.agents/skills/environment-art/SKILL.md) |
+| `paint/<scene>/<entity>.tpnt` | masks painted on one instance (`paint`, `auto_masks`). PC and Web: blob `TPNM`; consoles: a copy of the model | [ADR 0128](adr/0128-painted-masks-per-instance.md), [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) |
+| `stories/<name>.story.ron` | panels with a camera, captions and voices; blob `TSTO` | [ADR 0136](adr/0136-story-scenes.md), [ui-authoring](../.agents/skills/ui-authoring/SKILL.md) |
+
+Fields:
+
+- `[art]` in the manifest: `texel_density = { pc, web, n3ds, n64 }` (pixels per metre) and
+  `max_texture`; a `[models.*]` entry may set its own `texel_density`
+  ([ADR 0120](adr/0120-texel-density.md)).
+- `static: true` (it never moves; inherited), `merge` and `proxy`: the bake joins static pieces
+  and makes the far stand-in of a building ([ADR 0134](adr/0134-static-merging-and-proxies.md)).
+- A cell's `exterior` and `environment`, and a portal's `open`, `preload`, `limit` and `stand_in`:
+  a house with rooms and doors ([ADR 0133](adr/0133-house-interiors.md)).
+- `lod: Auto`: the levels the bake made, each from where its error is a pixel
+  ([ADR 0132](adr/0132-levels-of-detail-made-by-the-bake.md)).
+- `environment.shadows.cascades` and `cascade_split`: the sun's map in up to three, PC and Web
+  ([ADR 0135](adr/0135-sun-shadow-cascades.md)).
+- `decal: Some((material, size, ..))`: a mark projected on the static surfaces behind it, cut into
+  a mesh by the bake ([ADR 0129](adr/0129-projected-decals.md)). It is not a material's
+  `decal: true` (above).
+
+A baked scene takes the highest version it needs:
+
+| TSCN | What it adds |
+|---|---|
+| v22 | a directory of tagged chunks; doors and what a room changes of the environment |
+| v23 | the table of surface sets: a material's maps |
+| v24 | a set with a palette, a fourth or projected layer, or a waterline |
+| v25 | painted instances (`PNTM`) |
+| v26 | plants (`FOLI`) |
+| v27 | levels of detail of `lod: Auto` |
+| v28 | sun shadow cascades (`CASC`) |
+| v29 | the scene's wind |
 
 ## Grading LUTs
 

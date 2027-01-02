@@ -369,11 +369,11 @@ shipping a 3D game first**, then by cost:
     - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
       (the preset chooses); the linear tier has no contact hardening (as with one map);
       underground foundation faces are left out once #370 marks them in the bake.
-    - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
-      shadow 1.17 times one map's standing and 1.15 walking, but 3.4 with a character
-      that walks before the camera (+5.4 ms of 25 ms), over #379's 1.5: maps 0 and 1
-      hold it and are drawn every frame. Ideas, none tried: a small map of the moving
-      casters over kept static maps; a cheaper far map for them.
+    - Cascades' cost (ADR 0135, Measured): with the still layers, walking, a character and
+      12 walkers meet #379's 1.5; a moving sun 1.9, swaying bushes 2.0 to 2.4 and a big mover
+      or crowd 1.5 to 2.0 do not.
+    - A layer's copy or its still casters drawn: choose by their measured costs (a truck's
+      cascade 0: 1.56 ms copying most of a tile, 1.24 drawing its casters).
     - With one map, light leaks along creases (an eave against a wall): the offset and
       bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
       picture's top row and left column unshadowed.

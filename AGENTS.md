@@ -2293,6 +2293,28 @@ since #122.
     model's baked texture.
   - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
     `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
+- **Static merging and proxies (2027-01-01, ADR 0134, GitHub #378):** `static: true` (inherited) lets the
+  bake join pieces; `proxy: Auto | At(d) | Model(..)` replaces a building from afar.
+  - Stages of the scene products (`asset-pipeline/src/products/{merge,proxy}.rs`): no runtime code, a
+    cluster is an ordinary model and node. Per cell, proxy root or ground square, within each target's
+    limits; vertices baked as that target's T&L would draw them (the consoles keep a mirrored piece's
+    winding and normals).
+  - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml` (proxies first, and the
+    lone parts a merged item brings counted). The PC and the Web merge only where the scene's calls drop
+    (`merge.rs::costing_calls`: copies of a mesh are one call as long as one stays), pieces to 2 m of
+    meshes with at most eight copies. Long edges (N64) and local lights (N64, 3DS) keep pieces apart.
+    `merge: Always | Never` skips the test. The same rules hold under a proxy, and no cluster spans two
+    cells.
+  - A proxy culls only what its mesh holds (static pieces, glass as opaque; no cutout, nothing culled by
+    hand): the rest stays drawn. `At(d)` that can't fit the vertex limit keeps the pieces.
+  - The products' key holds what a bake reads: a new input of a stage goes in `products/key.rs`.
+  - A proxy starts at one distance; what is measured from its own origin leaves later by its offset
+    (`merge.rs::farther`: an automatic level in its reach, one placed by hand in its distance). A console
+    caster under a proxy is baked alone about the proxy's origin.
+  - A piece with no collider, sound or other component leaves the export: what a game finds by name must
+    not be `static`, or needs a tag. `scene budget` prints every decision; the editor draws the clusters'
+    boxes (View › Merged clusters).
+  - Tests: `crates/asset-pipeline/tests/merge.rs`, `xtask/tests/merge.rs`.
 - **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
   roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
   their profiles draw the base texture.
@@ -2869,6 +2891,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A proxy is a node with no model until its level** (ADR 0134): a loop over `DrawItem`s or
+  nodes that skips `model.is_none()` also skips the building seen from afar. Skip only when
+  `lod` is empty too.
+- **Merged geometry copies each target's own T&L**, mirrors included: the consoles turn normals
+  by the matrix and keep the winding, so baking them "right" would change the picture.
 - **A file the editor writes at a gesture, beside a document saved later, needs its undo at
   discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
   (`App::unsaved_paint`), and a file written since the gesture started is never written over.
@@ -3813,6 +3840,11 @@ cargo test --workspace
   `rdpq_triangle` writes 26 words per triangle into it. Shaving the conversion math
   before it doesn't help (it overlaps the drain); only fewer triangles or fewer words
   do.
+- **A kept plant has no model-view matrix and no emissive** (ADR 0130): `GpuTnl::push_plants`
+  writes zeros in `mv0..2` and the rank in `misc.y`, and `mesh_vertex` rebuilds the view
+  position from the context (`origin.w > 0.5`). Anything in that shader that reads `inst.mv*`
+  or `misc.y` (skinning did) needs the plant's branch, or `draw_plant_runs` refuses the draw.
+  Per-copy state that is not in the buffer's key (`run_key`) is read stale.
 - **A new surface or light feature must reach the RSP path.** Most N64 draws run on
   `rsp_trino.S`, which silently ignores what it doesn't implement. Exclude the feature
   in `rsp_eligible`, or implement it in the overlay behind the oracle and parity

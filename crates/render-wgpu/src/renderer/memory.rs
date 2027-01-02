@@ -230,6 +230,16 @@ impl Memory {
         !self.mesh_budget.is_some_and(full)
     }
 
+    /// [`has_room`](Self::has_room) for a run of kept plants, which has
+    /// another way to be drawn: plants take at most half of the budget, so
+    /// that meshes, which have none, are not left to wait for them. The first
+    /// run of a frame may pass that half, as a mesh may pass the whole.
+    pub fn has_room_for_plants(&self, bytes: u32, times: &PcFrameTimes) -> bool {
+        let sent = times.plant_upload_bytes;
+        let over_half = |b| sent > 0 && sent.saturating_add(bytes) > b / 2;
+        self.has_room(bytes, times) && !self.mesh_budget.is_some_and(over_half)
+    }
+
     /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
     /// draw waits, and is counted. The first of a frame always may, whatever
     /// its size.

@@ -6,10 +6,9 @@
 //! of the model with the result in its vertex colors ([`Edit::Model`]).
 //! Instances that end with the same mask share the blob or the copy.
 //!
-//! The merge stage runs after this one and takes a painted static instance
-//! with its colors: on the PC and the Web the blob of its [`Edit::Mask`]
-//! ([`trino_core::paint::MaskBlob`], then `painted_color` over the model's
-//! own colors), on a console the model of its [`Edit::Model`].
+//! The merge stage runs after this one and leaves a painted instance as it
+//! is: joined, it would lose what this stage put on it. A proxy takes the
+//! model's own colors.
 
 use std::collections::BTreeMap;
 
@@ -720,6 +719,7 @@ mod tests {
                 resolved: &resolved,
                 req: &req,
                 world: &world,
+                proxies: Default::default(),
             };
             let mut out = Products::default();
             let name = "scenes/s/gen/paint-burned".to_string();

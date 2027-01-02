@@ -47,7 +47,7 @@ fn vs_mesh_toon(
 ) -> MeshToonOut {
     let m = mesh_vertex(v, inst);
     let flags = inst.misc.z;
-    let glow = unpack(inst.misc.y);
+    let glow = glow_of(inst);
     let emissive = vec3<f32>(glow.rgb) * (f32(glow.a) / f32(STRENGTH_ONE)) / 255.0;
     var fog_f = 0.0;
     if ctx.fog_color.w > 0.5 {

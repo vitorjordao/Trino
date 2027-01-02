@@ -1983,6 +1983,15 @@ pub trait Renderer {
         true
     }
 
+    /// Draw patches' plants of one species (`runs` share a model) from
+    /// instances this renderer keeps, thinning them there
+    /// ([`crate::foliage`], the sway set as for any draw). `false`, as
+    /// here: nothing was drawn, and the caller sends them one by one.
+    fn draw_plant_runs(&mut self, runs: &[crate::foliage::PlantRun<'_>]) -> bool {
+        let _ = runs;
+        false
+    }
+
     /// Build ahead the pipelines this renderer would otherwise compile the
     /// first time a frame needs them (issue #101, [`crate::precompile`]):
     /// call it at a loading screen, at boot or after the options page

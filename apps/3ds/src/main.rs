@@ -59,35 +59,45 @@ mod n3ds {
             host.run_named(&mut walk, "3ds-old-street");
         }
 
+        // (By reference: moved, the backends stood twice on the stack.)
         #[cfg(not(feature = "old-street"))]
-        castle64_app(renderer, audio, input, platform);
+        if !castle64_app(&mut renderer, &mut audio, &mut platform) {
+            play(renderer, audio, input, platform);
+        }
     }
 
+    /// The save soak or the self-test, whichever the app was built for.
+    /// `false`: neither, play the game.
     #[cfg(not(feature = "old-street"))]
     fn castle64_app(
-        mut renderer: N3dsRenderer,
-        mut audio: N3dsAudio,
-        input: N3dsInput,
-        mut platform: N3dsPlatform,
-    ) {
-        // Top screen: 400x240.
-        let mut game = castle64::Castle64Game::new(Vec2::new(400.0, 240.0));
-
+        renderer: &mut N3dsRenderer,
+        audio: &mut N3dsAudio,
+        platform: &mut N3dsPlatform,
+    ) -> bool {
         // `cargo xtask save soak 3ds` (issue #121): save a counter every
         // frame until the power (or the emulator) goes.
         if N3dsAssets::exists("/save_soak") {
-            let mut soak = castle64::soak::SaveSoak::boot(&mut platform);
+            let mut soak = castle64::soak::SaveSoak::boot(platform);
             while runtime::running() {
-                soak.step(&mut platform);
-                trino_core::Renderer::begin_frame(&mut renderer, trino_core::Color::rgb(60, 0, 0));
-                trino_core::Renderer::end_frame(&mut renderer);
+                soak.step(platform);
+                trino_core::Renderer::begin_frame(renderer, trino_core::Color::rgb(60, 0, 0));
+                trino_core::Renderer::end_frame(renderer);
             }
-            return;
+            return true;
         }
         if N3dsAssets::exists("/test_mode") {
-            run_self_test(&mut game, &mut renderer, &mut audio, &mut platform);
-            return;
+            let mut game = castle64::Castle64Game::new(Vec2::new(400.0, 240.0));
+            run_self_test(&mut game, renderer, audio, platform);
+            return true;
         }
+        false
+    }
+
+    /// castle64 through the engine's host loop, until the console says stop.
+    #[cfg(not(feature = "old-street"))]
+    fn play(renderer: N3dsRenderer, audio: N3dsAudio, input: N3dsInput, platform: N3dsPlatform) {
+        // Top screen: 400x240.
+        let mut game = castle64::Castle64Game::new(Vec2::new(400.0, 240.0));
         // The player's progress in its SD folder (issues #119, #121).
         game.set_saves(true);
 
@@ -261,6 +271,38 @@ mod n3ds {
         Ok(())
     }
 
+    /// The showcase's game, built in its box: 47 KB that never stand on the
+    /// stack, which has 256.
+    #[inline(never)]
+    fn boxed_showcase() -> alloc::boxed::Box<showcase::ShowcaseGame> {
+        let mut b = alloc::boxed::Box::<showcase::ShowcaseGame>::new_uninit();
+        // SAFETY: `write_blank` initializes every field of the box's
+        // memory, sized and aligned for it.
+        let mut b = unsafe {
+            showcase::ShowcaseGame::write_blank(b.as_mut_ptr());
+            b.assume_init()
+        };
+        b.reset(Vec2::new(400.0, 240.0));
+        b
+    }
+
+    /// Report how deep the main stack went, and fail the self-test before its
+    /// end: past it the run hangs without a word.
+    fn check_stack(after: &str) -> bool {
+        let (used, size) = (runtime::stack_used(), runtime::stack_size());
+        runtime::log(&format!(
+            "TRINO_STACK:{used} of {size} bytes after {after}\n"
+        ));
+        if used > size - 16 * 1024 {
+            runtime::log(&format!(
+                "TRINO_TEST_FAIL:stack: {used} of {size} bytes used after {after}: \
+                 a large value on the stack (box it, or move it out of line)\n"
+            ));
+            return false;
+        }
+        true
+    }
+
     /// [`gpu_tnl_frame`] on the castle64 hub (fresh game, fixed camera:
     /// white light, no fog) and on the showcase's first frame (its
     /// authored look: colored light and distance fog, which the vertex
@@ -277,8 +319,7 @@ mod n3ds {
         ));
         gpu_tnl_frame(renderer, "hub", &mut |r| g.render(r))?;
         drop(g);
-        let mut demo =
-            alloc::boxed::Box::new(showcase::ShowcaseGame::with_screen(Vec2::new(400.0, 240.0)));
+        let mut demo = boxed_showcase();
         gpu_tnl_frame(renderer, "showcase-fog", &mut |r| demo.render(r))?;
         drop(demo);
         // A floor that runs to near the eye (issue #378): its bounding
@@ -603,7 +644,7 @@ mod n3ds {
         // 0b) Collision from scenes + runtime entities: the showcase demo
         // (editor scene exported to code) plays through every coin to the goal.
         {
-            let mut demo = showcase::ShowcaseGame::with_screen(Vec2::new(400.0, 240.0));
+            let mut demo = boxed_showcase();
             let mut n = 0u32;
             let result = showcase::run_demo(&mut demo, |g, input| {
                 g.update(input, audio, 1.0 / 60.0);
@@ -626,6 +667,9 @@ mod n3ds {
             if demo.splashes == 0 {
                 runtime::log("TRINO_TEST_FAIL:showcase: the demo never entered the river\n");
             }
+        }
+        if !check_stack("the showcase demo") {
+            return;
         }
         runtime::log("TRINO_STEP:baked scene\n");
         // 0c) The same level baked as data ([scenes.showcase] -> TSCN blob),
@@ -741,7 +785,11 @@ mod n3ds {
                     // holds the PC's N3ds look to the same image. Then the
                     // touch screen of the same frame (castle64's map panel:
                     // 2D plus a 3D star), castle64_hub_bottom.png.
-                    if let Err(e) = gpu_tnl_check(renderer, audio) {
+                    let drawn = gpu_tnl_check(renderer, audio);
+                    if !check_stack("gpu tnl") {
+                        return;
+                    }
+                    if let Err(e) = drawn {
                         fail(format!("gpu tnl: {e}"));
                         while runtime::running() {
                             frame(game, renderer, audio, &idle);
@@ -790,7 +838,7 @@ mod n3ds {
                             // scene camera, the hero wading in: the fourth
                             // golden, showcase_river.png (top screen).
                             runtime::log("TRINO_STEP:river golden frame\n");
-                            let mut g = alloc::boxed::Box::new(showcase::ShowcaseGame::blank());
+                            let mut g = boxed_showcase();
                             showcase::perf::river_scene(&mut g, Vec2::new(400.0, 240.0), audio);
                             for _ in 0..3 {
                                 g.render(renderer);
@@ -846,7 +894,8 @@ mod n3ds {
                                 s.streamed_frames,
                                 runtime::now_us() / 1000
                             ));
-                            if anim.is_ok() && story.is_ok() {
+                            let fits = check_stack("the whole run");
+                            if anim.is_ok() && story.is_ok() && fits {
                                 runtime::log("TRINO_TEST_PASS\n");
                             }
                         }

@@ -2073,12 +2073,52 @@ uint32_t trino_heap_stat(uint32_t which)
 }
 
 // ---------------------------------------------------------------------------
+// Stack watermark (diagnostics): nothing reports an overflow of the main
+// stack, the run just stops. trino_stack_paint() fills the unused part with a
+// pattern at boot; trino_stack_used() reports the deepest use since.
+
+#define TRINO_STACK_MAGIC 0x5EEDF00Du
+static uint32_t* s_stack_low = NULL;
+static uint32_t s_stack_top = 0;
+
+static void trino_stack_paint(void)
+{
+    uint32_t sp = (uint32_t)__builtin_frame_address(0);
+    // main() stands in the stack's last page.
+    s_stack_top = (sp + 0xFFF) & ~0xFFFu;
+    uint32_t low = s_stack_top - __stacksize__;
+    // Never below the memory the stack is in.
+    MemInfo mem;
+    PageInfo page;
+    if (R_FAILED(svcQueryMemory(&mem, &page, sp))) return;
+    if (low < mem.base_addr) low = mem.base_addr;
+    s_stack_low = (uint32_t*)low;
+    for (uint32_t* p = s_stack_low; (uint32_t)p < sp - 1024; p++) {
+        *(volatile uint32_t*)p = TRINO_STACK_MAGIC;
+    }
+}
+
+uint32_t trino_stack_used(void)
+{
+    if (!s_stack_low) return 0;
+    const volatile uint32_t* p = s_stack_low;
+    while ((uint32_t)p < s_stack_top && *p == TRINO_STACK_MAGIC) p++;
+    return s_stack_top - (uint32_t)p;
+}
+
+uint32_t trino_stack_size(void)
+{
+    return s_stack_low ? s_stack_top - (uint32_t)s_stack_low : __stacksize__;
+}
+
+// ---------------------------------------------------------------------------
 // Entry: the 3dsx crt0 calls main(); Rust takes over immediately.
 
 void trino_rust_main(void);
 
 int main(void)
 {
+    trino_stack_paint();
     trino_rust_main();
     // Rust returns when aptMainLoop() says stop: tear down in reverse.
     trino_audio_exit();

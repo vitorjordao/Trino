@@ -113,7 +113,7 @@ ffmpeg -y -framerate 60 -start_number 312 -i target/walk-clip/frame_%06d.png -vf
   has no heap for the street. `TRINO_N64_GAME=old-street cargo xtask build n64` (and
   `TRINO_3DS_GAME=old-street ... build 3ds`) makes it. In ares the recording ends on the PC's hash
   (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is the slow part there
-  (53.7 ms mean with the Expansion Pak, [below](#the-walk-timed-on-each-target-2027-01-02)), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
+  (53.2 ms mean with the Expansion Pak, [below](#the-walk-timed-on-each-target-2027-01-02)), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
   as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes only
   the mesh-floor fix (576 bytes of code).
 
@@ -353,7 +353,7 @@ What the file costs:
 | On the N64 | the same 8 in CI4 at 64² and a white 4², 106 KB with the models in RAM |
 
 The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
-(`assets report --platform n64 --tier base`). The walk draws at about 54 ms a frame, with or without the
+(`assets report --platform n64 --tier base`). The walk draws at about 53 ms a frame, with or without the
 Expansion Pak: see above.
 
 ## What each step cost
@@ -546,7 +546,8 @@ garden wall's stone range would take the dressed sheet's height.
 
 ### Draws
 
-286 at `street` of the 300 asked (`inside` 361: the room and the street through its door). What a
+286 at `street` of the 300 asked (`inside` 361: the room and the street through its door) before the
+lawn, 294 and 366 with it. What a
 model costs at `street`, by leaving it out of the frame:
 
 | Draws | What |
@@ -569,8 +570,8 @@ every mark.
 ## The street at the end of wave A
 
 Taken again at wave 5: High at 1920x1080 on the same integrated Radeon, medians of 8 rounds with the
-renderer before and after alternated in one process, clock 1.8 to 1.9 GHz (279 / 203 / 143 / 354
-draws at `street`, `wall`, `threshold` and `inside`; 16.6 ms is the budget). "Before" is the same
+renderer before and after alternated in one process, clock 1.8 to 1.9 GHz (16.6 ms is the budget;
+the street draws 294 / 209 / 145 / 366 calls at `street`, `wall`, `threshold` and `inside`). "Before" is the same
 content with the march's pipeline on every draw of house A's stone:
 
 | | `street` | `wall` | `threshold` | `inside` |
@@ -587,7 +588,7 @@ content with the march's pipeline on every draw of house A's stone:
   the fade takes the flat pipeline (§11): 0.3 ms at `street`.
 - **`wall` is inside by 0.1 ms**, and its slowest round was 16.75: there is no room there.
 - **`street` is over by 2.3 ms**, and the march is not the reason: it is the view with the most
-  geometry (311,000 triangles), the planting and the sun's cascades.
+  geometry (339,000 triangles), the planting and the sun's cascades.
 
 The march itself, measured at the end of wave A (before the change above, each against the others in
 one session):
@@ -660,9 +661,9 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
   scene's camera: 47 draws, 3,966 triangles), against 50 ms, and the first walk measured 280 ms in ares:
   39 of the 47 draws were transformed by the CPU, 34 of them because a textured face deeper than 3 units
   is split there, and more RAM changed nothing. With the world drawn at 1/4 and a lighter street the walk
-  measures 53.7 ms mean, 65.1 p95 ([above](#the-walk-timed-on-each-target-2027-01-02)).
+  measures 53.2 ms mean, 67.0 p95 ([above](#the-walk-timed-on-each-target-2027-01-02)).
 - **The 3DS transforms all 47 draws on the CPU** (`textured mesh`): its GPU path takes no textured
-  models. Over the walk the CPU takes 27.5 ms mean, 33.9 p95, in Azahar (above).
+  models. Over the walk the CPU takes 17.8 ms mean, 22.8 p95, in Azahar (above).
 - **No console or browser loads the scene file**: they play it compiled in, through the walk (above),
   which times them too. The console pictures here are the PC's simulation. `scene budget --platform web`
   counts 166 calls.

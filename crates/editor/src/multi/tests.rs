@@ -46,12 +46,13 @@ fn asked(d: &mut Doc, edit: impl FnOnce(&mut Entity), ask: impl FnOnce(&mut Edit
 /// Two entities with everything an entity can have, all of it different, in
 /// the variants of `one`.
 const FULL: [&str; 2] = [
-    r#"(name: "a", transform: (pos: (1.0, 2.0, 3.0), rot: (4.0, 5.0, 6.0), scale: (7.0, 8.0, 9.0)),
+    r##"(name: "a", transform: (pos: (1.0, 2.0, 3.0), rot: (4.0, 5.0, 6.0), scale: (7.0, 8.0, 9.0)),
         visible: false, tags: ["x", "y"],
         sprite: Some((path: "sprites/a", flip_x: true, flip_y: false, tint: (1, 2, 3, 4))),
         model: Some((path: "models/a", material: Some("materials/a"), tint: Some((1, 2, 3, 4)),
             anim: Some((clip: "run", speed: 2.0)), lod: [(distance: 5.0, path: Some("models/c"))],
-            palette: [(slot: 1, color: Rgb((1, 2, 3)))], materials: ["materials/a", ""])),
+            palette: [(slot: 1, color: Rgb((1, 2, 3)))],
+            palette_tint: [(tint: "walls", color: "#102030")], materials: ["materials/a", ""])),
         collider: Some((shape: Box(size: (1.0, 2.0, 3.0)), offset: (1.0, 0.0, 0.0), trigger: true)),
         prefab: Some((path: "prefabs/a", overrides: [
             (target: "x", visible: Some(false), material: Some("materials/a"))])),
@@ -71,7 +72,7 @@ const FULL: [&str; 2] = [
         decal: Some((material: "materials/a", size: (2.0, 2.0, 2.0), angle: 30.0, fade: 0.1,
             order: 1, on: ["x"], rect: (0.0, 0.0, 0.5, 0.5))),
         foliage: Some((rules: "foliage/a", area: Box((1.0, 2.0, 3.0)), density: 0.5, seed: Some(4))),
-        platforms: (n64: Some((scale: Some((0.5, 0.5, 0.5))))))"#,
+        platforms: (n64: Some((scale: Some((0.5, 0.5, 0.5))))))"##,
     r#"(name: "b", transform: (pos: (0.0, 1.0, 1.0), rot: (1.0, 1.0, 1.0), scale: (2.0, 2.0, 2.0)),
         visible: true, tags: ["z"],
         sprite: Some((path: "sprites/b", flip_x: false, flip_y: true, tint: (5, 6, 7, 8))),

@@ -87,6 +87,8 @@ use std::time::Instant;
 
 mod groups;
 pub use groups::GroupLoader;
+mod palette;
+pub use palette::upload_palettes;
 
 /// The heap every host on this runner reports (`Platform::memory`,
 /// `TRINO_FRAME heap=`): the system allocator, counted. Off with
@@ -505,6 +507,7 @@ pub fn upload_assets(
         renderer.upload_font(id, font.table);
         count(platform, C::Data, before, after);
     }
+    let blob_ids: Vec<u32> = assets.blobs.iter().map(|b| b.id).collect();
     for blob in assets.blobs {
         let id = trino_core::BlobId(blob.id);
         let before = trino_core::Platform::blob(platform, id).map_or(0, |b| b.len() as u64);
@@ -513,6 +516,9 @@ pub fn upload_assets(
         platform.insert_blob(id, blob.bytes);
         count(platform, C::Data, before, after);
     }
+    // A palette's textures are blobs: once they are all there.
+    let blob = |id| trino_core::Platform::group_blob(platform, trino_core::BlobId(id));
+    upload_palettes(renderer, blob, &blob_ids);
     Ok(())
 }
 
@@ -564,13 +570,7 @@ pub fn upload_sprite(
     if (target == trino_asset_pipeline::Platform::Pc || blocks_only)
         && let Some(c) = &sprite.compressed
     {
-        let format = match c.format {
-            trino_asset_pipeline::BcFormat::Bc1 => trino_platform_pc::CompressedFormat::Bc1,
-            trino_asset_pipeline::BcFormat::Bc3 => trino_platform_pc::CompressedFormat::Bc3,
-            trino_asset_pipeline::BcFormat::Bc4 => trino_platform_pc::CompressedFormat::Bc4,
-            trino_asset_pipeline::BcFormat::Bc5 => trino_platform_pc::CompressedFormat::Bc5,
-            trino_asset_pipeline::BcFormat::Bc7 => trino_platform_pc::CompressedFormat::Bc7,
-        };
+        let format = palette::compressed(c.format);
         // The master said what the alpha is (the blocks of a BC7 can't):
         // a mask lets the GPU path cut it instead of the CPU path blending.
         let alpha = sprite.alpha;

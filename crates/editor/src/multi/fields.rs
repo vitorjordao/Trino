@@ -931,6 +931,7 @@ impl Fields for ModelComponent {
             anim,
             lod,
             palette,
+            palette_tint,
             materials,
         } = now;
         let another = was.path != *path;
@@ -971,6 +972,10 @@ impl Fields for ModelComponent {
         if to.path != *path {
             return;
         }
+        // (Named by the palette's tint groups: one list, of one mesh.)
+        if was.palette_tint != *palette_tint || said.contains(&at.field("palette_tint")) {
+            to.palette_tint.clone_from(palette_tint);
+        }
         if !another {
             Fields::write(&was.anim, anim, &mut to.anim, at.field("anim"), said);
         }
@@ -1002,6 +1007,7 @@ impl Fields for ModelComponent {
             anim,
             lod,
             palette,
+            palette_tint,
             materials,
         } = a;
         let another = Fields::differ(path, &b.path, at.field("path"), out);
@@ -1022,6 +1028,10 @@ impl Fields for ModelComponent {
                     any = true;
                 }
             }
+        }
+        if !another && *palette_tint != b.palette_tint {
+            out(at.field("palette_tint"));
+            any = true;
         }
         let mut other = false;
         let slots = materials.len().max(b.materials.len());
@@ -1325,6 +1335,7 @@ impl Fields for Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = now;
@@ -1340,6 +1351,11 @@ impl Fields for Override {
             said,
         );
         Fields::write(&was.tint, tint, &mut to.tint, at.field("tint"), said);
+        // (A list, given whole.)
+        let tints = at.field("palette_tint");
+        if was.palette_tint != *palette_tint || said.contains(&tints) {
+            to.palette_tint.clone_from(palette_tint);
+        }
         Fields::write(
             &was.visible,
             visible,
@@ -1404,6 +1420,7 @@ impl Fields for Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = a;
@@ -1426,7 +1443,11 @@ impl Fields for Override {
         if more {
             out(at.field("added"));
         }
-        let any = any || more;
+        let tinted = *palette_tint != b.palette_tint;
+        if tinted {
+            out(at.field("palette_tint"));
+        }
+        let any = any || more || tinted;
         if any {
             out(at);
         }

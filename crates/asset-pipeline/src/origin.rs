@@ -259,6 +259,11 @@ fn declared(m: &Manifest) -> Vec<(&'static str, &str, &str, &OriginField)> {
     walk!(
         blobs, fonts, luts, models, music, particles, scenes, sounds, sprites, tuning
     );
+    out.extend(
+        m.palettes
+            .iter()
+            .map(|(name, d)| ("palettes", name.as_str(), d.file.as_str(), &d.origin)),
+    );
     out
 }
 
@@ -398,6 +403,8 @@ pub fn check_origins(root: &Path, manifest: &Manifest) -> OriginCheckReport {
         // files that clearly came from outside.
         let path = if entry.section == "scenes" {
             root.join(entry.file)
+        } else if entry.section == "palettes" {
+            assets_dir.join(entry.file)
         } else {
             match crate::resolve_source(&assets_dir, Platform::Pc, entry.file) {
                 Ok(p) => p,

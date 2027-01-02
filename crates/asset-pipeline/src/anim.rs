@@ -325,6 +325,12 @@ pub fn pose_mesh(tmdl: &[u8], clip: Option<&str>, time: f32) -> Result<MeshData,
         if mesh.has_slots() {
             data.slots.push(mesh.slot(i));
         }
+        // A palette model's surfaces travel with the pose, and their UVs.
+        if let Some(surf) = mesh.surf(i) {
+            let uv = mesh.uv(i);
+            data.surf.push(surf);
+            data.uvs.push([uv.x, uv.y]);
+        }
     }
     data.indices = (0..mesh.index_count)
         .map(|i| mesh.index(i) as u32)
@@ -344,7 +350,8 @@ fn linear(c: u8) -> f32 {
 }
 
 /// `data` (a static mesh) as a self-contained glTF 2.0 file (`.gltf`, the
-/// buffer inline as base64): positions, normals, linear `COLOR_0`, indices.
+/// buffer inline as base64): positions, normals, linear `COLOR_0`, indices,
+/// and a palette model's `TEXCOORD_0`, `_ENTRY`, `_DIRT`, `_OCCL` and `_WET`.
 pub fn write_gltf(data: &MeshData, name: &str) -> String {
     let n = data.positions.len();
     let mut buf: Vec<u8> = Vec::new();
@@ -373,10 +380,37 @@ pub fn write_gltf(data: &MeshData, name: &str) -> String {
     for i in &data.indices {
         buf.extend_from_slice(&i.to_le_bytes());
     }
+    // A palette model's extra attributes, after the indices (accessor 4 on).
+    let (mut attributes, mut views, mut accessors) = (String::new(), String::new(), String::new());
+    if data.surf.len() == n && data.uvs.len() == n {
+        let mut extra = |semantic: &str, kind: &str, values: &[f32], buf: &mut Vec<u8>| {
+            let at = buf.len();
+            for v in values {
+                put(buf, *v);
+            }
+            let index = 4 + attributes.matches(':').count();
+            attributes += &format!(r#","{semantic}":{index}"#);
+            views += &format!(
+                r#",{{"buffer":0,"byteOffset":{at},"byteLength":{}}}"#,
+                values.len() * 4
+            );
+            accessors += &format!(
+                r#",{{"bufferView":{index},"componentType":5126,"count":{n},"type":"{kind}"}}"#
+            );
+        };
+        let uvs: Vec<f32> = data.uvs.iter().flatten().copied().collect();
+        extra("TEXCOORD_0", "VEC2", &uvs, &mut buf);
+        for (c, semantic) in ["_ENTRY", "_DIRT", "_OCCL", "_WET"].into_iter().enumerate() {
+            // An entry is its index; the others are shares of a byte.
+            let scale = if c == 0 { 1.0 } else { 255.0 };
+            let values: Vec<f32> = data.surf.iter().map(|s| s[c] as f32 / scale).collect();
+            extra(semantic, "SCALAR", &values, &mut buf);
+        }
+    }
     let len = buf.len();
     let f = |v: f32| format!("{v:?}");
     format!(
-        r#"{{"asset":{{"version":"2.0","generator":"trino model pose"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"{name}"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"COLOR_0":2}},"indices":3}}]}}],"buffers":[{{"byteLength":{len},"uri":"data:application/octet-stream;base64,{b64}"}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":{pl}}},{{"buffer":0,"byteOffset":{normals_at},"byteLength":{pl}}},{{"buffer":0,"byteOffset":{colors_at},"byteLength":{cl}}},{{"buffer":0,"byteOffset":{indices_at},"byteLength":{il}}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{n},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},{{"bufferView":1,"componentType":5126,"count":{n},"type":"VEC3"}},{{"bufferView":2,"componentType":5126,"count":{n},"type":"VEC4"}},{{"bufferView":3,"componentType":5125,"count":{ic},"type":"SCALAR"}}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"trino model pose"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"{name}"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"COLOR_0":2{attributes}}},"indices":3}}]}}],"buffers":[{{"byteLength":{len},"uri":"data:application/octet-stream;base64,{b64}"}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":{pl}}},{{"buffer":0,"byteOffset":{normals_at},"byteLength":{pl}}},{{"buffer":0,"byteOffset":{colors_at},"byteLength":{cl}}},{{"buffer":0,"byteOffset":{indices_at},"byteLength":{il}}}{views}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{n},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},{{"bufferView":1,"componentType":5126,"count":{n},"type":"VEC3"}},{{"bufferView":2,"componentType":5126,"count":{n},"type":"VEC4"}},{{"bufferView":3,"componentType":5125,"count":{ic},"type":"SCALAR"}}{accessors}]}}"#,
         f(min[0]),
         f(min[1]),
         f(min[2]),
@@ -463,7 +497,14 @@ pub fn export_pose(
         ));
     }
     let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file)?;
-    let tmdl = crate::bake_model(&source, &decl.options())?;
+    let mut opts = decl.options();
+    opts.palette = manifest.palette_bake(
+        assets_root,
+        crate::Platform::Pc,
+        decl,
+        &crate::palette::PaletteMemo::default(),
+    )?;
+    let tmdl = crate::bake_model(&source, &opts)?;
     let data = pose_mesh(&tmdl, clip, time)?;
     let path = assets_root.join("shared").join(&rel);
     if let Some(dir) = path.parent() {
@@ -474,9 +515,22 @@ pub fn export_pose(
     let text = std::fs::read_to_string(&manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     let manifest_changed = if crate::manifest::edit::has_table(&text, "models", name) {
+        // The pose's surfaces would bake as nothing without the palette.
+        if let Some(palette) = &decl.palette
+            && manifest.models.get(name).and_then(|m| m.palette.as_ref()) != Some(palette)
+        {
+            return Err(format!(
+                "`models/{name}` is already declared: give it `palette = \"{palette}\"`, the \
+                 surfaces of `{model}`"
+            ));
+        }
         false
     } else {
-        let added = crate::manifest::edit::add_model(&text, name, &rel)?;
+        let mut added = crate::manifest::edit::add_model(&text, name, &rel)?;
+        // The pose's surfaces index the same palette.
+        if let Some(palette) = &decl.palette {
+            added.push_str(&format!("palette = \"{palette}\"\n"));
+        }
         crate::manifest::edit::write(&manifest_path, &text, &added, &[("models", name)])?;
         true
     };

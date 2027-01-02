@@ -662,8 +662,12 @@ impl<'a> Work<'a> {
         }
     }
 
+    /// A painted color slot, or a palette model's entry (never both): the
+    /// simplifier moves no border between two.
     fn slot(&self, src: u32) -> u8 {
-        self.mesh.slots.get(src as usize).copied().unwrap_or(0)
+        let entry = self.mesh.surf.get(src as usize).map(|s| s[0]);
+        let slot = self.mesh.slots.get(src as usize).copied();
+        slot.or(entry).unwrap_or(0)
     }
 
     /// Every vertex once and every triangle's middle, each given to a
@@ -1452,6 +1456,9 @@ impl<'a> Work<'a> {
             colors: take(&src.colors, count, shade()),
             uvs: take(&src.uvs, count, shade()),
             slots: take(&src.slots, count, shade()),
+            surf: take(&src.surf, count, shade()),
+            surf_facts: src.surf_facts,
+            surf_palette: src.surf_palette,
             toon_attrs: take(&src.toon_attrs, count, shade()),
             toon_normals: take(&src.toon_normals, count, shade()),
             blend: take(&src.blend, count, place()),

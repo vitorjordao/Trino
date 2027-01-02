@@ -163,6 +163,8 @@ pub enum AssetSel {
     Particles(String),
     /// A sound or music track (`sounds/x`, `music/x`): the audio inspector.
     Audio(String),
+    /// A surface palette (`surfaces/<name>`, issue #367).
+    Palette(String),
 }
 
 /// Everything panels ask the app to do (applied after the UI pass).
@@ -1171,6 +1173,10 @@ pub struct App {
     /// Atlas previews by impostor name, with the project generation they
     /// were made at.
     pub impostor_thumbs: std::collections::HashMap<String, (u64, egui::TextureHandle)>,
+    /// A surface palette's pictures by bake: of a surface, or of its ball
+    /// (`None`).
+    pub palette_pictures:
+        std::collections::HashMap<(String, Option<u8>), (u64, egui::TextureHandle)>,
     /// The Animation tab.
     pub anim: crate::anim_panel::AnimPanel,
     /// Where the Animation tab was last drawn, and in which frame: Delete
@@ -1546,6 +1552,7 @@ impl App {
             "assets/impostors",
             "assets/shared/particles",
             "assets/trims",
+            "assets/surfaces",
             "examples/platformer/src",
         ] {
             // (`scenes::folder_to_watch` reads `watched`: a folder inside
@@ -1553,7 +1560,8 @@ impl App {
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
-            if (dir.starts_with("examples/") || dir == "stories" || dir == "assets/trims")
+            let kept = dir == "assets/trims" || dir == "assets/surfaces";
+            if (dir.starts_with("examples/") || dir == "stories" || kept)
                 && !Path::new(dir).is_dir()
             {
                 continue;
@@ -1796,6 +1804,7 @@ impl App {
                 .map(|(d, p)| (p, d)),
             impostor_defs: load_impostor_defs(&root.join("assets")),
             impostor_thumbs: Default::default(),
+            palette_pictures: Default::default(),
             anim: crate::anim_panel::AnimPanel::from_env(),
             anim_area: None,
             graph_gen: 0,
@@ -1981,6 +1990,17 @@ impl App {
         let maps = manifest.map(|m| self.project.model_maps(m));
         if let Some(maps) = maps.filter(|m| *m != self.lib.model_maps) {
             self.lib.model_maps = maps;
+        }
+        // And the surface palettes the manifest bakes them with.
+        let palettes = manifest.map(|m| {
+            let named = m
+                .models
+                .iter()
+                .filter_map(|(name, decl)| Some((format!("models/{name}"), decl.palette.clone()?)));
+            named.collect()
+        });
+        if let Some(palettes) = palettes.filter(|p| *p != self.lib.model_palettes) {
+            self.lib.model_palettes = palettes;
         }
     }
 
@@ -2917,6 +2937,21 @@ impl App {
         );
     }
 
+    /// A content folder made after the watches were set up (`assets/trims`,
+    /// `assets/surfaces`): watch it while it is there.
+    fn follow_late_folder(&mut self, p: &Path) {
+        let p = p.to_path_buf();
+        if !p.is_dir() {
+            self.watched.folders.retain(|f| f != &p);
+            self.watched.trees.retain(|f| f != &p);
+        } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p) {
+            if !(self.watch_folder)(&p, false) {
+                self.log.warn(format!("cannot watch {}", p.display()));
+            }
+            self.watched.folders.push(p);
+        }
+    }
+
     /// Follow `folder`'s files, once.
     fn watch_dir(&mut self, folder: PathBuf) {
         if self.watched.folders.contains(&folder) {
@@ -3105,16 +3140,7 @@ impl App {
                 // A project's first layout brings the folder with it, after
                 // the watches were set up.
                 if s == "assets/trims" {
-                    if !p.is_dir() {
-                        self.watched.folders.retain(|f| f != &p);
-                        self.watched.trees.retain(|f| f != &p);
-                    } else if !self.watched.trees.contains(&p) && !self.watched.folders.contains(&p)
-                    {
-                        if !(self.watch_folder)(&p, false) {
-                            self.log.warn(format!("cannot watch {}", p.display()));
-                        }
-                        self.watched.folders.push(p.clone());
-                    }
+                    self.follow_late_folder(&p);
                 }
                 self.project.reload_trims();
                 match self.project.trim_errors.first() {
@@ -3351,6 +3377,36 @@ impl App {
                     Ok(None) => {}
                     // (A prefab open here is not what its file has now.)
                     Err(_) if self.doc.holds(&p) => self.external_doc_change(&p),
+                    Err(e) => self.log.toast(Level::Error, e),
+                }
+            } else if s == "assets/surfaces" {
+                // A project's first palette brings the folder with it: watch
+                // it, and take the files already there (their own events came
+                // before the watch).
+                self.follow_late_folder(&p);
+                for file in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                    let file = file.path();
+                    if !file.to_string_lossy().ends_with(".palette.ron") {
+                        continue;
+                    }
+                    match self.lib.reload_file(Path::new(""), &file) {
+                        Ok(Some(_)) => self.project.generation += 1,
+                        Ok(None) => {}
+                        Err(e) => self.log.toast(Level::Error, e),
+                    }
+                }
+            } else if s.ends_with(".palette.ron") {
+                // A palette's entries and tints (issue #367): what is drawn
+                // takes them; the bake of its textures comes on its own.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        self.project.generation += 1;
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
                     Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".scene.ron") {
@@ -7577,7 +7633,7 @@ impl App {
                         continue;
                     }
                     left.models -= 1;
-                    let img = self.thumbs.model(m);
+                    let img = self.thumbs.model(m, &self.project);
                     let filter = egui::TextureOptions::LINEAR;
                     let tex = ctx.load_texture(format!("thumb:{l}"), img, filter);
                     self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
@@ -7801,6 +7857,7 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
     let Ok(manifest) = pipeline::Manifest::load(&assets.join("manifest.toml")) else {
         return all;
     };
+    let palettes = pipeline::palette::PaletteMemo::default();
     let out = &mut all.bakes;
     for t in [
         Target::Web,
@@ -7830,7 +7887,8 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             let strip = d.relief_edges.is_some();
             if own.is_some() && (own != pc || !d.bakes_for(Target::Pc) || strip) {
                 let made = own.and_then(|src| {
-                    pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
+                    let opts = manifest.model_options(assets, p, name, d, &palettes).ok()?;
+                    pipeline::model::bake_model_measured(&src, &opts).ok()
                 });
                 let (blob, error) = made.unzip();
                 let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);

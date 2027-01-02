@@ -27,7 +27,7 @@ pub use renderer::debug_view::{
 };
 pub use renderer::{
     AoView, Bench, Calibration, CompressedFormat, MSAA_SAMPLES, MemoryPolicy, MeshUpload,
-    N64Estimate, PcFrameTimes, PcRenderer, PendingRead, PostView, RendererError, ShadowView,
-    SpriteAlpha, SpriteMemory, StereoView, VideoMemory, WebBackend,
+    N64Estimate, PaletteArray, PcFrameTimes, PcRenderer, PendingRead, PostView, RendererError,
+    ShadowView, SpriteAlpha, SpriteMemory, StereoView, VideoMemory, WebBackend,
 };
 pub use sim::SimProfile;

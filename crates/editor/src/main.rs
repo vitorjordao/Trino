@@ -100,6 +100,7 @@ mod scenes;
 mod selection;
 mod shipping;
 mod story_view;
+mod surface_upload;
 mod texel;
 mod text_watch;
 mod textures;

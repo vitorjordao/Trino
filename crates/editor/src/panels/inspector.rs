@@ -36,6 +36,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             AssetSel::Prefab(l) => prefab_asset(app, ui, &l),
             AssetSel::Sprite(l) => sprite_asset(app, ui, &l),
             AssetSel::Particles(n) => crate::panels::particles::asset(app, ui, &n),
+            AssetSel::Palette(l) => crate::panels::palette::asset(app, ui, &l),
             AssetSel::Audio(l) => audio_asset(app, ui, &l),
         }
         return;
@@ -431,6 +432,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         },
     );
 
+    // The tint groups of the surface palette this entity's model is drawn with.
+    let tint_groups = e.model.as_ref().map_or_else(Vec::new, |m| {
+        let tints = lib.entity_palette(m).into_iter().flat_map(|f| &f.tints);
+        tints.map(|t| (t.name.clone(), t.color.clone())).collect()
+    });
+
     // Model.
     let mut remove_model = false;
     if let Some(m) = &mut e.model {
@@ -498,6 +505,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 .and_then(|a| trino_core::render3d::Mesh::from_tmdl(&a.tmdl).ok())
                 .map_or(0, |mesh| mesh.slots_used());
             slot_colors(ui, m, used, &semantic, &sim_colors, sim.cvd, &marks);
+            palette_tints(ui, m, &tint_groups, &marks);
 
             // Material picker + inline editor.
             let thumb = |n: &str| {
@@ -2700,7 +2708,13 @@ fn big_thumb(ui: &mut egui::Ui, tex: Option<&egui::TextureHandle>, glyph: &str) 
     ui.add_space(6.0);
 }
 
-fn header(ui: &mut egui::Ui, glyph: &str, color: egui::Color32, title: &str, kind: &str) {
+pub(crate) fn header(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    color: egui::Color32,
+    title: &str,
+    kind: &str,
+) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(glyph).size(20.0).color(color));
         ui.vertical(|ui| {
@@ -5062,6 +5076,64 @@ fn anim_graph_component(
 /// `used`, `1 << slot`), the baked color, a semantic color of
 /// `assets/palettes.ron` (shown as the simulation's `mode` sees it) or a
 /// literal color. Writes `palette` of the scene's model component.
+pub(crate) fn palette_tints(
+    ui: &mut egui::Ui,
+    m: &mut trino_scene::ModelComponent,
+    groups: &[(String, String)],
+    marks: &Marks,
+) {
+    use trino_scene::PaletteTintDef;
+    // A tint no palette names stays listed, so it can be removed.
+    let mut rows = groups.to_vec();
+    for t in &m.palette_tint {
+        if !rows.iter().any(|(n, _)| *n == t.tint) {
+            rows.push((t.tint.clone(), String::new()));
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new(format!("{}  Palette tints", icon::PALETTE))
+            .size(12.0)
+            .color(c::TEXT_WEAK),
+    );
+    for (group, file) in &rows {
+        let at = m.palette_tint.iter().position(|t| t.tint == *group);
+        let now = at.map_or(file.as_str(), |k| m.palette_tint[k].color.as_str());
+        let mut rgb = trino_scene::toon::parse_hex_rgb(now).unwrap_or([255; 3]);
+        let name = format!("model.palette_tint.{group}");
+        // (One list, edited and reset whole: every row is that field.)
+        let row = marks.row("model.palette_tint").named(&name);
+        row.prop(ui, group, |ui| {
+            let picked = ui.color_edit_button_srgb(&mut rgb);
+            let picked = picked.on_hover_text(if file.is_empty() {
+                "Not a tint group of this palette"
+            } else {
+                "This entity's color of the group"
+            });
+            if picked.changed() {
+                let color = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+                match at {
+                    Some(k) => m.palette_tint[k].color = color,
+                    None => m.palette_tint.push(PaletteTintDef {
+                        tint: group.clone(),
+                        color,
+                    }),
+                }
+            }
+            if let Some(k) = at
+                && ui
+                    .small_button(icon::ARROW_COUNTER_CLOCKWISE)
+                    .on_hover_text("The palette's own color")
+                    .clicked()
+            {
+                m.palette_tint.remove(k);
+            }
+        });
+    }
+}
+
 pub(crate) fn slot_colors(
     ui: &mut egui::Ui,
     m: &mut trino_scene::ModelComponent,

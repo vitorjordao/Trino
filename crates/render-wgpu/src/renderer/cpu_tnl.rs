@@ -99,6 +99,10 @@ pub struct CpuJob {
     /// (`Renderer::set_alpha_cutoff`, ADR 0085), or to the other level of a
     /// change of detail (ADR 0132).
     pub cutoff: Option<Cut>,
+    /// A palette draw (`palette.rs`), and its tint set: the mesh is drawn
+    /// one vertex per corner, its weights come out in [`ChunkOut::paint`]
+    /// and its surfaces in the triangles' gloss.
+    pub palette: Option<u8>,
     /// A painted instance's vertex colors, in place of the mesh's
     /// (issue #372).
     pub mask: Option<std::sync::Arc<[[u8; 4]]>>,
@@ -140,6 +144,10 @@ pub struct Scratch {
     lifted: Vec<[u8; 12]>,
     /// A stretched or mirrored job's vertices, in the world.
     placed: Placed,
+    /// A palette job's mesh, a vertex per corner.
+    corners: super::palette::Corners,
+    /// Its triangles' flat numbers.
+    flats: Vec<u32>,
     /// Its pose.
     skin: Box<[Mat34; trino_core::POSE_JOINTS]>,
 }
@@ -153,6 +161,8 @@ impl Scratch {
             white: Vec::new(),
             lifted: Vec::new(),
             placed: Placed::default(),
+            corners: Default::default(),
+            flats: Vec::new(),
             skin: Box::new([Mat34::IDENTITY; trino_core::POSE_JOINTS]),
         }
     }
@@ -367,7 +377,8 @@ fn run_job(
     let joints = &scratch.skin[..joints];
     let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
     let behind = job.back_faces && !job.params.double_sided;
-    let mesh = if !shape.plain() {
+    // (A palette's corners lose the skeleton: pose them into the world.)
+    let mesh = if !shape.plain() || (job.palette.is_some() && mesh.joint_count() > 0) {
         let placed = scratch
             .placed
             .mesh(mesh, &job.matrix, joints, shape, behind);
@@ -385,6 +396,15 @@ fn run_job(
         (None, Some(sway)) => sway.mesh(mesh, &job.matrix, root, &mut scratch.lifted),
         (None, None) => mesh,
     };
+    // (A mesh past the corner limit keeps its vertex colors.)
+    let mut tint_set = None;
+    let mesh = match job.palette {
+        Some(set) if super::palette::corners(&mesh, &mut scratch.corners) => {
+            tint_set = Some(set);
+            Mesh::from_tmdl(&scratch.corners.blob).expect("just written")
+        }
+        _ => mesh,
+    };
     let mut ctx = &ctxs[job.ctx as usize];
     // A multiply draw fades to white in the fog, by its alpha (the linear
     // tier does it per pixel).
@@ -399,6 +419,42 @@ fn run_job(
     // (the alpha does, and it is kept), so the two passes give the same
     // triangles; `tessellate_with` and `tessellate_surface` do too.
     let mut params = job.params;
+    if tint_set.is_some() {
+        out.paint.resize(first, NO_PAINT);
+        scratch.flats.clear();
+        let white = ModelParams {
+            tint: Color::rgba(255, 255, 255, params.tint.a),
+            palette: None,
+            ..params
+        };
+        let super::palette::Corners {
+            weights, entries, ..
+        } = &scratch.corners;
+        let paint = &mut out.paint;
+        tessellate_surface(
+            ctx,
+            &mut scratch.surf,
+            &mesh.with_colors(weights).unwrap_or(mesh),
+            &job.matrix,
+            &white,
+            &mut |_, v| paint.push(v.map(|v| [v.base.r, v.base.g, v.base.b, 0])),
+        );
+        let (mut at, flats) = (first, &mut scratch.flats);
+        tessellate_surface(
+            ctx,
+            &mut scratch.surf,
+            &mesh.with_colors(entries).unwrap_or(mesh),
+            &job.matrix,
+            &white,
+            &mut |_, v| {
+                for (paint, v) in paint[at].iter_mut().zip(v) {
+                    paint[3] = v.base.r;
+                }
+                flats.push(u32::from(v[0].base.g) | u32::from(v[0].base.b) << 8);
+                at += 1;
+            },
+        );
+    }
     let unpainted = mesh;
     let mesh = if job.painted {
         params.palette = None;
@@ -539,6 +595,7 @@ fn run_job(
                 water: false,
                 toon: toon_emissive,
                 linear,
+                palette: false,
             };
             tessellate_surface(
                 ctx,
@@ -563,6 +620,7 @@ fn run_job(
                 water: true,
                 toon: None,
                 linear: None,
+                palette: false,
             };
             if per_pixel {
                 tessellate_surface(
@@ -586,6 +644,16 @@ fn run_job(
         }
         JobKind::Ready(_) | JobKind::HullOutline { .. } => unreachable!(),
     };
+    if let Some(set) = tint_set {
+        let set = u32::from(set) << 12;
+        for (s, flat) in out.surf[first..].iter_mut().zip(&scratch.flats) {
+            if let Some(s) = s {
+                // (`pal_flat`: the strip's bit 14 goes to 23.)
+                s.gloss = ((flat & 4095) | ((flat >> 14) & 1) << 23 | set) as f32;
+                s.palette = true;
+            }
+        }
+    }
     if toon {
         let fog = ctx.light().fog;
         let base_fog = !linear && fog.enabled();
@@ -660,6 +728,16 @@ fn run_job(
             let paint = out.paint.iter().skip(first);
             for (t, paint) in out.view[traced_from..].iter_mut().zip(paint) {
                 t.painted(paint);
+            }
+        }
+        if let Some(set) = tint_set {
+            // A palette's weights and number, which its view reads the
+            // surfaces with.
+            let set = u32::from(set) << 12;
+            let paint = out.paint.iter().skip(first).zip(&scratch.flats);
+            for (t, (paint, flat)) in out.view[traced_from..].iter_mut().zip(paint) {
+                t.raw = *paint;
+                t.flat = (flat & 4095) | ((flat >> 14) & 1) << 23 | set;
             }
         }
         debug_assert_eq!(out.view.len(), out.tris.len(), "a surface per triangle");
@@ -1029,6 +1107,7 @@ mod tests {
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    palette: None,
                     mask: None,
                     view: None,
                 }
@@ -1079,6 +1158,7 @@ mod tests {
             offset: [0, 0],
             back_faces: false,
             cutoff: None,
+            palette: None,
             mask: None,
             view: None,
         };

@@ -129,6 +129,11 @@ less to walk), the grazing view 4.26 and 4.03 ms. The same wall flat with the pa
   with a joint no skeleton has (255) and carries the share in the second skin word; the CPU path
   puts it in the paint's alpha, which no layer reads. A surface without a parallax links none of
   it. The core's `march` and `self_shadow` take the share as an argument.
+- **A palette draw and a ground** have that alpha taken (the occlusion, the fourth slot's
+  weight), so neither carries the share there. A ground with a fourth slot does not march. A
+  palette's strip is said per triangle, in bit 23 of its flat number: a triangle whose corners
+  leave the march less than half on average does not march, the others march whole. The ramp
+  across the band is a hard step on a palette model.
 - **The base tier** (one shift) uses it too. The N64 and the 3DS have no march.
 - **A skinned model** writes none, since that word is its joints', and marches whole: give a
   skinned relieved model a material without `parallax`. Nothing checks it.

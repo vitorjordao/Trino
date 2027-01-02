@@ -1419,6 +1419,14 @@ fn between(mesh: &mut MeshData, a: usize, b: usize, t: f32) {
     if mesh.slots.len() == n {
         mesh.slots.push(mesh.slots[a.min(b)]);
     }
+    // (An entry names a surface, and there is none halfway either; its dirt,
+    // occlusion and wet are amounts.)
+    if mesh.surf.len() == n {
+        let (x, y) = (mesh.surf[a], mesh.surf[b]);
+        let entry = mesh.surf[a.min(b)][0];
+        mesh.surf
+            .push([entry, byte(x[1], y[1]), byte(x[2], y[2]), byte(x[3], y[3])]);
+    }
     if mesh.toon_attrs.len() == n {
         let (x, y) = (mesh.toon_attrs[a], mesh.toon_attrs[b]);
         mesh.toon_attrs.push([byte(x[0], y[0]), byte(x[1], y[1])]);
@@ -1913,6 +1921,7 @@ mod tests {
         let mut m = wall(0.0);
         let n = m.positions.len();
         m.slots = vec![2; n];
+        m.surf = vec![[3, 40, 80, 120]; n];
         m.toon_attrs = vec![[40, 80]; n];
         m.toon_normals = vec![[0, 0, 127]; n];
         m.lod_priority = vec![0.5; n];
@@ -1931,6 +1940,7 @@ mod tests {
             m.colors.len(),
             m.uvs.len(),
             m.slots.len(),
+            m.surf.len(),
             m.toon_attrs.len(),
             m.toon_normals.len(),
             m.lod_priority.len(),
@@ -1940,6 +1950,7 @@ mod tests {
             assert_eq!(len, n);
         }
         assert!(m.slots.iter().all(|&s| s == 2));
+        assert!(m.surf.iter().all(|&s| s == [3, 40, 80, 120]));
         assert!(m.toon_attrs.iter().all(|&a| a == [40, 80]));
         assert!(skeleton.joint_of_vertex.iter().all(|&j| j == 3));
         assert!(m.blend.iter().all(|&b| b == [5, 100]), "{:?}", m.blend);

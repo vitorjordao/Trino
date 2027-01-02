@@ -141,9 +141,10 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
     let models: Vec<String> = h.state().project.models.keys().cloned().collect();
     let sprites: Vec<String> = h.state().project.sprites.keys().cloned().collect();
     let sounds: Vec<String> = h.state().project.sounds.clone();
+    let palettes: Vec<String> = h.state().lib.surface_palettes.keys().cloned().collect();
     c.note(format!(
         "project {}: opens {}, {} scene(s), {} prefab(s), {} material(s), {} model(s) \
-         ({} animated), {} sprite(s), {} sound(s)",
+         ({} animated), {} sprite(s), {} sound(s), {} palette(s)",
         root.display(),
         start.display(),
         scenes.len(),
@@ -152,7 +153,8 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
         models.len(),
         animated.len(),
         sprites.len(),
-        sounds.len()
+        sounds.len(),
+        palettes.len()
     ));
     c.check(h, "start", true);
 
@@ -273,6 +275,9 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
     }
     for (i, s) in sample(&sounds, 4).into_iter().enumerate() {
         pick(h, c, AssetSel::Audio(s), i == 0);
+    }
+    for (i, p) in sample(&palettes, 4).into_iter().enumerate() {
+        pick(h, c, AssetSel::Palette(p), i == 0);
     }
 
     // ---- the Animation tab follows the model picked in Assets -----------

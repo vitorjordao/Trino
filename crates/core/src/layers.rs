@@ -60,7 +60,7 @@
 //! hold the GPU to it.
 
 use crate::SpriteId;
-use crate::math::Vec2;
+use crate::math::{Vec2, Vec3};
 
 /// Most layers over one draw's texture (and the control texture's R, G, B).
 pub const MAX_LAYERS: usize = 3;
@@ -221,6 +221,9 @@ pub struct SurfaceLayer {
     /// layer's grain doesn't line up with the base's.
     pub turn_256: u8,
     pub blend: LayerBlend,
+    /// Where the picture lies; not the UVs only on the surface path
+    /// ([`SurfaceLayers::is_extended`]).
+    pub projection: Projection,
 }
 
 impl SurfaceLayer {
@@ -232,6 +235,54 @@ impl SurfaceLayer {
             scale_256: quantize_scale(scale),
             turn_256: 0,
             blend,
+            projection: Projection::Uv,
+        }
+    }
+
+    /// This layer seen from above, one repeat every `tile_m` metres.
+    pub const fn world(self, tile_m: f32) -> SurfaceLayer {
+        self.projected(Projection::World, tile_m)
+    }
+
+    /// This layer seen from three sides, one repeat every `tile_m` metres.
+    pub const fn triplanar(self, tile_m: f32) -> SurfaceLayer {
+        self.projected(Projection::Triplanar, tile_m)
+    }
+
+    const fn projected(self, projection: Projection, tile_m: f32) -> SurfaceLayer {
+        SurfaceLayer {
+            scale_256: quantize_scale(1.0 / if tile_m > 0.0 { tile_m } else { 1.0 }),
+            projection,
+            ..self
+        }
+    }
+
+    /// Where this slot is read at a point: three places in its picture, each
+    /// with the weight of its sample. A slot on the UVs or seen from above
+    /// has one; a triplanar one weighs the three planes by the fourth power
+    /// of the normal.
+    pub fn samples(&self, uv: Vec2, world: Vec3, normal: Vec3) -> [(Vec2, f32); 3] {
+        let none = (Vec2::new(0.0, 0.0), 0.0);
+        match self.projection {
+            Projection::Uv => [(self.uv(uv), 1.0), none, none],
+            Projection::World => [(self.uv(Vec2::new(world.x, world.z)), 1.0), none, none],
+            Projection::Triplanar => {
+                let pow4 = |v: f32| v * v * v * v;
+                let w = [pow4(normal.x), pow4(normal.y), pow4(normal.z)];
+                let sum = w[0] + w[1] + w[2];
+                // No direction (an unlit mesh): the view from above.
+                let w = if sum > 1e-12 {
+                    w.map(|v| v / sum)
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                // The pictures of the walls stand upright: v grows downward.
+                [
+                    (self.uv(Vec2::new(world.z, -world.y)), w[0]),
+                    (self.uv(Vec2::new(world.x, world.z)), w[1]),
+                    (self.uv(Vec2::new(world.x, -world.y)), w[2]),
+                ]
+            }
         }
     }
 
@@ -267,6 +318,44 @@ impl SurfaceLayer {
     }
 }
 
+/// The most slots a set holds: the [`MAX_LAYERS`] every layered draw has and
+/// a fourth ([`SurfaceLayers::fourth`]) that only the surface path draws.
+pub const MAX_SLOTS: usize = MAX_LAYERS + 1;
+
+/// Where a slot's picture lies ([`SurfaceLayer::projection`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Projection {
+    /// On the mesh's UVs, [`SurfaceLayer::scale`] repeats per base repeat.
+    #[default]
+    Uv,
+    /// Seen from above: the world's x and z, whatever the mesh's UVs. The
+    /// slot's scale is repeats per metre.
+    World,
+    /// Three such views, one per axis, weighed by the normal: for cliffs and
+    /// walls. The slot's scale is repeats per metre.
+    Triplanar,
+}
+
+impl Projection {
+    /// The byte the shader and a packed set read.
+    pub const fn code(self) -> u8 {
+        match self {
+            Projection::Uv => 0,
+            Projection::World => 1,
+            Projection::Triplanar => 2,
+        }
+    }
+
+    /// The projection of a byte (an unknown one reads the UVs).
+    pub const fn from_code(code: u8) -> Projection {
+        match code {
+            1 => Projection::World,
+            2 => Projection::Triplanar,
+            _ => Projection::Uv,
+        }
+    }
+}
+
 /// A draw's layers ([`crate::ModelParams::layers`]). Every field is an
 /// integer, so the whole set hashes as the renderers' texture key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -279,6 +368,15 @@ pub struct SurfaceLayers {
     /// spans 16 base repeats: one blotch pattern every 16 tiles).
     pub mask_scale_256: u16,
     pub layers: [Option<SurfaceLayer>; MAX_LAYERS],
+    /// A fourth layer over the three (#188). It is weighed by the control's
+    /// alpha (1 where `untile` takes that channel, or without a control),
+    /// times the vertex alpha with
+    /// [`vertex_weights`](Self::vertex_weights); that alpha is then no
+    /// opacity and the surface is solid.
+    pub fourth: Option<SurfaceLayer>,
+    /// The surface darkens and shines below the waterline of the frame
+    /// ([`crate::Renderer::set_waterline`]).
+    pub wets: bool,
     /// The span of the blended height in the world, millimeters: how deep
     /// a crack between height 0 and 1 is. The per-pixel tier tilts the
     /// normal by it ([`crate::LightTier::PerPixel`], and a draw with relief
@@ -320,6 +418,8 @@ impl SurfaceLayers {
                 },
             ),
             layers: [None; MAX_LAYERS],
+            fourth: None,
+            wets: false,
             relief_mm: 0,
             untile: false,
             vertex_weights: false,
@@ -350,12 +450,35 @@ impl SurfaceLayers {
         self.mask.0 != SurfaceLayers::NO_MASK.0
     }
 
-    /// These layers with `layer` in slot `i` (0..3: the control's R, G, B).
+    /// These layers with `layer` in slot `i` (0..4: the control's R, G, B
+    /// and A).
     pub const fn with(mut self, i: usize, layer: SurfaceLayer) -> SurfaceLayers {
         if i < MAX_LAYERS {
             self.layers[i] = Some(layer);
+        } else if i < MAX_SLOTS {
+            self.fourth = Some(layer);
         }
         self
+    }
+
+    /// Darkened below the waterline ([`wets`](Self::wets)).
+    pub const fn wetting(self) -> SurfaceLayers {
+        SurfaceLayers { wets: true, ..self }
+    }
+
+    /// The set asks for what only the surface path draws: a fourth slot, a
+    /// projected one or the waterline.
+    pub const fn is_extended(&self) -> bool {
+        let mut i = 0;
+        while i < MAX_LAYERS {
+            if let Some(l) = self.layers[i]
+                && l.projection.code() != 0
+            {
+                return true;
+            }
+            i += 1;
+        }
+        self.fourth.is_some() || self.wets
     }
 
     /// With relief `mm` millimeters deep.
@@ -394,13 +517,13 @@ impl SurfaceLayers {
     /// Every sprite these layers sample (control first).
     pub fn sprites(&self) -> impl Iterator<Item = SpriteId> + '_ {
         let mask = self.has_mask().then_some(self.mask);
-        mask.into_iter()
-            .chain(self.layers.iter().flatten().map(|l| l.sprite))
+        let slots = self.layers.iter().chain(core::iter::once(&self.fourth));
+        mask.into_iter().chain(slots.flatten().map(|l| l.sprite))
     }
 
     /// How many slots hold a layer.
     pub fn count(&self) -> usize {
-        self.layers.iter().flatten().count()
+        self.layers.iter().flatten().count() + usize::from(self.fourth.is_some())
     }
 }
 
@@ -522,6 +645,59 @@ pub fn shade_weighted(
     out
 }
 
+/// [`shade_weighted`] of a set with a fourth slot: `vertex` is the whole
+/// vertex color and `layer_texels[3]` the fourth slot's sample.
+pub fn shade4(
+    layers: &SurfaceLayers,
+    base: Texel,
+    untiled_base: Texel,
+    control: Texel,
+    vertex: [f32; MAX_SLOTS],
+    layer_texels: [Texel; MAX_SLOTS],
+) -> Blended {
+    let [r, g, b, a] = vertex;
+    let [t0, t1, t2, t3] = layer_texels;
+    let out = shade_weighted(layers, base, untiled_base, control, [r, g, b], [t0, t1, t2]);
+    let Some(l) = layers.fourth else {
+        return out;
+    };
+    let mut w = if layers.has_mask() && !layers.untile {
+        control.a
+    } else {
+        1.0
+    };
+    if layers.vertex_weights {
+        w *= a;
+    }
+    layer_over(out, t3, w, l.blend)
+}
+
+/// The width of a waterline's soft edge, metres.
+pub const WATERLINE_EDGE_M: f32 = 0.05;
+/// What is left of a wet surface's color.
+pub const WET_COLOR: f32 = 0.55;
+/// The least a wet surface shines.
+pub const WET_GLOSS: f32 = 0.8;
+
+/// How wet a point at height `y` is with the water at `line`: 0 above the
+/// edge, 1 below it.
+pub fn wetness(y: f32, line: f32) -> f32 {
+    let half = WATERLINE_EDGE_M * 0.5;
+    smoothstep(-half, half, line - y)
+}
+
+/// A surface's color at wetness `wet`.
+pub fn wet_color(rgb: [f32; 3], wet: f32) -> [f32; 3] {
+    let k = 1.0 - (1.0 - WET_COLOR) * wet;
+    [rgb[0] * k, rgb[1] * k, rgb[2] * k]
+}
+
+/// A surface's gloss at wetness `wet`.
+pub fn wet_gloss(gloss: f32, wet: f32) -> f32 {
+    let shine = if gloss > WET_GLOSS { gloss } else { WET_GLOSS };
+    gloss + (shine - gloss) * wet
+}
+
 /// GLSL/WGSL `smoothstep` (edges may be in either order, as WGSL allows
 /// `e0 > e1`; equal edges step at the edge).
 pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -577,6 +753,52 @@ mod tests {
         assert_eq!(none.rgb, under.rgb);
         assert_eq!(all.rgb, red.rgb);
         assert_eq!(all.height, 0.5);
+    }
+
+    #[test]
+    fn the_fourth_slot_lies_over_the_three() {
+        let sand = SurfaceLayer::new(SpriteId(4), 1.0, LayerBlend::Multiply);
+        let set = SurfaceLayers::painted().with(3, sand);
+        assert_eq!((set.count(), set.is_extended()), (1, true));
+        let black = Texel::new(0.0, 0.0, 0.0, 1.0);
+        let texels = [GREY, GREY, GREY, black];
+        let at = |a| shade4(&set, GREY, GREY, GREY, [0.0, 0.0, 0.0, a], texels).rgb;
+        assert_eq!(at(0.0), GREY.rgb);
+        assert_eq!(at(1.0), [0.0; 3]);
+        // Three slots keep the three-slot reference.
+        let three = SurfaceLayers::painted().with(0, sand);
+        assert_eq!(
+            shade4(&three, GREY, GREY, GREY, [1.0; 4], texels),
+            shade_weighted(&three, GREY, GREY, GREY, [1.0; 3], [GREY, GREY, GREY]),
+        );
+    }
+
+    #[test]
+    fn a_projected_slot_lies_in_the_world() {
+        let l = SurfaceLayer::new(SpriteId(1), 1.0, LayerBlend::Overlay);
+        let (uv, at) = (Vec2::new(0.25, 0.5), Vec3::new(2.0, 3.0, 5.0));
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        assert_eq!(l.samples(uv, at, up)[0].0, uv);
+        let world = l.world(4.0).samples(uv, at, up);
+        assert_eq!((world[0].0, world[0].1), (Vec2::new(0.5, 1.25), 1.0));
+        let floor = l.triplanar(1.0).samples(uv, at, up);
+        assert_eq!([floor[0].1, floor[1].1, floor[2].1], [0.0, 1.0, 0.0]);
+        let wall = l.triplanar(1.0).samples(uv, at, Vec3::new(0.0, 0.0, -1.0));
+        assert_eq!((wall[2].0, wall[2].1), (Vec2::new(2.0, -3.0), 1.0));
+        let none = l.triplanar(1.0).samples(uv, at, Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(none[1].1, 1.0);
+    }
+
+    #[test]
+    fn below_the_waterline_is_darker_and_shines() {
+        assert_eq!(wetness(1.0, 0.0), 0.0);
+        assert_eq!(wetness(-1.0, 0.0), 1.0);
+        assert!((wetness(0.0, 0.0) - 0.5).abs() < 1e-6);
+        assert_eq!(wet_color([1.0; 3], 0.0), [1.0; 3]);
+        assert_eq!(wet_color([1.0; 3], 1.0), [WET_COLOR; 3]);
+        assert_eq!(wet_gloss(0.25, 1.0), WET_GLOSS);
+        assert_eq!(wet_gloss(0.9, 1.0), 0.9);
+        assert_eq!(wet_gloss(0.25, 0.0), 0.25);
     }
 
     #[test]

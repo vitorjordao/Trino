@@ -152,6 +152,17 @@ pub struct MaterialDef {
         serialize_with = "crate::anim::bare_ser"
     )]
     pub layers: Option<crate::LayersDef>,
+    /// The surface palette the model's `SURF` picks from
+    /// (`palette: (set: "surfaces/old_town")`, issue #367, ADR 0123): PC and
+    /// Web draw its surfaces over the material's maps; the consoles have the
+    /// mean colors their bake wrote.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub palette: Option<crate::PaletteUse>,
     /// The pictures are read where the view ray meets the height
     /// (`parallax: (depth_mm: 40)` over `maps.height` or `layers`, issue
     /// #366, ADR 0122). PC and Web only.
@@ -415,6 +426,7 @@ impl Default for MaterialDef {
             outline: None,
             maps: None,
             layers: None,
+            palette: None,
             parallax: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
@@ -483,8 +495,21 @@ impl MaterialDef {
         if let Some(p) = &self.parallax {
             out.extend(p.problems());
             let height = self.maps.as_ref().is_some_and(|m| !m.height.is_empty());
-            if !height && self.layers.is_none() {
+            // (A palette's surfaces bring their own height.)
+            if !height && self.layers.is_none() && self.palette.is_none() {
                 out.push("parallax without maps.height or layers: nothing to march".into());
+            }
+            // The march reads three slots by the mesh's UVs.
+            let slots = self.layers.iter().flat_map(|l| l.slots.iter().enumerate());
+            if slots
+                .filter(|(_, s)| !s.texture.is_empty())
+                .any(|(i, s)| i >= 3 || !s.projection.is_uv())
+            {
+                out.push(
+                    "parallax with a fourth or a projected layer slot: it is drawn without \
+                     the parallax (keep three slots by UVs, or drop parallax)"
+                        .into(),
+                );
             }
         }
         if self.maps.is_some() || self.layers.is_some() || self.parallax.is_some() {
@@ -501,6 +526,28 @@ impl MaterialDef {
             }
             if self.parallax.is_some() && self.shading == ShadingDef::Unlit {
                 out.push("parallax does nothing under shading Unlit".into());
+            }
+        }
+        if let Some(p) = &self.palette {
+            out.extend(p.problem());
+            let other = [
+                (self.liquid.is_some(), "a liquid"),
+                (self.water.is_some(), "a water surface"),
+                (self.toon_surface().is_some(), "a toon material"),
+            ];
+            for (_, what) in other.iter().filter(|(is, _)| *is) {
+                out.push(format!("palette does nothing on {what}"));
+            }
+            if self.detail.is_some() || self.alpha_cutoff.is_some() || self.emissive != [0; 3] {
+                out.push(
+                    "palette with detail, alpha_cutoff or emissive: a palette draw has none".into(),
+                );
+            }
+            if self.maps.is_some() || self.layers.is_some() || self.gloss != 0 {
+                out.push(
+                    "palette with maps, layers or gloss: the palette's surfaces bring their own"
+                        .into(),
+                );
             }
         }
         let s = self.emissive_strength;
@@ -603,6 +650,7 @@ impl MaterialDef {
                 .as_ref()
                 .map_or(trino_core::SurfaceMaps::NONE, crate::MapsDef::core),
             layers: self.layers.as_ref().map(crate::LayersDef::core),
+            palette: self.palette.as_ref().map(crate::PaletteUse::core),
             parallax: self.parallax.as_ref().map(crate::ParallaxDef::core),
             ..Surface::NONE
         };

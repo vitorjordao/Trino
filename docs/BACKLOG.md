@@ -62,6 +62,10 @@ shipping a 3D game first**, then by cost:
 
 ### P1 — the next quality and reach jump
 
+- **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
+  (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
+  level-of-detail change, editing a palette in the editor.
+
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's
     ISViewer/USB print cost per line (#123; ares: ~310 µs a line).
@@ -264,6 +268,12 @@ shipping a 3D game first**, then by cost:
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
+  - Parallax (#366) has its fields in the set and no shader yet.
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
+  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
+  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
+  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
   - Palettes (#367) have their field in the set and no shader yet.
 - **Parallax: what is left** (ADR 0122, GitHub #366):
   - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.

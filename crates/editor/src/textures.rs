@@ -178,7 +178,7 @@ impl Textures {
     pub fn icon_shown(&self) -> Option<(&str, Option<&str>)> {
         self.icon
             .as_ref()
-            .map(|(_, l, i)| (l.as_str(), i.as_deref()))
+            .map(|(_, l, i)| (l.as_str(), i.as_ref().and_then(Option::as_deref)))
     }
 
     /// `logical`'s color-vision icon in the manifest under `assets`, re-read

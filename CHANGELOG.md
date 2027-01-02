@@ -361,6 +361,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Surface palettes: one material for a district** ([ADR 0123](docs/adr/0123-surface-palettes.md), GitHub
+  #367). `assets/surfaces/<name>.palette.ron` names up to 16 surfaces; each vertex picks one (`_ENTRY`, `_SURF`
+  or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
+  tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
+  A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
+  list|inspect|check`. A model without a palette bakes byte for byte as before.
+- **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
+  in a material's `layers`. They are in the shaders of the materials that use them alone: other
+  surfaces compile to what they did.
 - **Static merging and proxies** ([ADR 0134](docs/adr/0134-static-merging-and-proxies.md), GitHub #378):
   `static: true` on an entity (inherited) lets the bake join pieces of one material into one mesh per cell or
   square of the ground: on the N64 and the 3DS while the memory budget lasts, on the PC and the Web only where

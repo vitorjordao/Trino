@@ -210,12 +210,12 @@ pub struct RefScene {
 
 /// What a ray finds.
 #[derive(Clone, Copy)]
-struct Hit {
-    panel: usize,
-    world: Vec3,
-    uv: Vec2,
+pub struct Hit {
+    pub panel: usize,
+    pub world: Vec3,
+    pub uv: Vec2,
     /// [`Panel::march`] there, 0..=1.
-    left: f32,
+    pub left: f32,
 }
 
 /// What a pixel is made of, before any light.
@@ -247,7 +247,7 @@ fn mul(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x * b.x, a.y * b.y, a.z * b.z)
 }
 
-fn decoded(v: Vec3) -> Vec3 {
+pub fn decoded(v: Vec3) -> Vec3 {
     vec3([v.x, v.y, v.z].map(post::decode))
 }
 
@@ -584,8 +584,9 @@ impl RefScene {
         })
     }
 
+    /// A pixel of the linear tier, from what its surface gave.
     #[allow(clippy::too_many_arguments)]
-    fn linear_pixel(
+    pub fn linear_pixel(
         &self,
         linear: &LinearLight,
         p: &Panel,
@@ -632,7 +633,7 @@ impl RefScene {
     /// The base tier: what the vertices hold, then what the pixel's own
     /// surface makes of it.
     #[allow(clippy::too_many_arguments)]
-    fn base_pixel(
+    pub fn base_pixel(
         &self,
         p: &Panel,
         at: &Hit,

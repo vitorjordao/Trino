@@ -509,8 +509,11 @@ def scene():
     az, el = (math.radians(v) for v in plan.SUN)
     ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
     worlds = []
+    # The ground and the far ring are drawn after the other opaque meshes, as the sky is
+    # (`order: 1`): little of them shows past the houses, and a hidden pixel is not shaded.
     for m in ("ground", "cobbles", "far"):
-        worlds.append(ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"))', "" if m == "far" else STILL, NO_CONSOLE))
+        last = "" if m == "cobbles" else ', material: Some("materials/old-street/surroundings")'
+        worlds.append(ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"{last}))', "" if m == "far" else STILL, NO_CONSOLE))
     # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
     worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))

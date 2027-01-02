@@ -2190,6 +2190,18 @@ pub(crate) fn material_editor_on(
             )
             .changed();
     });
+    theme::prop(ui, "Order", |ui| {
+        let (lo, hi) = trino_scene::MaterialDef::ORDER_RANGE;
+        changed |= ui
+            .add(theme::drag(&mut def.order).speed(0.05).range(lo..=hi))
+            .on_hover_text(
+                "Its place in the draw order (0 = by distance); higher is drawn later. \
+                 Give 1 to what surrounds the camera and is mostly hidden (sky, far \
+                 ring, ground): the same picture, less overdraw. PC and Web; the \
+                 consoles ignore it.",
+            )
+            .changed();
+    });
     theme::prop(ui, "Cutout", |ui| {
         let mut on = def.alpha_cutoff.is_some();
         let tip = "Discard texels below this alpha (0..1) and write depth + cutout shadows \

@@ -943,6 +943,54 @@ mod tests {
         assert_eq!(item.model_from(eye(20.0)), Some(id("models/tree-far")));
     }
 
+    /// A material's `order` is the draw's on every way a scene is drawn:
+    /// resolved, exported as code and baked. Without one, the same bytes.
+    #[test]
+    fn a_materials_order_reaches_every_way_a_scene_is_drawn() {
+        let library = |order: i8| {
+            let mut lib = Library::default();
+            lib.materials.insert(
+                "materials/late".into(),
+                crate::MaterialDef {
+                    order,
+                    ..crate::MaterialDef::default()
+                },
+            );
+            lib
+        };
+        let mut scene = Scene::new("t");
+        for name in ["sky", "rock"] {
+            let material = (name == "sky").then(|| "materials/late".to_string());
+            scene
+                .entities
+                .push(Entity::new(name).with_model(ModelComponent {
+                    material,
+                    ..ModelComponent::new("models/rock")
+                }));
+        }
+        let lib = library(3);
+        let orders: Vec<i8> = crate::resolve(&scene, &lib, 0.0)
+            .items
+            .iter()
+            .map(|i| i.params.order())
+            .collect();
+        assert_eq!(orders, [3, 0]);
+        let (blob, _) = to_tscn(&scene, &lib);
+        let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+        assert_eq!(baked.find("sky").unwrap().params.order(), 3);
+        assert_eq!(baked.find("rock").unwrap().params.order(), 0);
+        let flags = |code: &str, n: u8| code.matches(&format!("flags: DrawFlags({n})")).count();
+        let (code, _) = crate::codegen::to_rust(&scene, &lib);
+        assert_eq!((flags(&code, 3 << 4), flags(&code, 0)), (1, 1), "{code}");
+        // An order of 0 is no order: the bytes of a material without one.
+        let (plain, _) = crate::codegen::to_rust(&scene, &library(0));
+        assert_eq!(flags(&plain, 0), 2, "{plain}");
+        let mut bare = scene.clone();
+        bare.entities[0].model.as_mut().unwrap().material = None;
+        let (without, _) = to_tscn(&bare, &lib);
+        assert_eq!(to_tscn(&scene, &library(0)).0, without);
+    }
+
     #[test]
     fn an_additive_material_bakes_its_blend() {
         let mut lib = Library::default();

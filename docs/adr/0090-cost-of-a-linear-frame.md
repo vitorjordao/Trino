@@ -95,6 +95,13 @@ different octaves. **So the winner can change as the camera walks**, when one ce
 comparing planes, triangle by triangle. The game can: `DrawFlags::DECAL` or `with_order(1)` on the one
 that should show holds at every distance. The price is draw calls: a mesh drawn in five octaves takes five.
 
+**2027-01-02 (#381).** A mesh whose bounding sphere holds the eye sorts among the nearest (its
+center's view depth clamps to the near plane), so a far ring, a sky dome or a terrain in one mesh
+is shaded and then painted over. A material now says the order (`order: 1` in `*.material.ron`).
+The renderer does not guess it: a rule that drew such meshes last was measured on the old street
+and refused. A house holds the eye too and is an occluder (+1.2 to +2.1 ms at two cameras), and
+any change of order changes which of two surfaces at one depth shows.
+
 ### 7. A dynamic mesh's vertex goes up once
 
 With the mesh's own indices, 16 bits each. Three vertices a triangle remain for flat shading and

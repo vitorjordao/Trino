@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 use trino_asset_pipeline::profile::{Profile, select};
 use trino_asset_pipeline::{Manifest, Platform, bake_all};
 use trino_core::{
@@ -32,7 +33,6 @@ use trino_core::{
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_runner_pc::golden::Goldens;
-use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";

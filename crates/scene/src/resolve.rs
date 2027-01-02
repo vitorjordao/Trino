@@ -1743,6 +1743,12 @@ fn visit(
                      model's, it is ignored on a submesh"
                 ));
             }
+            if def.order != 0 {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` sets order — order is a whole model's, it is \
+                     ignored on a submesh"
+                ));
+            }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
             sets.push(ctx.lib.material_surface(def).filter(|_| draws));
         }

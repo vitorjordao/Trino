@@ -21,7 +21,9 @@ answers a report; each is deterministic by seed.
   `random` or `mathutils.noise`.
 - After a topology change the mesh is rebuilt with its vertices, faces and loops in an order
   that depends only on geometry, so two runs export the same bytes. `arch-smoke` runs twice
-  and compares every file.
+  and compares every file (`xtask/tests/arch_tools.rs::arch_smoke_passes_with_the_same_bytes_twice`,
+  a gate run by hand: `#[ignore]`, since CI has no Blender; verified on 2027-01-01 on Linux
+  with Blender 5.2.3, 22 output files byte-identical across the two runs).
 - A helper that changes topology removes the vertex masks; `masks` runs last.
 
 ### 2. Masks travel as `_ENTRY`, `_DIRT`, `_OCCL`, `_WET`

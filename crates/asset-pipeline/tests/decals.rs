@@ -1036,7 +1036,7 @@ fn a_burn_on_the_web_reads_the_picture_the_web_bakes() {
 }
 
 /// The time ADR 0129 states: 100 decals in a scene of 10,000 entities.
-/// `trun --bench cargo test --release -p trino-asset-pipeline --test decals
+/// `cargo test --release -p trino-asset-pipeline --test decals
 /// -- --ignored --nocapture`.
 #[test]
 #[ignore = "a timing, printed"]

@@ -19,9 +19,9 @@
     ),
     entities: [
         (name: "street", transform: (pos: (0.0, 60.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
-        (name: "ground", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_ground")), static: true, merge: Never, platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
+        (name: "ground", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_ground", material: Some("materials/old-street/surroundings"))), static: true, merge: Never, platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "cobbles", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_cobbles")), static: true, merge: Never, platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
-        (name: "far", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_far")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
+        (name: "far", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_far", material: Some("materials/old-street/surroundings"))), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "walk-ground", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Mesh("models/street_walk")))),
         (name: "sky", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_sky", material: Some("materials/old-street/sky"))), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "stretch-0", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_low_0")), platforms: (pc: Some((disabled: true)), web: Some((disabled: true))), static: true),

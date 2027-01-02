@@ -187,9 +187,9 @@ cascades.
 ## Measured
 
 AMD Radeon Graphics (RADV RENOIR), Vulkan, 1920 x 1080, release build with the trace zones,
-`trun --bench` (January 2027). The GPU clock was 1.3 GHz or more in every run kept.
+alone on the machine (January 2027). The GPU clock was 1.3 GHz or more in every run kept.
 
-**The old street of #361** (`env/street`'s scene and assets, High, its `distance` of 60 m
+**The old street of #361** (its scene and assets as first built, High, its `distance` of 60 m
 and 2048 maps, linear light, 4x MSAA), camera `street`. Two bench calls, runs of 200 frames
 that alternate the builds. The second call repeated the first alone on the machine; the GPU
 clock fell in two of its three runs, so only one of them counts. GPU frame in ms:

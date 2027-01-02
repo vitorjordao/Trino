@@ -124,9 +124,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   surface first drawn after a background warm-up draws flat for the frames until they are in.
   After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
   `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
-- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
-  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
-  reaches are left out of the ROM; no golden or ceiling moved.
+- **The base N64 self-test has more heap to spare** (GitHub #381): 52 KB at its tightest
+  with everything of this release, against a floor of 32 KB. Its steps are built by size and the
+  probes no N64 reaches are left out of the ROM; no golden or ceiling moved.
 - **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
   drew the change at its next input. The file watchers ask for the frame; an idle editor still
   draws none.
@@ -160,9 +160,6 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
   until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
   `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
-- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
-  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
-  reaches are left out of the ROM; no golden or ceiling moved.
 - **Ambient occlusion under MSAA costs about 1 ms more than without, not about 5** (PC,
   [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
   one single-sampled copy of the depth instead of the multisampled one. Above 540 lines some open
@@ -390,8 +387,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
   editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
   entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
-  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
-  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  copy, each painted copy a draw of its own (on the CPU T&L where the model has no surface palette); the
+  N64 and the 3DS get a copy of the model with vertex colors, counted by `assets report`. Over a palette
+  model the paint changes the surfaces the palette draws; a burned palette model with no paint draws its
+  palette on the PC now. `Renderer::set_draw_mask` is a default method. A scene
   with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
 - **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
   GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`
@@ -436,6 +435,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
   working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
   until your own `unload_group`, even after `CellGroups` that streamed it lets go.
+- **The old street after the environment art** (GitHub #361): surface maps, levels of detail, trims,
+  kit runs, projected marks and house A's broken corners, cascades, AO Low and a warmer ground.
+  [docs/OLD_STREET.md](docs/OLD_STREET.md) has the baseline beside it, what each feature costs and
+  what is still over 16.6 ms at 1080p High.
 - **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;

@@ -256,8 +256,8 @@ In ares with the Expansion Pak (emulated N64 time, the scene alone, one code
 layout): 16.8 ms a frame plain, 10.3 ms merged (43 to 60 fps); the CPU's T&L and
 submit 8.7 ms to 0.45 ms, RSP draws 60 to 6.
 
-**Where it earns little: the street of #361**, as lane street2 has it
-(`env/street2`, 372ed7a8), its seven houses marked `static` (and the consoles'
+**Where it earns little: the street of #361** as it was at commit `372ed7a8`
+(it has changed since), its seven houses marked `static` (and the consoles'
 own looks of the street):
 
 | from the street camera | plain | `static` | `static` + `proxy: Auto` |

@@ -65,9 +65,10 @@ color and its bytes, on every platform, are the ones it had.
 
 ### 2. One id names a whole surface
 
-`trino_core::surface_set::Surface` is the maps, the layers (ADR 0047), the detail texture and, for
-the next two lanes, parallax (#366) and a palette (#367). `Renderer::surface(&Surface) -> LayersId`
-interns it by value and answers an id tagged `0xC000`, beside the tags of layers, toon and liquids.
+`trino_core::surface_set::Surface` is the maps, the layers (ADR 0047), the parallax (#366,
+ADR 0122), the palette (#367, ADR 0123) and the detail texture, which a baked scene keeps there.
+`Renderer::surface(&Surface) -> LayersId`
+interns all but the detail by value and answers an id tagged `0xC000`, beside the tags of layers, toon and liquids.
 
 One id and not two, because maps, layers and parallax shade the same pixel in one function, a draw
 has two bytes for it, and one id is one key of the bind group. `ModelParams` stays 144 bytes.

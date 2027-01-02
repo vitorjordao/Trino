@@ -199,6 +199,18 @@ Keeping map 0 too (with the margin and the far maps' rules) took walking from 1.
 
 The 1080p walk of `a_walk_at_1080p_shows_what_fresh_maps_show` draws 0.05 maps a frame.
 
+**Repeated on the branch's final tree** (after the third review and the merge of parallax
+and foliage), 3 runs of 150 frames, with a fifth case, a sun that turns as a ten minute day
+does (0.01 degrees a frame), the camera standing:
+
+| 3 maps over one map, sun's shadow | standing | walking | walking with a character | walkers | moving sun |
+|---|---|---|---|---|---|
+| mean | 1.15 | 1.18 | 3.69 | 3.14 | 1.94 |
+| min to max | 1.13 to 1.17 | 1.15 to 1.22 | 3.57 to 3.76 | 3.02 to 3.34 | 1.84 to 2.13 |
+
+Under the moving sun one map is drawn a frame, the three in turn (1.14, 3.01 and 1.87 ms a
+pass): the sun's shadow is 4.40 ms against one map's 2.27.
+
 **N64** (`mips64-elf-size`, against the base of the branch): +256 bytes of text and +40 of
 data, from the new settings fields; no cascade code is linked.
 

@@ -63,7 +63,8 @@ fn sun_cascade(k: u32, world: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
 fn sun_from(k: u32, world: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
     for (var i = k; i < sun_map.count; i = i + 1u) {
         let b = sun_cascade(i, world, n, ndl);
-        if b >= 0.0 {
+        // (Not `>= 0.0`: see `cascade_from`.)
+        if b > -0.5 {
             return b;
         }
     }

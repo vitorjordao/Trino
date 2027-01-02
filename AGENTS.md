@@ -4686,6 +4686,10 @@ cargo test --workspace
 - **Two endpoints a block don't hold three channels that go their own ways:** BC7 mode 6 alone left an
   occlusion / roughness / metalness map at 22 to 25 dB. A new packed format is measured on channels that
   are not correlated.
+- **Never mark "no answer" with a value a real one can touch** (ADR 0135, #379): a cascade says -1
+  outside its box and the shader asked `b >= 0.0`. Metal's fast math turns `1 - lit / 9` of a fully
+  lit point into a hair under 0, so lit ground took the next, coarser map, and a ghost stood around
+  each shadow on Macs only. Ask halfway (`b > -0.5`); macOS CI's `cascades` tests hold it.
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.

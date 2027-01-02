@@ -505,9 +505,10 @@ jobs:
         env:
           TRINO_SKIP_BROWSER_INSTALL: "1"
           # A limit for a hang, not a budget. WebGPU is drawn in software here:
-          # of the 711 s it takes, 534 are the linear light's pipelines
-          # compiled for both scene formats (the harness prints the slowest
-          # steps). The same step takes 4 s in WebGL2.
+          # the linear light's pipelines take minutes to compile for both
+          # scene formats (4 s in WebGL2), so a second browser does that part
+          # (`?part=linear`) beside the rest: 485 s where one page took 876
+          # (the harness prints both and the slowest steps).
           TRINO_WEB_TIMEOUT: "1500"
           TRINO_WEB_FIREFOX_HEADED: "1"
       # Online play in the browser (issue #67): two Chromium pages meet in a

@@ -101,10 +101,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `FxMesh`'s) took a sloped triangle's plane at the uphill corner of the body's footprint, even
   past the triangle's edge: on cobbles the body floated up to 4 cm over what is drawn. The height
   is now no more than the highest point of the triangle under the footprint (a difference under
-  1 mm is left). A body on a sloped mesh stands a little lower near edges; a recorded run over mesh colliders ends on another hash (record it again). Boxes and ramps
-  are as before.
+  1 mm is left). A body on a sloped mesh stands a little lower near edges; a recorded run over mesh colliders ends on another hash (record it again).
+  Boxes and ramps are as before.
 - **A `run` follows a mesh ground** (GitHub #370): its pieces stand on a `collider: Mesh` below the
   path, not only on boxes and ramps. A scene with a run over one places those pieces on it now.
+- **A surface without a parallax costs what it did before parallax** (PC and Web,
+  [ADR 0122](docs/adr/0122-parallax-occlusion.md), GitHub #381): the march is in the shaders of
+  surfaces that have one alone, and its pipelines are built only once one is seen. A parallax
+  surface first drawn after a background warm-up draws flat for the frames until they are in.
+  After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
+  `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.

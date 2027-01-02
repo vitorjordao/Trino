@@ -87,13 +87,29 @@ the deepest joints can stay in the face's own shadow.
 in its hollows. It turns off the early depth test for those draws, so it is opt-in, and it builds
 pipelines of its own only for surfaces that ask (none otherwise).
 
-A warm-up can't know of them before such a surface is seen, and a scene shows its surfaces as it
-draws them: the review measured a first frame of 481 ms after a blocking warm-up of everything. So
-the first `Renderer::surface` of one has every warm-up asked for build its pipelines too, and a
-draw whose depth pipeline is still to come goes without the written depth, waiting for nothing,
-for the frames until it is there. A game that wants the depth from the first frame asks for the
-surface before it (`Renderer::surface` at load) and then warms up blocking. A game that never
-warms up builds the pipeline at the first draw, as every other pipeline (ADR 0113).
+The march itself is in the modules of surfaces with a parallax alone (`surface::Relief`: flat,
+march, depth), since a shader pays the registers of all it links, taken or not: behind a uniform
+branch in every mapped surface's shader it cost 2 ms a frame of an old street with no parallax at
+all, on an integrated GPU at 1080p (epic #381). A surface without parallax, or with `depth_mm: 0`,
+compiles to what it did before this ADR. In `surface.wgsl` the march is what lies between
+`//#march` and `//#end`.
+
+A warm-up can't know of the march's pipelines before a surface with a parallax is seen, nor of
+the depth ones before one that writes it, and a scene shows its surfaces as it draws them: the
+review measured a first frame of 481 ms after a blocking warm-up of everything. So the first
+`Renderer::surface` of each kind has every warm-up asked for build its pipelines too, and until
+they are in:
+
+- written depth is never waited for: the draws go without it;
+- a march is not waited for either, the draws go flat, except where a warm-up was asked to block
+  or there is no flat pipeline built to draw with (a parallax over layers alone, before any map):
+  then the frame waits for the march, so that nothing is compiled to be thrown away.
+
+A game that wants both from the first frame asks for the surfaces before it (`Renderer::surface`
+at load) and then warms up blocking. A game that never warms up builds the pipelines at the first
+draw, as every other pipeline (ADR 0113). A capture of a windowed run (`TRINO_SMOKE_FRAMES`, a
+screenshot) under a background warm-up may show a surface flat; the headless host asks for no
+warm-up.
 
 ### 7. Layers: the two heaviest
 
@@ -173,8 +189,8 @@ not measured.
 
 ## Consequences
 
-- A surface without `parallax` draws the bytes it drew: its shader branches on the same uniform
-  block, and no pipeline is added (the depth variants are planned only for surfaces that write
-  depth).
+- A surface without `parallax` draws the bytes it drew, with a shader that has nothing of the
+  march, and no pipeline is added (the march's variants are planned only once a surface has a
+  parallax, the depth ones only for surfaces that write depth).
 - Silhouettes stay flat; screen-space displacement or tessellation is #368's comparison.
 - The march costs per covered pixel and per step: the budget is the step count and the fade.

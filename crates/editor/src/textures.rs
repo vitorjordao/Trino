@@ -169,7 +169,7 @@ pub struct Textures {
     /// A sprite's `cvd_icon` as the manifest has it, and the key and
     /// sprite it was read at (issue #96; read apart from the format
     /// measurements).
-    icon: Option<(Key, String, Option<String>)>,
+    icon: Option<(Key, String, Option<Option<String>>)>,
 }
 
 impl Textures {
@@ -183,18 +183,20 @@ impl Textures {
 
     /// `logical`'s color-vision icon in the manifest under `assets`, re-read
     /// when the manifest changes.
-    pub fn icon(&mut self, assets: &Path, logical: &str, key: Key) -> Option<String> {
+    pub fn icon(&mut self, assets: &Path, logical: &str, key: Key) -> Option<Option<String>> {
         if !self
             .icon
             .as_ref()
             .is_some_and(|(k, l, _)| *k == key && l == logical)
         {
+            // `None`: a data map, which has no color to double.
             let icon = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml"))
                 .ok()
                 .and_then(|m| {
-                    let name = logical.strip_prefix("sprites/")?;
-                    m.sprites.get(name)?.cvd_icon.clone()
-                });
+                    let decl = m.sprites.get(logical.strip_prefix("sprites/")?)?;
+                    Some((!decl.tex_kind().is_data()).then(|| decl.cvd_icon.clone()))
+                })
+                .unwrap_or(Some(None));
             self.icon = Some((key, logical.to_string(), icon));
         }
         self.icon.as_ref().and_then(|(_, _, i)| i.clone())

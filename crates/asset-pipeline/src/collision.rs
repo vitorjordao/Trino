@@ -1,7 +1,8 @@
 //! Collision meshes (issue #66 phase 3): a manifest model's `collision` key
 //! bakes a `TCOL` blob (`trino_core::physics::MeshCollider`: triangles and
-//! a BVH) at `collision/<name>` on every platform the model is baked for
-//! (its `platforms`); a model's per-platform variants never change it. On the
+//! a BVH) at `collision/<name>` on every target — collision is gameplay, so
+//! neither a model's `platforms` (a proxy kept out of a console's picture
+//! still holds a body there) nor its per-platform variants change it. On the
 //! consoles the blob rides its model's asset groups, as an animation graph
 //! does: a grouped model's is read with `Platform::group_blob` once the group
 //! is loaded, and `Platform::blob` reads only the boot ones.
@@ -398,9 +399,9 @@ pub(crate) fn blobs_through(
         let Some(key) = &decl.collision else {
             continue;
         };
-        if crate::tier::model_tier(decl, platform).is_none() {
-            continue;
-        }
+        // No `platforms` filter: a collision-only proxy is kept out of a
+        // console's picture (`platforms = ["pc"]`, the Unity importer's) and
+        // must still hold a body there.
         let model = format!("models/{name}");
         let follows = (!manifest.bundles_of(&model).is_empty()).then(|| model.clone());
         let make = || Ok(bake_model(&assets, platform, name, decl)?.map(|m| m.bytes));

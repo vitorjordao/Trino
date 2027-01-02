@@ -1,5 +1,6 @@
-//! A model's collision mesh follows its model's `platforms` and, on the
-//! consoles, its asset groups; a boot model's stays resident from boot.
+//! A model's collision mesh is baked on every platform, whatever its model's
+//! `platforms` say, and follows the model's asset groups on the consoles; a
+//! boot model's stays resident from boot.
 
 use std::path::Path;
 
@@ -55,18 +56,19 @@ fn collisions(root: &Path, platform: Platform) -> Vec<(String, Option<String>)> 
 }
 
 #[test]
-fn a_collision_mesh_goes_where_its_model_goes() {
+fn a_collision_mesh_follows_its_models_groups_and_no_platforms() {
     let dir = project();
     let booted = ("collision/booted".to_string(), None);
     let grouped = (
         "collision/grouped".to_string(),
         Some("models/grouped".to_string()),
     );
+    let proxy = ("collision/pc_only".to_string(), None);
     for console in [Platform::N64, Platform::N3ds] {
         // The stagers route a followed blob into its model's groups.
         assert_eq!(
             collisions(dir.path(), console),
-            [booted.clone(), grouped.clone()]
+            [booted.clone(), grouped.clone(), proxy.clone()]
         );
         let plan = plan(&dir.path().join("assets"), console, HwTier::Base).unwrap();
         let groups = |logical: &str| {
@@ -77,9 +79,9 @@ fn a_collision_mesh_goes_where_its_model_goes() {
         };
         assert_eq!(groups("collision/booted"), Some(vec!["boot".to_string()]));
         assert_eq!(groups("collision/grouped"), Some(vec!["level".to_string()]));
-        assert_eq!(groups("collision/pc_only"), None);
+        assert_eq!(groups("collision/pc_only"), Some(vec!["boot".to_string()]));
     }
-    // The PC and the Web (a `pc` model is a Web one) have all three.
+    // The PC and the Web have all three too.
     for platform in [Platform::Pc, Platform::Web] {
         let names: Vec<String> = collisions(dir.path(), platform)
             .into_iter()

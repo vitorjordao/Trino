@@ -708,6 +708,13 @@ license = "CC0-1.0"
 [scenes.showcase]
 file = "scenes/showcase.scene.ron"
 
+# The reference street (issue #361): a game that ships its exported code still needs its
+# decals' meshes, which the bake makes from the scene.
+[scenes.old-street]
+file = "scenes/old-street.scene.ron"
+blob = false
+groups = ["old_street"]
+
 # Portal/cell demo (three rooms); loaded by the console self-tests.
 [scenes.interior]
 file = "scenes/interior.scene.ron"
@@ -1654,18 +1661,6 @@ author = "Rob Tuytel"
 source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (occlusion and roughness resized and packed)"
 license = "CC0-1.0"
 
-[sprites.street_cobbles_h]
-file = "old_street/cobbles_height.png"
-kind = "height"
-formats = { pc = "BC4", web = "KTX2-UASTC" }
-groups = ["old_street"]
-
-[sprites.street_cobbles_h.origin]
-kind = "downloaded"
-author = "Rob Tuytel"
-source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (displacement map resized, levels stretched)"
-license = "CC0-1.0"
-
 [sprites.street_tiles]
 file = "old_street/tiles_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
@@ -1793,6 +1788,18 @@ mipmaps = true
 groups = ["old_street"]
 
 [sprites.street_leaf.origin]
+kind = "original"
+author = "Trino"
+source = "painted by tools/blender/old_street_paint.py"
+
+# The leaves a decal lays on the ground (issue #373). No console draws the street's marks.
+[sprites.street_litter]
+file = "old_street/litter.png"
+formats = { pc = "BC7", n64 = "CI4", 3ds = "RGBA5551", web = "KTX2-UASTC" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_litter.origin]
 kind = "original"
 author = "Trino"
 source = "painted by tools/blender/old_street_paint.py"
@@ -2341,14 +2348,14 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
-# What a walker stands on: 2 m a step, drawn nowhere. A model of its own, on every platform,
+# What a walker stands on: the drawn cobbles, a metre a step, drawn nowhere. A model of its own, on every platform,
 # because the ground that is drawn is not baked for the consoles.
 [models.street_walk]
 file = "models/old_street/street_walk.glb"
 mirror_x = true
 collision = "visual"
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders"], reason = "a strip a step wide, open at its edges, its steps' rows apart" }
+topology = { allow = ["open-borders"], reason = "a strip a step wide, open at its edges" }
 
 [models.street_cobbles]
 file = "models/old_street/street_cobbles.glb"
@@ -2547,14 +2554,14 @@ submeshes = true
 textures = { low_lower = "sprites/street_low_lower" }
 platforms = ["n64", "3ds"]
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+topology = { allow = ["open-borders"], reason = "open where the wall behind it or the ground closes it" }
 
 [models.street_door_dark]
 file = "models/old_street/street_door_dark.glb"
 mirror_x = true
 submeshes = true
 groups = ["old_street"]
-topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+topology = { allow = ["open-borders"], reason = "open where the wall behind it or the ground closes it" }
 
 # ---- the old town kit (kits/old_town.kit.ron, issue #370) ----
 # Original parts built by tools/blender/old_town_kit.py (`cargo xtask

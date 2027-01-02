@@ -210,7 +210,8 @@ pub fn expand(manifest: &mut crate::Manifest) -> Result<(), String> {
             of_level.collision = None;
             of_level.bend = Default::default();
             of_level.origin = Default::default();
-            of_level.topology = Default::default();
+            // (Its `topology` allowances stay: a level keeps the open borders and
+            // the pieces of the mesh it was cut from.)
             made.push((own, of_level));
         }
     }

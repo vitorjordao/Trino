@@ -11,7 +11,7 @@ use core::cell::Cell;
 
 use alloc::boxed::Box;
 use trino_core::save::{self, Lz, Medium, SLOT_HEADER, WritePlan};
-use trino_core::{BlobId, GroupId, LoadState, MemoryReport, Platform, SaveError};
+use trino_core::{BlobId, GroupHolder, GroupId, LoadState, MemoryReport, Platform, SaveError};
 
 use crate::{ffi, runtime};
 
@@ -283,12 +283,16 @@ impl Platform for N64Platform {
         self.groups.table.request_load(group)
     }
 
-    fn load_group_first(&mut self, group: GroupId) -> LoadState {
-        self.groups.table.request_load_first(group)
-    }
-
     fn unload_group(&mut self, group: GroupId) {
         self.groups.table.request_unload(group);
+    }
+
+    fn load_group_for(&mut self, group: GroupId, by: GroupHolder) -> LoadState {
+        self.groups.table.request_hold(group, by)
+    }
+
+    fn unload_group_for(&mut self, group: GroupId, by: GroupHolder) {
+        self.groups.table.release(group, by);
     }
 
     fn group_state(&self, group: GroupId) -> LoadState {

@@ -93,12 +93,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
   `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
   change.
-- **A model's collision mesh follows its model** (consoles,
-  [ADR 0035](docs/adr/0035-physics-2.md)). `collision/<name>` is baked only where the model is
-  (its `platforms`), and on the N64 and the 3DS it rides the model's asset groups: a grouped
-  model's is read with `Platform::group_blob` once the group is loaded, and `Platform::blob`
-  finds only a boot model's. A scene whose mesh collider is on a platform the model is not
-  baked for is now a `scene check` error.
+- **A model's collision mesh follows its model's asset groups** (consoles,
+  [ADR 0035](docs/adr/0035-physics-2.md)). On the N64 and the 3DS a grouped model's
+  `collision/<name>` is read with `Platform::group_blob` once the group is loaded, and
+  `Platform::blob` finds only a boot model's. It is baked on every platform as before,
+  whatever the model's `platforms` say.
 - **`ShadowSettings` has two more fields, `cascades` and `cascade_split`, `QualitySettings` one,
   `shadow_cascades`, and `PrecompileRequest` one, `cascades`** (ADR 0135). A literal that names every field
   ends in `..` a default now. A scene exported as Rust with `shadows` is written again with
@@ -114,6 +113,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   Boxes and ramps are as before.
 - **A `run` follows a mesh ground** (GitHub #370): its pieces stand on a `collider: Mesh` below the
   path, not only on boxes and ramps. A scene with a run over one places those pieces on it now.
+- **The PC reads an asset group on a thread of its own** (GitHub #380). A load took frames of 80 ms on a level's
+  first step; a frame now uploads what is ready, one asset at a time, and stops at the budget.
 - **A surface without a parallax costs what it did before parallax** (PC and Web,
   [ADR 0122](docs/adr/0122-parallax-occlusion.md), GitHub #381): the march is in the shaders of
   surfaces that have one alone, and its pipelines are built only once one is seen. A parallax
@@ -357,6 +358,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Static merging and proxies** ([ADR 0134](docs/adr/0134-static-merging-and-proxies.md), GitHub #378):
+  `static: true` on an entity (inherited) lets the bake join pieces of one material into one mesh per cell or
+  square of the ground: on the N64 and the 3DS while the memory budget lasts, on the PC and the Web only where
+  the scene's draw calls drop (many different small pieces). `scene budget` prints every decision. `proxy: Auto`
+  draws the static pieces of a building as one light mesh from afar. `merge: Never | Always` overrides,
+  `[products] merge_kb` caps the generated meshes of a scene. A scene without `static` bakes the same bytes as
+  before. A static piece with
+  nothing else on it leaves the export: a game that finds it by name keeps it not `static`, or tags it.
 - **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
   GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
   editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
@@ -397,9 +406,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
   check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
-- **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
-  was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
-
+  `StoryPlayer::set_hold` keeps a story up while the game prepares more, like a level's pipelines.
+- **`Platform::load_group_for` / `unload_group_for`** with a `GroupHolder`: a group is held by each who asked
+  for it (the game, `CellGroups`, a story) and freed when the last lets go. A story's groups are read ahead of
+  the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
+  working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
+  until your own `unload_group`, even after `CellGroups` that streamed it lets go.
 - **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
@@ -470,7 +482,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
   file over a box, a mesh or a density map: the PC and the Web draw them instanced and
   thin them with distance (the quality presets have a new `foliage_density`), the consoles
-  get merged patches. `Caps` also has `max_foliage_tris`.
+  get merged patches. `Caps` also has `max_foliage_tris`. The PC and the Web keep the plants on
+  the GPU (`Renderer::draw_plant_runs`, with a default that keeps nothing).
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

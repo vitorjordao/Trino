@@ -27,7 +27,7 @@ fn vs_mesh_linear_toon(
     let bits = ((flags >> 16u) & 7u) | (((flags >> 28u) & 3u) << 3u)
         | (((flags >> 19u) & 255u) << 5u) | (((flags >> 27u) & 1u) << 13u);
     let metal = inst.palette.x >> 24u;
-    let e = unpack(inst.misc.y);
+    let e = glow_of(inst);
     out.glow = vec4<f32>(
         lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
         f32(bits | (metal << 14u)) + lin_cut_high(mesh_cut(inst)),

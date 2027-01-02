@@ -331,6 +331,18 @@ impl App {
                 session.start(&game);
             }
         }
+        // A level's own pipelines (linear light, the post stack's precision)
+        // are asked for as it loads, not in its first frame.
+        if let Some(p) = &player
+            && std::env::var("TRINO_PRECOMPILE").as_deref() != Ok("off")
+        {
+            renderer.precompile(&p.precompile_request());
+        }
+        // A recording, its replay and a smoke run take the same frames on any
+        // machine: their loads wait for their threads, as a headless run's do.
+        if session.waits_for_loads() || self.smoke_frames.is_some() {
+            groups.set_budget(std::time::Duration::MAX);
+        }
         let bot = match std::env::var("TRINO_BOT").as_deref() {
             Ok("green") => Some(castle64::bot::Bot::new(castle64::bot::GREEN_RUN)),
             Ok("full") => Some(castle64::bot::Bot::new(castle64::bot::FULL_RUN)),

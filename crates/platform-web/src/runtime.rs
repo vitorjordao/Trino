@@ -1520,14 +1520,14 @@ async fn put_all_back(host: &Rc<RefCell<WebHost>>) -> Result<(), String> {
         )
     };
     for url in &packs {
-        let bytes = fetch_with(url, Cache::Kept).await?;
+        let bytes = fetch_with(url, Cache::Kept, None).await?;
         crate::assets::put_back(&bytes, &mut host.borrow_mut().renderer, target)?;
     }
     for bytes in &loose {
         crate::assets::put_back(bytes, &mut host.borrow_mut().renderer, target)?;
     }
     for (g, url) in groups {
-        let bytes = fetch_with(&url, Cache::Kept).await?;
+        let bytes = fetch_with(&url, Cache::Kept, None).await?;
         crate::groups::put_back(&mut host.borrow_mut().renderer, g, bytes, tier, target)?;
     }
     Ok(())
@@ -1546,7 +1546,7 @@ async fn refill(host: Rc<RefCell<WebHost>>, wanted: Vec<trino_core::ModelId>) {
     };
     let mut found = Vec::new();
     for (g, url) in groups {
-        let bytes = fetch_with(&url, Cache::Kept).await;
+        let bytes = fetch_with(&url, Cache::Kept, None).await;
         let read = bytes.and_then(|b| {
             crate::bundles::assets(g, b, tier, |a| {
                 let id = trino_core::ModelId(a.id);
@@ -1564,7 +1564,7 @@ async fn refill(host: Rc<RefCell<WebHost>>, wanted: Vec<trino_core::ModelId>) {
         if wanted.iter().all(|w| found.iter().any(|(id, _)| id == w)) {
             break;
         }
-        match fetch_with(&url, Cache::Kept).await {
+        match fetch_with(&url, Cache::Kept, None).await {
             Ok(b) => found.extend(crate::assets::models(&b, &wanted)),
             Err(e) => crate::js::log(&format!("warning: a mesh wanted again: {e}")),
         }
@@ -1585,7 +1585,7 @@ const REFILL_RETRY_MS: i32 = 3000;
 
 /// Fetch `url`'s bytes.
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    fetch_with(url, Cache::Default).await
+    fetch_with(url, Cache::Default, None).await
 }
 
 /// Tell the page how the load goes (`trino_loading` in `glue.js`).
@@ -1614,7 +1614,7 @@ fn failed(error: &str, cause: Option<Cause>) {
 /// [`fetch`], telling the page about each chunk (issue #201).
 async fn fetch_pack(url: &str) -> Result<Vec<u8>, String> {
     let mut at = None;
-    let bytes = read(url, Cache::Default, |p| {
+    let bytes = read(url, Cache::Default, None, |p| {
         loading("download", Some(p));
         at = Some(p);
     })
@@ -1634,9 +1634,10 @@ async fn fetch_pack(url: &str) -> Result<Vec<u8>, String> {
 async fn read(
     url: &str,
     cache: Cache,
+    stop: Option<&web_sys::AbortSignal>,
     mut step: impl FnMut(crate::progress::Progress),
 ) -> Result<Vec<u8>, String> {
-    let resp = respond(url, cache).await?;
+    let resp = respond(url, cache, stop).await?;
     let header = |name: &str| resp.headers().get(name).ok().flatten();
     let mut at = crate::progress::Progress::new(
         header("content-length").as_deref(),
@@ -1687,14 +1688,23 @@ async fn sleep(ms: i32) {
 
 /// [`fetch`], from the browser's HTTP cache, past it (and it keeps the new
 /// answer), or as the browser likes.
-pub(crate) async fn fetch_with(url: &str, cache: Cache) -> Result<Vec<u8>, String> {
-    read(url, cache, |_| {}).await
+pub(crate) async fn fetch_with(
+    url: &str,
+    cache: Cache,
+    stop: Option<&web_sys::AbortSignal>,
+) -> Result<Vec<u8>, String> {
+    read(url, cache, stop, |_| {}).await
 }
 
 /// The server's answer to `url`, an error when it isn't a good one.
-async fn respond(url: &str, cache: Cache) -> Result<web_sys::Response, String> {
+async fn respond(
+    url: &str,
+    cache: Cache,
+    stop: Option<&web_sys::AbortSignal>,
+) -> Result<web_sys::Response, String> {
     let window = web_sys::window().ok_or("no window")?;
     let init = web_sys::RequestInit::new();
+    init.set_signal(stop);
     match cache {
         Cache::Default => {}
         Cache::Kept => init.set_cache(web_sys::RequestCache::ForceCache),

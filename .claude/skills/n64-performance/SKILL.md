@@ -507,6 +507,15 @@ They are in `docs/plans/n64-throughput.md`.
   - A `TRINO_FRAME` scene must not include a camera transition (an eased zoom):
     with the memo, every frame of the transition is a rebuild.
 
+## Draws of a scene made of pieces (ADR 0134)
+
+Every RSP draw costs the CPU about 90 us (`N64_COST.us_per_rsp_draw`), so a building of kit
+parts is bound by its draws, not its triangles. Mark the pieces `static: true` and read `cargo
+xtask scene budget <scene> --platform n64`: each cluster with its bytes and the CPU it saves,
+and what stays apart with why. `[products] merge_kb` (64 KB base) is the memory it may take;
+clusters are 8 m and 1536 vertices so that they are still culled and stay on the RSP
+(`crates/asset-pipeline/tests/merge.rs::a_cluster_stays_on_the_rsp`).
+
 ## Remaining levers (BACKLOG P0)
 
 The throughput plan (`docs/plans/n64-throughput.md`) is done, including Phase 4: RSP

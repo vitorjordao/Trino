@@ -2,6 +2,6 @@
 (
     version: 2,
     root: (name: "retaining_b", children: [
-        (name: "piece", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_retaining_b", lod: Auto)), shadow: Some((cast: Mesh)), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
+        (name: "piece", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_retaining_b", lod: Auto)), shadow: Some((cast: Mesh))),
     ]),
 )

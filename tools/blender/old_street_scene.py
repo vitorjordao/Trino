@@ -106,7 +106,7 @@ RUN_PIECES = {"retaining_a": 0.0, "retaining_b": 0.0, "retaining_cap": HOLD, "ga
 
 def kit_prefabs():
     """One prefab a piece of the kit, which the kit names."""
-    return {f"prefabs/old-street/parts/{kind}.prefab.ron": prefab(kind, [part("piece", kind, 0, 0, RUN_PIECES.get(kind, 0.0), extra=NO_CONSOLE)],
+    return {f"prefabs/old-street/parts/{kind}.prefab.ron": prefab(kind, [part("piece", kind, 0, 0, RUN_PIECES.get(kind, 0.0), extra="" if kind in RUN_PIECES else NO_CONSOLE)],
                                                                   "A piece of `kits/old_street.kit.ron`.")
             for kind in sorted([*KIT_PARTS, *RUN_PIECES])}
 
@@ -172,12 +172,16 @@ def house(h):
     dx = -w * HALF + HALF + CELL * door
     front = -d * HALF
     tag = f'tags: ["leaf:{DOORWAY}"]' if h.get("open") else ""
-    kit.append(part("door", "door_leaf", dx - HINGE, front + 0.17, 0.05, extra=tag))
+    leaf = part("door", "door_leaf", dx - HINGE, front + 0.17, 0.05, extra=tag)
     low = ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', ONLY_CONSOLE)
-    out = [ent("kit", pose(0, 0, 0), NO_CONSOLE, children=kit), low]
+    # (`static` may not be said of what a console leaves out, only of what is under it.)
+    out = [ent("kit", pose(0, 0, 0), NO_CONSOLE, children=[ent("still", pose(0, 0, 0), STILL, children=kit), leaf]), low]
     if h.get("open"):
         out += room(h, dx, front, name)
     return out
+
+
+STILL = "static: true, merge: Never"   # what a mark may lie on; joining its draws is a step of its own
 
 
 # House A's doorway (issue #377): the portal's name, and half its shut leaf's width.
@@ -374,12 +378,125 @@ def cameras():
     ]
 
 
+# ---- the marks on the walls (issue #373) ----
+
+# One material, so that the bake joins them all into one mesh: a strip of the starter sheet
+# (assets/trims/decals.trim.ron) each. The fallen leaves are a sheet of their own.
+MARKS, LITTER = "materials/old-street/marks", "materials/old-street/litter"
+STRIP = {"leak": (0.0, 0.25), "damp": (0.25, 0.4375), "soot": (0.4375, 0.625), "crack": (0.625, 0.75), "moss": (0.75, 0.875), "wear": (0.875, 1.0)}
+
+
+def unit(v):
+    k = math.sqrt(sum(a * a for a in v))
+    return tuple(a / k for a in v)
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def euler(x, y, z):
+    """The scene's `rot` (about X, then Y, then Z) of the turn whose axes are x, y and z."""
+    return (math.degrees(math.atan2(y[2], z[2])), math.degrees(math.asin(max(-1.0, min(1.0, -x[2])))), math.degrees(math.atan2(x[1], x[0])))
+
+
+def street_of(x, y):
+    """Where a plan point is on the street: (s, d)."""
+    s = min((i * 0.05 for i in range(-400, 1000)), key=lambda s: (plan.at(s)[0] - x) ** 2 + (plan.at(s)[1] - y) ** 2)
+    h = math.radians(plan.heading(s))
+    px, py = plan.at(s)
+    return s, (x - px) * math.sin(h) - (y - py) * math.cos(h)
+
+
+def foot(x, y):
+    """The ground's height at a plan point."""
+    s, d = street_of(x, y)
+    return rise(s) if abs(d) <= plan.ROAD + 0.2 else ground(s, d)
+
+
+def projector(name, at, axes, size, material, u=(0.0, 1.0), v=(0.0, 1.0)):
+    """A decal's box: `at` and `axes` in the scene's coordinates (x, up, z)."""
+    rot = ", ".join(n(a) for a in euler(*axes))
+    return ent(name, f"transform: (pos: ({n(at[0])}, {n(at[1])}, {n(at[2])}), rot: ({rot}), scale: (1.0, 1.0, 1.0))",
+               f'decal: Some((material: "{material}", size: ({n(size[0])}, {n(size[1])}, {n(size[2])}), angle: 65.0, fade: 0.08, '
+               f'rect: ({n(u[0])}, {n(v[0])}, {n(u[1])}, {n(v[1])})))')
+
+
+def on_wall(name, strip, x, y, out, w, h, up=None, lift=-0.06, u=(0.0, 1.0), deep=0.5):
+    """A mark on a wall that stands at the plan point (x, y) and faces `out`: its bottom `lift`
+    over the ground under it and leaned as the ground is, or its middle at the height `up`."""
+    z = unit((out[0], 0.0, out[1]))
+    along = unit(cross((0.0, 1.0, 0.0), z))
+    slope = 0.0
+    if up is None:
+        ends = [foot(x + along[0] * k * w / 2 + z[0] * 0.15, y + along[2] * k * w / 2 + z[2] * 0.15) for k in (-1, 1)]
+        slope, up = (ends[1] - ends[0]) / w, (ends[0] + ends[1]) / 2 + lift + h / 2
+    ax = unit((along[0], slope, along[2]))
+    return projector(name, (x, up, y), (ax, cross(z, ax), z), (w, h, deep), MARKS, u, STRIP[strip])
+
+
+def on_ground(name, x, y, wall, w, h, u=(0.0, 1.0)):
+    """Fallen leaves at the plan point (x, y), heaped towards the plan direction `wall`."""
+    to = unit((wall[0], 0.0, wall[1]))
+    along = unit(cross(to, (0.0, 1.0, 0.0)))
+    ends = [foot(x + along[0] * k * w / 2, y + along[2] * k * w / 2) for k in (-1, 1)]
+    ax = unit((along[0], (ends[1] - ends[0]) / w, along[2]))
+    up = cross(ax, to)
+    return projector(name, (x, foot(x, y) + 0.02, y), (ax, cross(up, ax), up), (w, h, 0.4), LITTER, u)
+
+
+def marks():
+    """Damp, soot, cracks, moss and leaves: where walls meet the ground, and around door A."""
+    a = HOUSES[0]
+    x0, y0, floor, deg = PLACED[a["name"]]
+    turn = math.radians(deg)
+    local = lambda x, y: (x0 + x * math.cos(turn) - y * math.sin(turn), y0 + x * math.sin(turn) + y * math.cos(turn))
+    toward = lambda x, y: (x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn))
+    hw, front, up_front = a["w"] * HALF, -a["d"] * HALF, -a["d"] * HALF - a["jetty"]
+    side = toward(1, 0)                 # the side wall that looks down the street
+    ahead = toward(0, -1)               # the front
+    out = []
+    # The front's foot, both sides of the door.
+    out.append(on_wall("damp-a1", "damp", *local(0.45, front), ahead, 1.9, 0.72))
+    out.append(on_wall("damp-a2", "damp", *local(2.35, front), ahead, 1.3, 0.62, u=(0.35, 1.0)))
+    out.append(on_wall("damp-a3", "damp", *local(-2.72, front), ahead, 0.7, 0.55, u=(0.55, 0.9)))
+    # The side wall the walker comes up to.
+    out.append(on_wall("damp-a4", "damp", *local(hw, front + 1.0), side, 1.9, 0.75))
+    out.append(on_wall("damp-a5", "damp", *local(hw, front + 2.7), side, 1.4, 0.6, u=(0.0, 0.7)))
+    # Soot over the door's lantern, a crack and a leak in the plaster above, paint come off the corner.
+    out.append(on_wall("soot", "soot", *local(-0.48, front), ahead, 0.9, 0.7, up=floor + 2.62, u=(0.27, 0.73)))
+    out.append(on_wall("crack-a", "crack", *local(-1.75, up_front), ahead, 1.5, 0.38, up=floor + 4.55))
+    out.append(on_wall("leak", "leak", *local(1.5, up_front), ahead, 1.1, 0.8, up=floor + 3.95, u=(0.2, 0.75)))
+    out.append(on_wall("wear", "wear", *local(-2.45, up_front), ahead, 1.0, 0.3, up=floor + 3.62, u=(0.1, 0.6)))
+    # The side wall stands over the low garden wall: it is what the street camera sees of the house.
+    out.append(on_wall("leak-side", "leak", *local(hw, 0.0), side, 0.95, 0.85, up=floor + 0.65, u=(0.2, 0.75)))
+    out.append(on_wall("leak-side-up", "leak", *local(hw, front - a["jetty"] + 1.5), side, 1.2, 0.9, up=floor + 3.95, u=(0.35, 0.95)))
+    out.append(on_wall("crack-side", "crack", *local(hw, 0.9), side, 1.1, 0.28, up=floor + 4.9))
+    out.append(on_wall("wear-side", "wear", *local(hw, front + 0.6), side, 1.4, 0.4, up=floor + 3.6))
+    # Moss at the foot of the retaining wall and of the garden's.
+    for i, (s, w, u) in enumerate(((-8.6, 2.2, (0.0, 1.0)), (-4.9, 1.6, (0.2, 0.9)), (-0.4, 2.4, (0.0, 1.0)), (3.2, 1.3, (0.4, 1.0)), (7.4, 2.0, (0.0, 0.85)))):
+        h = math.radians(plan.heading(s))
+        out.append(on_wall(f"moss-{i + 1}", "moss", *plan.at(s, -EDGE), (math.sin(h), -math.cos(h)), w, 0.5, u=u))
+    for i, (s, w, u) in enumerate(((-9.4, 2.0, (0.0, 1.0)), (-5.2, 1.5, (0.3, 1.0)), (-1.0, 1.8, (0.0, 0.8)))):
+        h = math.radians(plan.heading(s))
+        out.append(on_wall(f"moss-r{i + 1}", "moss", *plan.at(s, EDGE - 0.08), (-math.sin(h), math.cos(h)), w, 0.42, u=u))
+    # Leaves: by the door, along house A's front, under the two garden walls.
+    back = toward(0, 1)
+    for i, (x, w, u) in enumerate(((-2.75, 0.8, (0.1, 0.7)), (-0.35, 0.9, (0.3, 0.95)), (1.9, 1.5, (0.0, 1.0)))):
+        out.append(on_ground(f"leaves-a{i + 1}", *local(x, front - 0.28), back, w, 0.5, u))
+    for i, (s, d, w) in enumerate(((-7.5, -2.74, 1.6), (-2.6, -2.72, 1.2), (5.6, -2.75, 1.4), (-6.3, 2.80, 1.3))):
+        h = math.radians(plan.heading(s))
+        to = (math.sin(h), -math.cos(h)) if d > 0 else (-math.sin(h), math.cos(h))
+        out.append(on_ground(f"leaves-{i + 1}", *plan.at(s, d), to, w, 0.52, (0.0, 1.0) if i % 2 == 0 else (0.15, 0.85)))
+    return ent("marks", pose(0, 0, 0), NO_CONSOLE, children=out)
+
+
 def scene():
     az, el = (math.radians(v) for v in plan.SUN)
     ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
     worlds = []
-    for m, fields in (("street_ground", ""), ("street_cobbles", ', material: Some("materials/old-street/cobbles")'), ("street_far", "")):
-        worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"{fields}))', NO_CONSOLE))
+    worlds.append(ent("drawn", pose(0, 0, 0), NO_CONSOLE, children=[
+        ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"))', "" if m == "far" else STILL) for m in ("ground", "cobbles", "far")]))
     # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
     worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))
@@ -390,12 +507,13 @@ def scene():
     for h in HOUSES:
         x, y, z, deg = PLACED[h["name"]]
         homes.append(ent(h["name"], pose(x, y, z, deg), f'prefab: Some((path: "prefabs/old-street/{h["name"]}"))'))
-    sets = [ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
+    sets = [ent(name, pose(0, 0, 0), NO_CONSOLE, children=[ent("still", pose(0, 0, 0), STILL, f'prefab: Some((path: "prefabs/old-street/{name}"))')])
+            if name in ("retaining", "garden") else ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
             for name in ("edges", "retaining", "garden", "planting", "yard")]
     stands = [house_ground(h) for h in HOUSES if not h.get("far")]
     # The street, the cell of all that stands in no room: seen from indoors only through a door.
     outdoors = [ent(STREET_CELL, pose(0, 0, 60.0), "vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))")]
-    body = indented(outdoors + worlds + homes + stands + sets + cameras(), "        ")
+    body = indented(outdoors + worlds + homes + stands + sets + [marks()] + cameras(), "        ")
     eye, target = on(-9.0, -0.9, 1.65), on(12.0, 0.6, 2.6)
     return f"""// A crooked street in an old town (issue #361, docs/OLD_STREET.md): the reference place of
 // the environment art epic. Seven houses made of the parts in `tools/blender/old_street_kit.py`,
@@ -405,7 +523,7 @@ def scene():
 (
     version: 18,
     name: "old-street",
-    requires: ["boot", "old_street"],
+    requires: ["boot", "old_street", "decal_marks"],
     environment: (
         clear: (168, 192, 218),
         camera: (eye: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), target: ({n(target[0])}, {n(target[2])}, {n(target[1])}), fov: 52.0),

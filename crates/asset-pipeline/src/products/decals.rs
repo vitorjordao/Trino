@@ -21,8 +21,11 @@ use trino_scene::art::DecalDef;
 use trino_scene::{DrawItem, Target};
 
 use super::key::{self, Fnv};
+use super::merge::root_name;
 use super::world::{World, place};
-use super::{Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name};
+use super::{
+    Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, Stages, gen_name, proxy,
+};
 use crate::model::MeshData;
 
 /// The most triangles one decal may cut.
@@ -42,6 +45,8 @@ pub struct Cut {
     pub mesh: MeshData,
     /// Per triangle, the cell of the receiver it lies on.
     pub cells: Vec<u8>,
+    /// Per triangle, the item of the receiver it lies on.
+    pub receivers: Vec<u32>,
     /// The receivers that are not `static` it would lie on, ascending: they
     /// move away from under it, and nothing of them is cut.
     pub loose: Vec<u32>,
@@ -393,6 +398,7 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                         out.mesh.indices.push(id);
                     }
                     out.cells.push(cell);
+                    out.receivers.push(item);
                 }
             }
         });
@@ -406,19 +412,23 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
 }
 
 impl Cut {
-    /// The mesh in one part per cell of what it lies on: a decal is drawn,
-    /// and loaded, with its receiver and not with its projector.
-    fn by_cell(self) -> BTreeMap<u8, MeshData> {
-        let cells: BTreeSet<u8> = self.cells.iter().copied().collect();
-        if cells.len() < 2 {
-            return cells.into_iter().map(|c| (c, self.mesh.clone())).collect();
+    /// The mesh in one part per place of what it lies on, its cell and the
+    /// proxy that stands for it (`leaves`, by receiver): a decal is drawn,
+    /// loaded and leaves with its receiver and not with its projector.
+    fn by_place(self, leaves: &BTreeMap<u32, u32>) -> BTreeMap<(u8, Option<u32>), MeshData> {
+        let places: Vec<(u8, Option<u32>)> = (self.cells.iter().zip(&self.receivers))
+            .map(|(&c, r)| (c, leaves.get(r).copied()))
+            .collect();
+        let found: BTreeSet<(u8, Option<u32>)> = places.iter().copied().collect();
+        if found.len() < 2 {
+            return found.into_iter().map(|p| (p, self.mesh.clone())).collect();
         }
         let from = &self.mesh;
-        let part = |cell: u8| {
+        let part = |place: (u8, Option<u32>)| {
             let mut to = MeshData::default();
             let mut moved = vec![None; from.positions.len()];
-            let tris = from.indices.chunks(3).zip(&self.cells);
-            for (tri, _) in tris.filter(|(_, c)| **c == cell) {
+            let tris = from.indices.chunks(3).zip(&places);
+            for (tri, _) in tris.filter(|(_, p)| **p == place) {
                 for &i in tri {
                     let i = i as usize;
                     let id = *moved[i].get_or_insert_with(|| {
@@ -433,7 +443,7 @@ impl Cut {
             }
             to
         };
-        cells.into_iter().map(|c| (c, part(c))).collect()
+        found.into_iter().map(|p| (p, part(p))).collect()
     }
 }
 
@@ -616,7 +626,12 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
     let mut burns = Burns::new();
     // (By order first: the higher are added later, and drawn later where the
     // painter's sort has nothing else to go by.)
-    let mut groups: BTreeMap<(i8, &str, u8), Group> = BTreeMap::new();
+    let mut groups: BTreeMap<(i8, &str, u8, Option<u32>), Group> = BTreeMap::new();
+    // (A mark on what a proxy stands for leaves with it.)
+    let leaves = match input.req.stages.has(Stages::PROXIES) {
+        true => proxy::stood_for(input.proxies()),
+        false => BTreeMap::new(),
+    };
     let mut pictures: BTreeMap<&str, Option<Picture>> = BTreeMap::new();
     let req = input.req;
     let layers = &req.lib.physics.layers;
@@ -766,16 +781,16 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 ),
             });
         }
-        for (cell, mesh) in cut.by_cell() {
+        for ((cell, root), mesh) in cut.by_place(&leaves) {
             let group = groups
-                .entry((decal.order, decal.material.as_str(), cell))
+                .entry((decal.order, decal.material.as_str(), cell, root))
                 .or_default();
             group.parts.push(mesh);
             group.decals += 1;
         }
     }
     let (mut tris, mut bytes) = (0, 0);
-    for ((order, path, cell), group) in groups {
+    for ((order, path, cell, root), group) in groups {
         let Some(material) = req.lib.materials.get(path) else {
             continue;
         };
@@ -791,7 +806,10 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             .with_order(order);
         let texture = params.texture.map(|t: SpriteId| t.0);
         let maps = matches!(req.target, Target::Pc | Target::Web);
-        let identity = format!("{path}|{}|{order}", cell_id(input, cell));
+        let mut identity = format!("{path}|{}|{order}", cell_id(input, cell));
+        if let Some(root) = root {
+            identity = format!("{identity}|{}", root_name(&input.resolved.items, root));
+        }
         let groups_of = super::groups_for(
             req.manifest,
             &format!("scenes/{}", req.scene),
@@ -828,7 +846,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             out.nodes.push(GenNode {
                 name: name.clone(),
                 matrix: moved_to(at),
-                model: out.models.len(),
+                model: Some(out.models.len()),
                 cell,
                 material: Some(path.to_string()),
                 params,
@@ -836,6 +854,9 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 surface: material.surface().filter(|_| maps),
                 lod: Vec::new(),
                 blob: None,
+                alpha_cutoff: None,
+                root,
+                authored: None,
             });
             out.models.push(GenModel {
                 id: ModelId::from_path(&name),

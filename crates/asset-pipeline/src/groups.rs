@@ -520,6 +520,10 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
                     add(p, item.cell);
                 }
             }
+            let proxy = item.art.as_ref().and_then(|a| a.proxy.as_ref());
+            if let Some(trino_scene::art::ProxyDef::Model(p, _)) = proxy {
+                add(p, item.cell);
+            }
             if let Some(s) = &item.sprite {
                 add(&s.path, item.cell);
             }

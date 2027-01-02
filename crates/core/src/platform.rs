@@ -685,18 +685,31 @@ pub trait Platform {
         self.group_state(group)
     }
 
-    /// [`load_group`](Self::load_group) for something the screen waits on
-    /// (a story's panel, issue #380): its load goes before those asked the
-    /// plain way, one already half done too, which keeps what it read and
-    /// goes on after. The default is a plain load.
-    fn load_group_first(&mut self, group: crate::GroupId) -> crate::LoadState {
+    /// Free an asset group's memory (a load in progress is cancelled). It
+    /// reads as `Unloaded` at once and its assets stop drawing; the memory
+    /// is back before the next frame's update. `boot` stays, and so does a
+    /// group a story or `CellGroups` still holds, until they let go.
+    fn unload_group(&mut self, _group: crate::GroupId) {}
+
+    /// [`load_group`](Self::load_group) for a part of the engine that holds
+    /// groups of its own (a story's panels, `CellGroups`): the group stays
+    /// until every holder lets go with
+    /// [`unload_group_for`](Self::unload_group_for), whoever asked first. A
+    /// story's load goes before the others, one already half done too, which
+    /// keeps what it read and goes on after. The default is a plain load.
+    fn load_group_for(
+        &mut self,
+        group: crate::GroupId,
+        _by: crate::GroupHolder,
+    ) -> crate::LoadState {
         self.load_group(group)
     }
 
-    /// Free an asset group's memory (a load in progress is cancelled). It
-    /// reads as `Unloaded` at once and its assets stop drawing; the memory
-    /// is back before the next frame's update. `boot` stays.
-    fn unload_group(&mut self, _group: crate::GroupId) {}
+    /// `by` lets go of a group it asked for with
+    /// [`load_group_for`](Self::load_group_for). The default unloads it.
+    fn unload_group_for(&mut self, group: crate::GroupId, _by: crate::GroupHolder) {
+        self.unload_group(group);
+    }
 
     /// Where a group is, without asking for it.
     fn group_state(&self, group: crate::GroupId) -> crate::LoadState {

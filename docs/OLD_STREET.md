@@ -306,28 +306,37 @@ What the table says:
 - Roofs have no levels: their triangles are the tiles' edges against the sky, which is what a roof
   shows from the street.
 
-### Parallax on the cobbles and house A's stone (#366)
+### Parallax on house A's stone (#366)
 
-Measured the same way (High, 1920x1080, `trun --bench`, 5 rounds, before and after alternated), on
-the engine after the parallax, foliage and paint work was merged. The cobbles are 4 cm deep
-(20 steps, faded out from 12 to 20 m), house A's rubble stone 5 cm (24 steps, 10 to 16 m); the
-height maps are the Poly Haven displacement maps with their levels stretched, BC4, 0.4 MiB.
+House A's rubble stone is 5 cm deep (24 steps, faded out from 10 to 16 m), with its own shadow;
+the height map is the Poly Haven displacement map with its levels stretched, BC4. At `wall`,
+where that stone fills the frame, the mortar reads as sunk and the stones cast their edges, at
+arm's length. It was measured with parallax on the cobbles too (High, 1920x1080, `trun --bench`,
+5 rounds, variants alternated), on the engine after the parallax, foliage and paint work was
+merged:
 
-| Camera | draws | GPU ms before | GPU ms with parallax | scene pass before | scene pass with parallax |
+| Camera | draws | GPU ms before | GPU ms, stone and cobbles | scene pass before | scene pass |
 |---|---|---|---|---|---|
 | `street` | 323 to 333 | 21.7 (21.2 to 22.4) | 22.0 (21.9 to 22.4) | 14.6 | 15.0 |
 | `wall` | 222 to 224 | 18.8 (18.2 to 20.5) | 20.0 (19.8 to 20.1) | 11.8 | 13.1 |
 | `threshold` | 152 to 157 | 21.9 (21.5 to 22.4) | 22.7 (22.4 to 23.2) | 15.4 | 16.1 |
 | `inside` | 389 | 19.0 (18.7 to 19.3) | 18.7 (18.6 to 18.8) | 12.2 | 12.0 |
 
-It costs up to 1.3 ms, at `wall`, where house A's stone fills the frame; the mortar there reads
-as sunk and the stones cast their edges, at arm's length. In a still picture the cobbles look
-almost the same from a walker's height: the joints move under the stones as one walks, which no
-picture here shows. The draws grow because house A's stone is a surface of its own now and no
-longer instanced with the other houses'.
+Two choices were then measured against each other, in one session:
 
-The "before" of this table is the street of "now" above, and it measures 2.1 to 2.4 ms more at
-every camera than it did then: something merged since, or the machine. Not yet told apart.
+| GPU ms (scene pass) | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| stone and cobbles | 22.07 (15.10) | 19.97 (13.04) | 22.53 (16.07) | 19.11 (12.27) |
+| house A's stone alone | 21.52 (14.52) | 19.78 (12.81) | 22.81 (16.22) | 19.05 (12.29) |
+| the stone of every house | 22.35 (15.37) | 19.90 (12.87) | 22.88 (16.29) | 22.01 (14.30, one round at 33.47) |
+
+- **The cobbles have no parallax.** It cost 0.55 ms at `street`, and three shots from eyes 20 cm
+  apart look the same with and without it: pixels move, no relief is seen.
+- **Only house A's stone has it.** On every house's stone it draws 10 less (the stone instances
+  again) and costs 0.8 ms more of scene pass at `street`.
+
+The "before" of the first table is the street of "now" above, and it measures 2.1 to 2.4 ms more
+at every camera than it did then: something merged since. Lane `perf` of the epic has it.
 
 ## The ground's round trip (for #375)
 

@@ -126,8 +126,9 @@ Not chosen:
   - a master path (a simplified mesh);
   - `"visual"` (the visual mesh's triangles, welded, degenerate ones dropped);
   - `"auto-hull"` (the convex hull: incremental, f64, deterministic).
-  It bakes `collision/<name>` on every platform the model is baked for (its
-  `platforms`). A model's per-platform variants never change it: collision is gameplay.
+  It bakes `collision/<name>` on every target. Neither a model's `platforms` (a proxy
+  kept out of a console's picture still holds a body there: what the Unity importer
+  writes) nor its per-platform variants change it: collision is gameplay.
   On the N64 and the 3DS the blob rides its model's asset groups, as an animation graph
   does, so that a level's mesh is not resident in every ROM of the project: a grouped
   model's is read with `Platform::group_blob` once the group is loaded.

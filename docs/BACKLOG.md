@@ -53,7 +53,8 @@ shipping a 3D game first**, then by cost:
      - ~~**(d)** An RSP term in `N64_COST`~~: **done** (#69, ADR 0018 §7): RSP triangles,
        water surfaces priced apart (`RspWork`), and the RSP draws' CPU side in
        `scene budget`.
-     - **(e)** Merge the hub's static blocks (2b), deferred.
+     - **(e)** Merge the hub's static blocks (2b): authored scenes merge their `static` pieces since
+       #378 (ADR 0134); castle64's hub is Rust data, so it is left as it is.
 2. **Freeze `TSCN` v1 at the first release** (S). Until then the layout may still grow.
    Afterwards, every change bumps the version and adds a migration (ADR 0005 §3).
 
@@ -142,12 +143,12 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **Story scene follow-ups (#380, ADR 0136)** (S–M each).
-  - A recap over the old street's load (#361) has one long frame on the PC: the group's
-    first load step takes about 83 ms of an 8 ms budget, with or without a story
-    (`story_priority.rs::the_recap_covers_the_old_street_load`). The loader needs a step it
-    can split. The street has no interior group of its own, and the consoles are measured
-    with a stand-in level group only.
-  - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
+  - The first 3D frame of the old street (#361) is still 37–46 ms on the PC (about 20–27
+    after it): 13 MB of static shadow casters are sent then, and the level's first submit is
+    14–18 ms of CPU. Send the casters during the load, then split what is left
+    (`scene_player.rs::the_recap_covers_the_old_street_load`).
+  - The Web without block compression uploads one of the street's textures in a 53 ms
+    pump; the consoles' recap is measured with a stand-in level group only.
   - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
@@ -372,11 +373,11 @@ shipping a 3D game first**, then by cost:
     - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
       (the preset chooses); the linear tier has no contact hardening (as with one map);
       underground foundation faces are left out once #370 marks them in the bake.
-    - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
-      shadow 1.17 times one map's standing and 1.15 walking, but 3.4 with a character
-      that walks before the camera (+5.4 ms of 25 ms), over #379's 1.5: maps 0 and 1
-      hold it and are drawn every frame. Ideas, none tried: a small map of the moving
-      casters over kept static maps; a cheaper far map for them.
+    - Cascades' cost (ADR 0135, Measured): with the still layers, walking, a character and
+      12 walkers meet #379's 1.5; a moving sun 1.9, swaying bushes 2.0 to 2.4 and a big mover
+      or crowd 1.5 to 2.0 do not.
+    - A layer's copy or its still casters drawn: choose by their measured costs (a truck's
+      cascade 0: 1.56 ms copying most of a tile, 1.24 drawing its casters).
     - With one map, light leaks along creases (an eave against a wall): the offset and
       bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
       picture's top row and left column unshadowed.
@@ -441,6 +442,18 @@ shipping a 3D game first**, then by cost:
   holding it.
 
 ---
+
+## Done — static merging and proxies (2027-01-01, branch `env/merge`, GitHub #378, part of #381, ADR 0134)
+
+`static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
+building from its distance with one mesh of what can be seen of it.
+
+Follow-ups: the street (#361) marked `static` and `proxy`, with its times in Azahar; N64 cells that
+split a cluster near the camera (the bake cannot know the near plane); textured meshes on the 3DS's
+GPU path (every draw of the street is textured, so it all runs on the CPU);
+the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
+a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
+budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 
 ## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
 

@@ -21906,7 +21906,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::NONE,
+        lod: Lods::Auto(&[(LodLevel { distance: 220.49892, model: None, impostor: None }, 11.787561)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -38754,6 +38754,48 @@ pub static NODES: &[SceneNode] = &[
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         mask: None,
     },
+    SceneNode {
+        name: "gen/proxy-fc86cc94",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, -58.0], [0.0, 1.0, 0.0, 7.825], [0.0, 0.0, 1.0, 66.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::Auto(&[(LodLevel { distance: 220.49892, model: Some(ModelId(0x2e9790a1)) /* scenes/old-street/gen/proxy-fc86cc94 */, impostor: None }, 11.787561)]),
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
 ];
 
 // Typed game data of the nodes (`props`): one entry per block, in order, with
@@ -38810,7 +38852,7 @@ pub static PROPS_BYTES: [u8; 614] = [
     0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73,
 ];
 pub static PROPS: PropsSection<'static> =
-    PropsSection::new(&PROPS_BYTES).for_nodes(919);
+    PropsSection::new(&PROPS_BYTES).for_nodes(920);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
 pub static SURFACE_SETS: [u8; 1248] = [

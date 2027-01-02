@@ -586,6 +586,16 @@ both orders (4 or 6 rounds, the median of the paired differences; GPU clock 1.0 
   walls took it from 284 to 291 and changed about 5 pixels of the picture. The foundations,
   58 of them, were not painted.
 
+### The house on the hill has a proxy (#361)
+
+`house-g` has `proxy: Auto` on the PC and the Web; the consoles' exports are the same bytes
+as before. The bake takes the proxy from 232 m (27 triangles for 64, one draw
+for 4), past anything the six cameras or the walk reach, so no number above moves.
+A nearer `At(60)` would save 3 draws, but none of the six cameras sees that house, and from
+65 m the proxy is a flat box: a proxy's colors are per vertex, and the timbers and windows
+are the texture's. An authored proxy model (`proxy: Model`) is what would be needed to
+bring it closer.
+
 ### Draws
 
 286 at `street` of the 300 asked (`inside` 361: the room and the street through its door) before the

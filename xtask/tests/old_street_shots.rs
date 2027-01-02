@@ -318,6 +318,26 @@ impl Street {
     }
 }
 
+/// A picture at half its size, each pixel the mean of four. Relief, grain and
+/// thin grass move single pixels from one driver to the next, which is no
+/// change of the street: of a picture drawn at the golden's own size that was
+/// up to 2.1 of 255 on average.
+fn halved((w, h, rgba): (u32, u32, Vec<u8>)) -> (u32, u32, Vec<u8>) {
+    let (out_w, out_h) = (w / 2, h / 2);
+    let at = |x: u32, y: u32, c: u32| u32::from(rgba[((y * w + x) * 4 + c) as usize]);
+    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (x, y) = (x * 2, y * 2);
+            out.extend((0..4).map(|c| {
+                let sum = at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c);
+                ((sum + 2) / 4) as u8
+            }));
+        }
+    }
+    (out_w, out_h, out)
+}
+
 /// The swing of an open leaf in its own frame: the PC's has its origin at the
 /// hinge, the consoles' at the doorway's middle.
 fn swing(model: ModelId) -> Mat34 {
@@ -414,7 +434,8 @@ fn pictures() {
 
 /// The street as it was the last time somebody looked: the PC's close
 /// cameras, and the street itself as the consoles' looks draw it (the PC
-/// renderer's, not ares or Azahar frames). Not the bird's eye: its
+/// renderer's, not ares or Azahar frames). The PC's are drawn at twice the
+/// golden's size ([`halved`]). Not the bird's eye: its
 /// cut-out leaves are a pixel or two wide, and a software adapter draws them
 /// past the drivers' tolerance (mean 1.22 of 1).
 #[test]
@@ -423,7 +444,7 @@ fn the_street_matches_its_goldens() {
     let goldens = Goldens::new(root(), "pc");
     let mut failures = Vec::new();
     for look in &LOOKS {
-        let Some(mut street) = Street::open(look, Some((320, 180))) else {
+        let Some(mut street) = Street::open(look, Some((640, 360))) else {
             return;
         };
         let (cameras, most_draws) = match look.target {
@@ -432,6 +453,10 @@ fn the_street_matches_its_goldens() {
         };
         for camera in cameras {
             let picture = street.picture(camera);
+            let picture = match look.target {
+                Target::Pc => halved(picture),
+                _ => picture,
+            };
             // The budget of issue #361, for the view of the whole street.
             let draws = street.draws();
             assert!(

@@ -205,6 +205,19 @@ not in the repo. Rebuild them from the job definitions when needed.
   (`palette.rs::whole_warm_up`). Not known: what runs out (4,000 tiny
   pipelines, or 1,900 of 400 operations, are all taken), and whether a physical Mac has such a
   ceiling.
+- **"The hosted runner lost communication with the server"** and a log that does not exist (2027-01-02) was
+  memory: a Linux runner has 16 GB, and lavapipe keeps some 14 MB of a pipeline. One test that held a whole
+  warm-up (`palette.rs::every_surface_and_palette_variant_builds`) took over 19 GB; in parts the binary peaks at
+  7.9. Measure a test that builds many pipelines with `VK_DRIVER_FILES=<lvp_icd…json> /usr/bin/time -v <binary>`.
+- **"The job was not acquired by Runner of type hosted"** is no failure of the code: there was no machine, and
+  `gh pr checks` prints it as `fail`. `gh pr checks --json bucket` says `cancel`.
+- **`Tests (Linux — TRINO_PC_TNL=cpu)`** runs the renderer's tests with the GPU path off. A test of something
+  only that path does (the order of opaque draws, a march cut, a mesh let go) calls `r.set_hw_tnl(true)`.
+- **`… has overflowed its stack` in `Package (windows-2025)`** and nowhere else: a game's main thread has 1 MB
+  there. Repeat it here with `(ulimit -s 1024; TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=30 target/release/trino-pc)`.
+- **The old street's goldens fail on this machine's lavapipe and pass on the runner's**: Mesa 26.3 filters the
+  textures sharper than Ubuntu's 25.2 (mean 3.9 against the limit of 1.5). A runner image with a newer Mesa will
+  need a look at `old_street_shots`.
 - **Flaky tests:** look for tests that mutate the cwd or the environment, running
   in parallel (`engine-feature` › Tests).
 - **A test binary that exits with an odd code on Windows** (`exit code: 2173`, no

@@ -904,6 +904,7 @@ type ManifestKept = ((u64, u64), Option<std::sync::Arc<pipeline::Manifest>>);
 /// any more, or the line has no place in the scene.
 fn named_by(
     scene: &trino_scene::Scene,
+    lib: &trino_scene::Library,
     f: &crate::tools::brush::PaintedFile,
 ) -> Result<(Vec<usize>, Option<trino_scene::Entity>), String> {
     let gone = || format!("`{}` is not in the scene (renamed or deleted?)", f.item);
@@ -914,7 +915,7 @@ fn named_by(
     let mut entity = scene.get(&owner).ok_or_else(gone)?.clone();
     match f.kind {
         crate::tools::brush::PaintKind::Mask => {
-            entity.set_paint(&f.owner_name, &f.item, &f.path)?
+            entity.set_paint(&f.owner_name, &f.item, &f.path, lib)?
         }
         crate::tools::brush::PaintKind::Plants => match &mut entity.foliage {
             Some(foliage) => foliage.paint = Some(f.path.clone()),
@@ -2625,7 +2626,7 @@ impl App {
                 refused = true;
                 continue;
             }
-            let (owner, named) = match named_by(&self.doc.scene, &f) {
+            let (owner, named) = match named_by(&self.doc.scene, &self.lib, &f) {
                 Ok(found) => found,
                 Err(e) => {
                     self.log.toast(Level::Error, e);
@@ -2694,7 +2695,7 @@ impl App {
             }
             // (From the scene with the names given so far: parts of one
             // instance are named on one entity.)
-            let (owner, entity) = match named_by(&self.open_doc(path)?.scene, &f) {
+            let (owner, entity) = match named_by(&self.doc_at(path)?.scene, &self.lib, &f) {
                 Ok(found) => found,
                 Err(e) => {
                     failed.get_or_insert(format!(
@@ -2728,6 +2729,14 @@ impl App {
         }
         doc.unwritten = left;
         failed
+    }
+
+    /// The open document at `path`, to read.
+    fn doc_at(&self, path: &Path) -> Option<&Doc> {
+        let others = self.parked.iter().chain(&self.open_docs);
+        std::iter::once(&self.doc)
+            .chain(others)
+            .find(|d| d.path == path)
     }
 
     /// The open document at `path`, in front or not.

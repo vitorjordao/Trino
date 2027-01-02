@@ -41,7 +41,8 @@ const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...] [-
                      [--bake-grading] <scene.ron> <out.rs>\n  \
                      cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] \
                      [--post game|on|off|bloom] [--view <view> [--range <near,far>] \
-                     [--probe <x,y>]..] [--size WxH] [--out <file.png>] [--json]\n  \
+                     [--density <px/m>[,<tolerance>]] [--probe <x,y>]..] [--camera <entity>] \
+                     [--time <seconds>] [--size WxH] [--out <file.png>] [--json]\n  \
                      cargo xtask scene budget <scene.ron> \
                      [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json] \
                      [--no-products]\n  \

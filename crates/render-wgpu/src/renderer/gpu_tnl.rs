@@ -746,6 +746,8 @@ struct GpuDraw {
     ctx: u32,
     joints: u32,
     texture: Option<TexKey>,
+    /// A painted instance's surface stream ([`GpuTnl::paint_stream`]).
+    paint: u32,
     double_sided: bool,
     lit: bool,
     toon: bool,
@@ -777,6 +779,7 @@ impl GpuDraw {
             && self.ctx == o.ctx
             && self.joints == o.joints
             && self.texture == o.texture
+            && self.paint == o.paint
             && self.double_sided == o.double_sided
             && self.lit == o.lit
             && self.toon == o.toon
@@ -794,6 +797,9 @@ impl GpuDraw {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuBatch {
     model: u64,
+    /// The surface stream a palette draw takes in place of its mesh's
+    /// (0: the mesh's).
+    paint: u32,
     ctx: u32,
     joints: u32,
     pub texture: Option<TexKey>,
@@ -826,6 +832,9 @@ pub struct DrawKey<'a> {
     pub mesh: &'a Mesh<'a>,
     pub params: &'a ModelParams,
     pub texture: Option<TexKey>,
+    /// A painted instance's surfaces ([`GpuTnl::paint_stream`]), 0 for the
+    /// mesh's own.
+    pub paint: u32,
     /// Shaded per pixel: every instance carries a [`LitDraw`].
     pub lit: bool,
     /// Shaded with a toon ramp (`toon.rs`; `lit` is also true).
@@ -882,6 +891,12 @@ pub struct GpuTnl {
     /// for toon draws of meshes without a `TOON` section (or dynamic meshes);
     /// `None` until first needed.
     default_toon_buf: Option<wgpu::Buffer>,
+    /// Painted instances' surface streams (issue #372), by the number a draw
+    /// names one by, and the number of each mask's stream over a mesh (with
+    /// the mesh's revision).
+    paints: HashMap<u32, wgpu::Buffer>,
+    paint_of: HashMap<(u32, u64), (u64, u32)>,
+    paints_made: u32,
     bg: wgpu::BindGroup,
     /// The frame's contexts (deduplicated against the last one), joint
     /// blocks (0 = identity, for static meshes), instances in draw-call
@@ -1138,6 +1153,9 @@ impl GpuTnl {
             inst_buf,
             rewound: None,
             default_toon_buf: None,
+            paints: HashMap::new(),
+            paint_of: HashMap::new(),
+            paints_made: 0,
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
@@ -1267,7 +1285,7 @@ impl GpuTnl {
             (None, 0)
         };
         let (surf_buf, surf_bytes) = if mesh.has_surf() {
-            let stream = super::palette::surf_vertices(mesh);
+            let stream = super::palette::surf_vertices(mesh, None);
             let bytes: &[u8] = bytemuck::cast_slice(&stream);
             let buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trino-tnl-surf"),
@@ -1566,6 +1584,14 @@ impl GpuTnl {
     /// A model with submeshes keeps one stream per submesh: all of them go.
     pub fn forget_mesh(&mut self, model: u32) {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
+        let paints = &mut self.paints;
+        self.paint_of.retain(|&(_, of), &mut (_, number)| {
+            let stays = (of >> 8) != model as u64;
+            if !stays {
+                paints.remove(&number);
+            }
+            stays
+        });
         self.count_kept();
     }
 
@@ -1579,8 +1605,11 @@ impl GpuTnl {
     /// `sure` says.
     pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
         self.meshes.retain(|k, _| sure((*k >> 8) as u32));
-        // (A run's buffer may be the refused one: it is written again.)
+        // (A run's buffer may be the refused one: it is written again, and
+        // so are the painted instances' streams.)
         self.plants.clear();
+        self.paints.clear();
+        self.paint_of.clear();
         self.count_kept();
     }
 
@@ -1589,11 +1618,12 @@ impl GpuTnl {
         self.meshes.contains_key(&key)
     }
 
-    /// Resident vertex and index bytes (every uploaded mesh), and the kept
-    /// plants' instances.
+    /// Resident vertex and index bytes (every uploaded mesh), the kept
+    /// plants' instances and the painted instances' surface streams.
     pub fn resident_bytes(&self) -> u64 {
         let meshes: u64 = self.meshes.values().map(|m| m.bytes).sum();
-        meshes + self.plants.values().map(|p| p.buf.size()).sum::<u64>()
+        let paints: u64 = self.paints.values().map(wgpu::Buffer::size).sum();
+        meshes + paints + self.plants.values().map(|p| p.buf.size()).sum::<u64>()
     }
 
     /// [`shares_vertices`], but under a view that tells a triangle's corners
@@ -1660,6 +1690,7 @@ impl GpuTnl {
             ctx: self.ctxs.len() as u32 - 1,
             joints,
             texture: key.texture,
+            paint: key.paint,
             double_sided: key.params.double_sided,
             lit: key.lit,
             toon: key.toon,
@@ -1739,6 +1770,70 @@ impl GpuTnl {
                 Some(z) => d.depth = z,
                 None => d.dropped = true,
             }
+        }
+    }
+
+    /// Whether [`paint_stream`](Self::paint_stream) of the same would make
+    /// nothing.
+    pub(super) fn has_paint(&self, (mask, model, rev): (u32, u64, u64)) -> bool {
+        (self.paint_of.get(&(mask, model))).is_some_and(|&(made, _)| made == rev)
+    }
+
+    /// The stream of `mesh` painted by mask `mask` (`surf`, per vertex of the
+    /// mesh): made once for the mesh's revision, and named by the number a
+    /// [`DrawKey`] takes.
+    pub(super) fn paint_stream(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (mask, model, rev): (u32, u64, u64),
+        mesh: &Mesh<'_>,
+        surf: &[[u8; 4]],
+    ) -> u32 {
+        if let Some(&(made, number)) = self.paint_of.get(&(mask, model)) {
+            if made == rev {
+                return number;
+            }
+            self.paints.remove(&number);
+        }
+        let stream = super::palette::surf_vertices(mesh, Some(surf));
+        let bytes: &[u8] = bytemuck::cast_slice(&stream);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-tnl-paint"),
+            size: bytes.len().max(4) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, bytes);
+        self.buffers_created += 1;
+        self.paints_made += 1;
+        let number = self.paints_made;
+        self.paints.insert(number, buf);
+        self.paint_of.insert((mask, model), (rev, number));
+        number
+    }
+
+    /// Let go of the streams of mask `mask` (replaced or removed).
+    pub(super) fn forget_paint(&mut self, mask: u32) {
+        let paints = &mut self.paints;
+        self.paint_of.retain(|&(of, _), &mut (_, number)| {
+            if of == mask {
+                paints.remove(&number);
+            }
+            of != mask
+        });
+    }
+
+    /// What the surface stream of a painted instance of `mesh` takes.
+    pub(super) fn paint_bytes(mesh: &Mesh<'_>) -> u32 {
+        (mesh.index_count / 3 * 3 * std::mem::size_of::<super::palette::SurfVertex>()) as u32
+    }
+
+    /// The surfaces a palette draw of `mesh` reads.
+    fn surf_stream<'a>(&'a self, paint: u32, mesh: &'a GpuMesh) -> Option<&'a wgpu::Buffer> {
+        match paint {
+            0 => mesh.surf_buf.as_ref(),
+            p => self.paints.get(&p),
         }
     }
 
@@ -1998,6 +2093,7 @@ impl GpuTnl {
             for &f in faces {
                 self.batches.push(GpuBatch {
                     model: head.model,
+                    paint: head.paint,
                     ctx: head.ctx,
                     joints: head.joints,
                     texture: head.texture,
@@ -2254,7 +2350,7 @@ impl GpuTnl {
                 };
                 if t.palette != 0 {
                     // (A palette is only ever named by a mesh with a stream.)
-                    let Some(surf) = &mesh.surf_buf else {
+                    let Some(surf) = self.surf_stream(b.paint, mesh) else {
                         continue;
                     };
                     pass.set_vertex_buffer(2, surf.slice(..));
@@ -2268,7 +2364,7 @@ impl GpuTnl {
                 let pipes = match b.texture {
                     Some(t) if t.has_maps() => {
                         if t.palette != 0 {
-                            let Some(surf) = &mesh.surf_buf else {
+                            let Some(surf) = self.surf_stream(b.paint, mesh) else {
                                 continue;
                             };
                             pass.set_vertex_buffer(2, surf.slice(..));
@@ -2376,7 +2472,7 @@ impl GpuTnl {
         if let Some(mesh) = self.meshes.get(&b.model) {
             if b.texture.is_some_and(|t| t.palette != 0) {
                 // (A palette is only ever named by a mesh with a stream.)
-                let Some(surf) = &mesh.surf_buf else {
+                let Some(surf) = self.surf_stream(b.paint, mesh) else {
                     return;
                 };
                 pass.set_vertex_buffer(3, surf.slice(..));

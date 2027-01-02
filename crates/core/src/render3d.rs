@@ -3554,8 +3554,16 @@ pub fn rsp_hull_inside(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34) -> bool {
 pub fn rsp_hull_check(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34) -> Result<(), RspReject> {
     let band = RSP_BAND / GUARD;
     let (lx, ly) = (ctx.lim_x * band, ctx.lim_y * band);
-    for p in mesh.positions {
-        let v = mv.transform_point(vec3_of(p));
+    // A submesh's draw holds its own vertices only: the others don't count.
+    let by_index = !mesh.submeshes.is_empty();
+    let n = if by_index {
+        mesh.index_count
+    } else {
+        mesh.positions.len()
+    };
+    for i in 0..n {
+        let at = if by_index { mesh.index(i) as usize } else { i };
+        let v = mv.transform_point(mesh.position(at));
         let (ax, ay) = (
             if v.x < 0.0 { -v.x } else { v.x },
             if v.y < 0.0 { -v.y } else { v.y },

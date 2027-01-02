@@ -7,6 +7,7 @@ use std::collections::hash_map::Entry;
 
 use trino_core::Color;
 use trino_core::dynamic_mesh::{DynVertex, DynamicMesh};
+use trino_core::paint::wet_scale;
 use trino_core::palette::{MAX_PALETTE_TRIS, MAX_TINTS, PaletteId, SurfacePalette};
 use trino_core::render3d::Mesh;
 
@@ -365,7 +366,8 @@ pub struct SurfVertex {
     /// The triangle's three surfaces and which corner this is:
     /// `e0 | e1 << 4 | e2 << 8 | corner << 12`.
     pub surfaces: u32,
-    /// `dirt | occlusion << 8`.
+    /// `dirt | occlusion << 8 | darker << 16`: `darker`, out of 255, is what
+    /// a painted instance's wet takes off the vertex color (0 on a mesh).
     pub masks: u32,
 }
 
@@ -376,10 +378,17 @@ fn surf_of(mesh: &Mesh, i: usize) -> [u8; 4] {
     mesh.surf(i).unwrap_or([0, 0, 255, 0])
 }
 
+/// The surfaces a draw of `mesh` takes: a painted instance's (`painted`, a
+/// mask over it, issue #372), else the mesh's.
+fn surfaces<'a>(mesh: &'a Mesh, painted: Option<&'a [[u8; 4]]>) -> impl Fn(usize) -> [u8; 4] {
+    let painted = painted.filter(|p| p.len() == mesh.vertex_count);
+    move |i| painted.map_or_else(|| surf_of(mesh, i), |p| p[i])
+}
+
 /// The three surfaces of triangle `t` and its vertices.
-fn triangle(mesh: &Mesh, t: usize) -> ([usize; 3], u32) {
+fn triangle(mesh: &Mesh, surf: &impl Fn(usize) -> [u8; 4], t: usize) -> ([usize; 3], u32) {
     let at = [0, 1, 2].map(|k| mesh.index(t * 3 + k) as usize);
-    let e = at.map(|i| u32::from(surf_of(mesh, i)[0] & 15));
+    let e = at.map(|i| u32::from(surf(i)[0] & 15));
     // Mostly on the strip of `relief_edges`, whose triangles are the relief:
     // the parallax leaves it alone. A triangle's yes or no (bit 14): a
     // palette draw's weights have no room for the share at each vertex.
@@ -393,17 +402,20 @@ fn triangle(mesh: &Mesh, t: usize) -> ([usize; 3], u32) {
 }
 
 /// The stream of `mesh`, one entry per corner in `gpu_tnl::mesh_vertices`'
-/// order.
-pub(super) fn surf_vertices(mesh: &Mesh) -> Vec<SurfVertex> {
+/// order: its own surfaces, or a painted instance's, with the wet that one
+/// adds.
+pub(super) fn surf_vertices(mesh: &Mesh, painted: Option<&[[u8; 4]]>) -> Vec<SurfVertex> {
+    let surf = surfaces(mesh, painted);
     let tris = mesh.index_count / 3;
     let mut out = Vec::with_capacity(tris * 3);
     for t in 0..tris {
-        let (at, surfaces) = triangle(mesh, t);
+        let (at, three) = triangle(mesh, &surf, t);
         for (k, &i) in at.iter().enumerate() {
-            let [_, dirt, occlusion, _] = surf_of(mesh, i);
+            let [_, dirt, occlusion, wet] = surf(i);
+            let darker = 255 - wet_scale(surf_of(mesh, i)[3], wet);
             out.push(SurfVertex {
-                surfaces: surfaces | (k as u32) << 12,
-                masks: u32::from(dirt) | u32::from(occlusion) << 8,
+                surfaces: three | (k as u32) << 12,
+                masks: u32::from(dirt) | u32::from(occlusion) << 8 | u32::from(darker) << 16,
             });
         }
     }
@@ -423,9 +435,11 @@ pub(super) struct Corners {
     pub entries: Vec<[u8; 4]>,
 }
 
-/// Fill `out` from `mesh` (posed and placed already). `false`, and `out` as
-/// it was, for a mesh past [`MAX_PALETTE_TRIS`].
-pub(super) fn corners(mesh: &Mesh, out: &mut Corners) -> bool {
+/// Fill `out` from `mesh` (posed and placed already), with its surfaces or a
+/// painted instance's. `false`, and `out` as it was, for a mesh past
+/// [`MAX_PALETTE_TRIS`].
+pub(super) fn corners(mesh: &Mesh, painted: Option<&[[u8; 4]]>, out: &mut Corners) -> bool {
+    let surf = surfaces(mesh, painted);
     let tris = mesh.index_count / 3;
     if tris == 0 || tris > MAX_PALETTE_TRIS {
         return false;
@@ -434,7 +448,7 @@ pub(super) fn corners(mesh: &Mesh, out: &mut Corners) -> bool {
     out.weights.clear();
     out.entries.clear();
     for t in 0..tris {
-        let (at, surfaces) = triangle(mesh, t);
+        let (at, three) = triangle(mesh, &surf, t);
         for (k, &i) in at.iter().enumerate() {
             let color = mesh.color(i);
             vertices.push(DynVertex {
@@ -443,14 +457,14 @@ pub(super) fn corners(mesh: &Mesh, out: &mut Corners) -> bool {
                 color,
                 uv: mesh.uv(i),
             });
-            let [_, dirt, occlusion, _] = surf_of(mesh, i);
+            let [_, dirt, occlusion, _] = surf(i);
             out.weights.push([
                 if k == 0 { 255 } else { 0 },
                 if k == 1 { 255 } else { 0 },
                 dirt,
                 color.a,
             ]);
-            let [pair, last, ..] = surfaces.to_le_bytes();
+            let [pair, last, ..] = three.to_le_bytes();
             out.entries.push([occlusion, pair, last, color.a]);
         }
     }

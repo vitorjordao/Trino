@@ -31,8 +31,8 @@ pub mod world;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use trino_core::props::NO_NODE;
@@ -56,8 +56,9 @@ pub use world::{Placed, World, place};
 /// 3: a stored node has its surface (issue #373);
 /// 4: merged clusters and proxies (issue #378);
 /// 5: painted instances have masks (issue #372);
-/// 6: all of them: a merge leaves alone what an earlier stage edits.
-pub const PRODUCTS_VERSION: u32 = 6;
+/// 6: all of them: a merge leaves alone what an earlier stage edits;
+/// 7: a palette model's paint starts from its surfaces.
+pub const PRODUCTS_VERSION: u32 = 7;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -74,6 +75,42 @@ pub trait MeshSource: Sync {
     /// A side file by project path: `paint/...tpnt`, `assets/foliage/...`,
     /// `kits/...`. `None`: there is none.
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>>;
+    /// The project's `assets/` folder, for a stage that makes a model again
+    /// (a painted copy of a console's palette model). `None`: these meshes
+    /// have no project.
+    fn assets(&self) -> Option<PathBuf> {
+        None
+    }
+    /// What the painted masks keep of this source between runs. `None`: each
+    /// run reads it again.
+    fn kept(&self) -> Option<&Kept> {
+        None
+    }
+}
+
+/// The palettes read and the consoles' meshes with their surfaces kept, which
+/// painted copies are folded from: as fresh as the source that holds them.
+#[derive(Default)]
+pub struct Kept {
+    pub(crate) palettes: crate::palette::PaletteMemo,
+    surfaces: Mutex<BTreeMap<String, Arc<crate::model::MeshData>>>,
+}
+
+impl Kept {
+    /// The mesh of the model `name`, `made` the first time it is asked for.
+    pub(crate) fn surfaces(
+        &self,
+        name: &str,
+        made: impl FnOnce() -> Result<crate::model::MeshData, String>,
+    ) -> Result<Arc<crate::model::MeshData>, String> {
+        let mut held = self.surfaces.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mesh) = held.get(name) {
+            return Ok(mesh.clone());
+        }
+        let mesh = Arc::new(made()?);
+        held.insert(name.to_string(), mesh.clone());
+        Ok(mesh)
+    }
 }
 
 /// A model of [`DirMeshes`]: its file, read and hashed once.
@@ -145,6 +182,10 @@ impl MeshSource for DirMeshes {
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
         std::fs::read(self.project.join(path)).ok().map(Cow::Owned)
     }
+
+    fn assets(&self) -> Option<PathBuf> {
+        Some(self.project.join("assets"))
+    }
 }
 
 /// Meshes already in memory, by logical path (`models/<name>`): owned, or
@@ -167,6 +208,10 @@ where
 
     fn side(&self, path: &str) -> Option<Cow<'_, [u8]>> {
         std::fs::read(self.project.join(path)).ok().map(Cow::Owned)
+    }
+
+    fn assets(&self) -> Option<PathBuf> {
+        Some(self.project.join("assets"))
     }
 }
 

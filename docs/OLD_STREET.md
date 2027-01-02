@@ -6,9 +6,12 @@ cobbles, a room behind a door. It is the yardstick of the environment art work (
 as each feature lands, and this page keeps the pictures, the numbers and what hurt. The rules the
 scene keeps are in [ADR 0118](adr/0118-old-street.md).
 
-**This is the baseline:** the engine of 2027-01-01, before any feature of the epic. One color
-texture per material, vertex colors, no normal maps, no decals, no levels of detail, nothing
-merged.
+**The baseline** is the engine of 2027-01-01, before any feature of the epic: one color texture
+per material, vertex colors, no normal maps, no decals, no levels of detail. Its pictures are kept,
+smaller, in `docs/media/old-street/baseline/`, and its numbers as the first column of every table.
+Since then the street took surface maps (#365), levels of detail (#376), a trim sheet (#369),
+kit parts and runs (#370), house A's doorway (#377), projected decals (#373), broken edges on
+house A's two front corners (#368) and a cheaper light: cascades, AO Low, a 1024 sun map.
 
 ## See it
 
@@ -99,11 +102,14 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
 
 ### PC, 1280×720, High
 
-| | |
-|---|---|
-| ![street](media/old-street/pc_street.jpg) `street` | ![wall](media/old-street/pc_wall.jpg) `wall` |
-| ![roof](media/old-street/pc_roof.jpg) `roof` | ![threshold](media/old-street/pc_threshold.jpg) `threshold` |
-| ![inside](media/old-street/pc_inside.jpg) `inside` | ![birdseye](media/old-street/pc_birdseye.jpg) `birdseye` |
+| Camera | Baseline | Now |
+|---|---|---|
+| `street` | ![baseline](media/old-street/baseline/pc_street.jpg) | ![street](media/old-street/pc_street.jpg) |
+| `wall` | ![baseline](media/old-street/baseline/pc_wall.jpg) | ![wall](media/old-street/pc_wall.jpg) |
+| `roof` | ![baseline](media/old-street/baseline/pc_roof.jpg) | ![roof](media/old-street/pc_roof.jpg) |
+| `threshold` | ![baseline](media/old-street/baseline/pc_threshold.jpg) | ![threshold](media/old-street/pc_threshold.jpg) |
+| `inside` | ![baseline](media/old-street/baseline/pc_inside.jpg) | ![inside](media/old-street/pc_inside.jpg) |
+| `birdseye` | ![baseline](media/old-street/baseline/pc_birdseye.jpg) | ![birdseye](media/old-street/pc_birdseye.jpg) |
 
 ### The 3DS look (top) and the N64 look (bottom)
 
@@ -111,6 +117,8 @@ The PC renderer's console profiles, not ares or Azahar frames. Two rows each: `s
 `birdseye`; `threshold`, `inside`, `wall`.
 
 ![consoles](media/old-street/consoles.jpg)
+
+The baseline's: ![baseline](media/old-street/baseline/consoles.jpg)
 
 On the consoles too, house A's doorway is an opening: their light copy of the house is cut round
 it, with a leaf model that wears the painted door and a light room behind (next section).
@@ -208,19 +216,19 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 
 ### Against the budgets of #361
 
-| | Budget | Measured at the start | | Now, High at 1080p (below) |
-|---|---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 |
-| PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) |
-| PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met |
-| PC largest texture | 1024² | 1024² | met | 1024², met |
-| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
-| 3DS frame | 33 ms | not measured | open: no host, no emulator here | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
-| 3DS draws | 60 | 47 | met | 45, met |
-| 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | the walk in ares: 280 ms mean, 346 p95: **missed** by 230 ms (below) |
-| N64 draws | 60 | 47 | met | 45, met |
-| N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged |
+| | Budget | Measured at the start | | Before wave A | After wave A |
+|---|---|---|---|---|---|
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | GPU 20.2 ms at `street`, 18.7 `wall`, 22.2 `threshold`, 15.8 `inside`; CPU 7.5 to 10.5. **Over at three views**: the scene pass is fill (4x MSAA, `threshold` shades a pixel about 3 times) |
+| PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377) |
+| PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
+| PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
+| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | not measured | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
+| 3DS frame | 33 ms | not measured | open: no host, no emulator here | not measured | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
+| 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
+| 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.7 ms mean, 65.1 p95: **missed** by 3.7 ms (below) |
+| N64 draws | 60 | 47 | met | 45, met | 45 on the PC's N64 look, met |
+| N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged | unchanged |
 
 ### The walk, timed on each target (2027-01-02)
 
@@ -232,8 +240,8 @@ on a 1920×1080 canvas.
 
 | Target | Budget | Frame, mean | p95 | |
 |---|---|---|---|---|
-| N64 with the Pak (ares), frames 61 on | 50 ms | 280 ms | 346 ms | **missed** |
-| N64 without | — (holds, does not draw in time) | 277 ms | 346 ms | |
+| N64 with the Pak (ares), frames 61 on | 50 ms | 53.7 ms | 65.1 ms | **missed** by 3.7 ms |
+| N64 without | — | 53.9 ms | 65.3 ms | |
 | 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 27.5 ms | 33.9 ms | **missed** at p95 |
 | 3DS, the presented frame | 33 ms | 34.7 ms | 50.1 ms | **missed** |
 | WebGL2, Medium | 16.6 ms | 12.8 ms | 17.3 ms | mean met, **p95 missed** by 0.7 ms |
@@ -241,25 +249,54 @@ on a 1920×1080 canvas.
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
-- **N64.** The CPU takes the frame: submitting triangles 127 ms, T&L 88 ms, sorting 30 ms, the game 5 ms. The
-  RSP's commands take 1.8 ms (`--prof rsp`, 9.5 commands and 106 triangles a frame). Of 52 draws a frame (means
-  from frame 61), 9 run on the RSP, 15 are culled whole and about 27 go through the CPU: 12 for a textured edge
-  deeper than 3 world units (`Textured`: the street's stretches 2 to 4, the houses, the room), 7 crossing the
-  clip band (`ClipBand`) and 6.5 the near plane (`NearPlane`: the stretches, the houses, the door, the far
-  houses), and 1.7 a mesh with more than 32 texture repeats (`TexturedMesh`: `street_low_5`). Without the Pak it
-  is the same.
-- **N64, the levers.** The 3 units are absolute, so a world drawn at 1/4 (one constant in the walk's N64 host:
-  camera, body, fog, shadows and the street's root matrix) takes the `Textured` draws to the RSP: 94 ms mean,
-  106 p95, 19 RSP draws a frame, and the picture within 1/255 of today's on average (at most 0.7% of the pixels
-  past 16/255, five frames). The CPU keeps 7 draws a frame on `ClipBand` and 7 on `NearPlane` (geometry near the
-  camera the RSP can't clip, BACKLOG P0 #1 (b)), 3 of the houses' and the room's `plain` material (it has
-  texture coordinates and no texture, so the RSP path has nothing to load) and the 1.7 of `street_low_5`.
-  Cutting the meshes in tiles does not get there: 3 m edges in 9 m tiles made 196 draws a frame, 329 ms alone
-  and 188 with the scale; coarser tiles on the ground stretches alone (12 m edges in 9 m cells, 111 draws) with
-  the scale take 111 ms, slower than the scale alone. No content change tried gets under 50 ms.
+- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.7, the same recording and hash
+  (frames 61 on, with the Pak; the Pak makes no difference):
+
+  | Step | Mean | p95 |
+  |---|---|---|
+  | as first measured | 280 ms | 346 ms |
+  | the world drawn at 1/4 (`DRAW_SCALE`, `src/scale.rs`): textured edges under 3 units, so the RSP takes them | 85.8 | 97.7 |
+  | materials without a texture wear a white one; UVs under 32 repeats; the far land from 128 to 32 triangles | 69.6 | 84.2 |
+  | a submesh's RSP band check reads its own vertices (engine) | 67.9 | 81.0 |
+  | the far land a flat band on the N64, the house sides no camera sees left out, one ground column less | 54.2 | 65.8 |
+  | the RSP's draws ordered by texture (engine): 21.6 to 10.7 uploads a frame | 53.2 | 65.0 |
+  | as committed (another code layout: under 1 ms is not a difference) | 53.7 | 65.1 |
+
+  What the CPU drew at 1/4, before and after the content changes (means a frame from frame 61, an
+  instrumented build, so the times run high):
+
+  | Why not on the RSP | Draws | Triangles in | ms | | Draws | Triangles in | ms |
+  |---|---|---|---|---|---|---|---|
+  | near plane (`NearPlane`) | 6.7 | 296 | 18.7 | | 5.3 | 132 | 6.7 |
+  | clip band (`ClipBand`) | 7.1 | 194 | 12.0 | | 7.1 | 176 | 11.3 |
+  | material without a texture | 2.9 | 132 | 7.5 | | 0 | 0 | 0 |
+  | UVs past 32 repeats (`street_low_5`) | 1.7 | 41 | 1.2 | | 0 | 0 | 0 |
+  | off screen (culled whole) | 10.2 | 0 | 0.5 | | 10.8 | 0 | 0.6 |
+  | sorting and submitting the CPU's triangles | | 443 sorted | 3.5 + 17.4 | | | 104 | 0.9 + 5.1 |
+
+  The far land alone was one `NearPlane` draw of 10.7 ms, split for fog into 260 triangles that were most of
+  the submitting. Now the most expensive are house A's four materials across the clip band (2.3 draws, 3.9 ms) and the street's
+  stretches near the camera (`street_low_1` and `_2`, about 5.5 ms).
+
+  Where the 53.7 ms go (a timed build, 57 ms a frame): the simulation 4.5 (p95 of the whole update 11), the
+  streaming and the camera 0.9, the wait for a buffer and the far band 3.5, the street's 49 nodes 36.5, the
+  body 1.4, the flush and present 11 (sorting 0.8, submitting 7, the frame's end 1.4). The RSP draws 23
+  commands a frame and rebuilds nearly all: a textured command is reused from the memo only if it did not
+  move.
+
+  ![the walk on the N64, frames 120, 300, 500, 700 and 880: before the content changes (top) and after](media/old-street/n64_walk.jpg)
+
+  The top row is the walk at 1/4 before the content changes, the bottom one after them (ares frames; at
+  most 1.9% of the pixels differ past 16/255). Cutting the meshes in tiles does not help: 3 m edges in 9 m
+  tiles made 196 draws and 188 ms at 1/4. A camera snapped to a grid left the memo as it was. Not done:
+  BACKLOG. There is no N64 golden frame of the walk; CI replays its hashes.
+- **The base N64** draws the walk as fast. At its peak 1.0 MB of the 2.72 MB heap is free (boot assets 475 KB,
+  the stack 44 KB of 64). The content, the band and the two engine changes add about 1 KB of image.
 - **3DS.** All 47 draws a frame (at most 49) go through the CPU T&L (`textured mesh`, and the skinned
   robot), 3,100 triangles a frame; the GPU takes 1.4 ms. The frame waits for the screen, so a CPU frame past
-  33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes.
+  33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes. The 3DS
+  figures were taken before the N64 work's content changes, which its light models share (the far land's 32
+  triangles, the white material, the house sides left out, one ground column less).
 - **Web.** The frame callback takes 12.2 ms of the 12.8 on WebGL2, part of it waiting on the GPU (8.7 ms
   when each frame starts with an idle GPU). Waiting for the GPU after every frame (CPU, then GPU, with no
   overlap) a WebGL2 Medium frame is 25.8 ms mean, 34.4 p95: the worst case, not what a player sees.
@@ -273,11 +310,11 @@ What the file costs:
 | In the repository | 12.5 MB (11.9 MiB): texture sets 9.2, models 2.7, the consoles' small textures 0.4, prefabs and scene 0.2; besides, 1.0 MB of goldens and 2.1 MB of pictures |
 | On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains. In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
 | On the 3DS | 8 textures at most 256² (the 4 no console model wears are 8²), 1.1 MB with the models in RAM |
-| On the N64 | the same 8 in CI4 at 64², 106 KB with the models in RAM |
+| On the N64 | the same 8 in CI4 at 64² and a white 4², 106 KB with the models in RAM |
 
 The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
-(`assets report --platform n64 --tier base`). It does not draw it in time, with or without the
-Expansion Pak: see below.
+(`assets report --platform n64 --tier base`). The walk draws at about 54 ms a frame, with or without the
+Expansion Pak: see above.
 
 ## What each step cost
 
@@ -355,6 +392,26 @@ What the table says:
 - Roofs have no levels: their triangles are the tiles' edges against the sky, which is what a roof
   shows from the street.
 
+### Draw order, and the street on 2027-01-02 (#381)
+
+The far ring, the sky and the ground each hold the camera inside their bounds, so they were
+drawn among the nearest and painted over (ADR 0090 §6). `order: 1` on their materials draws them
+after what covers them. GPU ms at High 1920x1080 on the Radeon integrated GPU (`trun --bench`,
+variants alternated, medians of 12 rounds), on the street as it stood at 1074fc2a (weathering
+marks, planting, AO Low, a 1024 sun map in three cascades; 286 / 205 / 145 / 361 draws):
+
+| GPU ms | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| without the order | 20.6 | 19.3 | 23.3 | 16.3 |
+| with it | 20.7 | 19.1 | 17.9 | 16.3 |
+| with it and no parallax on house A's stone | 20.2 | 16.7 | 16.5 | 16.5 |
+
+- The order takes 5.4 ms off `threshold` and changes 5, 6, 3 and 0 pixels of the four pictures
+  (two surfaces at one depth).
+- The third line is a separate run, paired against "with it": -0.9, -2.8, -1.6 and +0.1 ms. The
+  parallax now costs more than the next section says. That table's engine linked the march into
+  every surface shader, so it did not show what the march's shader costs the pixels that use it.
+
 ### Parallax on house A's stone (#366)
 
 House A's rubble stone is 5 cm deep (24 steps, faded out from 10 to 16 m), with its own shadow;
@@ -386,6 +443,86 @@ Two choices were then measured against each other, in one session:
 
 The "before" of the first table is the street of "now" above, and it measures 2.1 to 2.4 ms more
 at every camera than it did then: something merged since. Lane `perf` of the epic has it.
+
+## Decals, broken edges and the light: what each one earns
+
+Measured alone on the machine (`trun --bench`), High at 1920x1080 on the same integrated Radeon,
+each content baked apart and the variants alternated in each of 5 rounds; each cell is the median
+of the rounds' medians. "Old light" is the street with AO at its default quality, a 2048 sun map
+and no cascades. Each row after it changes one thing. The corners were at two divisions in this
+run.
+
+| GPU ms | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| old light | 21.3 | 20.0 | 23.1 | 17.4 |
+| old light + 3 cascades | 21.6 | 20.5 | 25.3 | 17.2 |
+| old light + AO Low | 20.9 | 19.2 | 22.3 | 16.5 |
+| old light + 1024 map | 20.8 | 19.5 | 22.7 | 17.1 |
+| **all three** | 20.5 | 19.3 | 23.2 | 16.1 |
+| all three, without the marks | 20.5 | 19.3 | 23.3 | 16.2 |
+| all three, without marks and `static` | 20.4 | 19.3 | 23.2 | 16.3 |
+| all three, without broken edges | 19.8 | 18.2 | 21.1 | 15.4 |
+
+| CPU ms (draw recording) | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| all three | 10.7 | 7.9 | 7.5 | 9.3 |
+| all three, without the marks | 8.3 | 6.4 | 6.0 | 8.3 |
+
+- **AO Low** takes 0.4 to 0.9 ms off every view. The pictures are the same at the size they are
+  looked at.
+- **The 1024 map** takes 0.3 to 0.5 ms; with cascades the near shadows are sharper than with 2048
+  and none.
+- **Three cascades** cost up to 2.2 ms (`threshold`). They stay for the line of sun under house A's
+  shut door, which one map leaks at 60 m ([ADR 0133](adr/0133-house-interiors.md)).
+- **`static` on the pieces earns nothing here**: the draws are the same with and without it (no
+  merged mesh is made of these pieces). It stays for the engine's merge to use later.
+- **The marks** (damp, leaks, moss on the walls) cost no GPU time and 1.0 to 2.4 ms of CPU: their
+  3,032 triangles take the CPU path (`why=texture_alpha`). A GPU path for decals would give it back.
+- **Broken edges** on house A's two front corners cost 0.7 to 2.1 ms at two divisions. In a second
+  session (7 rounds) one division took back 0.5, 0.6, 1.3 and 0.4 ms of that, and at 2 m the two
+  cannot be told apart, so they are at one.
+
+### Broken edges on the corners (#368)
+
+`models/street_corner_stone_worn` is the corner stone with `relief_edges` (5 cm wide, one
+division, the dressed sheet's height, 40 mm; PC and Web). Only house A's two front corners use it,
+the ones a walker passes. At two metres the stones read as worn blocks; from the `street` camera
+one barely sees it.
+
+Not for the kit. The corner stone is 36 small blocks, so the strip multiplies it:
+
+| Triangles | corner stone | the street view |
+|---|---|---|
+| plain | 440 | 291,000 |
+| one division, house A's front corners | about 11,000 | 312,000 |
+| two divisions, house A's front corners | 38,144 | 366,000 |
+| two divisions, every corner, foundation and wall part | | 2,660,000 |
+| three divisions, per corner stone | 88,348 | |
+
+At three divisions the foundation corner passes the 16-bit index limit (72,405 vertices), and the
+garden wall's stone range would take the dressed sheet's height.
+
+### Draws
+
+286 at `street` of the 300 asked (`inside` 361: the room and the street through its door). What a
+model costs at `street`, by leaving it out of the frame:
+
+| Draws | What |
+|---|---|
+| 88 | wall parts (3 to 5 material ranges each; `wall_stone_window` alone 22, `wall_window` 16) |
+| 57 | roofs: planes, edges, verges, ridges |
+| 23 | planting |
+| 20 | foundations and stairs |
+| 18 | retaining wall |
+| 80 | the rest: gables 12, corners 10, beams, doors and chimneys 9 each, and the small things |
+
+If the budget is needed again, merge first: (1) the walls' material ranges into one sheet per wall
+(`wall_stone_window` has five), then (2) the roofs' verges and edges, which are thin strips drawn
+apart.
+
+The marks and the fallen leaves are both decals, sorted by distance among each other: textured,
+they alternated and `street` took 400 draws. The marks have `order: 1`: every leaf first, then
+every mark.
 
 ## The ground's round trip (for #375)
 

@@ -5,11 +5,11 @@
 mod common;
 
 use common::*;
-use trino_core::render3d::{Mesh, MeshError, tessellate};
+use trino_core::render3d::{Mesh, MeshError, RspReject, TnlContext, rsp_check, tessellate};
 use trino_core::scene::{NODE_SURFACES_BYTES, SubmeshSurfaces, node_surfaces};
 use trino_core::{
-    Blend, Color, DetailTexture, EmissiveStrength, Mat34, Material, ModelId, ModelParams,
-    NO_MATERIAL, Renderer, Shading, SpriteId, SubmeshSurface, TexFilter, Vec3,
+    Blend, Camera3, Color, DetailTexture, EmissiveStrength, Light, Mat34, Material, ModelId,
+    ModelParams, NO_MATERIAL, Renderer, Shading, SpriteId, SubmeshSurface, TexFilter, Vec2, Vec3,
 };
 
 /// One `SUBM` record: first index, index count, texture, glTF material,
@@ -367,4 +367,46 @@ fn a_surface_block_round_trips_every_field() {
             .len(),
         8
     );
+}
+
+/// A submesh's draw is held to the RSP's band by its own vertices: another
+/// submesh's behind the camera must not send it to the CPU (the old street's
+/// houses, `docs/OLD_STREET.md`).
+#[test]
+fn a_submeshs_band_check_reads_its_own_vertices_only() {
+    let quad = |z: f32| {
+        [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(x, y)| Vec3::new(x, y, z))
+    };
+    // In front of the camera, and far behind it.
+    let positions = [quad(0.0), quad(20.0)].concat();
+    let mut blob = common::tmdl(
+        &positions,
+        &[Vec3::new(0.0, 0.0, 1.0); 8],
+        &[[255; 4]; 8],
+        &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+    );
+    // Spheres wide enough to cross the near plane, so the vertices decide.
+    let records = [
+        record(0, 6, 0, 0, true, 30.0),
+        record(6, 6, 0, 1, true, 30.0),
+    ];
+    section(&mut blob, b"SUBM", &subm(&records));
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, 5.0),
+        target: Vec3::ZERO,
+        ..Camera3::DEFAULT
+    };
+    let ctx = TnlContext::new(&camera, &Light::DEFAULT, Vec2::new(320.0, 240.0));
+    let check = |sel: u8| {
+        rsp_check(
+            &ctx,
+            &mesh.with_submesh(sel),
+            &Mat34::IDENTITY,
+            &ModelParams::DEFAULT,
+        )
+        .err()
+    };
+    assert_eq!(check(1), None, "its own four vertices are in view");
+    assert_eq!(check(2), Some(RspReject::NearPlane));
 }

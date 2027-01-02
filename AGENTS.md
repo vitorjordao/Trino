@@ -3835,6 +3835,10 @@ cargo test --workspace
 - **The N64's memo moves a command only under the same view rotation.** A turning camera
   rebuilds every RSP draw; an untextured colored (fogged) command is reused only unmoved. The
   RSP's draws of a batch are ordered by texture, not in the game's order.
+- **`#[inline]` is a hint an `optimize(size)` reader ignores.** The collision mesh's readers
+  called `rd_u32` for every word (a call and four bounds checks): a quarter of the old
+  street's update on the N64. Read the whole record with one checked `first_chunk` and give
+  the field helpers `#[inline(always)]` (`physics/mesh.rs`, 2027-01-02).
 - **A float loop counter stops counting past 2^24** (`c += 1.0 == c`): clip events and
   root motion looped forever on a tiny clip duration. Count cycles in integers.
 - **Size products from a header wrap on the consoles' 32-bit `usize`** (and wasm32's):

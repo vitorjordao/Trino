@@ -245,7 +245,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar, before the light street's rebuild: frames 27.2 ms mean, 33.5 p95 (CPU 17.8 and 22.8): met but for the p95 presented frame (below) |
 | 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares, before the light street's rebuild: 53.0 ms mean, 66.6 p95: **missed** by 3.0 ms (below) |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.2 ms mean, 67.0 p95: **missed** by 3.2 ms (below) |
 | N64 draws | 60 | 47 | met | 45, met | 45 on the PC's N64 look, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged | unchanged |
 
@@ -255,12 +255,12 @@ The walk (`examples/old-street`, the recording `walk.trec`, 896 frames, the same
 target) replayed on each console and in the browser. The N64's and the 3DS's times are **emulated**: ares
 does not time the RDP, and Azahar runs the New and the old 3DS at the same speed, so an old 3DS would be
 slower. The web times are from Chromium (headless) on the reference integrated GPU (AMD Radeon, RADV),
-on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A rebuilt the light street
-(#361); the WebGL2 ones are of the walk with its lawn.
+on a 1920×1080 canvas. The N64's row is on the rebuilt light street (#361, wave A); the 3DS and WebGPU
+ones were taken before it, and not again since; the WebGL2 ones are of the walk with its lawn.
 
 | Target | Budget | Frame, mean | p95 | |
 |---|---|---|---|---|
-| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.0 ms | 66.6 ms | **missed** by 3.0 ms |
+| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.2 ms | 67.0 ms | **missed** by 3.2 ms |
 | 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 17.8 ms | 22.8 ms | met |
 | 3DS, the presented frame | 33 ms | 27.2 ms | 33.5 ms | mean met; p95 is two screen refreshes (33.4 ms) |
 | WebGL2, Medium | 16.6 ms | 10.8 ms | 18.4 ms | mean met, **p95 missed** by 1.8 ms |
@@ -268,7 +268,7 @@ on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A reb
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
-- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.0, the same recording and hash
+- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.2, the same recording and hash
   (frames 61 on, with the Pak; on the earlier tree the Pak made no difference, 53.7 against 53.9):
 
   | Step | Mean | p95 |
@@ -282,6 +282,16 @@ on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A reb
   | as committed (another code layout: under 1 ms is not a difference) | 53.7 | 65.1 |
   | the same walk and pictures on the merged tree of 2027-01-02, mean over 4 code layouts (54.6 to 56.6) | 55.4 | 67.6 |
   | textured draws moved from the memo (engine, ADR 0018 §7), mean over the same 4 layouts (52.1 to 54.1) | 53.0 | 66.6 |
+  | the same code on the rebuilt light street (wave A), same 4 layouts (51.1 to 53.8) | 52.7 | 66.8 |
+  | the collision mesh's records read in one checked step (engine), the camera once a frame (51.8 to 54.7) | 53.4 | 67.3 |
+  | the same on the tree with the lawn and the warm-up, which the N64 does not draw (51.6 to 54.5) | 53.2 | 67.0 |
+
+  The mesh and camera step took the update from 5.66 to 5.26 ms (p95 12.0 to 11.1), with pictures byte-identical,
+  the same hash and the same draws. **The frame's mean did not follow**: it measured 0.6 ms more, in the
+  CPU T&L and submit stages (1.2 ms more), whose code did not change. The same with the no-op function of
+  `perf ab --control` on both sides (52.9 before, 53.6 after). One half at a time: the camera alone 52.6
+  (the update as before), the mesh alone 53.6. The likely cause is where the linker puts the renderer
+  once the physics code is 400 bytes shorter; that was not proven.
 
   What the CPU drew at 1/4, before and after the content changes (means a frame from frame 61, an
   instrumented build, so the times run high):
@@ -307,7 +317,8 @@ on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A reb
   59% of the frames, and then every command is built again.
 
   The simulation is the controller against the street's collision mesh: two thirds of the update's samples
-  are its queries, and decoding the mesh blob is 28% of the update (BACKLOG).
+  are its queries. Decoding the mesh blob was 28% of the update (a call and four bounds checks a word); a
+  node, a vertex and a triangle are now each read with one check, and the three readers are 6% (BACKLOG).
 
   ![the walk on the N64, frames 120, 300, 500, 700 and 880: before the content changes (top) and after](media/old-street/n64_walk.jpg)
 

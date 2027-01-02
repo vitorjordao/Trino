@@ -271,8 +271,10 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
-- **The old street on the N64, the last 3 ms** (M, #361). The walk takes 53.0 ms a frame in ares (66.6
-  at p95, mean over 4 code layouts) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
+- **The old street on the N64, the last 3.2 ms** (M, #361). The walk takes 53.2 ms a frame in ares (67.0
+  at p95, mean over 4 code layouts, on the rebuilt light street) against 50, from 280. Layout alone moves
+  the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more that time, in
+  render stages it did not touch. What is left, by measured cost (`docs/OLD_STREET.md`):
   - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
     (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
   - A turned camera rebuilds every RSP draw (493 of the walk's 835 measured frames): the memo's
@@ -280,13 +282,11 @@ shipping a 3D game first**, then by cost:
     memo since 2027-01-02 (ADR 0018 §7). Patching a turned one needs its matrix made again and the
     short-edge test run again; the ceiling is the ~4.4 ms a frame of textured rebuilds left, less
     the patch's own cost, not measured.
-  - The simulation: 4.5 ms mean (the whole update 5.6, p95 11.8). In a sampled build, two thirds of
-    the update are the controller's queries on the ground's collision mesh
-    (`MeshInstance::support`/`blocks`), and 28% of the whole update only decodes the `TCOL` blob
-    (`rd_u32` byte by byte, `MeshCollider::node`, `vertex`), with `memcpy` another 8%. Engine work
-    (`trino_core::physics::mesh`): read a word from a 4-byte slice (`lwl`/`lwr` on MIPS) and keep
-    it inlined in the `optimize(size)` readers, or keep the triangles near the body decoded.
-  - The walk works out its camera twice a frame (streaming, then drawing): 0.35 ms.
+  - The simulation: the update takes 5.3 ms mean, 11.1 p95. Two thirds of it are the controller's
+    queries on the ground's collision mesh. In a sampled build, the update's samples are 30% in
+    `MeshInstance::support`, 10% in `triangle` (three vertices moved to world space), 10% in `blocks`,
+    9% in the BVH's box test (`touches`) and 6% in the blob's readers. A copy of the triangles near the
+    body, in world space, would take the reads and the transforms; not built or measured.
   - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
 - **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
   (`GpuReject::TexturedMesh`): 17.8 ms of CPU mean, 22.8 p95 in Azahar since the N64 work's content

@@ -49,6 +49,7 @@ pub mod memory;
 pub mod model;
 pub mod net;
 pub mod origin;
+pub mod paint;
 pub mod palette;
 pub mod par;
 pub mod particles;

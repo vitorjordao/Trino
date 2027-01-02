@@ -92,7 +92,9 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique
   texture is for what the player reads: a sign, a door.
-- **Is it dirt?** Vertex color first (free), then another texture, then a decal (a draw each).
+- **Is it dirt?** Vertex color in the model first (free, every copy alike), then masks on the
+  placed instance (`auto_masks`, `paint`) for what differs between copies, then another
+  texture, then a decal (a draw each).
 - **Hours** go first to the outline, then to value (light and dark), then to texture.
 
 ## What Trino does today, and what it does not
@@ -104,6 +106,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | Displaced edges | `relief_edges` on the model: the bake cuts the sharp edges and pushes them in by the material's height (ADR 0124). Thousands of triangles a model: for the edges that are read | — |
 | Parallax | `parallax: (depth_mm: 40)` in a material: depth from the height, PC and Web (ADR 0122). The outline stays straight; the consoles draw it flat | — |
 | Layers of plaster over brick | `layers:` in a material (or `ModelParams::layers` in code), up to 3 textures by mask or vertex weight: PC and Web; the consoles draw the base | #367 |
+| Dirt, damp or moss that differs between two copies of a model | **Yes**: `auto_masks` from the surroundings and `paint` per placed instance (`cargo xtask paint fill`, the editor's brush, B); vertices only; a draw each on the PC and the Web, a model copy on a console (`scene-authoring`) | — |
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | `kits/<name>.kit.ron` over prefabs, `snap.<type>` empties: `cargo xtask kit check` and `kit stress`, runs along a path, the editor's Kit tab (ADR 0126) | — |
 | One strip texture for borders | A trim sheet: `assets/trims/<name>.trim.ron`, `tools/blender/trim_tools.py` lays the UVs, `cargo xtask trim check` (ADR 0125) | — |

@@ -59,6 +59,12 @@ pub struct ScenePlayer {
     /// does not have yet.
     products: Option<Products>,
     uploads: Vec<(ModelId, Vec<u8>)>,
+    /// Painted masks (`TPNM`) the renderer is to register with them.
+    masks: Vec<(u32, Vec<u8>)>,
+    /// The masks the scene as it was made last has, and those it no longer
+    /// has, for the renderer to let go.
+    registered: Vec<u32>,
+    gone: Vec<u32>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -304,6 +310,9 @@ impl ScenePlayer {
             reported: Vec::new(),
             products: None,
             uploads: Vec::new(),
+            masks: Vec::new(),
+            registered: Vec::new(),
+            gone: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
@@ -324,6 +333,15 @@ impl ScenePlayer {
 
     /// Make what the scene's environment fields ask for, from the PC bake.
     fn make_products(&mut self) {
+        self.masks = Vec::new();
+        self.build_products();
+        let now: Vec<u32> = self.masks.iter().map(|m| m.0).collect();
+        self.gone.append(&mut self.registered);
+        self.gone.retain(|id| !now.contains(id));
+        self.registered = now;
+    }
+
+    fn build_products(&mut self) {
         self.products = None;
         let resolved = resolve_for(&self.scene, &self.lib, 0.0, self.platform);
         if !products::wanted(&resolved) {
@@ -354,6 +372,10 @@ impl ScenePlayer {
             eprintln!("scene: {}", p.message);
         }
         self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        self.masks = (made.blobs.iter())
+            .filter(|b| b.format == "TPNM")
+            .map(|b| (b.id, b.bytes.clone()))
+            .collect();
         // The plants of its foliage are drawn by no item: their meshes too.
         let plants: std::collections::BTreeSet<u32> = made
             .blobs
@@ -377,6 +399,16 @@ impl ScenePlayer {
     /// The meshes the renderer is to register before the next frame.
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
+    }
+
+    /// The painted masks no item draws any more.
+    pub fn take_gone_masks(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.gone)
+    }
+
+    /// The painted masks the renderer is to register before the next frame.
+    pub fn take_masks(&mut self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut self.masks)
     }
 
     pub fn title(&self) -> String {
@@ -545,9 +577,11 @@ impl ScenePlayer {
             ..Camera3::DEFAULT
         };
         let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
-        if let Some(made) = &self.products {
-            products::apply(&mut resolved, made);
-        }
+        // What each item draws over its model (issue #372).
+        let masks = match &self.products {
+            Some(made) => products::apply_with_masks(&mut resolved, made),
+            None => Vec::new(),
+        };
         // Through one of the scene's own cameras (issue #339).
         if self
             .through
@@ -647,7 +681,11 @@ impl ScenePlayer {
             let access =
                 trino_core::NodeAccess::new(self.access_data.data(), &self.access, Some(&camera));
             let params = item.params_for(&access);
+            // (The mask has a part for each mesh the item draws, its levels of
+            // detail too.)
+            r.set_draw_mask(masks.get(i).copied().flatten());
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
+            r.set_draw_mask(None);
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
             }
@@ -762,6 +800,9 @@ mod tests {
         models: usize,
         billboards: Vec<f32>,
         lamps: Vec<LocalLight>,
+        /// The painted mask set now, and the one each model was drawn with.
+        mask: Option<u32>,
+        masks: Vec<Option<u32>>,
     }
 
     impl Default for Seen {
@@ -773,6 +814,8 @@ mod tests {
                 models: 0,
                 billboards: Vec::new(),
                 lamps: Vec::new(),
+                mask: None,
+                masks: Vec::new(),
             }
         }
     }
@@ -797,6 +840,10 @@ mod tests {
         fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
         fn draw_model(&mut self, _: ModelId, _: &Transform3, _: Material, _: &ModelParams) {
             self.models += 1;
+            self.masks.push(self.mask);
+        }
+        fn set_draw_mask(&mut self, mask: Option<u32>) {
+            self.mask = mask;
         }
         fn draw_billboard(&mut self, _: SpriteId, _: Vec3, p: &trino_core::BillboardParams) {
             self.billboards.push(p.size.x);
@@ -903,6 +950,104 @@ mod tests {
             let own = flying(console, 0.25);
             assert!(own > least, "{own} on {console:?}");
         }
+    }
+
+    /// A painted instance's mask (issue #372) reaches the renderer from the
+    /// player, and the same ones from the scene's bake.
+    #[test]
+    fn a_painted_instance_is_drawn_with_its_mask_by_the_player_and_the_bake() {
+        use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, fill};
+        use trino_asset_pipeline::products::MeshSource;
+        use trino_core::Mat34;
+        use trino_core::scene::{BakedScene, NodeAccess, NodeView};
+
+        let root = project("paint");
+        write(
+            &root,
+            "assets/shared/box.prim.ron",
+            "(shape: Box(size: (1.0, 1.0, 1.0)), color: (220, 210, 200, 255), pivot: Bottom)",
+        );
+        write(
+            &root,
+            "assets/manifest.toml",
+            "version = 1\n\n[models.box]\nfile = \"box.prim.ron\"\n",
+        );
+        let out = root.join("target/assets/pc");
+        trino_asset_pipeline::bake_all(
+            &root.join("assets"),
+            trino_asset_pipeline::Platform::Pc,
+            &out,
+        )
+        .unwrap();
+        let entity = |name: &str, x: f32, art: &str| {
+            format!(
+                "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                 scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/box\")), {art}), "
+            )
+        };
+        let text = format!(
+            "(version: 18, name: \"s\", entities: [{}{}{}])",
+            entity("plain", -2.0, ""),
+            entity("painted", 0.0, "paint: Some(\"paint/s/painted\")"),
+            entity("risen", 2.0, "auto_masks: [Wet(below: 2.0)]"),
+        );
+        write(&root, "s.scene.ron", &text);
+        let meshes = DirMeshes::read(&out, &root).unwrap();
+        let mesh = PaintMesh::from_tmdl(&meshes.tmdl("models/box").unwrap()).unwrap();
+        let mut paint = Paint::new(&mesh);
+        let texel = Texel {
+            value: 255,
+            cover: 255,
+        };
+        assert!(fill(&mut paint, &mesh, Channel::Dirt, texel, None) > 0);
+        std::fs::create_dir_all(root.join("paint/s")).unwrap();
+        std::fs::write(root.join("paint/s/painted.tpnt"), paint.write()).unwrap();
+
+        let mut player = ScenePlayer::load_in(&root, root.join("s.scene.ron")).unwrap();
+        // The PC's own look: a simulated console draws painted model copies.
+        player.platform = Target::Pc;
+        player.make_products();
+        let mut seen = Seen::default();
+        frame(&mut player, &mut seen, false);
+        let registered: Vec<u32> = player.take_masks().iter().map(|(id, _)| *id).collect();
+        assert_eq!(registered.len(), 2);
+        let count = |masks: &[Option<u32>]| {
+            let mut of: Vec<Option<u32>> = masks.to_vec();
+            of.sort();
+            of
+        };
+        let played = count(&seen.masks);
+        assert_eq!(played.len(), 3);
+        assert_eq!(played[0], None, "the plain box");
+        for mask in &played[1..] {
+            assert!(registered.contains(&mask.unwrap()), "{played:?}");
+        }
+
+        let manifest = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
+        let lib = trino_scene::Library::default();
+        let req = Request {
+            scene: "s",
+            target: Target::Pc,
+            lib: &lib,
+            manifest: &manifest,
+            meshes: &meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        let (tscn, _) = products::bake_scene(&root, "s.scene.ron", &req, None).unwrap();
+        let baked = BakedScene::parse(Box::leak(tscn.into_boxed_slice())).unwrap();
+        let mut seen = Seen::default();
+        baked.draw(
+            &mut seen,
+            &NodeView {
+                root: &Mat34::IDENTITY,
+                time: 0.0,
+                eye: Vec3::ZERO,
+                visible: u64::MAX,
+                access: &NodeAccess::NONE,
+            },
+        );
+        assert_eq!(count(&seen.masks), played, "as the player draws");
     }
 
     /// The door of issue #377's house: shut, only the street is drawn; A opens

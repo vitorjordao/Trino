@@ -30,8 +30,8 @@ use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
     TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MATERIAL_VERSION,
-    TSCN_PALETTE_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
-    TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -389,7 +389,7 @@ fn each_version_loads_and_the_next_is_refused() {
     ] {
         assert_eq!(version(&blob), v);
         // (The versions from the surfaces' to the levels' are other issues' of #381.)
-        for next in [TSCN_PALETTE_VERSION + 1, TSCN_LODS_VERSION + 1] {
+        for next in [TSCN_LODS_VERSION + 1] {
             let mut other = blob.clone();
             other[4..6].copy_from_slice(&next.to_le_bytes());
             assert_eq!(

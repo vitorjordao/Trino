@@ -660,6 +660,8 @@ fn repository_outside_assets_have_origins_and_credits() {
                 "sounds/story_p2_pt",
                 "sounds/story_p3",
                 "sounds/story_p3_pt",
+                "sprites/decal_marks",
+                "sprites/decal_marks_n",
                 "sprites/street_brick",
                 "sprites/street_cobbles",
                 "sprites/street_grass",

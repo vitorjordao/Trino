@@ -1,0 +1,22 @@
+// Painted-mask probe for the self-tests (castle64::selftest::painted_masks,
+// issue #372): two cards of one model, the second painted with full dirt by
+// `cargo xtask paint fill scenes/selftest-paint.scene.ron painted
+// --channel dirt --value 1`. The consoles bake it a model copy with the dirt
+// in its vertex colors; the PC and the Web a mask over the one model.
+(
+    version: 18,
+    name: "selftest-paint",
+    entities: [
+        (
+            name: "plain",
+            transform: (pos: (-0.7, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/selftest_card")),
+        ),
+        (
+            name: "painted",
+            transform: (pos: (0.7, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/selftest_card")),
+            paint: Some("assets/paint/selftest-card"),
+        ),
+    ],
+)

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use trino_asset_pipeline::palette;
+use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
 use trino_asset_pipeline::record::BakeMode;
 use trino_asset_pipeline::texture::bc::{BcFormat, BlockSprite};
 use trino_asset_pipeline::texture::ktx2;
@@ -283,6 +284,25 @@ fn the_web_bake_writes_ktx2_layers() {
         let info = ktx2::parse(blob(&loaded, &format!("surfaces/town/{layer}"))).unwrap();
         assert_eq!((info.width, info.height), (SIDE, SIDE), "{layer}");
         assert_eq!(info.mode, trino_asset_pipeline::texture::Ktx2Mode::Uastc);
+    }
+}
+
+/// The products (merged pieces, decals, plants) read a model as the bake of
+/// its platform makes it: with its surfaces on the PC.
+#[test]
+fn a_products_source_mesh_keeps_its_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let manifest = trino_asset_pipeline::Manifest::load(&root.join("manifest.toml")).unwrap();
+    let manifest = std::sync::Arc::new(manifest);
+    let pc = SourceMeshes::new(&root, trino_scene::Target::Pc, manifest);
+    for (name, surfaced) in [("wall", true), ("witcher", true), ("plain", false)] {
+        let tmdl = pc.tmdl(&format!("models/{name}")).expect("baked");
+        assert_eq!(
+            Mesh::from_tmdl(&tmdl).unwrap().has_surf(),
+            surfaced,
+            "{name}"
+        );
     }
 }
 

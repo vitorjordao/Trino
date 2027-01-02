@@ -283,6 +283,10 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   `TRINO_FRAME:selftest` for what a step costs. A long `golden frames` can be the next
   step's pipelines: a pipeline compiled in blocking mode stalls the read-backs queued
   before it.
+- **A golden frame that draws a grouped asset loads the group a stage early.** A step
+  that loads inside one call has its group in `castle64::selftest::STEP_GROUPS`, but
+  after the soak (`keep_bundles(false)`) every load is a request again: load it before
+  `Stage::Golden` and wait over frames, as `StoryWarm` does (#373).
 
 ## Browser-only rules a self-test must prove with the browser (issue #200)
 

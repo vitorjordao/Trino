@@ -321,6 +321,7 @@ fn node() -> SceneNode {
         access: None,
         surfaces: Some(&BLOCK),
         light: 0,
+        mask: None,
     }
 }
 

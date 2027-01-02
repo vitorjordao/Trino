@@ -86,6 +86,15 @@ pub struct DecalDef {
     /// Tags or collision layers of what it lands on; empty is everything.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<String>,
+    /// `(u0, v0, u1, v1)`: the part of the material's texture it shows, a
+    /// strip of a sheet of marks. The whole of it when not written.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub rect: Option<[f32; 4]>,
 }
 
 /// What a platform does with a decal.
@@ -360,8 +369,9 @@ enum AutoName {
 
 impl LodChain {
     /// The field's own text. (Which of the two it is, a list or a name, is not
-    /// something serde can ask RON and keep the errors of either.)
-    fn parse(text: &str) -> Result<LodChain, String> {
+    /// something serde can ask RON and keep the errors of either.) An error
+    /// says the line of the text it is at.
+    fn parse(text: &str) -> Result<LodChain, (String, usize)> {
         use ron::extensions::Extensions;
         // Whatever the file enables for itself, the field's text still reads.
         let options = ron::Options::default().with_default_extension(
@@ -374,9 +384,7 @@ impl LodChain {
             return options
                 .from_str(text)
                 .map(LodChain::Levels)
-                // (The inner position is of the field's own text: the file's
-                // is the outer error's.)
-                .map_err(|e| format!("lod: {}", e.code));
+                .map_err(|e| (format!("lod: {}", e.code), e.span.start.line));
         }
         if let Ok(AutoName::Auto) = options.from_str(text) {
             return Ok(LodChain::Auto(AutoLod::default()));
@@ -386,10 +394,11 @@ impl LodChain {
             cull,
             impostor,
         } = options.from_str(text).map_err(|e| {
-            format!(
+            let said = format!(
                 "lod: expected a list of levels, `Auto` or `Auto(..)`: {}",
                 e.code
-            )
+            );
+            (said, e.span.start.line)
         })?;
         Ok(LodChain::Auto(AutoLod {
             pixels,
@@ -402,8 +411,38 @@ impl LodChain {
 impl<'de> Deserialize<'de> for LodChain {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let text = <Box<ron::value::RawValue>>::deserialize(d)?;
-        LodChain::parse(text.trim().get_ron()).map_err(serde::de::Error::custom)
+        let (whole, own) = (text.get_ron(), text.trim().get_ron());
+        LodChain::parse(own).map_err(|(said, line)| {
+            // The file's position of this error is the end of the field:
+            // count the lines from the bad one to there.
+            let before = own.as_ptr() as usize - whole.as_ptr() as usize;
+            let lines = |s: &str| s.bytes().filter(|&b| b == b'\n').count();
+            let bad = lines(&whole[..before]) + line.saturating_sub(1);
+            let up = lines(whole).saturating_sub(bad);
+            serde::de::Error::custom(format!("{said}{LINES_UP}{up}"))
+        })
     }
+}
+
+/// Between a `lod` error and how many lines above its file position it is.
+const LINES_UP: &str = " #lines-up ";
+
+/// A file's parse error at the line of the bad `lod` level, not at the end of
+/// the field.
+pub(crate) fn at_the_lods_line(mut e: ron::error::SpannedError) -> ron::error::SpannedError {
+    if let ron::Error::Message(m) = &e.code
+        && let Some((said, up)) = m.rsplit_once(LINES_UP)
+        && let Ok(up) = up.parse::<usize>()
+    {
+        let said = said.to_string();
+        if up > 0 {
+            let line = e.span.end.line.saturating_sub(up);
+            e.span.start = ron::error::Position { line, col: 1 };
+            e.span.end = e.span.start;
+        }
+        e.code = ron::Error::Message(said);
+    }
+    e
 }
 
 impl Serialize for LodChain {
@@ -571,6 +610,14 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
         if !limit(d.fade) {
             say(format!("`decal` fade {} is below 0", d.fade));
         }
+        if let Some([u0, v0, u1, v1]) = d.rect
+            && !(0.0 <= u0 && u0 < u1 && u1 <= 1.0 && 0.0 <= v0 && v0 < v1 && v1 <= 1.0)
+        {
+            say(format!(
+                "`decal` rect {:?} is not (u0, v0, u1, v1) inside the texture",
+                [u0, v0, u1, v1]
+            ));
+        }
     }
 
     if let Some(path) = &e.paint {
@@ -581,7 +628,19 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
             say("`paint` names no file".into());
         } else if path.ends_with(".tpnt") {
             say(format!("`paint` is written without `.tpnt`: `{path}`"));
+        } else if !["paint/", "assets/"].iter().any(|d| path.starts_with(d)) {
+            say(format!(
+                "`paint` is not under `paint/` or `assets/`, which the bake watches: `{path}`"
+            ));
         }
+    }
+    if !e.auto_masks.is_empty() && e.model.is_none() {
+        say(match e.run {
+            Some(_) => "`auto_masks` on a run's entity: its pieces take none".into(),
+            None => "`auto_masks` on an entity with no `model` does nothing: it is not handed \
+                     to what is under it"
+                .into(),
+        });
     }
     for m in &e.auto_masks {
         let (numbers, strength) = match *m {
@@ -692,4 +751,69 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
         }
     }
     out
+}
+
+impl crate::Entity {
+    /// Name `path` as the paint of the drawn item `item` (issue #372), where
+    /// this entity (`own`, its name path) is what the scene writes: its own
+    /// `paint:`, or, for an instance, its override of that part.
+    pub fn set_paint(&mut self, own: &str, item: &str, path: &str) -> Result<(), String> {
+        let part = match item.strip_prefix(own) {
+            Some("") => "",
+            Some(rest) => rest
+                .strip_prefix('/')
+                .ok_or_else(|| format!("`{item}` is no part of `{own}`"))?,
+            None => return Err(format!("`{item}` is no part of `{own}`")),
+        };
+        match &mut self.prefab {
+            Some(instance) => {
+                let target = part;
+                match instance.overrides.iter_mut().find(|o| o.target == target) {
+                    Some(o) => o.paint = Some(path.to_string()),
+                    None => instance.overrides.push(crate::Override {
+                        target: target.to_string(),
+                        paint: Some(path.to_string()),
+                        ..crate::Override::default()
+                    }),
+                }
+            }
+            None if item == own => self.paint = Some(path.to_string()),
+            None => {
+                return Err(format!(
+                    "`{item}` is not written in the scene: add `paint: Some(\"{path}\")` where \
+                     it is"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl crate::Scene {
+    /// Every `paint:` line written in the scene, on entities and on their
+    /// prefab overrides, with the entity's index path.
+    pub fn paint_lines(&self) -> Vec<(Vec<usize>, &str)> {
+        fn walk<'a>(
+            entities: &'a [crate::Entity],
+            at: &mut Vec<usize>,
+            out: &mut Vec<(Vec<usize>, &'a str)>,
+        ) {
+            for (i, e) in entities.iter().enumerate() {
+                at.push(i);
+                let overrides = e.prefab.iter().flat_map(|p| &p.overrides);
+                for path in e
+                    .paint
+                    .iter()
+                    .chain(overrides.filter_map(|o| o.paint.as_ref()))
+                {
+                    out.push((at.clone(), path.as_str()));
+                }
+                walk(&e.children, at, out);
+                at.pop();
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.entities, &mut Vec::new(), &mut out);
+        out
+    }
 }

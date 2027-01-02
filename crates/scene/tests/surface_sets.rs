@@ -493,7 +493,8 @@ fn a_chunk_lives_beside_the_sets() {
     chunks.insert(*b"PNTM", vec![7, 8, 9]);
     let (blob, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    // The painted masks' chunk is their own version.
+    assert_eq!(version(&blob), trino_core::scene::TSCN_PAINT_VERSION);
     let scene = BakedScene::parse(leak(blob)).unwrap();
     assert_eq!(scene.chunk(*b"PNTM"), Some(&[7, 8, 9][..]));
     assert_eq!(scene.validate_surface_sets(), Ok(()));

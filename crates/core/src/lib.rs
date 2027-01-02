@@ -62,6 +62,7 @@ pub mod mip;
 pub mod netpad;
 pub mod options;
 pub mod pad;
+pub mod paint;
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub mod palette;
 pub mod particles;

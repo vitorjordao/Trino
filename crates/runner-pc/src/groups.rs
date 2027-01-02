@@ -378,6 +378,7 @@ impl GroupLoader {
                 }
                 Kind::Blob => {
                     renderer.remove_lut(trino_core::LutId(id));
+                    renderer.remove_mask(id);
                     platform.remove_group_blob(BlobId(id));
                 }
             }

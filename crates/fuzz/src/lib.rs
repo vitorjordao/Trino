@@ -82,6 +82,15 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Committed,
     },
     Target {
+        // A painted instance's mask as the PC and the Web draw it (issue
+        // #372).
+        name: "tpnm",
+        formats: &["TPNM"],
+        run: c::tpnm,
+        max_len: 1 << 14,
+        seeds: Seeds::Committed,
+    },
+    Target {
         name: "tpfx",
         formats: &["TPFX"],
         run: c::tpfx,
@@ -352,6 +361,16 @@ pub const TARGETS: &[Target] = &[
         name: "t3au_shim",
         formats: &["T3AU (3DS shim)"],
         run: host_targets::t3au_shim,
+        max_len: 1 << 16,
+        seeds: Seeds::Committed,
+    },
+    #[cfg(feature = "host")]
+    Target {
+        // Painted masks of an instance (issue #372), read by the bake and
+        // the editor.
+        name: "tpnt",
+        formats: &["TPNT"],
+        run: host_targets::tpnt,
         max_len: 1 << 16,
         seeds: Seeds::Committed,
     },

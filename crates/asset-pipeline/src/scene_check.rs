@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use trino_scene::level::real_file;
 use trino_scene::prefab::Prefab;
@@ -147,9 +148,10 @@ pub fn scene_files(root: &Path) -> Vec<PathBuf> {
 pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
-    manifest: Option<Manifest>,
-    /// The models the camera check baked, for the next scene.
-    camera_bakes: crate::products::Bakes,
+    manifest: Option<Arc<Manifest>>,
+    /// What the products' checks and the camera's baked, by platform: once a
+    /// run, whatever the number of scenes (issue #381).
+    meshes: BTreeMap<&'static str, SourceMeshes>,
     /// What the scenes resolve for: the builds the project lists
     /// ([`crate::ship::built_platforms`]) and their hardware tiers.
     targets: Vec<Target>,
@@ -463,7 +465,7 @@ impl<'a> Checker<'a> {
         // error (every check below that needs it would pass unseen).
         let path = root.join("assets/manifest.toml");
         let manifest = match Manifest::load(&path) {
-            Ok(m) => Some(m),
+            Ok(m) => Some(Arc::new(m)),
             Err(e) => {
                 if path.is_file() {
                     project(e);
@@ -472,7 +474,7 @@ impl<'a> Checker<'a> {
             }
         };
         lib.errors.iter().cloned().for_each(&mut project);
-        relief_problems(root, lib, manifest.as_ref())
+        relief_problems(root, lib, manifest.as_deref())
             .into_iter()
             .for_each(&mut project);
         if let Some(m) = &manifest {
@@ -493,7 +495,7 @@ impl<'a> Checker<'a> {
             root,
             lib,
             manifest,
-            camera_bakes: Default::default(),
+            meshes: BTreeMap::new(),
             targets,
             kinds: KindTypes::default(),
             uvs: HashMap::new(),
@@ -788,17 +790,22 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// How many models the products' checks have baked so far.
+    pub fn baked_models(&self) -> usize {
+        self.meshes.values().map(SourceMeshes::baked_count).sum()
+    }
+
     /// A camera inside a solid or under a surface it then does not see.
     fn cameras(&mut self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
         let assets = self.root.join("assets");
-        let kept = std::mem::take(&mut self.camera_bakes);
-        let meshes = self
-            .manifest
-            .as_ref()
-            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m).with(kept));
+        let meshes = self.manifest.as_ref().map(|m| {
+            self.meshes
+                .entry(Platform::Pc.key())
+                .or_insert_with(|| SourceMeshes::new(&assets, Target::Pc, m.clone()))
+                .of(Target::Pc)
+        });
         let source = meshes.as_ref().map(|m| m as &dyn MeshSource);
         let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, source);
-        self.camera_bakes = meshes.map(SourceMeshes::into_bakes).unwrap_or_default();
         for (at, w) in wrong {
             found.say(Level::Warning, Some(at), w);
         }
@@ -866,8 +873,8 @@ impl<'a> Checker<'a> {
             found.out.last_mut().expect("just said").resolved = true;
         }
         if let Some(manifest) = &self.manifest {
-            platform_problems(scene, lib, manifest, &self.targets, &mut found);
-            product_problems(self.root, lib, manifest, &self.targets, &mut found);
+            let made = platform_problems(scene, lib, manifest, &self.targets, &mut found);
+            product_problems(self.root, manifest, &mut self.meshes, made, lib, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
         }
         if let Some(manifest) = &self.manifest {
@@ -887,6 +894,9 @@ impl<'a> Checker<'a> {
             for (at, w) in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(Some(&at), w);
             }
+            for w in crate::groups::texture_problems(scene, lib, manifest) {
+                found.error(None, w);
+            }
         }
         if let Some(manifest) = &self.manifest {
             for item in &r.items {
@@ -905,6 +915,9 @@ impl<'a> Checker<'a> {
         }
         floating(lib, &r, &mut found);
         plant_problems(self.root, lib, &r, &mut found);
+        if let Some(manifest) = &self.manifest {
+            unlisted_products(self.root, manifest, &r, &mut found);
+        }
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -1482,6 +1495,26 @@ fn palette_model(root: &Path, manifest: &Manifest, name: &str) -> Result<usize, 
     Ok(crate::model::surf_facts(&source, &options)?.none)
 }
 
+/// A project's own game bakes a scene the manifest does not list from its
+/// entities alone (ADR 0129): said, so that nobody finds it out by eye.
+fn unlisted_products(root: &Path, manifest: &Manifest, r: &Resolved, found: &mut FileProblems) {
+    let made = |i: &trino_scene::DrawItem| {
+        let art = i.art.as_ref();
+        art.is_some_and(|a| a.decal.is_some() || a.foliage.is_some())
+    };
+    if !r.items.iter().any(made) {
+        return;
+    }
+    let file = real_file(found.places.file);
+    let mut listed = manifest.scenes.values();
+    if listed.any(|d| real_file(&root.join(&d.file)) == file) {
+        return;
+    }
+    let message = "has decals or plants, and the manifest does not list it: a project's own game \
+        does not show them. List it under `[scenes]` in assets/manifest.toml (ADR 0129)";
+    found.say(Level::Warning, None, message.to_string());
+}
+
 /// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
 /// answers to: a warning. (Rules that don't load are the products' to say.)
 fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
@@ -1503,18 +1536,20 @@ fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProb
 }
 
 /// Models a platform draws that its manifest does not bake for it (the
-/// draw would silently show nothing there).
+/// draw would silently show nothing there). Returns the resolves that make
+/// products, for [`product_problems`].
 fn platform_problems(
     scene: &Scene,
     lib: &Library,
     manifest: &Manifest,
     targets: &[Target],
     found: &mut FileProblems,
-) {
+) -> Vec<(Target, Resolved)> {
     let mut said: HashSet<(Vec<usize>, String)> = HashSet::new();
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
+    let mut made = Vec::new();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
     for &target in targets {
@@ -1550,7 +1585,11 @@ fn platform_problems(
                 }
             }
         }
+        if crate::products::wanted(&r) {
+            made.push((target, r));
+        }
     }
+    made
 }
 
 /// What a scene's products (issue #381) refuse, on each platform that makes
@@ -1558,9 +1597,10 @@ fn platform_problems(
 /// baked folder to be missing or stale).
 fn product_problems(
     root: &Path,
+    manifest: &Arc<Manifest>,
+    meshes: &mut BTreeMap<&'static str, SourceMeshes>,
+    made: Vec<(Target, Resolved)>,
     lib: &Library,
-    manifest: &Manifest,
-    targets: &[Target],
     found: &mut FileProblems,
 ) {
     use crate::products::{self, Request, Stages};
@@ -1568,31 +1608,52 @@ fn product_problems(
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();
     let assets = root.join("assets");
-    let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
-    for &target in targets {
-        let resolved = resolve_for(found.scene, lib, 0.0, target);
-        if !products::wanted(&resolved) {
-            continue;
-        }
-        let platform = Platform::of(target);
-        let meshes = baked
-            .entry(platform.key())
-            .or_insert_with(|| SourceMeshes::new(&assets, platform, manifest));
+    // The consoles that hold painted copies of models.
+    let mut painted = Vec::new();
+    for (target, resolved) in made {
+        let meshes = meshes
+            .entry(Platform::of(target).key())
+            .or_insert_with(|| SourceMeshes::new(&assets, target, manifest.clone()))
+            .of(target);
         let req = Request {
             scene: products::scene_name(manifest, &file),
             target,
             lib,
             manifest,
-            meshes,
+            meshes: &meshes,
             stages: Stages::ALL,
             cancel: None,
         };
-        for p in products::generate(&resolved, &req).problems {
+        let made = products::generate(&resolved, &req);
+        if made.models.iter().any(|m| m.kind == products::Kind::Paint) {
+            painted.push(target);
+        }
+        let refused = made.problems.into_iter().map(|p| (Level::Error, p));
+        let warned = made.warnings.into_iter().map(|p| (Level::Warning, p));
+        for (level, p) in refused.chain(warned) {
             if said.insert((p.owner.clone(), p.message.clone())) {
-                let at = (!p.owner.is_empty()).then_some(&p.owner[..]);
-                found.error(at, format!("[{}] {}", target.key(), p.message));
+                let at = (!p.owner.is_empty()).then(|| p.owner.clone());
+                found.say(level, at, format!("[{}] {}", target.key(), p.message));
             }
+        }
+    }
+    // A copy per painted instance is RAM (issue #372): past the tier's
+    // budget the scene fails here, as it would at load.
+    let groups = crate::groups::scene_groups(found.scene);
+    let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+    for target in painted {
+        let platform = Platform::of(target);
+        // (A scene that does not bake is said by what refuses it.)
+        let Ok((plan, _)) = crate::memory::plan_of_the_rest(&assets, platform, target.hw_tier())
+        else {
+            continue;
+        };
+        if let Err(why) = plan.check(&groups) {
+            found.error(
+                None,
+                format!("[{}] with its painted copies: {why}", target.key()),
+            );
         }
     }
 }

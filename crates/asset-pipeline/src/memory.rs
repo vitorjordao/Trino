@@ -23,6 +23,7 @@
 //! ```
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use trino_core::HwTier;
@@ -317,7 +318,7 @@ pub fn plan_of_the_rest(
     platform: Platform,
     tier: HwTier,
 ) -> Result<(MemoryPlan, Vec<(String, String)>), String> {
-    let manifest = Manifest::load(&assets_root.join("manifest.toml"))?;
+    let manifest = Arc::new(Manifest::load(&assets_root.join("manifest.toml"))?);
     let (reserve, game) = manifest.memory_reserve(platform, tier)?;
     let mut assets = Vec::new();
     let mut assets_of = |logical: &str, follows: &str, kind: &'static str, category, bytes: u64| {
@@ -449,7 +450,7 @@ pub fn plan_of_the_rest(
     let mut generated = Vec::new();
     // What the scenes' products are made from (issue #381): a model is baked
     // again, and held, only when a scene that makes some asks for it.
-    let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
+    let meshes = crate::products::SourceMeshes::new(assets_root, target, manifest.clone());
     // (No console draws a surface with maps.)
     facts.maps = match platform {
         Platform::Pc | Platform::Web => {

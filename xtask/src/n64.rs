@@ -1618,7 +1618,8 @@ fn engine_gates(
     // (fogged: the CPU T&L path), castle64's hub (the RSP T&L path), the
     // showcase's river (water, ADR 0015: the `showcase-river` perf scene),
     // blobs on a large floor (shadows, ADR 0025: no z-fighting out to
-    // 100 m), a decal around a corner and over a sill (ADR 0129) and, with
+    // 100 m), a decal around a corner and over a sill (ADR 0129), a palette
+    // wall in its entries' mean colors (ADR 0123) and, with
     // `TRINO_N64_STORY=1`, the demo story's second panel (ADR 0136).
     let mut names = vec![
         "showcase",
@@ -1626,6 +1627,7 @@ fn engine_gates(
         "showcase_river",
         "shadows_far",
         "decals_corner",
+        "palette_mean",
     ];
     if env_on("TRINO_N64_STORY") {
         names.push("story");

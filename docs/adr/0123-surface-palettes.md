@@ -137,6 +137,18 @@ level is drawn with: until one comes after the last request (a level that loads 
 loading screen or a story's panel), and wherever that request names a light, its light and
 its blend count too.
 
+### 6. A palette only console models name costs the PC nothing
+
+`Manifest::palette_bakes_for`: on the PC and the Web a palette's arrays are not baked (and
+not in the memory report) when models name it and `platforms` leaves all of them out there.
+A palette no model names is baked, so that it can be looked at while it is written.
+
+The consoles' own pictures come from such a palette. `models/selftest_palette` (five squares,
+`tools/palette_wall.py`, `platforms = ["n64", "3ds"]`, group `selftest_palette`) names three
+entries of `surfaces/selftest-console`; the N64 and 3DS self-tests draw it in their bake's
+mean colors, probe each square (`castle64::palette_mean::picture`) and keep the
+frame as `tests/golden/{n64,3ds}/palette_mean.png`.
+
 ## Ground layers (#188)
 
 - A fourth slot, weighed by the control's alpha (1 where `untile` takes it, or without a

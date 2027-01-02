@@ -26,7 +26,7 @@ pub fn asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     if !baked {
         ui.label(
             RichText::new(format!(
-                "Not baked: declare it in the manifest as [palettes.{name}]."
+                "Not baked for the PC: declare it as [palettes.{name}], and let a PC model name it."
             ))
             .color(c::WARN),
         );

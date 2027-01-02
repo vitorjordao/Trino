@@ -141,6 +141,11 @@ pub struct RunConfig {
     /// by default (workers compile while the first frames present);
     /// `TRINO_PRECOMPILE=background|blocking|off` overrides it.
     pub precompile: PrecompileAtBoot,
+    /// The boot warm-up takes the shadow cascades' pipelines in too
+    /// (ADR 0135), for a game whose shadows ask for more than one map: no
+    /// hitch in its first frame. `false` by default; without it they are
+    /// warmed after the first frame that asks.
+    pub warm_cascades: bool,
     /// The precompile workers (`None`: `TRINO_THREADS`, else all CPUs but
     /// one, at least one).
     pub threads: Option<trino_core::ThreadSetting>,
@@ -166,11 +171,25 @@ pub struct RunConfig {
 /// `TRINO_PRECOMPILE=background|blocking|off` says otherwise. A blocking
 /// one prints `TRINO_PRECOMPILE:` and saves the pipeline cache.
 pub fn boot_precompile(renderer: &mut PcRenderer, default: PrecompileAtBoot) {
+    boot_warm(renderer, default, trino_core::PrecompileRequest::EVERYTHING);
+}
+
+/// What the boot warm-up asks the renderer to build for `cfg`.
+fn boot_request(cfg: &RunConfig) -> trino_core::PrecompileRequest {
+    let mut request = trino_core::PrecompileRequest::EVERYTHING;
+    request.cascades = cfg.warm_cascades;
+    request
+}
+
+fn boot_warm(
+    renderer: &mut PcRenderer,
+    default: PrecompileAtBoot,
+    request: trino_core::PrecompileRequest,
+) {
     let mode = std::env::var("TRINO_PRECOMPILE")
         .ok()
         .and_then(|v| PrecompileAtBoot::parse(&v))
         .unwrap_or(default);
-    let request = trino_core::PrecompileRequest::EVERYTHING;
     match mode {
         PrecompileAtBoot::Background => {
             renderer.precompile(&request);
@@ -230,6 +249,7 @@ impl RunConfig {
             package: None,
             build: None,
             precompile: PrecompileAtBoot::default(),
+            warm_cascades: false,
             threads: None,
             players: 1,
             max_dt: trino_core::frame_time::MAX_DT,
@@ -1249,7 +1269,7 @@ impl Host {
             None,
         )
         .unwrap_or_else(|e| panic!("failed to load baked assets: {e}"));
-        boot_precompile(&mut renderer, cfg.precompile);
+        boot_warm(&mut renderer, cfg.precompile, boot_request(cfg));
         let mut groups = GroupLoader::new(&cfg.baked_dir(), &renderer, &mut platform);
         if cfg.package.is_none()
             && let Some(plan) = GroupLoader::strict_plan(&cfg.assets_dir(), &renderer)
@@ -1949,5 +1969,25 @@ mod tests {
             &ctx.window
         }
         let _check: fn(&Ctx) -> &cursor::GuardedWindow<Window> = assert_guarded;
+    }
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+
+    /// [`RunConfig::warm_cascades`] reaches the boot warm-up.
+    #[test]
+    fn warm_cascades_is_asked_at_boot() {
+        let mut cfg = RunConfig::new("Demo", "/work/demo");
+        assert_eq!(
+            boot_request(&cfg),
+            trino_core::PrecompileRequest::EVERYTHING
+        );
+        cfg.warm_cascades = true;
+        assert_eq!(
+            boot_request(&cfg),
+            trino_core::PrecompileRequest::EVERYTHING.with_cascades()
+        );
     }
 }

@@ -2293,6 +2293,28 @@ since #122.
     model's baked texture.
   - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
     `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
+- **Static merging and proxies (2027-01-01, ADR 0134, GitHub #378):** `static: true` (inherited) lets the
+  bake join pieces; `proxy: Auto | At(d) | Model(..)` replaces a building from afar.
+  - Stages of the scene products (`asset-pipeline/src/products/{merge,proxy}.rs`): no runtime code, a
+    cluster is an ordinary model and node. Per cell, proxy root or ground square, within each target's
+    limits; vertices baked as that target's T&L would draw them (the consoles keep a mirrored piece's
+    winding and normals).
+  - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml` (proxies first, and the
+    lone parts a merged item brings counted). The PC and the Web merge only where the scene's calls drop
+    (`merge.rs::costing_calls`: copies of a mesh are one call as long as one stays), pieces to 2 m of
+    meshes with at most eight copies. Long edges (N64) and local lights (N64, 3DS) keep pieces apart.
+    `merge: Always | Never` skips the test. The same rules hold under a proxy, and no cluster spans two
+    cells.
+  - A proxy culls only what its mesh holds (static pieces, glass as opaque; no cutout, nothing culled by
+    hand): the rest stays drawn. `At(d)` that can't fit the vertex limit keeps the pieces.
+  - The products' key holds what a bake reads: a new input of a stage goes in `products/key.rs`.
+  - A proxy starts at one distance; what is measured from its own origin leaves later by its offset
+    (`merge.rs::farther`: an automatic level in its reach, one placed by hand in its distance). A console
+    caster under a proxy is baked alone about the proxy's origin.
+  - A piece with no collider, sound or other component leaves the export: what a game finds by name must
+    not be `static`, or needs a tag. `scene budget` prints every decision; the editor draws the clusters'
+    boxes (View › Merged clusters).
+  - Tests: `crates/asset-pipeline/tests/merge.rs`, `xtask/tests/merge.rs`.
 - **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
   roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
   their profiles draw the base texture.
@@ -2406,6 +2428,21 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **The sun's map in cascades (2027-01, ADR 0135, GitHub #379):** up to four maps in one
+  atlas on the PC and the Web, so shadows are sharp near and reach far.
+  `ShadowSettings::{cascades, cascade_split}` (1 by default: the old path, byte for byte; 0
+  the preset's), capped by `QualitySettings::shadow_cascades` (Low 1 to Ultra 4); scene v18
+  `environment.shadows`. The core's `shadow_cascades` holds the splits and the CPU reference
+  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (every map, the first
+  too, 20 % wider than its slice: standing still none is drawn; a changed caster near the
+  first or second slice draws its map at once, at most one stale map a frame, any turn of
+  the sun is stale) and the casters per map. A baked scene carries the count (TSCN v28,
+  a `CASC` chunk, only for a scene that sets it; the consoles leave it). Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
+  `cascades_kept`. A warm-up builds them when asked (`PrecompileRequest::with_cascades`, the runner's
+  `RunConfig::warm_cascades`) or once a frame asked for cascades. The `cascades` self-test
+  step runs on the PC and in the browsers (not in the consoles' images).
+  Inspector › Shadows shows the texel size; the shadow debug view paints the cascades.
+  Tests: `crates/platform-pc/tests/cascades.rs` (golden `cascades_street`), `cascades_off.rs`.
 - **Projected decals (2027-01, ADR 0129, GitHub #373):** `decal: Some((material: .., size:
   ..))` on an entity cuts the static triangles in its box into one mesh per (order,
   material, cell), a scene product (`products/decals.rs`, `cut_one` public), on every
@@ -2854,6 +2891,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A proxy is a node with no model until its level** (ADR 0134): a loop over `DrawItem`s or
+  nodes that skips `model.is_none()` also skips the building seen from afar. Skip only when
+  `lod` is empty too.
+- **Merged geometry copies each target's own T&L**, mirrors included: the consoles turn normals
+  by the matrix and keep the winding, so baking them "right" would change the picture.
 - **A file the editor writes at a gesture, beside a document saved later, needs its undo at
   discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
   (`App::unsaved_paint`), and a file written since the gesture started is never written over.
@@ -3899,6 +3941,19 @@ cargo test --workspace
 - **`platforms = [...]` keeps big PC-only models out of console RAM.** A console loads
   every model at boot: animated rigs once made the N64 fail `display_init` (allocation
   failed).
+- **A kept shadow map is only as fresh as its casters' state.** A draw the sun's map does not
+  see through `SunCasters` (`add` or `see`) leaves a cascade with its old shadow. And a
+  frame planned but not encoded (no 3D drawn) must call `Atlas::forget`, or the plan thinks
+  the maps hold what was never drawn (ADR 0135).
+- **A moving caster changes its state every frame.** Any rule over "how many casters
+  changed" must look for the successor (same model, nearby), or a crowd reads as another
+  level and every kept map is drawn every frame (ADR 0135 §5).
+- **A bake takes any `to_tscn` warning for a refusal** (`write_tscn`, `bake_scene_for`,
+  Play here). A note about what a baked scene leaves out goes in `scene check`
+  (`scene_check.rs`), not in the bake's warnings.
+- **A pipeline-side variant of the sun's map is a new dimension, not a branch** (ADR 0135):
+  one map's shaders stay the same source (`linear::Maps`, `cascades_on`); the rewrite asserts
+  each line it replaces, so a change to `sun_visible` or `SunMap` fails loudly there.
 - **A layered pose's `AnimRef` slot lives one frame** (`Renderer::push_pose`, #112): push
   after `begin_frame`, never keep the `AnimRef` across frames, and build every mesh a draw
   path poses with `Mesh::with_poses(&self.poses)`, or that path silently draws the folded

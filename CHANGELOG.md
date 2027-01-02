@@ -93,6 +93,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
   `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
   change.
+- **`ShadowSettings` has two more fields, `cascades` and `cascade_split`, `QualitySettings` one,
+  `shadow_cascades`, and `PrecompileRequest` one, `cascades`** (ADR 0135). A literal that names every field
+  ends in `..` a default now. A scene exported as Rust with `shadows` is written again with
+  `cargo xtask scene export`. The picture doesn't change.
 
 ### Changed
 
@@ -339,6 +343,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Static merging and proxies** ([ADR 0134](docs/adr/0134-static-merging-and-proxies.md), GitHub #378):
+  `static: true` on an entity (inherited) lets the bake join pieces of one material into one mesh per cell or
+  square of the ground: on the N64 and the 3DS while the memory budget lasts, on the PC and the Web only where
+  the scene's draw calls drop (many different small pieces). `scene budget` prints every decision. `proxy: Auto`
+  draws the static pieces of a building as one light mesh from afar. `merge: Never | Always` overrides,
+  `[products] merge_kb` caps the generated meshes of a scene. A scene without `static` bakes the same bytes as
+  before. A static piece with
+  nothing else on it leaves the export: a game that finds it by name keeps it not `static`, or tags it.
 - **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
   GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
   editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
@@ -381,6 +393,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
 - **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
   was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
+- **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
+  `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
+  shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold,
+  and above Low a moving caster is drawn over the kept depth of the still ones.
+  In a scene, `environment.shadows.cascades`, which a baked scene carries too (TSCN v28, written only for a
+  scene that sets it: an older engine refuses that blob). The default of 1 draws as before; a preset caps the count
+  (Low 1). Consoles keep their blobs and planar shadows.
 - **An impostor takes a material** (GitHub #376, ADR 0132 §7): `material` and `materials` in an
   `*.impostor.ron`, `--material` on `cargo xtask impostor new`. A material edited, moved to another submesh
   or naming a texture no `[sprites.*]` declares is told.

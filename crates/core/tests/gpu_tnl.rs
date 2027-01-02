@@ -176,6 +176,20 @@ fn the_gpu_path_refuses_what_needs_the_cpu() {
     );
     // Around the eye: the CPU path clips at NEAR.
     assert_eq!(check(at(camera().eye), d), Some(GpuReject::NearPlane));
+    // A floor that runs to near the eye: its sphere reaches behind, every
+    // vertex is ahead, and the hardware takes it. Longer, it does not.
+    let floor = |side: f32| {
+        Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(side, 0.1, side),
+            Vec3::new(0.0, 0.0, 1.0),
+        )
+    };
+    let (c, r) = mesh.bounds().unwrap();
+    let depth = ctx.projection().0.mul(&floor(12.0)).transform_point(c).z;
+    assert!(depth < r * 12.0, "the sphere does not cross: {depth}, {r}");
+    assert_eq!(check(floor(12.0), d), None);
+    assert_eq!(check(floor(30.0), d), Some(GpuReject::NearPlane));
     let flat = ModelParams {
         shading: Shading::Flat,
         ..d

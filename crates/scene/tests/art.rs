@@ -313,8 +313,8 @@ fn each_problem_names_the_entity() {
             "`props`",
         ),
         (
-            r#"(name: "a", static: true, platforms: (n64: Some((disabled: true))))"#,
-            "`platforms`",
+            r#"(name: "a", static: true, platforms: (n64: Some((visible: Some(false)))))"#,
+            "`platforms` with `visible`",
         ),
         (r#"(name: "a", proxy: Auto)"#, "not `static`"),
         (r#"(name: "a", static: true, proxy: At(0.0))"#, "distance"),

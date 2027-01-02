@@ -155,8 +155,8 @@ declared, with `scene budget` and `texture report`:
   as they stand. The river is under it on purpose (a soft scrolling layer):
   such a model takes its own `texel_density`.
 - **PC 512, Web 256, 3DS 64** are the issue's numbers. Nothing in the
-  repository is art made for them (the one 1024² character reads 316), so they
-  are the target for the art of #361, to be revised against that scene.
+  repository was art made for them when they were proposed (the one 1024²
+  character reads 316). The art of #361 holds to its own, section 8.
 - **`max_texture` 1024 and the budgets (512 and 192 MiB)** are the issue's
   numbers too. The largest total measured is 0.72 MiB: no content here can
   confirm or refute them.

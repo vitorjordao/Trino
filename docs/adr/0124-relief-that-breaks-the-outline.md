@@ -24,7 +24,8 @@ relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angl
 The pipeline (`trino_asset_pipeline::relief`) cuts the sharp edges and moves them by the
 material's height. It is mesh data: shadow maps, ambient occlusion, picking, decals cut later,
 merging and foliage rules see it with no code of their own, on every target, in the same frame.
-No format changes: no TMDL section, no scene or prefab version, no shader.
+The strip itself changes no scene or prefab version and needs no shader; what a parallax on the
+same model needs to know about it is a TMDL section and a march variant (§6).
 
 A runtime path (tessellation, a shell, screen-space displacement) would have to be repeated by
 every one of those readers. That is the argument for trying it after this one, not before.
@@ -140,7 +141,8 @@ less to walk), the grazing view 4.26 and 4.03 ms. The same wall flat with the pa
   across the band is a hard step on a palette model.
 - **The base tier** (one shift) uses it too. The N64 and the 3DS have no march.
 - **Copies of the mesh** keep it: static merging (ADR 0134; a part without it marches whole) and
-  burned or painted decals (ADR 0136). A proxy has no march and leaves it behind.
+  burned decals (ADR 0129) and painted
+  copies (ADR 0128). A proxy has no march and leaves it behind.
 - **Another material's parallax** on the same model gets the same share of its own depth: it is
   right where that depth is the strip material's.
 - **A skinned model** writes none, since that word is its joints', and marches whole: give a
@@ -306,4 +308,5 @@ the picture at 1080p.
   corner stone (36 small blocks) the strip takes 440 triangles to 88 348 at `divisions = 3`
   ([OLD_STREET.md](../OLD_STREET.md), #361).
 - Parallax and the strip are tuned by the same `height` and `relief_mm`.
-- The outline is broken on every target that has the strip, without a line of renderer code.
+- The outline is broken on every target that has the strip, and the strip alone takes no renderer
+  code. Only its join with parallax does (§6).

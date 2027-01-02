@@ -3,7 +3,7 @@
 Status: accepted (January 2027). Issue #374. Formats: `assets/foliage/<name>.foliage.ron` v1,
 `TFOL` v1, the scene's `foliage` field (scene v18, prefab v15), `<paint>.plants.ron` v1, the
 `FOLI` chunk (TSCN v26), the scene's `environment.wind` (TSCN v29). Impostors far away were
-measured and left out (§13); the overdraw view (issue #362) is open.
+measured and left out (§13).
 
 ## Context
 
@@ -81,8 +81,8 @@ The flutter's mask is the height above the root, unless the model says (§12).
 `tools/blender/foliage_models.py` makes a grass tuft (24 triangles), a fern (60), a patch of
 ivy (36) and a bush (72): flat vertex colors, no textures, roots at the origin, normals leaning
 up so both sides of a blade are lit alike. Origin `original`, CC0-1.0. They are in the
-manifest in their own group, on the PC and the Web only: no console bake changes until the
-console patches exist.
+manifest in their own group, on the PC and the Web only: no console bake changes, and a console
+scene that uses them grows nothing (§7).
 
 ### 6. The scene's `foliage` is a products stage
 

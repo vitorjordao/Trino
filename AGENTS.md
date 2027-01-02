@@ -3016,9 +3016,7 @@ cargo test --workspace
   (`ui_tests::engine_content`: each project starts with the baked folder and its record).
 - **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
   ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
-- **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a
-  scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
-- **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
+- **`scene shot` draws no mip chain, no MSAA and every cell (no portal culling).** A picture of a
   textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
 - **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
   (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
@@ -3042,16 +3040,13 @@ cargo test --workspace
 - **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
   review found by running the helpers in the documented order on walls with a thickness,
   aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
-- **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
-  Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
-  A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
-  and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
 - **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
   Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
   `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
   portals and props leave with the look (`prefab_told` holds that). What else asks "is it there"
   takes the same rule: references name a hidden solid entity (`clip::On`, `follow_random`), and a
-  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`).
+  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`). `physics check`
+  and `physics query` read the PC's version of a scene unless `--platform` says otherwise.
 - **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
   `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
   instance, the mesh shared.

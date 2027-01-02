@@ -815,13 +815,14 @@ fn a_proxy_draws_with_cells_and_shadow_casters() {
             trino_runner_pc::write_png(&evidence.join(file), w, h, &made_on).unwrap();
             let d = apart(&plain_lit, &made_lit, (w, h), 9);
             // (The proxy has mean colors where the pieces have a texture: 28
-            // pixels on the PC, 5 and 7 on the consoles' looks. With no leaf
+            // pixels on the PC, 5 and 7 on the consoles' looks, where lavapipe
+            // samples the 3DS's texture 27 apart. With no leaf
             // in the doorway they are 290, 76 and 78: the proxy drops half of
             // the back wall's inside, ADR 0134, Consequences.)
             let limit = match (side, target) {
                 ("near", _) => 10,
                 (_, Target::Pc) => 60,
-                _ => 20,
+                _ => 40,
             };
             assert!(
                 d.far <= limit,

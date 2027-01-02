@@ -1145,6 +1145,37 @@ fn a_texture_no_cut_mesh_samples_is_not_the_checks_business() {
     }
 }
 
+/// A project's own game shows no decals or plants of a scene the manifest
+/// does not list: `scene check` says so, and of no other scene.
+#[test]
+fn check_names_an_unlisted_scene_with_decals_or_plants() {
+    let dir = project();
+    let root = dir.path();
+    let manifest = root.join("assets/manifest.toml");
+    let listed = std::fs::read_to_string(&manifest).unwrap();
+    let listed = format!("{listed}\n[scenes.s]\nfile = \"scenes/s.scene.ron\"\n");
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let lawn = "(name: \"lawn\", foliage: Some((rules: \"foliage/lawn\", \
+                area: Box((4.0, 2.0, 4.0))))),";
+    let said = |entities: &str| {
+        let text = format!("(version: 18, name: \"s\", entities: [{ROOM}{entities}])");
+        write(root, "scenes/s.scene.ron", &text);
+        let lib = Library::load(root);
+        let mut check = Checker::new(root, &lib);
+        check.scene_file(&root.join("scenes/s.scene.ron"));
+        let warned = check.report.warnings();
+        warned
+            .filter(|p| p.message.contains("does not list it"))
+            .count()
+    };
+    assert_eq!(said(&mark), 1);
+    assert_eq!(said(lawn), 1);
+    assert_eq!(said(""), 0);
+    std::fs::write(&manifest, listed).unwrap();
+    assert_eq!(said(&mark), 0);
+    assert_eq!(said(lawn), 0);
+}
+
 /// A wall 3,000 km out is past what the weld's grid counts: it is cut without
 /// a panic.
 #[test]

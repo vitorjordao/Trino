@@ -1333,13 +1333,14 @@ mod tests {
                 f += 1;
                 last = Some(layered(cache, &bushes(n, f), f));
             }
+            // (The copies: each mover's last rectangle and this one.)
             let frame = last.unwrap();
             (frame.layered & 1, frame.redraw & 1, cache.copies(0).len())
         };
-        assert_eq!(run(&mut cache, 28), (1, 1, 28), "movers over the layer");
+        assert_eq!(run(&mut cache, 28), (1, 1, 56), "movers over the layer");
         assert_eq!(run(&mut cache, 300), (0, 1, 0), "drawn whole");
         assert_eq!(run(&mut cache, 28), (0, 1, 0), "and stays whole");
-        assert_eq!(run(&mut cache, 20), (1, 1, 20), "few again: a layer");
+        assert_eq!(run(&mut cache, 20), (1, 1, 40), "few again: a layer");
         // Rectangles that add up to the tile are the tile, once.
         let whole = [0, 0, 1024, 1024];
         let two = [[0, 0, 800, 800]; 2];

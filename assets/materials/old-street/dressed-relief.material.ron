@@ -1,0 +1,3 @@
+// The relief of the street's dressed stone (issue #368), for `relief_edges`
+// alone: no parallax, so nothing marches over what the strip moved.
+(version: 1, texture: Some("sprites/street_dressed"), maps: (height: "sprites/street_dressed_h", relief_mm: 40))

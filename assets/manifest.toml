@@ -1928,6 +1928,21 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
+# House A's two front corners, which a walker passes at an arm's length: the same
+# stones with their edges broken (issue #368). Every other house keeps them plain:
+# 440 triangles a corner, against tens of thousands here.
+[models.street_corner_stone_worn]
+relief_edges = { material = "materials/old-street/dressed-relief", width = 0.05, divisions = 2, angle = 40 }
+file = "models/old_street/street_corner_stone.glb"
+mirror_x = true
+submeshes = true
+textures = { dressed = "sprites/street_dressed" }
+maps = { dressed = { normal = "sprites/trim_doorway_n" } }
+lods = { error = [0.012] }
+platforms = ["pc", "web"]
+groups = ["old_street"]
+topology = { allow = ["islands"], reason = "many closed pieces that touch" }
+
 [models.street_wall_a]
 file = "models/old_street/street_wall_a.glb"
 mirror_x = true
@@ -2845,6 +2860,20 @@ mipmaps = true
 groups = ["trim-doorway"]
 
 [sprites.trim_stone.origin]
+kind = "original"
+source = "painted by tools/blender/trim_doorway.py"
+
+# The height the bake breaks the dressed stone's edges by. Nothing draws it: it is
+# in a group no scene loads.
+[groups.relief-bake]
+
+[sprites.street_dressed_h]
+file = "old_street/dressed_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+groups = ["relief-bake"]
+
+[sprites.street_dressed_h.origin]
 kind = "original"
 source = "painted by tools/blender/trim_doorway.py"
 

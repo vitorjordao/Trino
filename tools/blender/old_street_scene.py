@@ -82,13 +82,16 @@ def part(name, kind, x, y, z, deg=0.0, size=1.0, swap={}, extra="", material="",
     material = material or (LEAF if kind in LEAVES else "")
     own = f', material: Some("{material}")' if material else ""
     own += ", lod: Auto" if kind in LEVELS else ""
-    model = f'model: Some((path: "models/street_{kind}"{own}{materials(kind, swap)}))'
+    base = WORN.get(kind, kind)   # the part a worn model stands for
+    model = f'model: Some((path: "models/street_{kind}"{own}{materials(base, swap)}))'
     where = pose(x, y, z, deg, pitch, size) if on_slope is None else pose_on_slope(x, y, z, deg, on_slope, size)
-    of = f'kit: Some((kit: "{KIT}", part: "{KIT_PARTS[kind]}"))' if kind in KIT_PARTS else ""
+    of = f'kit: Some((kit: "{KIT}", part: "{KIT_PARTS[base]}"))' if base in KIT_PARTS else ""
     return ent(name, where, model, "" if kind in NO_SHADOW else SHADOW, extra, of)
 
 
 KIT = "kits/old_street"
+# The same part with its edges broken by the bake (`relief_edges`), and its part's kind.
+WORN = {"corner_stone_worn": "corner_stone"}
 # The parts of `kits/old_street.kit.ron`: a model's kind to its part's name there.
 KIT_PARTS = {kind: name for name, kinds in {
     "wall": ("wall_a", "wall_b", "wall_c"), "wall_window": ("wall_window",),
@@ -166,6 +169,9 @@ def house(h):
         swap["stone"] = "materials/old-street/stone-deep"
     name, kit = numbered(), []
     for kind, x, y, z, deg in plan.parts_of(h):
+        # House A's front corners are what a walker passes closest.
+        if h["name"] == "house-a" and kind == "corner_stone" and y < 0:
+            kind = "corner_stone_worn"
         kit.append(part(name(kind), kind, x, y, z, deg, swap=swap, extra=STILL))
     w, d = h["w"], h["d"]
     door = h["ground"]["front"].index("wall_door")
@@ -460,7 +466,6 @@ def marks():
     # The front's foot, both sides of the door.
     out.append(on_wall("damp-a1", "damp", *local(0.45, front), ahead, 1.9, 0.72))
     out.append(on_wall("damp-a2", "damp", *local(2.35, front), ahead, 1.3, 0.62, u=(0.35, 1.0)))
-    out.append(on_wall("damp-a3", "damp", *local(-2.72, front), ahead, 0.7, 0.55, u=(0.55, 0.9)))
     # The side wall the walker comes up to.
     out.append(on_wall("damp-a4", "damp", *local(hw, front + 1.0), side, 1.9, 0.75))
     out.append(on_wall("damp-a5", "damp", *local(hw, front + 2.7), side, 1.4, 0.6, u=(0.0, 0.7)))

@@ -289,5 +289,8 @@ the picture at 1080p.
   7 728 with `divisions = 4`, 14 208 with 6.
 - Every convex sharp edge is cut, a base's too: a closed box that stands on the ground shows
   gaps under its notched foot. Stand it a span into the ground.
+- Relief edges are for hero pieces seen from about 2 m, not for a kit: on the old street's
+  corner stone (36 small blocks) the strip takes 440 triangles to 88 348 at `divisions = 3`
+  ([OLD_STREET.md](../OLD_STREET.md), #361).
 - Parallax and the strip are tuned by the same `height` and `relief_mm`.
 - The outline is broken on every target that has the strip, without a line of renderer code.

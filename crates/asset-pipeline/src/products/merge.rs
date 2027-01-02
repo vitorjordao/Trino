@@ -43,15 +43,16 @@ pub struct Limits {
 }
 
 /// On the consoles a draw is CPU time whatever its size, and what they merge
-/// is decided by their memory budget; a cluster is kept small, since a draw
-/// the camera or a lamp reaches is the CPU's whole. On the PC and the Web a
+/// is decided by their memory budget. The N64's clusters are small, since a
+/// draw the camera or a lamp reaches is the CPU's whole. The 3DS's are larger:
+/// only a draw with a vertex at the near plane is. On the PC and the Web a
 /// draw is cheap and its place in the front-to-back order is not: a big piece
 /// in a cluster is shaded behind what is nearer, which costs more than its
 /// draw (ADR 0134, "Measured"). So only small pieces merge there.
 pub fn limits(target: Target) -> Limits {
     let (square, radius, vertices, piece) = match target.base() {
         Target::N64 => (8.0, 8.0, 1_536, 8.0),
-        Target::N3ds => (8.0, 8.0, 8_192, 8.0),
+        Target::N3ds => (16.0, 16.0, 8_192, 16.0),
         _ => (8.0, 6.0, u16::MAX as usize, 2.0),
     };
     Limits {

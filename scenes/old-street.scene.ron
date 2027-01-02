@@ -4,7 +4,7 @@
 // pictures -- --ignored`. The consoles draw a light copy of each house and of each stretch of
 // the street. Written by `cargo xtask blender old-street --layout`, then a source like any other.
 (
-    version: 15,
+    version: 18,
     name: "old-street",
     requires: ["boot", "old_street"],
     environment: (
@@ -18,9 +18,11 @@
         post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)), precision: Bits32, grain: 0.1)),
     ),
     entities: [
+        (name: "street", transform: (pos: (0.0, 60.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
         (name: "ground", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_ground")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
-        (name: "cobbles", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_cobbles")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
+        (name: "cobbles", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_cobbles", material: Some("materials/old-street/cobbles"))), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "far", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_far")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
+        (name: "walk-ground", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Mesh("models/street_walk")))),
         (name: "sky", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_sky", material: Some("materials/old-street/sky"))), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "stretch-0", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_low_0")), platforms: (pc: Some((disabled: true)), web: Some((disabled: true)))),
         (name: "stretch-1", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_low_1")), platforms: (pc: Some((disabled: true)), web: Some((disabled: true)))),
@@ -36,6 +38,12 @@
         (name: "house-e", transform: (pos: (-10.555, 5.785, 17.016), rot: (0.0, -127.433, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/old-street/house-e"))),
         (name: "house-f", transform: (pos: (-10.024, 7.774, 35.174), rot: (0.0, 42.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/old-street/house-f"))),
         (name: "house-g", transform: (pos: (-58.0, 7.825, 66.0), rot: (0.0, -62.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/old-street/house-g"))),
+        (name: "house-a-ground", transform: (pos: (7.5, -0.449, 6.0), rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Box(size: (9.5, 1.0, 12.5))))),
+        (name: "house-b-ground", transform: (pos: (4.996, 1.254, 16.81), rot: (0.0, 72.557, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Box(size: (12.5, 1.0, 9.5))))),
+        (name: "house-c-ground", transform: (pos: (-0.515, 4.089, 27.988), rot: (0.0, 16.479, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Box(size: (9.5, 1.0, 9.5))))),
+        (name: "house-d-ground", transform: (pos: (-10.2, 1.221, 2.5), rot: (0.0, -87.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Box(size: (12.5, 1.0, 9.5))))),
+        (name: "house-e-ground", transform: (pos: (-10.555, 1.535, 17.016), rot: (0.0, -127.433, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Box(size: (9.5, 1.0, 12.5))))),
+        (name: "house-f-ground", transform: (pos: (-10.024, 5.733, 35.174), rot: (0.0, 42.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["ground"], collider: Some((shape: Box(size: (12.5, 1.0, 9.5))))),
         (name: "edges", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/old-street/edges")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "retaining", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/old-street/retaining")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "garden", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/old-street/garden")), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),

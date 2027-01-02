@@ -70,12 +70,17 @@ pieces hide with it.
 | Target | Square | Radius | Vertices | Largest piece |
 |---|---|---|---|---|
 | PC, Web | 8 m | 6 m | 65 535 | 2 m |
-| 3DS | 8 m | 8 m | 8 192 | the radius |
+| 3DS | 16 m | 16 m | 8 192 | the radius |
 | N64 | 8 m | 8 m | 1 536 | the radius |
 
-The piece is the half-diagonal of its box. The consoles' clusters are small: a
-draw the camera or a lamp reaches leaves the fast path (the RSP, the PICA200)
-whole, and the CPU transforms all of it.
+The piece is the half-diagonal of its box. The N64's clusters are small: a
+draw the camera or a lamp reaches leaves the RSP whole, and the CPU transforms
+all of it. The 3DS's are larger: of the clusters the PICA200 can take (static,
+untextured, opaque), only one with a vertex at the near plane, or that a lamp
+reaches, goes to the CPU. Its check was the bounding sphere's; a draw centered
+ahead whose sphere reaches the near plane now has its vertices walked
+(`gpu_check_mv`, as `rsp_hull_check` on the N64), and the PICA200 clips the
+rest in hardware.
 An item is merged only if all its parts are; it then leaves the export (`Drop`)
 or stays a marker without a model (collider, sound, glow, light, tags, cell).
 
@@ -258,8 +263,13 @@ a normal turned at the bake round their last bit the other way from the
 original's, and a color is cut to 8 bits, not rounded. Where the picture is
 smooth that is 1 level of 255 on the 3DS look; on the N64 look 1 level before
 the 16-bit write, so one 5-bit step (9 of 255) after it. The PC stays within
-1/255 in the mean, with a few pixels up to 12 apart (at
-most 8 a view further than 8 apart). The sixty
+1/255 in the mean (0.0002 on the tests' scenes), which is what the issue asks
+of the picture, but not at every pixel: in three 640 × 480 views of 54 draws
+merged into 10, 1 to 4 pixels a view are more than 1 level apart. Each is a
+single pixel on the line where two faces or two pieces meet: the baked vertex
+differs in its last bit from the one the node's matrix places, so the
+rasterizer gives that pixel to the other side. That is up to 12 levels where
+the two sides' colors are close, and up to 61 across a strong edge. The sixty
 pieces on the N64 look: 11 pixels apart, 5 at most, together on one smooth face
 of a tree-top cone; with no 16-bit write (`TRINO_LOOK=off`), 19 pixels of that
 face, all 1 level apart. On an edge (a silhouette, a crease, a texel) the other

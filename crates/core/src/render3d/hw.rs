@@ -13,7 +13,7 @@
 //! floats instead of bytes, the same per-vertex depth `1 - NEAR / z`, the
 //! same distance fog by view depth), and draws it refuses keep the CPU path
 //! (flat shading, translucency, textured meshes, skeletons, palettes, local
-//! lights and anything crossing the near plane).
+//! lights and anything with a vertex at the near plane).
 
 use super::{Mesh, TnlContext, model_space_light};
 use crate::math::Vec3;
@@ -47,7 +47,7 @@ pub enum GpuReject {
     NoBounds,
     /// Wholly outside the guard band: culled (invisible work).
     Offscreen,
-    /// The sphere reaches past the near plane: the CPU path clips there.
+    /// A vertex reaches the near plane: the CPU path clips there.
     NearPlane,
     /// Lit with a matrix that isn't rotation + uniform scale (a shear, or
     /// an uneven scale on a mesh with sloped normals).
@@ -172,6 +172,19 @@ pub fn gpu_mesh_check(mesh: &Mesh) -> Result<(), GpuReject> {
     Ok(())
 }
 
+/// Whether every vertex of `mesh`, through `mv` and `lift` toward the eye,
+/// is past `near`: then no triangle needs the CPU path's near clip. Asked
+/// only of a draw whose bounding sphere is not; only the view depth is worked
+/// out, and it stops at the first vertex that is not past.
+#[inline(never)]
+fn hull_ahead(mesh: &Mesh, mv: &Mat34, near: f32, lift: f32) -> bool {
+    let [x, y, z, w] = mv.m[2];
+    (0..mesh.vertex_count).all(|i| {
+        let p = mesh.position(i);
+        x * p.x + y * p.y + z * p.z + w - lift > near
+    })
+}
+
 /// [`gpu_check_mv`] computing `view · model` itself.
 pub fn gpu_check(
     ctx: &TnlContext,
@@ -222,10 +235,12 @@ pub fn gpu_check_mv(
     if outside(gx * c.z - abs(c.x), gx * gx + 1.0) || outside(gy * c.z - abs(c.y), gy * gy + 1.0) {
         return Err(GpuReject::Offscreen);
     }
-    // Wholly past the near plane: no triangle the CPU path would have
-    // clipped there.
+    // Wholly past the near plane (the bounding sphere, or else every
+    // vertex: a long floor's or cluster's sphere reaches the camera while
+    // all of it lies ahead): no triangle the CPU path would have clipped
+    // there. A mesh centered behind it is not asked.
     let past = c.z - ctx.near;
-    if !(past > 0.0 && past * past > r2) {
+    if !(past > 0.0 && (past * past > r2 || hull_ahead(mesh, mv, ctx.near, 0.0))) {
         return Err(GpuReject::NearPlane);
     }
     if ctx.n_locals > 0 && params.shading != Shading::Unlit && ctx.lights_touch(c, r2) {
@@ -356,20 +371,11 @@ pub fn gpu_water(
     if outside(gx * c.z - abs(c.x), gx * gx + 1.0) || outside(gy * c.z - abs(c.y), gy * gy + 1.0) {
         return Err(GpuReject::Offscreen);
     }
-    // Wholly past NEAR (the bounding sphere, or else every vertex, lifted
-    // by the most the surface can move: a long river's sphere reaches the
-    // camera while all of it lies ahead): no triangle the CPU path would
-    // have clipped there.
-    let near = ctx.near;
-    let past = c.z - near;
-    if !(past > 0.0 && past * past > r2) {
-        let ahead = (0..mesh.vertex_count).all(|i| {
-            let p = mv.transform_point(mesh.position(i));
-            p.z - lift > near
-        });
-        if !ahead {
-            return Err(GpuReject::NearPlane);
-        }
+    // Wholly past NEAR, as in `gpu_check_mv`, each vertex lifted by the
+    // most the surface can move.
+    let past = c.z - ctx.near;
+    if !(past > 0.0 && past * past > r2) && !hull_ahead(mesh, &mv, ctx.near, lift) {
+        return Err(GpuReject::NearPlane);
     }
     if ctx.n_locals > 0 && params.shading != Shading::Unlit && ctx.lights_touch(c, r2) {
         return Err(GpuReject::LocalLight);

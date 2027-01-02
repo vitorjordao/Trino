@@ -237,15 +237,15 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 
 | | Budget | Measured at the start | | Before wave A | After wave A |
 |---|---|---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | At wave 5: GPU 18.9 ms at `street`, 16.5 `wall`, 16.3 `threshold`, 15.8 `inside`; CPU 5.6 to 7.6. **Over at `street`**, by 2.3 ms (below) |
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | At wave 5: GPU 18.9 ms at `street`, 16.5 `wall`, 16.3 `threshold`, 15.8 `inside`; CPU 5.6 to 7.6. **Over at `street`**, by 2.3 ms (below, #450) |
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377). With the lawn: 294 and 366 |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
-| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | at the start, no browser host played a scene | not measured | the walk, Medium: 10.8 ms mean, 18.4 p95; 348 GL draw calls: **missed** at p95 by 1.8 ms and by 48 calls (below) |
-| 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar, before the light street's rebuild: frames 27.2 ms mean, 33.5 p95 (CPU 17.8 and 22.8): met but for the p95 presented frame (below) |
+| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | at the start, no browser host played a scene | not measured | the walk, Medium: 10.8 ms mean, 18.4 p95; 348 GL draw calls: **missed** at p95 by 1.8 ms and by 48 calls (below, #450) |
+| 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar, before the light street's rebuild: frames 27.2 ms mean, 33.5 p95 (CPU 17.8 and 22.8): met but for the p95 presented frame (below, #450) |
 | 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.2 ms mean, 67.0 p95: **missed** by 3.2 ms (below) |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.2 ms mean, 67.0 p95: **missed** by 3.2 ms (below, #450) |
 | N64 draws | 60 | 47 | met | 45, met | 45 on the PC's N64 look, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged | unchanged |
 

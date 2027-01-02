@@ -514,6 +514,9 @@ fn assets_pc_bakes_the_repo_manifest() {
     // cut, which no manifest line names.
     let products = index.matches("/gen/decal-").count();
     assert!(products > 0, "the self-test's decal");
+    // The plants a baked scene's rules put down (issue #374), a blob each.
+    let plants = index.matches("/gen/foliage-").count();
+    assert!(plants > 0, "the old street's lawn");
     assert_eq!(
         count,
         all + fonts
@@ -526,6 +529,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + collision
             + masks
             + products
+            + plants
             + stories
             + levels
             - unbaked,
@@ -557,6 +561,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + faces
             + collision
             + masks
+            + plants
             + stories
             - unbaked
     );

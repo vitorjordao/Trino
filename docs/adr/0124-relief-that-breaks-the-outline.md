@@ -144,7 +144,8 @@ less to walk), the grazing view 4.26 and 4.03 ms. The same wall flat with the pa
 - **Another material's parallax** on the same model gets the same share of its own depth: it is
   right where that depth is the strip material's.
 - **A skinned model** writes none, since that word is its joints', and marches whole: give a
-  skinned relieved model a material without `parallax`. Nothing checks it.
+  skinned relieved model a material without `parallax`. `scene check` and `model inspect` warn
+  when one is drawn under a material with `parallax`.
 - **The debug views** march the strip whole: their vertex stages have no share.
 
 Tried and removed first: fading the march by how far a triangle leans from its normal (none past

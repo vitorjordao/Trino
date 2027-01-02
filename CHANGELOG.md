@@ -403,7 +403,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
   bytes. Its material may have a `parallax` for the
   middle: on the PC and the Web the bake leaves the march only what the strip did not move
-  (TMDL's new `RLFW` section; not on skinned models; merged clusters and burned decals keep it),
+  (TMDL's new `RLFW` section; not on skinned models — `scene check` and `model inspect` warn
+  when one is drawn under `parallax`; merged clusters and burned decals keep it),
   and `SurfaceVert` gained a `march` field.
   Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).

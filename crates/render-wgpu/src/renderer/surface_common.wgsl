@@ -19,11 +19,7 @@ struct SurfParams {
     march: vec4<f32>,
     // xy: the height map's size in texels.
     size: vec4<f32>,
-    // A fourth layer (#188) and what comes after it.
-    a3: vec4<f32>,
-    b3: vec4<f32>,
     proj: vec4<f32>,
-    water: vec4<f32>,
 };
 
 const SURF_PARALLAX: u32 = 8u;

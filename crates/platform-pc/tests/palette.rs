@@ -11,15 +11,17 @@ mod surface_ref;
 
 use common::{headless, model, px};
 use palette_data::*;
+use trino_asset_pipeline::{Pivot, Primitive, Shape};
 use trino_core::debug_view::density_of;
 use trino_core::lit::LinearLight;
-use trino_core::palette::{PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers};
+use trino_core::palette::{PalettePoint, PaletteTexel, SurfacePalette, array_layers};
 use trino_core::render3d::Camera3;
 use trino_core::{
     BillboardParams, Color, DebugView, Instance, LayersId, Light, LodFade, Mat34, Material,
     ModelId, ModelParams, PaletteRef, Parallax, PrecompileRequest, QualitySettings, Renderer,
     Shading, Surface, SurfaceSetting, Vec2, Vec3,
 };
+use trino_core::{ShadowCast, ShadowSettings};
 use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
@@ -766,6 +768,19 @@ fn run_out_of_light_sets(r: &mut PcRenderer, model: ModelId) {
     }
 }
 
+/// [`params`] under a texture with holes in its left half.
+fn with_holes(r: &mut PcRenderer) -> ModelParams {
+    let masked = trino_core::SpriteId(6001);
+    let texels: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|i| [255, 255, 255, if i % SIDE < SIDE / 2 { 0 } else { 255 }])
+        .collect();
+    r.upload_sprite(masked, SIDE, SIDE, &texels);
+    ModelParams {
+        texture: Some(masked),
+        ..params()
+    }
+}
+
 /// [`mesh`] twice over, a part each: `entries[i]` is the whole of part `i`.
 fn two_parts(entries: [u8; 2]) -> Vec<u8> {
     let mut out = b"TMDL".to_vec();
@@ -1104,16 +1119,7 @@ fn a_refused_palette_draw_keeps_its_textures_holes() {
     let [tri, two] = ["models/tri", "models/two"].map(model);
     r.upload_mesh(tri, mesh([2, 2, 2]));
     r.upload_mesh(two, two_parts([1, 0]));
-    // Holes in its left half.
-    let masked = trino_core::SpriteId(6001);
-    let texels: Vec<u8> = (0..SIDE * SIDE)
-        .flat_map(|i| [255, 255, 255, if i % SIDE < SIDE / 2 { 0 } else { 255 }])
-        .collect();
-    r.upload_sprite(masked, SIDE, SIDE, &texels);
-    let skin = ModelParams {
-        texture: Some(masked),
-        ..params()
-    };
+    let skin = with_holes(&mut r);
     for instanced in [false, true] {
         let f = frame(&mut r, |r| {
             run_out_of_light_sets(r, two);
@@ -1135,6 +1141,97 @@ fn a_refused_palette_draw_keeps_its_textures_holes() {
         let [holes, solid] = counts;
         assert!(holes > 0 && solid > 0, "instanced {instanced}: {counts:?}");
     }
+}
+
+/// A copy refused by both the linear light's sets and the base light's takes
+/// nothing back from the count of draws lit without a linear light.
+#[test]
+fn a_copy_refused_under_a_linear_light_counts_nothing_back() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_hw_tnl(true);
+    let [tri, two] = ["models/tri", "models/two"].map(model);
+    r.upload_mesh(tri, mesh([2, 2, 2]));
+    r.upload_mesh(two, two_parts([1, 0]));
+    let lit = ModelParams {
+        shading: Shading::Gouraud,
+        ..with_holes(&mut r)
+    };
+    frame(&mut r, |r| {
+        run_out_of_light_sets(r, two);
+        r.set_linear_light(Some(&LinearLight::DEFAULT));
+        for i in 0..600 {
+            r.set_light(&Light {
+                ambient: i as f32 / 600.0,
+                ..Light::DEFAULT
+            });
+            let mut behind = Mat34::IDENTITY;
+            behind.m[2][3] = 0.2;
+            let part = ModelParams {
+                shading: Shading::Gouraud,
+                ..params().only_submesh(0)
+            };
+            r.draw_model_matrix(two, &behind, Material::VertexLit, &part);
+        }
+        let one = [Instance::new(Mat34::IDENTITY)];
+        r.draw_model_instances_with(tri, &one, &[], &lit);
+    });
+    assert!(r.frame_times().light_refused > 0, "no set ran out");
+    assert_eq!(r.frame_times().linear_mixed, 0);
+}
+
+/// A palette draw shades over a white texel, so its own texture's holes are
+/// in neither the picture nor the shadow.
+#[test]
+fn a_palette_draws_shadow_has_no_holes_its_picture_lacks() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let tri = model("models/tri");
+    r.upload_mesh(tri, mesh([1, 1, 1]));
+    let wall = model("models/wall");
+    let slab = Primitive {
+        shape: Shape::Box {
+            size: [6.0, 6.0, 0.1],
+        },
+        color: [220, 220, 220, 255],
+        pivot: Pivot::Center,
+        ..Primitive::default()
+    };
+    r.upload_mesh(wall, slab.build().encode().unwrap());
+    let holed = ModelParams {
+        shading: Shading::Gouraud,
+        shadow: ShadowCast::Mesh,
+        ..with_holes(&mut r)
+    };
+    let mut draw = |cast: ModelParams| {
+        frame(&mut r, |r| {
+            r.set_light(&Light {
+                dir: Vec3::new(0.35, -0.35, 0.87),
+                ..Light::DEFAULT
+            });
+            r.set_shadows(Some(&ShadowSettings::DEFAULT));
+            r.set_alpha_cutoff(Some(0.5));
+            let mut behind = Mat34::IDENTITY;
+            behind.m[2][3] = 0.4;
+            r.draw_model_matrix(wall, &behind, Material::VertexLit, &ModelParams::DEFAULT);
+            r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &cast);
+        })
+    };
+    let plain = ModelParams {
+        texture: None,
+        ..holed
+    };
+    let whole = draw(plain);
+    let unshadowed = draw(ModelParams {
+        shadow: ShadowCast::None,
+        ..plain
+    });
+    assert!(whole != unshadowed, "no shadow to tell by");
+    assert!(draw(holed) == whole, "the shadow has the texture's holes");
 }
 
 /// Every pipeline of the surface family a warm-up can name, for maps and

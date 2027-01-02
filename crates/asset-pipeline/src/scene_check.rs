@@ -1298,8 +1298,15 @@ fn unread_maps(
             let has = *uvs.entry(name.to_string()).or_insert_with(|| {
                 let pc = Platform::Pc;
                 let source = crate::resolve_source(&root.join("assets"), pc, &decl.file);
-                let opts = decl.options_for(pc, name);
-                let blob = source.ok().and_then(|s| crate::bake_model(&s, &opts).ok());
+                // With its palette, as the bake has it: a palette model keeps
+                // its UVs without a `texture`.
+                let assets = root.join("assets");
+                let memo = crate::palette::PaletteMemo::default();
+                let opts = manifest.model_options(&assets, pc, name, decl, &memo);
+                let blob = source
+                    .ok()
+                    .zip(opts.ok())
+                    .and_then(|(s, o)| crate::bake_model(&s, &o).ok());
                 let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
                 // (A model that does not bake is the bake's to say.)
                 mesh.is_none_or(|m| m.is_ok_and(|m| m.has_uvs()))
@@ -1363,6 +1370,20 @@ fn palette_problems(
                 ));
             }
             _ => {}
+        }
+        // (The warm-up plans a palette's march by a material that names
+        // the palette.)
+        let unnamed = (item.surface.iter().chain(item.sets.iter().flatten()))
+            .any(|s| s.parallax.is_some() && s.palette.is_none());
+        if decl.palette.is_some() && unnamed {
+            problems.push((
+                Level::Warning,
+                format!(
+                    "its material has a `parallax` and no `palette:`: on a palette model the \
+                     pipeline is built in the frame that first draws it; name the palette of \
+                     [models.{name}]"
+                ),
+            ));
         }
         if decl.palette.is_some() {
             let outcome = baked

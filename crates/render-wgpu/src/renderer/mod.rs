@@ -8736,7 +8736,13 @@ impl PcRenderer {
                 },
             };
             let part = mesh.with_submesh(sel);
-            let texture = part.texture_for(&p);
+            // A palette shades over a white texel (a toon ramp draws the
+            // draw's own instead): that texture's holes are in neither the
+            // picture nor the shadow.
+            let banded = p.shading != trino_core::Shading::Unlit
+                && toon_of(&self.toons, p.layers.0).is_some_and(|t| t.ramp.is_some());
+            let shaded = !banded && palette_of(&self.caps, &self.palettes, &part, &p).is_some();
+            let texture = part.texture_for(&p).filter(|_| !shaded);
             let Some(cut) = self.cut_of(texture, &p, gpu_tnl::MeshPass::of(&part, &p)) else {
                 continue;
             };
@@ -14103,6 +14109,9 @@ impl Renderer for PcRenderer {
                     }
                     // The copies share the call's lighting state, so its set.
                     let locals = lamp_list(liquid.is_none_or(|l| l.lamps), &self.locals);
+                    // What this copy adds to `base_lit`, taken back if its
+                    // own draw is to count it.
+                    let mut based = 0;
                     let linear = match self.linear.filter(|_| !unlit) {
                         Some(l) => *linear_slot.get_or_insert_with(|| {
                             self.linear_sets.slot(linear::LinearKey::new(
@@ -14114,7 +14123,8 @@ impl Renderer for PcRenderer {
                             ))
                         }),
                         None => {
-                            self.base_lit += (!unlit && self.receives(pass, &p)) as u32;
+                            based = (!unlit && self.receives(pass, &p)) as u32;
+                            self.base_lit += based;
                             None
                         }
                     };
@@ -14148,6 +14158,8 @@ impl Renderer for PcRenderer {
                     let lit = lit_set.is_some();
                     let mapped = surface.is_some() || palette.is_some();
                     let surface = surface.filter(|_| lit);
+                    // (A toon ramp or a liquid took it before any set did.)
+                    let shaded = palette.is_some();
                     let palette = palette.filter(|_| lit);
                     // A copy its palette can't shade draws its own texture,
                     // and is cut by it: where that one shows through, the
@@ -14155,14 +14167,13 @@ impl Renderer for PcRenderer {
                     let own_shows_through = own_texture
                         .and_then(|t| self.sprites.get(&t.0))
                         .is_some_and(|e| e.cutout || e.alpha);
-                    if palette_id.is_some() && palette.is_none() && own_shows_through {
+                    if shaded && palette.is_none() && own_shows_through {
                         if p.shadow.casts() {
                             cast.pop();
                         }
                         // (Its own draw counts it.)
                         self.times.light_refused = refused_before - counted as u32;
-                        self.base_lit -=
-                            (linear.is_none() && !unlit && self.receives(pass, &p)) as u32;
+                        self.base_lit -= based;
                         rest.push((i.matrix, i.params(params, palettes)));
                         continue;
                     }

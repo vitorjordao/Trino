@@ -50,6 +50,7 @@ use super::cut::Cut;
 use super::debug_view::{self, ViewNote};
 use super::linear;
 use super::see_through::{Other, Reach};
+use super::surface::Relief;
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -2108,16 +2109,16 @@ impl GpuTnl {
 
     /// Mark in `needed` the pipelines the draw calls of `range` with a
     /// surface's maps (`surface.rs`) take: by tier (base, linear) and by
-    /// whether they write depth (`deep` of the surface's slot).
+    /// relief (`relief` of the surface's slot).
     pub fn any_surface(
         &self,
         range: Range<u32>,
-        deep: &dyn Fn(u16) -> bool,
-        needed: &mut [[bool; 2]; 2],
+        relief: &dyn Fn(u16) -> Relief,
+        needed: &mut [[bool; 3]; 2],
     ) {
         for b in self.batches(range) {
             if let Some(t) = b.texture.filter(|t| t.has_maps()) {
-                needed[b.linear.is_some() as usize][deep(t.layers) as usize] = true;
+                needed[b.linear.is_some() as usize][relief(t.layers) as usize] = true;
             }
         }
     }
@@ -2140,10 +2141,10 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
-        // A surface's, in the base tier and in the linear one, each without
-        // and with depth; `deep` says which a surface's slot takes.
-        maps: [[Option<&super::surface::SurfacePipes>; 2]; 2],
-        deep: &dyn Fn(u16) -> bool,
+        // A surface's, in the base tier and in the linear one, by relief;
+        // `relief` says which a surface's slot takes.
+        maps: [[Option<&super::surface::SurfacePipes>; 3]; 2],
+        relief: &dyn Fn(u16) -> Relief,
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -2194,8 +2195,8 @@ impl GpuTnl {
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
             } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
-                let depth = b.texture.is_some_and(|t| deep(t.layers));
-                let Some(pipes) = maps[0][depth as usize] else {
+                let reads = b.texture.map_or(Relief::Flat, |t| relief(t.layers));
+                let Some(pipes) = maps[0][reads as usize] else {
                     continue;
                 };
                 // (The lights are bound below, as any lit draw's.)
@@ -2205,7 +2206,7 @@ impl GpuTnl {
                     continue;
                 };
                 let pipes = match b.texture {
-                    Some(t) if t.has_maps() => match maps[1][deep(t.layers) as usize] {
+                    Some(t) if t.has_maps() => match maps[1][relief(t.layers) as usize] {
                         Some(p) => &p.mesh,
                         None => continue,
                     },

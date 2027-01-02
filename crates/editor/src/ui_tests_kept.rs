@@ -221,6 +221,9 @@ fn a_still_view_shows_each_change_of_its_picture() {
 
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
     settle(&mut h);
+    // The view glows what is selected when it first shows it. On a busy
+    // machine that is late in the settling, and the glow outlasts it.
+    wait(700);
     let game = shown(&mut h, Tab::Game, "a still game");
     let app = h.state_mut();
     let keys = crate::audio::CaptionKeys {

@@ -200,6 +200,8 @@ struct SavedEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graded: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    graded_3ds: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     follows: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     of: Option<String>,
@@ -218,6 +220,7 @@ impl SavedEntry {
             compressed: e.compressed.clone(),
             ktx2: e.ktx2.clone(),
             graded: e.graded.clone(),
+            graded_3ds: e.graded_3ds.clone(),
             follows: e.follows.clone(),
             of: e.of.clone(),
         }
@@ -239,6 +242,7 @@ impl SavedEntry {
             compressed: self.compressed.clone(),
             ktx2: self.ktx2.clone(),
             graded: self.graded.clone(),
+            graded_3ds: self.graded_3ds.clone(),
             changed: false,
             groups: Vec::new(),
             follows: self.follows.clone(),
@@ -438,7 +442,13 @@ impl<'a> Session<'a> {
         self
     }
 
-    fn go_on(&self) -> Result<(), String> {
+    /// [`Session::until`]'s flag, for work that asks it itself.
+    pub(crate) fn stop_flag(&self) -> Option<&'a AtomicBool> {
+        self.stop
+    }
+
+    /// An error ([`STOPPED`]) once the bake was told to stop.
+    pub(crate) fn go_on(&self) -> Result<(), String> {
         match self.stop {
             Some(s) if s.load(Ordering::Relaxed) => Err(STOPPED.to_string()),
             _ => Ok(()),
@@ -608,6 +618,7 @@ impl<'a> Session<'a> {
                     e.compressed.as_ref(),
                     e.ktx2.as_ref(),
                     e.graded.as_ref(),
+                    e.graded_3ds.as_ref(),
                 ]
                 .into_iter()
                 .flatten()
@@ -1068,6 +1079,7 @@ mod tests {
                         compressed: None,
                         ktx2: None,
                         graded: None,
+                        graded_3ds: None,
                         changed: true,
                         groups: Vec::new(),
                         follows: None,

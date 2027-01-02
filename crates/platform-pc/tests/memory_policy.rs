@@ -5,7 +5,7 @@
 
 use trino_asset_pipeline::rig::{Binding, chain};
 use trino_asset_pipeline::{SkinBudget, model::SubmeshData};
-use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
+use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Mesh};
 use trino_core::shadow::{ShadowCast, ShadowPlane, ShadowSettings};
 use trino_core::{
     AnimRef, ClipId, Color, DynVertex, DynamicMesh, Instance, Mat34, Material, ModelId,
@@ -677,4 +677,43 @@ fn every_target_of_the_float_scene_goes_and_comes_back() {
     for (p, want) in [Bits32, Bits64].into_iter().zip([&want[1], &want[0]]) {
         assert!(*want == frame(&mut r, p, 0), "{p:?} after a release");
     }
+}
+
+/// A painted copy (issue #372) drawn for the first time once the vertices are
+/// let go of waits for them: it never shows unpainted.
+#[test]
+fn a_painted_draw_of_a_released_mesh_waits_for_its_vertices() {
+    let _g = gpu();
+    let policy = MemoryPolicy {
+        release_meshes: Some(2),
+        ..MemoryPolicy::SAVE
+    };
+    let Some(mut r) = renderer(policy) else {
+        return;
+    };
+    for _ in 0..5 {
+        scene(&mut r, 0.0, ShadowCast::None);
+    }
+    r.memory_asked();
+    r.memory_is_fine();
+    scene(&mut r, 0.0, ShadowCast::None);
+    assert_eq!(r.mesh_bytes(FLOOR), 0, "released");
+
+    let vertices = Mesh::from_tmdl(&baked(FLOOR)).unwrap().colors().len();
+    let dirt = vec![[0, 255, 255, 0]; vertices];
+    let mask = trino_asset_pipeline::paint::mask_blob(FLOOR, &dirt);
+    assert!(r.upload_mask(7, &mask));
+    let draw = |r: &mut PcRenderer| {
+        begin(r);
+        r.set_draw_mask(Some(7));
+        let v = Material::VertexLit;
+        r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, v, &ModelParams::DEFAULT);
+        r.set_draw_mask(None);
+        end(r)
+    };
+    let waiting = draw(&mut r);
+    assert_eq!(r.frame_times().meshes_waiting, 1);
+    assert_eq!(r.take_wanted_meshes(), [FLOOR]);
+    r.refill_mesh(FLOOR, baked(FLOOR));
+    assert!(draw(&mut r) != waiting, "painted, once it is there");
 }

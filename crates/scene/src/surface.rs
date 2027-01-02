@@ -106,6 +106,12 @@ impl Default for MapsDef {
 }
 
 impl MapsDef {
+    /// What `scene check` says of [`relief_beside_normal`](Self::relief_beside_normal)
+    /// when no model's `relief_edges` reads the material: not one of
+    /// [`problems`](Self::problems), which a material alone can't tell.
+    pub const RELIEF_BESIDE_NORMAL: &'static str =
+        "maps.relief_mm does nothing with maps.normal: the normal map holds that slope already";
+
     /// The editor's slider ranges (and `scene check`'s).
     pub const SCALE_RANGE: (f32, f32) = (0.0, 255.0 / 64.0);
     pub const SHARE_RANGE: (f32, f32) = (0.0, 1.0);
@@ -156,6 +162,12 @@ impl MapsDef {
         }
     }
 
+    /// `relief_mm` with a normal map: no light reads it, only a model's
+    /// `relief_edges`, as its depth (ADR 0124).
+    pub fn relief_beside_normal(&self) -> bool {
+        self.relief_mm != 0 && !self.height.is_empty() && !self.normal.is_empty()
+    }
+
     /// What is out of range or does nothing, if anything (`scene check`).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -168,12 +180,6 @@ impl MapsDef {
         within(&mut out, "maps.metal", self.metal, Self::SHARE_RANGE);
         if self.relief_mm != 0 && self.height.is_empty() {
             out.push("maps.relief_mm without maps.height: nothing stands out".into());
-        } else if self.relief_mm != 0 && !self.normal.is_empty() {
-            out.push(
-                "maps.relief_mm does nothing with maps.normal: the normal map holds that \
-                 slope already"
-                    .into(),
-            );
         }
         out
     }

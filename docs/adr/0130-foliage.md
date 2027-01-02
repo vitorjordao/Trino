@@ -271,6 +271,7 @@ alone did not see it (worst step 0.114 without the fade).
 
 ## Limits
 
+- The base N64's image grew by 288 bytes, and its self-test's slack did not change.
 - A turned house blocks the box that encloses its room: a house at 45 degrees leaves four
   bare corners.
 - Only a surface 2 cm to 1 m above a mesh area counts as cover: a lawn grows through a rug or

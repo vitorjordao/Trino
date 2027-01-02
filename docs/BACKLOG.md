@@ -66,8 +66,6 @@ shipping a 3D game first**, then by cost:
   level-of-detail change. In the editor's palette panel: renumbering a surface's `index` (the
   file does that), and a warning when a scene's `palette_tint` names a tint group renamed or
   removed there (`scene check` says it).
-  (they are in `boot` only), the entry index in the `masks` debug view (ADR 0119), editing a
-  palette in the editor.
 
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's
@@ -152,8 +150,8 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **Story scene follow-ups (#380, ADR 0136)** (S–M each).
-  - The first 3D frame of the old street (#361) is still 37–46 ms on the PC (about 20–27
-    after it): 13 MB of static shadow casters are sent then, and the level's first submit is
+  - The first 3D frame of the old street (#361) is still 37–40 ms on the PC (about 11
+    after it): 11 MB of static shadow casters are sent then, and the level's first submit is
     14–18 ms of CPU. Send the casters during the load, then split what is left
     (`scene_player.rs::the_recap_covers_the_old_street_load`).
   - The Web without block compression uploads one of the street's textures in a 53 ms
@@ -273,7 +271,7 @@ shipping a 3D game first**, then by cost:
   - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
   - The base tier's sun map follows the flat face without `write_depth`.
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
-    1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
+    1 ms more at High, if a grazing surface ever shows the blur.
 - **The old street on the N64, the last 3.2 ms** (M, #450). The walk takes 53.2 ms a frame in ares (67.0
   at p95, mean over 4 code layouts, on the rebuilt light street) against 50, from 280. Layout alone moves
   the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more that time, in
@@ -548,8 +546,8 @@ material with `layers:` for its weights (#188).
 | The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
 
 Left (`docs/OLD_STREET.md` has the numbers): on the reference integrated GPU the PC misses 16.6 ms at
-1080p High at `street` and `threshold` (19.5 ms of GPU) and by 0.2 ms at `inside`; the walk's misses on
-the consoles and WebGL2 are under P2; a person has not compared the targets' pictures. Left by the walk: it walks on its own ground cut from the
+1080p High at `street` alone (18.9 ms of GPU); that and the walk's misses on the consoles and WebGL2 are
+under P2 (#450); a person has not compared the targets' pictures. Left by the walk: it walks on its own ground cut from the
 drawn cobbles and walls written beside it, not the scene's colliders, because the street's walls have
 none; one sun map leaks at a shut door past 12 m (the street sets three cascades); the engine never swings
 a leaf, each game does; the scene has no collider on the house's steps. Found on the way: the PC's bake encodes the 3DS preview of a texture from the PC's

@@ -179,7 +179,7 @@ light their few triangles carry does not.
 **The levels' and the fade's time** (#376). The old street at High, 1920 × 1080, native PC
 (Radeon Renoir, 2027-01-02), cameras street / wall / threshold / inside: without its levels the
 GPU frame is 1.2 / 0.4 / 0 / 0.3 ms longer (489,275 triangles against 366,733 at the street, 19
-draw calls fewer). With every levelled item between two levels at once (948 drawn twice at the
+draw calls fewer; the street has 339,000 since house A's corners are at one division). With every levelled item between two levels at once (948 drawn twice at the
 street camera, a worst case no walk gives) it is 13.4 / 15.2 / 16.3 / 10.6 ms longer, about
 14 µs an item; a real change of level is a few items for a quarter of a second.
 

@@ -82,7 +82,7 @@ whoever merges a batch blesses once, looks, and photographs the page again.
 
 `xtask/tests/old_street_shots.rs` draws a frame the way the scene player does: blocks and mip
 chains, 4x MSAA on the High preset, cells and portals, local lights, a material per range.
-`cargo xtask scene shot` draws every cell, with no mip chain and no MSAA, so its picture of this
+`cargo xtask scene shot` draws every cell unless it is given a `--camera`, with no mip chain and no MSAA, so its picture of this
 scene is not the reference. The N64 and 3DS pictures of the street are the PC renderer's console
 looks, not ares or Azahar frames. What runs in those emulators is the walk into house A
 (`examples/old-street`, a build of its own): its recording replays to the PC's state hashes in
@@ -100,9 +100,11 @@ Each feature was measured alone, and [OLD_STREET.md](../OLD_STREET.md) has the t
   textures took 400 draws instead of 286.
 - Broken edges (`relief_edges`) are for two corners a walker passes, at one division; not for the
   kit: every part at two divisions would make the street 2.66 million triangles.
-- House A's stone marches its parallax 16 steps from 5 to 9 m without its own shadow. No cheaper
-  march reaches 16.6 ms at `wall`, and it is kept: it is the only depth the joints have.
-- Still over 16.6 ms: `street` by 3.3 ms, `wall` by 1.7 and `threshold` by 0.8.
+- House A's stone marches its parallax 16 steps from 5 to 9 m without its own shadow. Fewer steps
+  did not bring `wall` to 16.6 ms; a shader without what the stone doesn't use did (the next point). It is
+  the only depth the joints have.
+- Still over 16.6 ms: `street`, by 2.3 ms (#450). `wall`, `threshold` and `inside` are inside since the
+  plain march (ADR 0122 §12).
 
 ## Cost
 

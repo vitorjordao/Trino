@@ -27,7 +27,7 @@ Ask the two questions in order: does it change the outline, and how many pixels 
 |---|---|---|
 | Normal map, with or without ORM | A wall filling 1080p, 4x MSAA: +0.15 ms, +0.43 ms with linear light | Every near surface |
 | Parallax | A surface over 57 % of a 1080p frame: High +1.2 to 1.5 ms, Medium +0.2 to 0.5, Ultra +1.6 to 1.9 | A near wall seen at a slant. The old street dropped it on the cobbles: 0.55 ms and nothing to see |
-| `relief_edges` | A 1.4 m box: 7,728 triangles at `divisions = 4`, 14,208 at 6. The old street's corner stone goes from 440 to 88,348 at 3; house A's front corners use 2. Over 200,000 the bake fails (a whole small house does) | A few hero pieces seen from about 2 m. Never a kit's every wall. At 20 m it is a pixel or two |
+| `relief_edges` | A 1.4 m box: 7,728 triangles at `divisions = 4`, 14,208 at 6. The old street's corner stone goes from 440 to 88,348 at 3; house A's front corners use 1 (about 11,000). Over 200,000 the bake fails (a whole small house does) | A few hero pieces seen from about 2 m. Never a kit's every wall. At 20 m it is a pixel or two |
 | Palette | One texture 3.29 ms for a wall filling the frame; a palette 4.02 with one surface on it, 4.73 with three | It saves draws: ten houses with ten tints are one draw, not ten |
 | Cascades | Three maps over one: about the same work walking, 1.5 to 2 times with big movers, and +1.4 to 2.2 ms in the scene pass; up to 4 times the memory | A street or larger, where one map leaks light under the eaves |
 | Foliage | A 60 x 60 m lawn at 1080p: about 1.6 ms with 11,205 plants drawn (ADR 0130 §13). Twice the plants and 4x MSAA: 5.7 to 7 ms, over the 3 ms asked | Plant the edges and the corners, not the whole ground |
@@ -77,10 +77,10 @@ which lays segments along a path (`run:` on an entity, ADR 0126).
 |---|---|---|
 | The same mesh many times | Nothing: draw it many times | PC and Web share the call when mesh, texture and light agree; on the consoles each copy is a draw |
 | Many small **different** pieces of one material that never move | `static: true` on their parent (ADR 0134) | 60 crates and stones: PC 60 to 16 draws, N64 with the Pak 16.8 to 10.3 ms a frame |
-| A street of big parts that repeat | Nothing to merge | The old street, all houses `static`: PC calls 194 before and after; 3DS 45 to 33 draws; N64 no change |
+| A street of big parts that repeat | Nothing to merge | The old street, all houses `static`, before its last dressing: PC calls 194 before and after; 3DS 45 to 33 draws; N64 no change |
 | A one-off house in a town with a kit | Model it, with the town's materials | A kit pays from the third house |
 | A house past 40 m | A light version: outline and door, no window, faces under 3 m for the N64 | You make it (`shell(lite=True)` in `cottage.py`), or `lods = { .. }` on the model and `lod: Auto` (ADR 0132). PC and Web fade between levels; the consoles switch, so put it where the change is under a few pixels |
-| A group of houses on the far hill | `proxy: Auto` on the parent of the `static` houses | One mesh past the distance the budget picks (ADR 0134); the old street's take over past 170 m |
+| A group of houses on the far hill | `proxy: Auto` on the parent of the `static` houses | One mesh past the distance the budget picks (ADR 0134). The old street has none: its houses have levels, and equal parts share their calls |
 | A tree or a house past 100 m | An impostor | `cargo xtask impostor new <name> --model models/x`: bakes vertex colors and the model's textures; `--material` for the material's. On the N64 it is two textured triangles on the CPU: measure, it can cost more than the mesh |
 | What is behind a wall | Cells and portals | With an exterior cell the street is one too, and a shut portal hides its room (ADR 0133); without it, from outside every cell is drawn |
 | Past the fog | `(distance: 160.0, path: None)` in `lod` | Every target |

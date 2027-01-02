@@ -149,7 +149,7 @@ entries of `surfaces/selftest-console`; the N64 and 3DS self-tests draw it in th
 mean colors, probe each square (`castle64::palette_mean::picture`) and keep the
 frame as `tests/golden/{n64,3ds}/palette_mean.png`.
 
-### 6. The editor writes the same file
+### 7. The editor writes the same file
 
 The palette panel (Assets › Materials) edits the fields of `*.palette.ron`; there is no
 second store. A change is written when the interaction ends, over the file's own text

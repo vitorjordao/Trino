@@ -971,7 +971,7 @@ workflow (moving an approved part back to `Review` whenever a vertex changes).
 ## Environment art: new files, fields and versions
 
 Scenes are at version 18 and prefabs at 15. As before, a file is written with the lowest version
-that holds it. `PRODUCTS_VERSION` is 7 (`trino_asset_pipeline::products`): it is part of the key
+that holds it. `PRODUCTS_VERSION` is 8 (`trino_asset_pipeline::products`): it is part of the key
 of what the bake makes from a scene (clusters, proxies, decals, painted copies, plants), and goes
 up when any of those would come out different for the same input.
 

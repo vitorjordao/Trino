@@ -348,11 +348,11 @@ What the file costs:
 | | |
 |---|---|
 | In the repository | 13.6 MB (13.0 MiB): texture sets 9.7, models 3.1, the consoles' small textures 0.3, prefabs, scene and kit 0.3, the Blender scripts 0.2; besides, the goldens and pictures |
-| On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains. In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
+| On the PC, at the start | 12 textures, 6.1 MB of BC1/BC3 with their mip chains (14.6 MiB with the maps since). In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
 | On the 3DS | 8 textures at most 256² (the 4 no console model wears are 8²), 1.1 MB with the models in RAM |
 | On the N64 | the same 8 in CI4 at 64² and a white 4², 106 KB with the models in RAM |
 
-The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
+The base N64 **holds** the scene: 387 KB with the boot assets (402 with the room's group), of the 1.8 MB it has for assets
 (`assets report --platform n64 --tier base`). The walk draws at about 53 ms a frame, with or without the
 Expansion Pak: see above.
 
@@ -415,8 +415,9 @@ GPU's clock moved by itself (0.7 to 1.9 GHz as read once a round), so difference
 
 What the table says:
 
-- The GPU's 16.6 ms is **missed** by 2.9 ms at `street` and at `threshold` (19.5 ms) and by
-  0.2 ms at `inside` (16.8 ms); `wall` is at the budget (16.6 ms). The CPU's 6 to 8 ms fit
+- At wave A the GPU's 16.6 ms is **missed** by 2.9 ms at `street` and at `threshold` (19.5 ms) and by
+  0.2 ms at `inside` (16.8 ms); `wall` is at the budget (16.6 ms). Since then only `street` is over
+  ([below](#the-street-at-the-end-of-wave-a)). The CPU's 6 to 8 ms fit
   beside it.
 - What is left is the scene pass, 12.4 to 13.1 ms at `street` and `threshold`. `threshold` has
   few triangles and misses as much: it is pixels.
@@ -484,7 +485,9 @@ Two choices were then measured against each other, in one session:
   again) and costs 0.8 ms more of scene pass at `street`.
 
 The "before" of the first table is the street of "now" above, and it measures 2.1 to 2.4 ms more
-at every camera than it did then: something merged since. Lane `perf` of the epic has it.
+at every camera than it did then: the parallax's code was linked into
+every surface's shader for a while, and is now in the shaders of surfaces that have one
+([ADR 0122](adr/0122-parallax-occlusion.md)).
 
 ## Decals, broken edges and the light: what each one earns
 
@@ -642,7 +645,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 |---|---|
 | #365 surface maps | Every set had a normal, a roughness, an occlusion and a height map, and no material could read them: stone and cobbles were flat in the light. The materials read them since #365. |
 | #366 parallax | At `wall`'s grazing angle the joints between stones had no depth. House A's stone marches since #366 ([above](#parallax-on-house-as-stone-366)). |
-| #367 palettes | One texture per material range, so the street asks for 12 textures, and a wall with a window for several draws. Dressed stone is the plaster's texture under a tint. The five plaster colors are five materials, and the houses can't share a prefab, because `materials` belongs to the entity and a prefab's override has no such field. Layers cannot be written in a material file yet (#188). |
+| #367 palettes | One texture per material range, so the street asks for 12 textures, and a wall with a window for several draws. Dressed stone is the plaster's texture under a tint. The five plaster colors are five materials, and the houses can't share a prefab, because `materials` belongs to the entity and a prefab's override has no such field. Layers are written in a material file since #188. |
 | #368 relief | The stones that stand out of the wall and the tiles' edges are geometry placed by hand: a stone wall with one window is 2,746 triangles. Each such stone needs a patch of the texture that holds one stone, found by eye. |
 | #369 trims | Dressed corners, arches and sills had no strip to wear. They wear a trim sheet since #369. |
 | #370 kits | The prefabs were written by a script: 1,000 entities nobody would place by hand, with the curve, the lean and the hairline overlaps in `along()` and `pose_on_slope()`, and no check that two parts met. The walls, kerbs and houses are kit parts and runs since #370. |
@@ -655,7 +658,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #379 shadows | At first one map of 2048 over 60 m. Three cascades of 1024 over 60 m since #379; what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
 | #363 density | Metres per repeat are a table in the kit (`TILE`). `scene check` reports each model's texel density since #363. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
 | Scene player | When the street was built it did not load the asset groups a scene requires. It does now. The walk above is a game of its own (`examples/old-street`). |
-| #362 look development | `scene shot` has no MSAA, no mip chains and no cells, so its picture of the street is not the street. The harness exists for that reason. |
+| #362 look development | `scene shot` has no MSAA and no mip chains, and hides by cell only with `--camera`, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |
 
 ### The consoles

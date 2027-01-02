@@ -4459,6 +4459,11 @@ cargo test --workspace
   `cargo xtask scene export scenes/showcase.scene.ron examples/showcase/src/showcase_gen.rs`
   (`scene_codegen` fails otherwise). Then decide the field in `MemoKey::new` and
   `rsp_eligible`.
+- **xtask links the games `replay` plays, and `examples/old-street` compiles in scene
+  exports:** when an exported struct gains a field (`SceneNode`, `ShadowSettings`), xtask
+  itself stops building, so `scene export` can't write the new files. Drop the
+  `old-street` lines from `xtask/Cargo.toml` and its arm in `xtask/src/replay.rs`, export
+  the three files (`tests/codegen.rs` names the commands), and restore both (#361).
 - **glTF custom attributes lose their underscore in the `gltf` crate:** `_SLOT` is
   `Semantic::Extras("SLOT")`. Blender exports them only with `export_attributes=True`
   (`export_glb` sets it), and always as float SCALAR, even from INT attributes.

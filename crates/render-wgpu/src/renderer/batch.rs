@@ -176,11 +176,6 @@ impl TexKey {
         self.palette != 0 || trino_core::LayersId(self.layers).surface().is_some()
     }
 
-    /// Which of `surface.rs`'s two fills reads it: 0 maps, 1 a palette.
-    pub fn fill(&self) -> usize {
-        usize::from(self.palette != 0)
-    }
-
     /// This key drawn with the palette `slot`, instead of any layers.
     /// `march`: the id of the material's surface where its parallax marches
     /// the palette's heights, else 0.

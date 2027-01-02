@@ -1163,11 +1163,13 @@ fn every_surface_and_palette_variant_builds() {
         request.blocking()
     };
     let mut counts = Vec::new();
-    for (kind, palette, depth) in [
-        ("maps", false, false),
-        ("maps and parallax", false, true),
-        ("palette", true, false),
-        ("palette and parallax", true, true),
+    for (kind, palette, ground, depth) in [
+        ("maps", false, false, false),
+        ("maps and parallax", false, false, true),
+        ("ground", false, true, false),
+        ("ground and parallax", false, true, true),
+        ("palette", true, false, false),
+        ("palette and parallax", true, false, true),
     ] {
         let Some(mut r) = headless(SimProfile::Native) else {
             return;
@@ -1183,19 +1185,32 @@ fn every_surface_and_palette_variant_builds() {
             fade_dm: [120, 180],
             flags: Parallax::WRITE_DEPTH,
         };
-        let layers = match (palette, depth) {
-            (false, false) => LayersId::NONE,
-            (true, false) => LayersId::NONE,
-            (true, true) => marching(&mut r, 100, Parallax::WRITE_DEPTH),
-            (false, true) => {
-                let height = trino_core::SpriteId(8000);
+        let slot = trino_core::SurfaceLayer::new(
+            trino_core::SpriteId(8001),
+            1.0,
+            trino_core::LayerBlend::Multiply,
+        );
+        let soot = trino_core::SurfaceLayers::new(trino_core::SpriteId(8002), 1.0).with(0, slot);
+        let height = trino_core::SpriteId(8000);
+        let maps = trino_core::SurfaceMaps::NONE.with_height(height, 0);
+        let layers = match (palette, ground) {
+            (true, _) if depth => marching(&mut r, 100, Parallax::WRITE_DEPTH),
+            (true, _) => LayersId::NONE,
+            (false, false) if !depth => LayersId::NONE,
+            (false, false) => {
                 r.upload_sprite(height, SIDE, SIDE, &[128; (SIDE * SIDE * 4) as usize]);
-                let maps = trino_core::SurfaceMaps::NONE.with_height(height, 0);
                 r.surface(&Surface {
                     parallax: Some(p),
                     ..Surface::of(maps)
                 })
             }
+            // A fourth slot, or (a parallax marches the slots by the UVs
+            // alone) three that the waterline wets.
+            (false, true) if !depth => r.surface(&Surface::NONE.with_layers(soot.with(3, slot))),
+            (false, true) => r.surface(&Surface {
+                parallax: Some(p),
+                ..Surface::NONE.with_layers(soot.wetting().with_relief(25))
+            }),
         };
         r.precompile(&request());
         let c = r.pipeline_counts();
@@ -1225,7 +1240,8 @@ fn every_surface_and_palette_variant_builds() {
         }
     }
     eprintln!("pipelines after a whole warm-up: {counts:?}");
-    assert!(counts[1].1 > counts[0].1, "depth adds: {counts:?}");
-    assert!(counts[2].1 > counts[0].1, "a palette adds: {counts:?}");
-    assert!(counts[3].1 > counts[2].1, "its depth adds: {counts:?}");
+    let count = |i: usize| counts[i].1;
+    for (without, with) in [(0, 1), (0, 2), (2, 3), (0, 4), (4, 5)] {
+        assert!(count(with) > count(without), "{counts:?}");
+    }
 }

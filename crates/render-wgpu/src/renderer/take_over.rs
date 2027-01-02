@@ -189,7 +189,7 @@ impl PcRenderer {
             waterline: _,
             // The host uploads the palettes again with its textures.
             palettes: _,
-            before_palette: _,
+            before: _,
             wind: _,
             sway: _,
             post: _,

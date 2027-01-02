@@ -87,6 +87,13 @@ the deepest joints can stay in the face's own shadow.
 in its hollows. It turns off the early depth test for those draws, so it is opt-in, and it builds
 pipelines of its own only for surfaces that ask (none otherwise).
 
+The march itself is in the modules of surfaces with a parallax alone (`surface::Relief`: flat,
+march, depth), since a shader pays the registers of all it links, taken or not: behind a uniform
+branch in every mapped surface's shader it cost 2 ms a frame of an old street with no parallax at
+all, on an integrated GPU at 1080p (epic #381). A surface without parallax, or with `depth_mm: 0`,
+compiles to what it did before this ADR. A march pipeline still on its way draws its surface flat;
+where a warm-up was asked to block, the draw waits for it.
+
 A warm-up can't know of them before such a surface is seen, and a scene shows its surfaces as it
 draws them: the review measured a first frame of 481 ms after a blocking warm-up of everything. So
 the first `Renderer::surface` of one has every warm-up asked for build its pipelines too, and a
@@ -173,8 +180,8 @@ not measured.
 
 ## Consequences
 
-- A surface without `parallax` draws the bytes it drew: its shader branches on the same uniform
-  block, and no pipeline is added (the depth variants are planned only for surfaces that write
-  depth).
+- A surface without `parallax` draws the bytes it drew, with a shader that has nothing of the
+  march, and no pipeline is added (the march's variants are planned only once a surface has a
+  parallax, the depth ones only for surfaces that write depth).
 - Silhouettes stay flat; screen-space displacement or tessellation is #368's comparison.
 - The march costs per covered pixel and per step: the budget is the step count and the fade.

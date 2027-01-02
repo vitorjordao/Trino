@@ -644,10 +644,12 @@ pub(crate) fn wgsl(view: DebugView, mesh: bool, read: Read, webgl2: bool) -> Str
     };
     let number = view as u32;
     // (What marches can write the depth of what it shows.)
+    // (A view of maps reads a ground's slots too: one module for both, which
+    // only a developer's views pay for.)
     let (surf, read, deep) = match read {
-        Read::Plain => ("", PLAIN, ""),
-        Read::Maps => (surface::WGSL, MAPS, DEEP),
-        Read::Palette => (surface::PALETTE_WGSL, PALETTE, DEEP),
+        Read::Plain => (String::new(), PLAIN, ""),
+        Read::Maps => (surface::ground_wgsl(), MAPS, DEEP),
+        Read::Palette => (surface::PALETTE_WGSL.to_string(), PALETTE, DEEP),
     };
     let source =
         format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}\n{deep}");

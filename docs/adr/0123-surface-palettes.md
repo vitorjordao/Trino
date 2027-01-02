@@ -118,7 +118,7 @@ A palette material with `parallax` (ADR 0122) marches the palette's own heights,
 heaviest of a triangle's three, once; every surface is then read at the shifted point. The
 march's numbers are a uniform where a surface's fourth slot would be, and the draw's texture
 key keeps the material's surface id for it, so its pipelines, `write_depth` and the views are
-those of any marched surface. The depth views read the shown point; `density` reads the array
+those of any marched surface. A palette without a parallax links no march. The depth views read the shown point; `density` reads the array
 layer that counts most at the pixel, at that surface's tiling (the draw's own texture is the
 white texel).
 
@@ -148,6 +148,11 @@ upload about 100 s.
 - A set with any of the three takes the surface path (`SurfaceLayers::is_extended`): lit
   draws only. An unlit draw, or quality `surface: Off`, draws the three UV slots alone.
 - `TSCN` 24, v23's layout: written when a set has a palette or one of these.
+- The three are in the shaders of the sets that have one alone (`surface::Fill::Ground`,
+  `surface_ground.wgsl`), as the march is in a parallax's (ADR 0122): a surface of three slots
+  by the mesh's UVs links nothing of them, and no pipeline of theirs is built before such a set
+  is seen. A warm-up asked before the first one builds them for what frames draw with then, as
+  it does a palette's.
 
 ## Cost
 

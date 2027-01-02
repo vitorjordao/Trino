@@ -50,6 +50,7 @@ use super::cut::Cut;
 use super::debug_view::{self, ViewNote};
 use super::linear;
 use super::see_through::{Other, Reach};
+use super::surface::{Fill, Relief};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -1988,18 +1989,18 @@ impl GpuTnl {
     }
 
     /// Mark in `needed` the pipelines the draw calls of `range` with a
-    /// surface's maps or a palette (`surface.rs`) take: by fill (maps, a
-    /// palette), by tier (base, linear) and by whether they write depth
-    /// (`deep` of the surface's slot).
+    /// surface's maps or a palette (`surface.rs`) take: by fill, by tier
+    /// (base, linear) and by relief (`kind` of the draw's key).
     pub fn any_surface(
         &self,
         range: Range<u32>,
-        deep: &dyn Fn(u16) -> bool,
-        needed: &mut [[[bool; 2]; 2]; 2],
+        kind: &dyn Fn(TexKey) -> (Fill, Relief),
+        needed: &mut [[[bool; 3]; 2]; 3],
     ) {
         for b in self.batches(range) {
             if let Some(t) = b.texture.filter(|t| t.has_maps()) {
-                needed[t.fill()][b.linear.is_some() as usize][deep(t.layers) as usize] = true;
+                let (fill, relief) = kind(t);
+                needed[fill as usize][b.linear.is_some() as usize][relief as usize] = true;
             }
         }
     }
@@ -2022,11 +2023,10 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
-        // A surface's and a palette's, in the base tier and in the linear
-        // one, each without and with depth; `deep` says which a surface's
-        // slot takes.
-        maps: [[[Option<&super::surface::SurfacePipes>; 2]; 2]; 2],
-        deep: &dyn Fn(u16) -> bool,
+        // Surfaces' and palettes', by [`Fill`], in the base tier and in the
+        // linear one, by relief; `kind` says which a draw's key takes.
+        maps: [[[Option<&super::surface::SurfacePipes>; 3]; 2]; 3],
+        kind: &dyn Fn(TexKey) -> (Fill, Relief),
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -2079,7 +2079,8 @@ impl GpuTnl {
             } else if let Some(t) = b.texture.filter(|t| t.has_maps())
                 && b.linear.is_none()
             {
-                let Some(pipes) = maps[t.fill()][0][deep(t.layers) as usize] else {
+                let (fill, relief) = kind(t);
+                let Some(pipes) = maps[fill as usize][0][relief as usize] else {
                     continue;
                 };
                 if t.palette != 0 {
@@ -2103,7 +2104,8 @@ impl GpuTnl {
                             };
                             pass.set_vertex_buffer(2, surf.slice(..));
                         }
-                        match maps[t.fill()][1][deep(t.layers) as usize] {
+                        let (fill, relief) = kind(t);
+                        match maps[fill as usize][1][relief as usize] {
                             Some(p) => &p.mesh,
                             None => continue,
                         }

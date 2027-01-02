@@ -102,8 +102,9 @@ pub struct Art<'a> {
 /// not name (the PC). `meshes` gives a platform's baked model.
 ///
 /// `texel_density` is held by the PC's pictures only (a console's are smaller
-/// on purpose, and `[art]` has their targets); `trims` by the first platform
-/// judged, the UVs being one for all.
+/// on purpose, and `[art]` has their targets), and a warning says so when the
+/// PC is not among `targets`; `trims` by the first platform judged, the UVs
+/// being one for all.
 pub fn check<'m>(
     kit: &Kit,
     lib: &Library,
@@ -113,6 +114,13 @@ pub fn check<'m>(
 ) -> Report {
     let mut report = Report::default();
     let layout = layout_of(kit, art, &mut report);
+    if kit.texel_density.is_some() && !targets.contains(&Target::Pc) {
+        report.say(
+            Level::Warning,
+            "kit",
+            "`texel_density` is held by the PC's pictures: not checked without `pc`".into(),
+        );
+    }
     let mut sheet_faces = 0usize;
     // Geometry already judged: a platform that draws the same is not judged
     // twice.

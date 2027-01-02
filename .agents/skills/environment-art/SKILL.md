@@ -81,7 +81,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 
 - **Does it break the outline, or cast a shadow you'd miss?** Geometry, or relief edges
   for a stone or brick surface. Otherwise it is texture or vertex color; the PC and the Web
-  can also take a normal map and `parallax`.
+  can also take a normal map and `parallax` (ADR 0122).
 - **Flat, hybrid or modeled?** Per surface (#368, ADR 0124):
 
   | Surface | Choose | How |
@@ -102,14 +102,14 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | Several materials on one house | `submeshes = true`: up to 8 parts, **one texture and one draw each** | — |
 | Normal, roughness, occlusion maps | `maps:` in a material (PC and Web, ADR 0121). The consoles draw the color; `bake_light` on the color sprite paints the shade in | — |
 | Displaced edges | `relief_edges` on the model: the bake cuts the sharp edges and pushes them in by the material's height (ADR 0124). Thousands of triangles a model: for the edges that are read | — |
-| Parallax | `parallax: (depth_mm: 40)` in a material: depth from the height, PC and Web (ADR 0122). The outline stays straight; the consoles draw it flat | #366 |
+| Parallax | `parallax: (depth_mm: 40)` in a material: depth from the height, PC and Web (ADR 0122). The outline stays straight; the consoles draw it flat | — |
 | Layers of plaster over brick | `layers:` in a material (or `ModelParams::layers` in code), up to 3 textures by mask or vertex weight: PC and Web; the consoles draw the base | #367 |
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | `kits/<name>.kit.ron` over prefabs, `snap.<type>` empties: `cargo xtask kit check` and `kit stress`, runs along a path, the editor's Kit tab (ADR 0126) | — |
 | One strip texture for borders | A trim sheet: `assets/trims/<name>.trim.ron`, `tools/blender/trim_tools.py` lays the UVs, `cargo xtask trim check` (ADR 0125) | — |
 | Pixels per metre, measured | `[art] texel_density` in the manifest; `model inspect`, `texture report`, `scene budget`, `kit check` and `scene shot --view density` hold to it (ADR 0120) | — |
 | Views of depth, normals, masks, overdraw, texel density in the game | Yes: `scene shot --view normals` (`--probe x,y --json` for the values; `--view density` for texels per meter against `[art]`), `TRINO_VIEW` in a window on the PC, the editor's Surface view | ADR 0119 |
-| Grass, ivy, scattered plants, wind | No. Place models by hand | #374 |
+| Grass, ivy, scattered plants, wind | `assets/foliage/<name>.foliage.ron` and a scene's `foliage` (`cargo xtask foliage check`, ADR 0130): instances on the PC and the Web, merged patches on the consoles, none on the base N64. The scene player, the editor and `scene shot` draw them, a game draws the blobs itself and sets the wind | #374 |
 | Terrain | No. A ground mesh from Blender in tiles, `collision = "visual"` (stage 7); `tools/blender/ground_tools.py` levels it under a house (`conform`) and lays a road on it (ADR 0131) | #375 |
 | Lighter copies for distance | `lods = { .. }` on the model makes the levels and `lod: Auto` picks them (ADR 0132); a level you make still goes in `lod`. The PC and the Web fade, the consoles switch. An impostor (`cargo xtask impostor`) | — |
 | Far houses merged | No. Draws of one mesh in one state already share a call on the PC and the Web | #378 |

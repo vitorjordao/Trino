@@ -353,13 +353,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
   was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
 - **An impostor takes a material** (GitHub #376, ADR 0132 §7): `material` and `materials` in an
-  `*.impostor.ron`, `--material` on `cargo xtask impostor new`.
+  `*.impostor.ron`, `--material` on `cargo xtask impostor new`. A material edited, moved to another submesh
+  or naming a texture no `[sprites.*]` declares is told.
 - **A `Surface maps` row on the graphics page** (GitHub #365): `GraphicsOptions` has one more row on the PC
   and the Web, so its panel is a line taller there. The consoles' page is as it was.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short, and
-  holds the kit's `texel_density` and `trims`; the
+  holds the kit's `texel_density` (by the PC's pictures: a run without `pc` says it was not) and `trims`; the
   editor's Kit tab snaps parts by socket. In a scene, `run` lays a wall along a path and `loosen` takes parts
   off the ruler by a seed. `kits/old_town.kit.ron` is an original kit of 18 parts (CC0).
 - **Trim sheets** ([ADR 0125](docs/adr/0125-trim-sheets.md), GitHub #369): `assets/trims/<layout>.trim.ron`

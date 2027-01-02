@@ -23,7 +23,7 @@ line, the editor's menus and their legends are made from that table and name no 
 The core is also the reference of the values: `sample_value` is what a view writes for a surface,
 `view_color` the picture of a value, `read_value` and `legend` what a person reads.
 
-**Another view** (`steps` in #366) is written in these places:
+**Another view** is written in these places:
 
 | Place | What |
 |---|---|
@@ -102,7 +102,9 @@ What follows from it:
 
 **`density`** is worked out per pixel from the screen's derivatives of `uv × texture size` and of the
 world position: `sqrt(texels / area)`, ADR 0120's number, exact inside a triangle because both are
-affine over it. It reads the texture the draw binds, so each submesh reads its own material's; the
+affine over it. The value is its logarithm, in two floats of 16 bits: one holds 65504 at most, and the
+editor's near-orthographic view draws the world at 1/2000 and less, where a meter's texels are a
+thousand times that and more. It reads the texture the draw binds, so each submesh reads its own material's; the
 detail and the layers' textures are not it (the reports measure those). The target is what was asked
 (`TRINO_VIEW=density:512[,0.25]`, `--density`, `set_debug_view_density`), else the project's
 `[art] texel_density` for the platform shown with its `tolerance` (a game's window on the PC,

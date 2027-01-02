@@ -534,6 +534,38 @@ pub fn depth_of([whole, steps, rest]: [f32; 3]) -> f32 {
     whole + (steps + rest / DEPTH_STEPS)
 }
 
+/// A density in three floats of 16 bits: its logarithm, whole and what is
+/// left, around what it is (0 no texture, 1 a density, 2 collapsed UVs, which
+/// have no logarithm). A half float holds 65504 at most, and a world drawn at
+/// 1/2000, as the editor's parallel projection draws it, has millions of
+/// texels a meter.
+pub fn density_value(px_per_m: Option<f32>) -> [f32; 3] {
+    match px_per_m {
+        None => [0.0; 3],
+        Some(px) if px > 0.0 => {
+            let log = crate::post::log2(px);
+            // The floor: the cast rounds toward zero.
+            let mut whole = (log as i32) as f32;
+            if whole > log {
+                whole -= 1.0;
+            }
+            [whole, 1.0, log - whole]
+        }
+        Some(_) => [0.0, 2.0, 0.0],
+    }
+}
+
+/// The texels per meter of a [`density_value`].
+pub fn density_of([whole, kind, rest]: [f32; 3]) -> Option<f32> {
+    if kind < 0.5 {
+        None
+    } else if kind < 1.5 {
+        Some(crate::post::exp2(whole + rest))
+    } else {
+        Some(0.0)
+    }
+}
+
 /// What `view` writes for a surface. The last float is 1 where something was
 /// drawn and 0 over the background.
 pub fn sample_value(view: DebugView, s: &DebugSample) -> [f32; 4] {
@@ -570,10 +602,10 @@ pub fn sample_value(view: DebugView, s: &DebugSample) -> [f32; 4] {
         ],
         DebugView::Wire => one(s.edge),
         DebugView::Steps => [s.steps as f32, 0.0, 0.0, 1.0],
-        DebugView::Density => match s.texels_per_m {
-            Some(px) => [px.max(0.0), 1.0, 0.0, 1.0],
-            None => [0.0, 0.0, 0.0, 1.0],
-        },
+        DebugView::Density => {
+            let [x, y, z] = density_value(s.texels_per_m);
+            [x, y, z, 1.0]
+        }
     }
 }
 
@@ -614,10 +646,10 @@ pub fn view_color(view: DebugView, value: [f32; 4], range: (f32, f32), lit: [f32
         ViewKind::Batch => batch_color(x as u32 + ((y as u32) << 10)),
         ViewKind::Count(full) => to_floats(heat_color(x, full)),
         ViewKind::Density => {
-            if y < 0.5 {
+            let Some(px) = density_of([x, y, z]) else {
                 return to_floats(NO_TEXTURE);
-            }
-            let c = texel_density::view_color(x, range.0, range.1);
+            };
+            let c = texel_density::view_color(px, range.0, range.1);
             to_floats([c.r, c.g, c.b])
         }
     }
@@ -744,7 +776,7 @@ pub fn read_value(view: DebugView, value: [f32; 4]) -> DebugProbe {
         ViewKind::Count(_) if view == DebugView::Steps => DebugProbe::Steps(whole(x)),
         ViewKind::Count(_) => DebugProbe::Count(whole(x)),
         ViewKind::Edge => DebugProbe::Edge(x),
-        ViewKind::Density => DebugProbe::Density((y >= 0.5).then_some(x)),
+        ViewKind::Density => DebugProbe::Density(density_of([x, y, z])),
     }
 }
 
@@ -826,7 +858,8 @@ mod tests {
         let names: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(names, ["16 px/m", "64 px/m", "256 px/m", "no texture"]);
         for (px, row) in [16.0, 64.0, 256.0].into_iter().zip(&rows) {
-            let value = [px, 1.0, 0.0, 1.0];
+            let [x, y, z] = density_value(Some(px));
+            let value = [x, y, z, 1.0];
             let seen = view_color(DebugView::Density, value, (64.0, 0.25), LIT);
             assert_eq!(row.1, to_bytes(seen));
         }
@@ -886,7 +919,10 @@ mod tests {
         assert_eq!(read(DebugView::Overdraw), DebugProbe::Count(3));
         assert_eq!(read(DebugView::Wire), DebugProbe::Edge(1.0));
         assert_eq!(read(DebugView::Steps), DebugProbe::Steps(24));
-        assert_eq!(read(DebugView::Density), DebugProbe::Density(Some(307.5)));
+        let DebugProbe::Density(Some(px)) = read(DebugView::Density) else {
+            panic!()
+        };
+        assert!((px - 307.5).abs() < 1e-3, "{px}");
         let bare = DebugSample::default();
         let value = sample_value(DebugView::Density, &bare);
         assert_eq!(
@@ -929,8 +965,6 @@ mod tests {
         }
     }
 
-    /// To a target of 16-bit floats and back, the fraction cut short as a
-    /// half float's is.
     #[test]
     fn a_density_is_the_views_ramp_against_the_target() {
         let at = |px: Option<f32>, target| {
@@ -950,6 +984,33 @@ mod tests {
         assert_eq!(at(None, 512.0), NO_TEXTURE);
     }
 
+    /// From the smallest a world has to what a world drawn at 1/2000 has.
+    #[test]
+    fn a_density_keeps_its_texels_in_half_floats() {
+        let read = |px| {
+            let s = DebugSample {
+                texels_per_m: px,
+                ..DebugSample::default()
+            };
+            let half = sample_value(DebugView::Density, &s).map(|v| {
+                assert!(v.abs() <= 65504.0, "{px:?}: {v} fits no half float");
+                f32::from_bits(v.to_bits() & !0x1FFF)
+            });
+            match read_value(DebugView::Density, half) {
+                DebugProbe::Density(px) => px,
+                other => panic!("{other:?}"),
+            }
+        };
+        for px in [0.01, 0.33, 1.0, 512.0, 4096.0, 1_024_000.0, 4.0e7] {
+            let back = read(Some(px)).expect("a density");
+            assert!((back / px - 1.0).abs() < 0.002, "{px}: {back}");
+        }
+        assert_eq!(read(Some(0.0)), Some(0.0));
+        assert_eq!(read(None), None);
+    }
+
+    /// To a target of 16-bit floats and back, the fraction cut short as a
+    /// half float's is.
     #[test]
     fn a_depth_keeps_its_millimeters_in_half_floats() {
         for (meters, off) in [

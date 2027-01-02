@@ -30,6 +30,14 @@ fn a_games_renderer_takes_the_projects_target() {
     write("[art]\ntexel_density = { pc = 300, n64 = 32 }\ntolerance = 0.1\n");
     trino_runner_pc::art_density(dir.path(), &mut r);
     assert_eq!(r.debug_view_spread(DebugView::Density), (300.0, 0.1));
+    // `TRINO_VIEW=density` asks before the project's target is read, and says
+    // the one it draws against.
+    r.ask_view("density");
+    write("[art]\ntexel_density = { pc = 200 }\n");
+    trino_runner_pc::art_density(dir.path(), &mut r);
+    let said = r.take_view_notice().expect("a line for the log");
+    assert!(said.contains("target 200 px/m ±25 %"), "{said}");
+    assert_eq!(r.take_view_notice(), None, "once");
     // What was asked goes before the project's.
     r.set_debug_view_density(64.0, 0.25);
     assert_eq!(r.debug_view_spread(DebugView::Density), (64.0, 0.25));

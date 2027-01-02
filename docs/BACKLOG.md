@@ -426,8 +426,8 @@ old street scene (#361).
 | `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
 | The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
 
-`density` came with #363's views. Left for the issues that bring them: `steps` (#366), the
-dirt and index channels of `masks` (#367).
+`density` came with #363's views and `steps` with #366's parallax. Left for the issue that
+brings them: the dirt and index channels of `masks` (#367).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier

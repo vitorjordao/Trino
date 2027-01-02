@@ -353,7 +353,13 @@ fn doorway_kit(extra: &str) -> tempfile::TempDir {
 /// The warnings and errors of `kit check door`, without the part's socket
 /// warning.
 fn doorway_problems(dir: &Path) -> (bool, Vec<(String, String)>) {
-    let o = xtask(dir, &["kit", "check", "door", "--json"]);
+    doorway_checked(dir, &[])
+}
+
+/// [`doorway_problems`] with more of `kit check`'s flags.
+fn doorway_checked(dir: &Path, flags: &[&str]) -> (bool, Vec<(String, String)>) {
+    let args = [&["kit", "check", "door", "--json"], flags].concat();
+    let o = xtask(dir, &args);
     let report: Value = serde_json::from_slice(&o.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}{}", text(&o.stdout), text(&o.stderr)));
     let problems = report["problems"]
@@ -413,6 +419,19 @@ fn a_kits_texel_density_and_trims_are_checked() {
             && m.contains("over the kit's texel_density 64")),
         "{problems:?}"
     );
+
+    // A console alone holds no density, and says so.
+    for platform in ["n64", "web"] {
+        let (ok, problems) = doorway_checked(dense.path(), &["--platform", platform]);
+        assert!(ok, "{platform}: {problems:?}");
+        assert!(
+            problems.iter().any(|(level, m)| level == "warning"
+                && m.contains("`texel_density`")
+                && m.contains("not checked without `pc`"))
+                && !problems.iter().any(|(_, m)| m.contains("over the kit's")),
+            "{platform}: {problems:?}"
+        );
+    }
 
     // A layout whose strips are half as high: faces lie across two of them.
     let moved = doorway_kit("trims: \"trims/doorway\",");

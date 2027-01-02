@@ -44,7 +44,7 @@ test, not facts about the games.
 
 | Idea | Where | In Trino |
 |---|---|---|
-| A plain mesh for the outline, the surface for the small relief | [44PT8XRZRGA, 10:46](https://youtu.be/44PT8XRZRGA?t=646) | Outline yes; normal maps and parallax on the PC and Web |
+| A plain mesh for the outline, the surface for the small relief | [44PT8XRZRGA, 10:46](https://youtu.be/44PT8XRZRGA?t=646) | Outline yes; normal maps and parallax on the PC and Web (ADR 0122), `relief_edges` where the edge is read (ADR 0124) |
 | Three grades of one roof: flat, tiles on the edge only, all modeled | [YfbHUKu8kGM, 12:43](https://youtu.be/YfbHUKu8kGM?t=763) | Far, edge, near |
 | Buildings go on 3 to 4 m under the ground, 6 to 8 m on hills | [4:41](https://youtu.be/YfbHUKu8kGM?t=281), [6:30](https://youtu.be/YfbHUKu8kGM?t=390) | `DEEP` in `cottage.py` |
 | Openings off the grid on purpose | [1:16](https://youtu.be/YfbHUKu8kGM?t=76) | Stage 2 |
@@ -53,5 +53,5 @@ test, not facts about the games.
 | The stones run around the corner | [oUeOo5ESftc, 7:15](https://youtu.be/oUeOo5ESftc?t=435) | `stitch_corner` in `tools/blender/arch_tools.py` |
 | A wall is a segment and an end along a curve | [44PT8XRZRGA, 11:38](https://youtu.be/44PT8XRZRGA?t=698) | A kit's run (ADR 0126), or Array |
 | No texture over 1024 in a whole town, many of 512 and 256 | [oUeOo5ESftc, 11:08](https://youtu.be/oUeOo5ESftc?t=668) | `[art] texel_density` and `max_texture` (ADR 0120) |
-| The repeat shows from far, and plants hide it | [YfbHUKu8kGM, 37:41](https://youtu.be/YfbHUKu8kGM?t=2261) | Tint, things in front; #374 |
+| The repeat shows from far, and plants hide it | [YfbHUKu8kGM, 37:41](https://youtu.be/YfbHUKu8kGM?t=2261) | Tint, things in front; plants by rules (ADR 0130) |
 | Inside and outside are two sets of models | [oUeOo5ESftc, 2:05](https://youtu.be/oUeOo5ESftc?t=125) | Two models, a cell, `Portal(open: false)` (ADR 0133) |

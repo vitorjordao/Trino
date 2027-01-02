@@ -1010,9 +1010,9 @@ impl MeshData {
 
     /// The static geometry of a baked TMDL, as the scene products read it
     /// (ADR 0129): positions, normals, colors, UVs, indices, the default
-    /// texture, the submeshes, the color slots and the march's weights.
-    /// Skeleton, clips and the other sections are left behind (no stage reads
-    /// a mesh that moves).
+    /// texture, the submeshes, the color slots, the march's weights and a
+    /// palette model's surfaces. Skeleton, clips and the other sections are
+    /// left behind (no stage reads a mesh that moves).
     pub fn from_tmdl(bytes: &[u8]) -> Result<MeshData, String> {
         let mesh = Mesh::from_tmdl(bytes).map_err(|e| format!("TMDL: {e:?}"))?;
         let n = mesh.vertex_count;
@@ -1048,6 +1048,12 @@ impl MeshData {
             out.relief = (0..n).map(|i| mesh.march_weight(i)).collect();
         }
         out.flutter = (0..n).filter_map(|i| mesh.flutter(i)).collect();
+        // A palette model's surfaces (PC and Web): a copy of it (a burned
+        // receiver) still draws its palette.
+        if let Some(palette) = mesh.surf_palette() {
+            out.surf = (0..n).filter_map(|i| mesh.surf(i)).collect();
+            out.surf_palette = palette.0;
+        }
         out.submeshes = (0..mesh.submesh_count())
             .filter_map(|i| mesh.submesh(i))
             .map(|s| SubmeshData {
@@ -1892,14 +1898,18 @@ fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<FullMesh, String> {
         .as_deref()
         .map(trino_core::asset_id)
         .or(gltf_texture);
-    // UVs ride along when the model or one of its submeshes is textured, and
-    // on a palette model: its surfaces are sampled by them.
+    drop_unused_uvs(&mut data, opts);
+    Ok(FullMesh { data, relief_reach })
+}
+
+/// UVs ride along when the model or one of its submeshes is textured, and
+/// on a palette model: its surfaces are sampled by them.
+fn drop_unused_uvs(data: &mut MeshData, opts: &ModelOptions) {
     let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
     data.keep_uvs = opts.keep_uvs;
     if data.texture.is_none() && !ranged && !opts.keep_uvs && data.surf.is_empty() {
         data.uvs.clear();
     }
-    Ok(FullMesh { data, relief_reach })
 }
 
 /// The second half: a level cut from it when `opts` asks for one, what the
@@ -1909,7 +1919,13 @@ fn finish_model(
     full: &FullMesh,
     opts: &ModelOptions,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
-    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let (data, error) = cut(full, opts);
+    Ok((dress(path, data, opts)?, error))
+}
+
+/// The mesh a bake keeps of the full one: itself, or the level of detail
+/// `opts` asks for, and how far that level is from it.
+fn cut(full: &FullMesh, opts: &ModelOptions) -> (MeshData, Option<f32>) {
     let mut data = full.data.clone();
     // A level is cut from the full mesh with its occlusion, and before what
     // is made of the vertices that are left (a graded color, an outline).
@@ -1919,6 +1935,12 @@ fn finish_model(
         data = made.mesh;
         error = Some(made.error + full.relief_reach);
     }
+    (data, error)
+}
+
+/// What is made of the vertices that are left, and the bytes.
+fn dress(path: &Path, mut data: MeshData, opts: &ModelOptions) -> Result<Vec<u8>, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     if let Some(blob) = &opts.grading {
         let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
         crate::lut::grade_mesh(&mut data, &lut);
@@ -1935,7 +1957,37 @@ fn finish_model(
         data.toon_attrs.clear();
         data.toon_normals.clear();
     }
-    Ok((data.encode().map_err(|e| err(&e))?, error))
+    data.encode().map_err(|e| err(&e))
+}
+
+/// A console's palette model baked up to where its palette is folded into
+/// its colors, its surfaces kept: what an instance's paint goes over (issue
+/// #372), `opts` being that console's.
+pub(crate) fn surfaces_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
+    let mut kept = opts.clone();
+    if let Some(palette) = &mut kept.palette {
+        palette.console = None;
+    }
+    Ok(cut(&full_mesh(path, &kept)?, &kept).0)
+}
+
+/// The rest of that console's bake over [`surfaces_mesh`], with `surf` as
+/// the model's surfaces: each entry's mean color, its dirt and occlusion in
+/// the vertex colors, its tint group in the color slots.
+pub(crate) fn folded_model(
+    path: &Path,
+    mesh: &MeshData,
+    opts: &ModelOptions,
+    surf: &[[u8; 4]],
+) -> Result<Vec<u8>, String> {
+    let console = (opts.palette.as_ref())
+        .and_then(|p| p.console.as_deref())
+        .ok_or_else(|| format!("{}: no palette to fold", path.display()))?;
+    let mut data = mesh.clone();
+    data.surf = surf.to_vec();
+    fold_palette(&mut data, console);
+    drop_unused_uvs(&mut data, opts);
+    dress(path, data, opts)
 }
 
 /// The full meshes of a manifest's models while their levels of detail are
@@ -2106,18 +2158,23 @@ fn apply_palette(data: &mut MeshData, palette: &crate::palette::PaletteBake) -> 
         ));
     }
     if let Some(console) = &palette.console {
-        data.slots.clear();
-        data.slots.reserve(v);
-        for (color, surf) in data.colors.iter_mut().zip(&data.surf) {
-            let (c, slot) = console.apply(*color, *surf);
-            *color = c;
-            data.slots.push(slot);
-        }
-        data.surf.clear();
+        fold_palette(data, console);
     } else {
         data.surf_palette = trino_core::asset_id(&palette.logical);
     }
     Ok(())
+}
+
+/// A console holds no palette: each vertex takes its surface's colors.
+fn fold_palette(data: &mut MeshData, console: &crate::palette::ConsoleColors) {
+    data.slots.clear();
+    data.slots.reserve(data.surf.len());
+    for (color, surf) in data.colors.iter_mut().zip(&data.surf) {
+        let (c, slot) = console.apply(*color, *surf);
+        *color = c;
+        data.slots.push(slot);
+    }
+    data.surf.clear();
 }
 
 /// Where a palette model's surface values come from (`model inspect`).

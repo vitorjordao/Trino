@@ -88,14 +88,27 @@ The mask rides on `SceneNode` and `Entity` (`mask`, the blob's id), so a baked g
 index. The field is compiled out on the consoles (their nodes are as before); on the host a
 node is 408 bytes and an entity 360.
 
-The GPU mesh pipelines use all sixteen vertex attributes, so until the palette's shader
-reads the values from a second stream, a masked draw takes the CPU T&L with the recolored
-vertex colors (`PcGpuReject::Painted`; the PC's console profiles recolor the mesh in their
-own T&L, and a stereo frame records the mask) and leaves instancing: **each painted instance is a
-draw of its own**. That shader's hook is `PcRenderer::mask_colors`: replace the recolor by
-the bound stream and drop the reject.
+A mask starts from **the model's own four values**, channel by channel: `SURF` for a
+palette model (ADR 0123), the plain surface (no dirt, no occlusion, dry) for any other. The
+automatic masks and the paint go over them, so an unpainted vertex follows the model. A
+paint that names a surface the palette does not have is an error at the bake.
 
-`cargo xtask scene budget` counts those draws off the PC GPU path as `painted`.
+A masked draw leaves instancing: **each painted instance is a draw of its own**. The
+instances without a mask stay in their instanced calls. How it is drawn depends on the model
+(`PcRenderer::mask_draw`):
+
+- **A palette model** reads the mask as its surfaces on both T&L paths: the GPU path binds a
+  second `SurfVertex` stream in the slot the palette already uses (built on the first draw of
+  a mask over a mesh, kept while both last), and the CPU path takes the same values for its
+  corners. Entry, dirt and occlusion are the palette's own; wet darkens the vertex's color
+  and roughness is the palette's.
+- **A model without a palette** takes the CPU T&L with the recolored vertex colors
+  (`PcGpuReject::Painted`; the mesh pipelines use all sixteen vertex attributes).
+
+The PC's console profiles recolor the mesh in their own T&L, and a stereo frame records the
+mask. Over a palette model's console twin they add only what the mask adds to the model's own
+surfaces, which the blob holds in a section of its own (`paint::own_section`): the twin's
+colors have them already. A painted entry shows there as no change, unlike a console's copy. `cargo xtask scene budget` counts the draws off the PC GPU path as `painted`.
 
 A painted instance keeps its paint at every level of detail: the bake takes each level's
 mesh through the same automatic masks and the paint by place, and the `TPNM` blob holds one
@@ -103,16 +116,23 @@ section per mesh (a console gets a painted copy of each level). An impostor is a
 the bare model, unpainted. The brush's preview covers the instance's own mesh; the levels
 follow with the products. A debug view (ADR 0119) shows the painted colors.
 
-`Entry` paint changes no color without a palette: the bake says so, and the draw stays on
-the GPU path, as does one whose colors weigh surface layers (`vertex_weights`: those are no
+`Entry` paint changes no color of a model without a palette: the bake says so, and the draw
+stays on the GPU path, as does one whose colors weigh surface layers (`vertex_weights`: those are no
 look to recolor; the bake and the brush say those parts draw unpainted). A mask takes 4
-bytes a vertex, and 4 more for its colors once drawn. A mask nothing names any more is
+bytes a vertex, and 4 more for its colors once drawn. A palette instance on the GPU path also
+has a stream of 8 bytes a triangle corner: it is video memory like a mesh's (counted, held to
+the upload budget, let go with its mesh or mask). A mask nothing names any more is
 removed (the editor's view, an unloaded group).
 
 ### 6. Consoles: a copy of the model per distinct mask
 
 The masks are applied to the vertex colors of a copy, `paint-<hash>`, and the scene's node
-names the copy. Nothing runs on the console for it. Identical masks share a copy. The levels
+names the copy. Nothing runs on the console for it. Identical masks share a copy. A palette
+model's copy is folded again from its surfaces, painted: a console shows an entry as its
+mean color and tint group, dirt as the palette's dirt mean and occlusion as a darkening. A
+level of detail is simplified with its surfaces kept, so its painted copy's triangles can
+differ a little from the unpainted level's. A copy is made only where the folded colors
+change: two surfaces of one mean color and tint make none. The levels
 of detail get painted copies too. `cargo xtask scene check` plans each console tier's memory with
 the copies and fails past the budget.
 
@@ -140,7 +160,13 @@ the files written since the last save back; undoing a revert paints them again.
 
 ## What this leaves
 
-- The second vertex stream on the GPU and the entry's look need the palette (#367).
+- A palette draw that can't take the palette (a toon ramp, a liquid, no light set left)
+  shows the mean color with the mask's recolor, not the entry's look.
+- The PC's console profiles draw a level's console twin, simplified after the fold: where a
+  generated level of a palette model has another vertex count there than on the PC, its
+  paint does not show on it, and with the same count in another order it would land on
+  other vertices.
+- A model without a palette keeps the CPU T&L for its painted draws.
 - Exported Rust code carries no masks on the PC and the Web; baked scenes do. `scene
   export` warns.
 - A prefab document cannot be painted: paint belongs to a placed instance in a scene.

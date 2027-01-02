@@ -390,8 +390,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
   editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
   entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
-  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
-  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  copy, each painted copy a draw of its own (on the CPU T&L where the model has no surface palette); the
+  N64 and the 3DS get a copy of the model with vertex colors, counted by `assets report`. Over a palette
+  model the paint changes the surfaces the palette draws; a burned palette model with no paint draws its
+  palette on the PC now. `Renderer::set_draw_mask` is a default method. A scene
   with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
 - **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
   GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`

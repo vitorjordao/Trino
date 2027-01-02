@@ -489,13 +489,17 @@ budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
 painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
 
-- The masks as a second vertex stream on the GPU (needs the palette's shader, #367): until
-  then a painted instance is a draw of its own on the CPU T&L.
-- A palette entry painted on a vertex changes no color without a palette.
+- A painted instance is a draw of its own; a model without a palette takes it on the CPU
+  T&L (the mesh pipelines use all sixteen vertex attributes).
 - The PC and Web draws of a painted instance under a material that weighs surface layers by
   vertex color show no paint: a second stream would let both.
 - A stroke over hundreds of instances at once builds each reached mask on the UI thread
   each frame; split it over workers if a scene needs it.
+- Review lows on palette models: the GPU path's debug views miss the wet; black stays black
+  under paint on a burned console copy; the bake and the brush read a model's own surfaces by
+  two rules; under an upload budget a draw waits for its mask stream even where it could take
+  the CPU path, and a preload does not warm it; the editor's kept palette meshes can be older
+  than the products' key, which holds no grading LUT; the Web budget can count a call too many.
 ## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
 
 The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,

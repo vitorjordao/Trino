@@ -329,6 +329,10 @@ fn palette_vertex(source: &str, name: &str, number: &str, also: &[(&str, &str)])
             "out.weights = pal_weights(corner);",
         ),
         (number, "pal_flat(corner.x, inst.palette.x),"),
+        (
+            "let m = mesh_vertex(v, inst);",
+            "let m = mesh_vertex(pal_wet(v, corner.y), inst);",
+        ),
     ];
     edits.extend_from_slice(also);
     // (`patched` starts past the name: the head is cut with it.)
@@ -341,8 +345,19 @@ fn palette_vertex(source: &str, name: &str, number: &str, also: &[(&str, &str)])
         assert_eq!(body.matches(from).count(), 1, "{name}: {from}");
         body = body.replace(from, to);
     }
-    [&source[..at], &body, &source[end..]].concat()
+    [&source[..at], &body, &source[end..], PAL_WET].concat()
 }
+
+/// A painted instance's wet on the vertex color, before any light
+/// (`trino_core::paint::wetted_color`'s arithmetic).
+const PAL_WET: &str = "
+fn pal_wet(v: MeshIn, masks: u32) -> MeshIn {
+    var out = v;
+    let k = 255u - ((masks >> 16u) & 255u);
+    out.color = vec4<u32>((v.color.rgb * k + vec3<u32>(127u)) / 255u, v.color.a);
+    return out;
+}
+";
 
 /// The CPU path's module in the base tier. The sun's diffuse is in the vertex
 /// colors: what the maps change of it is a gain (`surf_gain`).

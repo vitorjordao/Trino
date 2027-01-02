@@ -236,6 +236,25 @@ pub(crate) fn inputs(
     Some(out)
 }
 
+/// What the palette `logical` is to the products' key: the settings of its
+/// sprites, and every file it reads for `platform`, relative to `assets/`.
+/// The PC and the Web pick surfaces and fold no colors: the definition does.
+pub(crate) fn key_inputs(
+    assets_root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    logical: &str,
+) -> Option<(String, Vec<String>)> {
+    let (def, file) = load_def(assets_root, manifest, logical).ok()?;
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        return Some((String::new(), vec![file]));
+    }
+    let said = (def.entry_sprites().chain(def.dirt.as_deref()))
+        .map(|s| format!("{:?}", sprite_decl(manifest, s).ok()))
+        .collect();
+    Some((said, inputs(assets_root, manifest, platform, logical)?))
+}
+
 /// The declared file of every sprite the palette names: part of what the
 /// bake's record must see change.
 pub(crate) fn sprite_files(assets_root: &Path, manifest: &Manifest, logical: &str) -> Vec<String> {

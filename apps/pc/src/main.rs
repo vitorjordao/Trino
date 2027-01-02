@@ -218,7 +218,7 @@ fn upload_assets(
 
 impl App {
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Ctx {
-        let player = std::env::var("TRINO_SCENE").ok().map(|p| {
+        let mut player = std::env::var("TRINO_SCENE").ok().map(|p| {
             scene_player::ScenePlayer::load(PathBuf::from(p)).unwrap_or_else(|e| panic!("{e}"))
         });
         let mut showcase = (std::env::var("TRINO_GAME").as_deref() == Ok("showcase")).then(|| {
@@ -272,6 +272,9 @@ impl App {
         trino_runner_pc::art_density(&assets_root(), &mut renderer);
         upload_assets(&mut renderer, &mut audio, &mut platform, None)
             .expect("failed to load baked assets");
+        if let Some(p) = &mut player {
+            p.make_products();
+        }
         let mut groups = trino_runner_pc::GroupLoader::new(&baked_dir(), &renderer, &mut platform);
         if let Some(plan) = trino_runner_pc::GroupLoader::strict_plan(&assets_root(), &renderer) {
             groups = groups.with_plan(plan);
@@ -497,7 +500,12 @@ impl ApplicationHandler for App {
                         &mut ctx.platform,
                         Some(&changed),
                     ) {
-                        Ok(()) => println!("assets reloaded: {} item(s)", changed.len()),
+                        Ok(()) => {
+                            println!("assets reloaded: {} item(s)", changed.len());
+                            if let Some(p) = &mut ctx.player {
+                                p.make_products();
+                            }
+                        }
                         Err(e) => eprintln!("asset reload failed: {e}"),
                     }
                 }

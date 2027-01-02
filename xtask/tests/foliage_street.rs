@@ -289,7 +289,10 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     };
     let still = frame(&mut r, None, true);
     let first = r.frame_times();
-    assert!(first.plant_upload_bytes > 0 && first.kept_plants > 0, "none kept");
+    assert!(
+        first.plant_upload_bytes > 0 && first.kept_plants > 0,
+        "none kept"
+    );
     let all = frame(&mut r, Some(&Wind::BREEZE), false);
     let seen = frame(&mut r, Some(&Wind::BREEZE), true);
     // A run is written once: with the same wind, the next frame writes none.

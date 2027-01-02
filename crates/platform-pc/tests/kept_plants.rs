@@ -335,7 +335,12 @@ fn kept_plants_are_video_memory_within_the_upload_budget() {
     let patches: Vec<Vec<Root>> = (0..4).map(|i| grid(-3.0, i as f32 * 3.0, 7, 3)).collect();
     let foliage = blob(
         CONE,
-        &[&[&patches[0]], &[&patches[1]], &[&patches[2]], &[&patches[3]]],
+        &[
+            &[&patches[0]],
+            &[&patches[1]],
+            &[&patches[2]],
+            &[&patches[3]],
+        ],
     );
     let meshes = r.video_memory().meshes;
     r.set_kept_plants(false);

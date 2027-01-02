@@ -3260,6 +3260,11 @@ cargo test --workspace
   deleted right after its save (#373). The text files go through `text_watch` instead,
   which pairs no events. The Game view also glows the selected entity when it first
   shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
+- **A panel does not read its file on every frame.** A tool that truncates and then writes is
+  caught half way: the empty text counts as an outside edit, and the next good read drops the
+  change in the panel and its history. Read on open and on the text watcher's report (before
+  the skip of the editor's own writes), and keep the last good text while the file does not
+  read (`surface_palette.rs`).
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and

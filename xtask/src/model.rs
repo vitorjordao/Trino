@@ -370,6 +370,8 @@ pub struct ReliefReport {
     pub added: usize,
     /// The model's triangles without it.
     pub without: usize,
+    /// What it added on each console that names `divisions`.
+    pub added_on: Vec<(&'static str, usize)>,
     /// White over black of the material's height, in metres.
     pub depth: f32,
     pub width: f32,
@@ -491,9 +493,28 @@ impl Report {
         match bake_model(path, &plain) {
             Ok(blob) => {
                 let without = trino_asset_pipeline::model::tmdl_tris(&blob);
+                let mut added_on = Vec::new();
+                for platform in [Platform::N64, Platform::N3ds] {
+                    if edges.divisions_on(platform) == 0 {
+                        continue;
+                    }
+                    let strip = decl.and_then(|d| d.options_for(platform, name).relief);
+                    let opts = ModelOptions {
+                        relief: strip,
+                        ..opts.clone()
+                    };
+                    match bake_model(path, &opts) {
+                        Ok(blob) => {
+                            let tris = trino_asset_pipeline::model::tmdl_tris(&blob);
+                            added_on.push((platform.key(), tris.saturating_sub(without)));
+                        }
+                        Err(e) => self.errors.push(format!("relief_edges: {e}")),
+                    }
+                }
                 self.relief = Some(ReliefReport {
                     added: self.tris.saturating_sub(without),
                     without,
+                    added_on,
                     depth: relief.depth(),
                     width: relief.width,
                     divisions: Platform::ALL
@@ -733,9 +754,15 @@ impl Report {
                     .iter()
                     .map(|(p, n)| format!("\"{p}\":{n}"))
                     .collect();
+                let consoles: Vec<String> = r
+                    .added_on
+                    .iter()
+                    .map(|(p, n)| format!("\"{p}\":{n}"))
+                    .collect();
                 format!(
-                    "\"relief_edges\":{{\"added_triangles\":{},\"triangles_without\":{},\"width_m\":{},\"depth_m\":{},\"divisions\":{{{}}}}},",
+                    "\"relief_edges\":{{\"added_triangles\":{},\"added_on\":{{{}}},\"triangles_without\":{},\"width_m\":{},\"depth_m\":{},\"divisions\":{{{}}}}},",
                     r.added,
+                    consoles.join(","),
                     r.without,
                     r.width,
                     r.depth,
@@ -1008,6 +1035,9 @@ impl Report {
                 r.depth * 1000.0,
                 divisions.join(", ")
             );
+            for (p, n) in &r.added_on {
+                s += &format!("    on the {p}: +{n} triangles\n");
+            }
         }
         if !self.levels.is_empty() {
             s += "  levels of detail (`lod: Auto` in a scene; from where, at the model's own \

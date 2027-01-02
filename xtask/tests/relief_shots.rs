@@ -393,6 +393,22 @@ fn model_inspect_counts_the_strip() {
     assert!(flat["relief_edges"].is_null(), "{flat}");
     // The N64's line is the N64's mesh, which has no strip unless named.
     assert_eq!(r["n64_draw_us"], flat["n64_draw_us"], "{r}");
+    // A console that names its cuts gets its own count.
+    let manifest = dir.join("assets/manifest.toml");
+    let before = std::fs::read_to_string(&manifest).unwrap();
+    assert_eq!(edges["added_on"], serde_json::json!({}), "{r}");
+    let named = before.replace("divisions = 6", "divisions = { pc = 6, n64 = 2 }");
+    assert_ne!(named, before);
+    std::fs::write(&manifest, named).unwrap();
+    let n: serde_json::Value = serde_json::from_str(&inspect(&["models/block", "--json"])).unwrap();
+    let on = n["relief_edges"]["added_on"]["n64"].as_u64().unwrap();
+    assert!(on > 100 && on < added, "{n}");
+    let text = inspect(&["models/block"]);
+    assert!(
+        text.contains(&format!("on the n64: +{on} triangles")),
+        "{text}"
+    );
+    std::fs::write(&manifest, before).unwrap();
     // A closed box with no socket: `model inspect` says its ends move in.
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("groove"), "{warnings}");

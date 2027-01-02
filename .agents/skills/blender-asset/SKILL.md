@@ -338,6 +338,11 @@ material's `maps.height` over `relief_mm`.
   stands into the ground by `relief_mm`.
 - Check the cost: `cargo xtask model inspect models/x` prints `relief edges: +N triangles`.
   A console has none unless `divisions` names it: `{ pc = 6, n64 = 2, 3ds = 2 }`.
+  For each console it names, the same command prints `on the n64: +N triangles`.
+- The count grows fast. Measured with `width = 0.2` (N64 total, 12 triangles without the
+  strip; at 1, 2 and 4 divisions): a 1 m box 336 / 1296 / 5040, a 1.4 m box 720 / 2352 / 7728,
+  a 3 x 1.2 x 0.4 m wall 1064 / 3544 / 12208. The N64's ceiling is 4000 triangles a frame
+  (`Caps::N64.max_tris_per_frame`), so name `n64` at 1 or 2, on few pieces, or not at all.
 - The height is what the strip reads, not what is drawn: the drawn material needs the same
   `maps.height` (or a normal map of it), or the PC and the Web light the notches as a flat face.
 

@@ -445,7 +445,8 @@ optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a ske
 (`SKEL`), clips (`ANIM`, or compressed `ANMC`), smooth-skin weights (`SKW2`, or `SKW4` on the PC and the Web), color slots
 (`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`), timeline events (`AEVT`),
 submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-joint boxes
-(`JBND`). New data goes into new sections; unknown tags are skipped.
+(`JBND`), the share of a parallax left to the march under `relief_edges` (`RLFW`, PC and Web).
+New data goes into new sections; unknown tags are skipped.
 
 - **Markers (glTF empties):** a named empty (Blender: Add > Empty) is baked as a marker
   with the joint it follows and its matrix in that joint's space at the rest pose: a hand

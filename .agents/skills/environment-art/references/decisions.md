@@ -13,7 +13,7 @@ Ask the two questions in order: does it change the outline, and how many pixels 
 |---|---|---|---|
 | Changes the outline against the sky (eaves, ridge, corner stones, broken wall) | Geometry | The eye reads the edge before the surface; no texture changes an edge | Every target. Model the edge only; the middle stays flat |
 | Sticks out 5 cm or more, near | Geometry | Its shadow moves with the sun | Every target |
-| Joints of 1 to 5 cm, near (stones, bricks) | A texture with the shade painted in; model the few stones at the corner or the door | At 1 m a 2 cm joint is 23 pixels: it will look flat from the side, so break the edges | A normal map and `parallax` in the material on the PC and the Web (`maps:`); `relief_edges` on the model for the few edges read, whose material then has no `parallax`: together the edges tear (ADR 0124 §6) |
+| Joints of 1 to 5 cm, near (stones, bricks) | A texture with the shade painted in; model the few stones at the corner or the door | At 1 m a 2 cm joint is 23 pixels: it will look flat from the side, so break the edges | A normal map and `parallax` in the material on the PC and the Web (`maps:`); `relief_edges` on the model for the few edges read, with or without the `parallax`: the strip takes the march's place near the edges (ADR 0124 §6; not on a skinned model) |
 | Same, over 10 m away | A texture that repeats | Under 3 pixels | `mipmaps = true` on the PC and the Web |
 | Grain under 1 cm | Texture, or a detail layer (`detail` in a material) | No outline, no shadow | Every target; on the N64 the base can't be `CI4`/`CI8` with a detail |
 | A gradient: damp foot, soot, shade under eaves | Vertex color | Free, and it hides the repeat | Every target; needs vertices where the color changes |

@@ -87,7 +87,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
   | Surface | Choose | How |
   |---|---|---|
   | Where nobody looks (backs, tops out of reach, far walls) | flat | texture, normal map |
-  | Where the edge is read against the sky or the ground (corners, wall tops, column sides) | hybrid | flat middle + `relief_edges` on the model (PC, Web), its material without `parallax` (ADR 0124 §6) |
+  | Where the edge is read against the sky or the ground (corners, wall tops, column sides) | hybrid | flat middle (`parallax` in the material if it wants depth) + `relief_edges` on the model (PC, Web; ADR 0124) |
   | Where the player stands against it (door frame, steps, the table) | modeled | real geometry |
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique

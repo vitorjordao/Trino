@@ -100,24 +100,36 @@ faces, keeping what the author gave them (a smooth column stays smooth).
 
 The issue asked for normals from the displaced surface everywhere. The maps are why not.
 
-### 6. Parallax on a model with a strip tears: do not combine them
+### 6. Parallax on the same model: the march takes what the strip did not
 
-The shader's march starts on the face, and the strip's vertices are already under it. On the
-level parts of the strip the visible depth is the geometry's plus the march's, up to twice the
-span. The sides of the notches lean away from the face; the march's frame is the triangle's
-coordinates laid on the vertices' normal, which shortens them on a leaning triangle, and the
-march then steps far across the picture. At grazing angles the edge tears into slivers:
+The shader's march starts on the face, and the strip's vertices are already under it. Marched
+whole, the relief counts twice where the strip moved, and on the leaning triangles of the notches
+the march tears the edge into slivers at grazing angles: its frame is the triangle's coordinates
+laid on the vertices' normal, which shortens them there, and it steps far across the picture.
 
-![the strip under parallax](../media/relief-parallax-tear.png)
+So the bake writes, per vertex, the share of the parallax's depth left to the march: one minus the
+share of the strip's move. It is none within half the width of a sharp edge, rises to all of it at
+the width, and is all of it past the strip and on locked points. The march multiplies its depth by
+it, and the written depth and the self shadow follow. Near an edge the strip's triangles are the
+relief, in the middle the march is, and across the band between them the two add up.
 
-So **a model with `relief_edges` takes a material without `parallax`**; flat models of the same
-stone may march. The middle and the strip meet without a step only on those terms. Nothing
-checks it.
+![the edge before and after the weight](../media/relief-parallax-weight.png)
 
-Tried and removed: fading the march by how far a triangle leans from its normal (none past 45
-degrees). It switches triangle by triangle, so the slivers became saw teeth. What would do it is
-a weight per vertex (none inside the strip, whole at its inner edge): a new stream through every
-pipeline, not built.
+- **Data:** TMDL section `RLFW`, a byte a vertex (255 all), written by the PC and Web bakes of a
+  still model with `relief_edges`. Every other model bakes the bytes it did.
+- **Who reads it:** the march's shader variant alone. The GPU's vertex stream marks such a vertex
+  with a joint no skeleton has (255) and carries the share in the second skin word; the CPU path
+  puts it in the paint's alpha, which no layer reads. A surface without a parallax links none of
+  it. The core's `march` and `self_shadow` take the share as an argument.
+- **The base tier** (one shift) uses it too. The N64 and the 3DS have no march.
+- **A skinned model** writes none, since that word is its joints', and marches whole: give a
+  skinned relieved model a material without `parallax`. Nothing checks it.
+- **The debug views** march the strip whole: their vertex stages have no share.
+
+Tried and removed first: fading the march by how far a triangle leans from its normal (none past
+45 degrees). It switches triangle by triangle, so the slivers became saw teeth. Not built: a
+second cut at the width plus a fade, with the share rising over that ring alone. The strip's own
+fade is already a ring to rise over, with no more triangles.
 
 ### 7. Levels of detail are cut without it
 
@@ -189,7 +201,7 @@ pixels whose change since the last frame is not the reference's.
 | wall filling the screen | 0.22 / 1.07; 0.41 | 0.99 / 1.99; 1.10 | 0.04 / 0.16; 0.07 | 1.53 / 3.13; 2.47 |
 
 Read these with their bias: the reference is C's method taken further, and "A" here has parallax
-on the material, which §6 says not to do. The outline is what parallax alone cannot do, and a
+on the material, marched whole: these numbers and times are from before §6's share. The outline is what parallax alone cannot do, and a
 share of all pixels weighs it lightly: look at the pictures.
 
 ### Milliseconds at 1920 x 1080

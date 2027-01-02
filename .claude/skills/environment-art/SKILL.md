@@ -206,3 +206,6 @@ One scene, reduced by `platforms` on its entities; never a second scene.
 - **Two houses from one prefab shared a room's door** (#360, fixed by ADR 0133): a portal now
   looks for its cell in its own prefab instance first, and `scene check` warns of a name that
   fits two. Read that warning.
+- **A room stayed loaded for ever.** A house with an always-open door shared its asset group with
+  another house's room: the open portal kept the group wanted. Each room that streams has a group
+  of its own; a room behind a door that never shuts goes in the street's group.

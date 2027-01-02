@@ -1278,7 +1278,7 @@ fn cut_limits(scene: &Scene, lib: &Library, found: &mut FileProblems) {
 /// stand on and nothing is said.
 fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
     use trino_scene::kit::ground::{FLOAT, corners};
-    use trino_scene::kit::scene::{ground_of, height, lowest_drawn};
+    use trino_scene::kit::scene::{ground_of, lowest_drawn};
     let mut ground = None;
     // (A part inside a prefab too: a house is a prefab of kit parts.)
     for (at, item) in r.items.iter().enumerate() {
@@ -1315,9 +1315,10 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
         // The corner farthest above what is under it; one over nothing
         // floats by all there is.
         let mut worst: Option<(Option<f32>, [f32; 2])> = None;
+        let standing = ground.standing();
         for mut c in corners(&item.matrix, half, 0.0) {
             c.y = low;
-            let by = height(ground, c).map(|y| c.y - y);
+            let by = standing.height(c).map(|y| c.y - y);
             if by.is_some_and(|by| by <= FLOAT) {
                 continue;
             }

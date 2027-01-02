@@ -72,6 +72,10 @@ a map.
   still are gone. A caster that moves or animates has a successor, so a crowd does not read
   as another level; the next level built from the same pieces pairs up too, and what stood
   still leaving tells it. (A single still caster that starts to move draws every map once.)
+  Only casters unchanged for 30 frames count as standing still: five characters of a 60 Hz
+  simulation on a 120 Hz screen change every second frame, and by the one frame before they
+  read as another level every other frame (`casters_that_step_every_second_frame_are_not_
+  another_level`).
 - Without still layers (below), the first two maps are **drawn at once** as well when a
   changed caster casts into their box and lies in or near their slice (within two radii of it, along the view), or its
   shadow, swept along the light, crosses the slice's part of the view: a runner's shadow
@@ -98,7 +102,10 @@ only movers changed copies into the atlas the rectangles they touched now and in
 before (the caster's sphere over the map, 1.25 times as wide and 4 texels more), and draws
 the movers over them: in every map, every frame, so no shadow of theirs lags. The still ones
 are drawn again only for a new box, and in the first two maps at once when one of them
-changes. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
+changes. A mover that reaches past the near side of a kept box, which was fitted to what
+cast into it then (a bird flying in, a lift), would be clipped off its own map: the map gets
+a new box at once (`a_mover_that_enters_high_up_casts`). Rectangles that add up to the tile
+or more are copied as the whole tile once: hundreds of swaying bushes are as many movers. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
 subresources, and WebGL2 not at all. A caster that stops is drawn with the still ones after
 30 frames. A caster that sways is always a mover. A layer is made when a mover first casts
 into its map and stays until the atlas goes; it is one more map of memory, counted in

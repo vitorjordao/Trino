@@ -1262,7 +1262,10 @@ mod tests {
                 let plan = cache.plan(key, &camera(0.0, 0.0), LIGHT, &five(f), f);
                 let plan = plan.unwrap();
                 if f > 4 {
-                    assert_ne!(plan.redraw, 0b111, "{layers} {f}: {plan:?}");
+                    // Not every map whole: one or two, or the movers over
+                    // the layers.
+                    let whole = plan.redraw & !plan.layered;
+                    assert_ne!(whole, 0b111, "{layers} {f}: {plan:?}");
                     assert_eq!(plan.statics, 0, "{layers} {f}: {plan:?}");
                 }
             }

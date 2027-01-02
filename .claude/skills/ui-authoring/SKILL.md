@@ -172,6 +172,10 @@ time bar and the picture per platform. The demo is `stories/lamplighter.story.ro
 - Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
   load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
   draw of that frame.
+- On the PC and the Web, ask `Renderer::precompile` for the level's own passes as its load
+  starts (`with_linear`, `with_precision`, `with_surfaces`) and hold the recap until they
+  are built (`set_hold(!renderer.precompile_status().is_done())`): else its first frame
+  builds them.
 - The engine's `story` self-test step runs on the N64 only with
   `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on` (its golden too).
 - The panels' groups are asked with `Platform::load_group_for(group, GroupHolder::Story)`:

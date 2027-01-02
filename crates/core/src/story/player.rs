@@ -239,6 +239,8 @@ pub struct StoryPlayer {
     /// Skipped before the panel's picture was in memory: nothing of it to
     /// draw while the group behind loads.
     blank: bool,
+    /// The game is still preparing: the story does not end.
+    hold: bool,
 }
 
 impl StoryPlayer {
@@ -261,6 +263,7 @@ impl StoryPlayer {
             sound_due: false,
             music: 0,
             blank: false,
+            hold: false,
         }
     }
 
@@ -281,6 +284,17 @@ impl StoryPlayer {
         self.audio_paused = audio_paused;
         self.state = StoryState::Loading;
         self.wait = wait.map_or(0, |g| g.0);
+    }
+
+    /// While `held`, the story does not end: for what a game prepares behind
+    /// it besides the group of [`start`](Self::start), which clears the
+    /// hold. Say it before each update:
+    /// `set_hold(!renderer.precompile_status().is_done())` keeps the first
+    /// frame of a level from building its pipelines. Held frames are waiting
+    /// frames, left out of [`state_hash`](Self::state_hash), and their number
+    /// is the machine's, as a load's is.
+    pub fn set_hold(&mut self, held: bool) {
+        self.hold = held;
     }
 
     /// Show `panel` from `t` seconds, for a tool or a game's chapter menu:
@@ -452,7 +466,7 @@ impl StoryPlayer {
         if self.state == StoryState::Waiting {
             self.drop_unread(platform);
         }
-        if self.state == StoryState::Waiting && !self.paused && behind {
+        if self.state == StoryState::Waiting && !self.paused && behind && !self.hold {
             self.finish(platform, audio);
             self.state = StoryState::Done;
             event = StoryEvent::Finished;

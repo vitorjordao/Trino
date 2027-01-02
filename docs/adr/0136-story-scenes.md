@@ -38,6 +38,13 @@ done, showing a progress bar. `state_hash` maps loading onto playing and waiting
 and holds the panel, its time, the skip, the pause and the skipped flag. A game that
 records must hash only frames whose panel time moved, or accept that load frames differ.
 
+A level may need more than its group: `StoryPlayer::set_hold(true)` keeps the story from
+ending. A PC or Web game holds its recap until the level's pipelines are built: at the
+load's start it asks `Renderer::precompile` for what the level draws with (`with_linear`,
+`with_precision`, `with_surfaces`; plain `EVERYTHING` leaves those to the first frame),
+and says `set_hold(!renderer.precompile_status().is_done())` before each update. The
+engine's scene player asks when it opens a scene (`ScenePlayer::precompile_request`).
+
 The player holds the current panel's group and the next one's, and lets go of the others.
 A group is held by each who asked for it (`trino_core::GroupHolder`: the game's
 `load_group`, `CellGroups`, a story) and is freed when the last lets go, whichever asked

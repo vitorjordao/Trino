@@ -21,8 +21,8 @@ use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages}
 use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
 use trino_core::{
-    Button, Camera3, CellGroups, Color, GroupId, InputState, ModelId, Renderer, SpriteId,
-    SpriteParams, Vec2, Vec3,
+    Button, Camera3, CellGroups, Color, GroupId, InputState, LinearPasses, ModelId,
+    PrecompileRequest, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
 };
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -352,6 +352,25 @@ impl ScenePlayer {
     }
 
     /// The meshes the renderer is to register before the next frame.
+    /// What this level's frames draw with, to ask `Renderer::precompile` for
+    /// when its load starts (a recap holds for it,
+    /// `StoryPlayer::set_hold`). Plain `EVERYTHING` leaves the linear tier
+    /// and the post stack's 32 bits to the first frame that needs them.
+    pub fn precompile_request(&self) -> PrecompileRequest {
+        let env = &self.scene.environment;
+        let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
+        if let Some(light) = env.core_linear_light() {
+            request = request.with_linear(LinearPasses::of(&light));
+        }
+        if let Some(blend) = env.core_linear_blend() {
+            request = request.with_linear_blend(blend);
+        }
+        if let Some(post) = env.core_post() {
+            request = request.with_precision(post.precision);
+        }
+        request
+    }
+
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
     }
@@ -1399,14 +1418,35 @@ mod tests {
         /// (or nothing) let the scene show.
         ready: usize,
         drawn: usize,
+        /// The first 3D frame of the run: its CPU side, the wait for the GPU,
+        /// and what the renderer says of it.
+        first_cpu: std::time::Duration,
+        first_gpu: std::time::Duration,
+        first: trino_platform_pc::renderer::PcFrameTimes,
     }
 
-    fn old_street(recap: bool, baked: &Path) -> Option<Street> {
+    /// One frame of the level, and what the run's first one cost.
+    fn level_frame(p: &mut ScenePlayer, r: &mut PcRenderer, out: &mut Street) {
+        let from = std::time::Instant::now();
+        p.update(&InputState::default(), DT);
+        for (id, tmdl) in p.take_uploads() {
+            r.upload_mesh(id, tmdl);
+        }
+        p.render(r);
+        if out.first_cpu.is_zero() {
+            out.first_cpu = from.elapsed();
+            let from = std::time::Instant::now();
+            r.wait_gpu();
+            out.first_gpu = from.elapsed();
+            out.first = r.frame_times();
+        }
+    }
+
+    /// `drawn_under`: the level is drawn once under the recap's last panel.
+    fn old_street(recap: bool, drawn_under: bool, baked: &Path) -> Option<Street> {
         use trino_core::Platform as _;
         use trino_core::story::{StoryBlob, StoryButtons, StoryEnv, StoryPlayer};
-        use trino_core::{
-            AccessSettings, GroupId, LangId, LoadState, precompile::PrecompileRequest,
-        };
+        use trino_core::{AccessSettings, GroupId, LangId, LoadState};
         use trino_platform_pc::{PcAudio, PcPlatform};
 
         struct NoText;
@@ -1420,7 +1460,7 @@ mod tests {
         let mut audio = PcAudio::new_offline(48_000);
         let mut platform = PcPlatform::new(&Caps::PC);
         trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
-        // No pipeline is built in a measured frame.
+        // The boot's warm-up, as a host asks it, over before the level is.
         r.precompile(&PrecompileRequest::EVERYTHING.blocking());
         let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
         let mut p =
@@ -1440,14 +1480,18 @@ mod tests {
         }
         if recap {
             player.start(Some(street));
+            r.precompile(&p.precompile_request());
         }
         let mut out = Street {
             frames: Vec::new(),
             ready: 0,
             drawn: 0,
+            first_cpu: std::time::Duration::ZERO,
+            first_gpu: std::time::Duration::ZERO,
+            first: Default::default(),
         };
         let mut after = 0;
-        let mut warmed = false;
+        let mut warmed = !drawn_under;
         while after < 60 {
             let from = std::time::Instant::now();
             p.stream_groups(&mut platform);
@@ -1456,24 +1500,21 @@ mod tests {
                 let story = blob.get(&platform).expect("the demo story");
                 let env = StoryEnv::new(&NoText, LangId::new("en-US"), AccessSettings::default());
                 let buttons = StoryButtons::default();
+                let building = !r.precompile_status().is_done();
+                player.set_hold(building);
                 player.update(story, &mut platform, &mut audio, buttons, &env, DT);
                 // The level's first frame is drawn once under the recap, as a
                 // game does before its panel: the cut to it is a steady frame.
-                if !warmed && platform.group_state(street) == LoadState::Ready {
+                if !warmed && !building && platform.group_state(street) == LoadState::Ready {
                     warmed = true;
-                    p.update(&InputState::default(), DT);
-                    p.render(&mut r);
+                    level_frame(&mut p, &mut r, &mut out);
                     assert_eq!(r.stats().not_loaded, 0);
                 }
                 r.begin_frame(Color::BLACK);
                 player.draw(&mut r, story, &env);
                 r.end_frame();
             } else {
-                p.update(&InputState::default(), DT);
-                for (id, tmdl) in p.take_uploads() {
-                    r.upload_mesh(id, tmdl);
-                }
-                p.render(&mut r);
+                level_frame(&mut p, &mut r, &mut out);
                 if platform.group_state(street) == LoadState::Ready {
                     if after == 0 {
                         out.drawn = out.frames.len();
@@ -1508,13 +1549,41 @@ mod tests {
             .unwrap();
         }
         let ms = |t: &[std::time::Duration]| t.iter().max().map_or(0.0, |d| d.as_secs_f64() * 1e3);
-        for recap in [false, true, false, true] {
-            let s = old_street(recap, &baked).expect("a GPU");
+        let runs = [(false, false), (true, false), (true, true)];
+        for (recap, drawn_under) in runs.into_iter().chain(runs) {
+            let s = old_street(recap, drawn_under, &baked).expect("a GPU");
+            if recap {
+                // The request covers the level: nothing is left to its frame.
+                assert_eq!(
+                    s.first.pipelines, 0,
+                    "pipelines built in the first 3D frame"
+                );
+            }
+            let t = s.first;
+            println!(
+                "first 3D frame: CPU {:.1} ms, GPU wait {:.1} ms; pipes={} tnl={} batch={} \
+                 submit={} us, mesh uploads {} ({} KB, {} us), shadow maps {}, casters {} KB",
+                s.first_cpu.as_secs_f64() * 1e3,
+                s.first_gpu.as_secs_f64() * 1e3,
+                t.pipelines,
+                t.tnl_us,
+                t.batch_us,
+                t.submit_us,
+                t.mesh_uploads,
+                t.mesh_upload_bytes / 1024,
+                t.mesh_upload_us,
+                t.shadow_maps,
+                t.caster_bytes / 1024,
+            );
             println!(
                 "old_street {}: ready after {} frames, longest of them {:.1} ms; longest \
                  from there to the scene {:.1} ms; first frame drawing it {:.1} ms (frame {}), \
                  longest of the 59 after {:.1} ms",
-                if recap { "under the recap" } else { "alone" },
+                match (recap, drawn_under) {
+                    (false, _) => "alone",
+                    (true, false) => "under the recap",
+                    (true, true) => "under the recap, drawn once under it",
+                },
                 s.ready,
                 ms(&s.frames[..s.ready.min(s.drawn)]),
                 ms(&s.frames[s.ready.min(s.drawn)..s.drawn]),

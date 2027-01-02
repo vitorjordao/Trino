@@ -354,6 +354,28 @@ fn a_group_behind_the_story_holds_its_end() {
 }
 
 #[test]
+fn a_held_story_waits_for_what_the_game_prepares() {
+    let mut rig = Rig::new();
+    rig.player.start(Some(GroupId::from_name("interior")));
+    rig.player.set_hold(true);
+    rig.run(200);
+    rig.step(advance());
+    let events = rig.run(200);
+    // The panels are over and the group is in: only the hold is left.
+    assert_eq!(rig.player.state(), StoryState::Waiting);
+    assert!(events.iter().all(|e| e.1 != StoryEvent::Finished));
+    rig.player.set_hold(false);
+    let events = rig.run(2);
+    assert_eq!(events.first().map(|e| e.1), Some(StoryEvent::Finished));
+    // A restart forgets it.
+    rig.player.set_hold(true);
+    rig.player.start(None);
+    rig.player.skip(&mut rig.heard);
+    rig.run(2);
+    assert_eq!(rig.player.state(), StoryState::Done);
+}
+
+#[test]
 fn pause_holds_the_time_and_the_sound() {
     for bus_pause in [true, false] {
         let mut rig = Rig::new();

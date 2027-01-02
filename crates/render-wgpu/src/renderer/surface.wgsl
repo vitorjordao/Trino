@@ -506,6 +506,7 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
     // where nothing of it runs and the surface is a flat one.
     var faded = 1.0;
     var heights: SurfHeights;
+    //#march
     if (maps & SURF_PARALLAX) != 0u {
         faded = surf_fade(length(eye - world));
         if faded < 1.0 {
@@ -513,6 +514,7 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
             surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
         }
     }
+    //#end
 
     p.base = textureSampleGrad(t_sprite, s_sprite, p.uv, dx, dy);
     p.surf = vec4<f32>(p.base.rgb, 0.0);
@@ -526,11 +528,13 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
     // which give way to the differences as the march fades out. (Taken for
     // every pixel: a derivative needs its block.)
     var dh = vec2<f32>(dpdx(p.surf.w), dpdy(p.surf.w)) * surf_params.relief.x;
+    //#march
     if faded < 1.0 && surf_params.relief.x > 0.0 {
         let at = surf_height_at(heights, p.uv, dx, dy);
         let own = (vec2<f32>(surf_height_at(heights, p.uv + dx, dx, dy), surf_height_at(heights, p.uv + dy, dx, dy)) - at) * surf_params.relief.x;
         dh = mix(own, dh, faded);
     }
+    //#end
 
     // Slopes add up before the direction is unit again: a fine one rides a
     // coarse one. (A height needs no texture direction: layers weighed by the

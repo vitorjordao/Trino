@@ -79,9 +79,16 @@ Grade each **surface**, not each house: the wall by the road is near, its back i
 
 The full tables, with the reasons and the consoles: `references/decisions.md`.
 
-- **Does it break the outline, or cast a shadow you'd miss?** Geometry. Otherwise it is
-  texture or vertex color; the PC and the Web can also take a normal map and parallax (ADR 0122),
-  which moves no outline.
+- **Does it break the outline, or cast a shadow you'd miss?** Geometry, or relief edges
+  for a stone or brick surface. Otherwise it is texture or vertex color; the PC and the Web
+  can also take a normal map and `parallax` (ADR 0122).
+- **Flat, hybrid or modeled?** Per surface (#368, ADR 0124):
+
+  | Surface | Choose | How |
+  |---|---|---|
+  | Where nobody looks (backs, tops out of reach, far walls) | flat | texture, normal map |
+  | Where the edge is read against the sky or the ground (corners, wall tops, column sides) | hybrid | flat middle + `relief_edges` on the model (PC, Web) |
+  | Where the player stands against it (door frame, steps, the table) | modeled | real geometry |
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique
   texture is for what the player reads: a sign, a door.
@@ -96,8 +103,8 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 |---|---|---|
 | Several materials on one house | `submeshes = true`: up to 8 parts, **one texture and one draw each** | — |
 | Normal, roughness, occlusion maps | `maps:` in a material (PC and Web, ADR 0121). The consoles draw the color; `bake_light` on the color sprite paints the shade in | — |
-| Parallax | `parallax:` in a material with a height (PC and Web, ADR 0122); outlines stay flat | — |
-| Displaced edges | No. Model the edge | #368 |
+| Displaced edges | `relief_edges` on the model: the bake cuts the sharp edges and pushes them in by the material's height (ADR 0124). Thousands of triangles a model: for the edges that are read | — |
+| Parallax | `parallax: (depth_mm: 40)` in a material: depth from the height, PC and Web (ADR 0122). The outline stays straight; the consoles draw it flat | — |
 | Layers of plaster over brick | `layers:` in a material (or `ModelParams::layers` in code), up to 3 textures by mask or vertex weight: PC and Web; the consoles draw the base | #367 |
 | Dirt, damp or moss that differs between two copies of a model | **Yes**: `auto_masks` from the surroundings and `paint` per placed instance (`cargo xtask paint fill`, the editor's brush, B); vertices only; a draw each on the PC and the Web, a model copy on a console (`scene-authoring`) | — |
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |

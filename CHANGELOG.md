@@ -96,6 +96,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A surface without a parallax costs what it did before parallax** (PC and Web,
+  [ADR 0122](docs/adr/0122-parallax-occlusion.md), GitHub #381): the march is in the shaders of
+  surfaces that have one alone, and its pipelines are built only once one is seen. A parallax
+  surface first drawn after a background warm-up draws flat for the frames until they are in.
+  After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
+  `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.
@@ -340,6 +346,17 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
   with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
   with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
+- **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
+  GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`
+  on a `[models.*]` entry has the bake cut a strip along the model's sharp edges and push it in by
+  the material's height (`maps.height`, `relief_mm`): mesh data, so shadows, ambient occlusion and
+  picking see it. The middle of a face stays flat (that is parallax's), kit borders and `snap.*`
+  sockets stay put, levels of detail are cut without it, and a console has no strip unless
+  `divisions` names it (`n64`, `3ds`); the PC's console profiles draw the console's. `model inspect`
+  and the editor (Model › Relief edges) count the triangles, and `model inspect` says when a closed
+  piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
+  bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
+  have new fields (`relief_edges`, `relief_source`, `relief`).
 - **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
   GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
   the layers: joints hide behind stones, and at the Ultra preset the stones shade them. It fades with the

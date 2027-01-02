@@ -407,6 +407,8 @@ pub struct PcFrameTimes {
     /// Post-processing passes run (0 or 1: the frame's 3D through the
     /// post stack, issue #64), and the levels of its bloom chain.
     pub post_passes: u32,
+    /// Composites that toned a scaled scene in its own pass, to sharpen it.
+    pub tone_passes: u32,
     pub bloom_levels: u32,
     /// Speed blur passes run (0 or 1: the post stack's radial blur,
     /// `Renderer::set_speed_blur`).
@@ -1082,6 +1084,8 @@ pub struct PcRenderer {
     post_targets: bool,
     hdr_sets: [Option<Box<post::HdrSet>>; 2],
     post_pass: Option<post::PostPass>,
+    /// The composite of a scaled, sharpened scene, on its first such frame.
+    post_scaled: Option<post::ScaledPass>,
     luts: HashMap<trino_core::LutId, post::LutTex>,
     post_used: bool,
     post_seed: u32,
@@ -3724,6 +3728,7 @@ impl PcRenderer {
             post_targets: false,
             hdr_sets: [None, None],
             post_pass: None,
+            post_scaled: None,
             luts: HashMap::new(),
             post_used: false,
             post_seed: 0,
@@ -4788,6 +4793,11 @@ impl PcRenderer {
             if over.post.is_none() {
                 jobs.push(J::Post);
             }
+            let below = self.render_scale() < 1.0 || self.dynres.is_some();
+            let sharpened = below && self.quality.sharpen > 0.0;
+            if (all || sharpened) && self.post_scaled.is_none() {
+                jobs.push(J::PostScaled);
+            }
             if self.hdr_ok {
                 if over.sets[0].is_none() || unfilled(J::Hdr(false)) {
                     jobs.push(J::Hdr(false));
@@ -5262,6 +5272,9 @@ impl PcRenderer {
             B::Post(p) => {
                 self.post_pass.get_or_insert(*p);
             }
+            B::PostScaled(p) => {
+                self.post_scaled.get_or_insert(*p);
+            }
             B::Stereo(view, p) => self
                 .stereo_pass
                 .get_or_insert_with(|| stereo::StereoPass::new(&self.device))
@@ -5588,6 +5601,7 @@ impl PcRenderer {
             | J::DepthBlit
             | J::Cvd(..)
             | J::Post
+            | J::PostScaled
             | J::Stereo(_)
             | J::LampMap
             | J::Cascades(..)
@@ -9134,6 +9148,10 @@ impl PcRenderer {
         if self.post_pass.is_none() {
             self.warm_wait(J::Post);
         }
+        let sharpened = self.render_scale() < 1.0 && self.quality.sharpen > 0.0;
+        if sharpened && self.post_scaled.is_none() {
+            self.warm_wait(J::PostScaled);
+        }
     }
 
     /// Render the recorded commands into `dest` (the main target, the
@@ -9922,6 +9940,12 @@ impl PcRenderer {
                 .post_pass
                 .get_or_insert_with(|| post::PostPass::new(&self.device, float));
             if let Some(scene) = &self.scene {
+                let (sharpen, out) = (self.quality.sharpen, self.internal_size);
+                let two = post::sharpens(scene.size.0, out.0, sharpen, bloom_only);
+                let scaled = two.then(|| {
+                    self.post_scaled
+                        .get_or_insert_with(|| post::ScaledPass::new(&self.device))
+                });
                 let work = pass.encode(
                     &self.device,
                     &self.queue,
@@ -9939,6 +9963,7 @@ impl PcRenderer {
                         seed: self.post_seed,
                         speed,
                     },
+                    scaled,
                     &mut |e, label| {
                         if let Some(z) = &mut zones {
                             z.mark(e, label);
@@ -9949,6 +9974,7 @@ impl PcRenderer {
                 self.times.post_passes += 1;
                 self.times.bloom_levels = work.bloom_levels;
                 self.times.speed_blurs += work.speed_blur as u32;
+                self.times.tone_passes += work.toned as u32;
                 self.times.upload_bytes += work.upload;
             }
         } else if scene_pass {

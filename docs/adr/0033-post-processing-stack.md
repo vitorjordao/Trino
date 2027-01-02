@@ -54,7 +54,8 @@ simulation pass it shipped.
 - **Order:** 3D (HDR) → shadow map → AO → bloom → composite (decode to linear →
   exposure → + bloom → tonemap → encode → LUT → vignette → grain), which also
   stretches a scaled scene onto the picture (the upscale's bilinear and CAS,
-  sharpened on tonemapped values) → 2D/HUD → the correction filter → the CVD
+  sharpened on tonemapped values: when it sharpens, exposure, bloom and the tonemap
+  run in a `tone` pass at the render size first, ADR 0023 §3) → 2D/HUD → the correction filter → the CVD
   simulation view.
 - **What is HDR in Trino.** The shaders write display-encoded color; vertex
   colors (both T&L paths) are 8-bit, so only per-pixel lights, highlights and the

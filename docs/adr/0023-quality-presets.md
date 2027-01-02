@@ -69,6 +69,16 @@ is smaller than the picture. The 2D after the last 3D draw — the HUD — draws
 picture at its own resolution, so text stays crisp at any scale. At 1 nothing of this
 exists and the frame is the one the PC always drew.
 
+With the post stack on (ADR 0033) the stretch is the composite's, and the sharpening works
+on tone mapped values. A scaled frame that sharpens tone maps in a pass of its own (`tone`
+in the GPU zones): once per rendered pixel, into a 10-bit target at the render size; the
+composite upscales and sharpens from it (8 bits are not enough: the CAS amplifies their
+rounding to 3/255). Done in the composite, the five taps each tone
+mapped: +2.1 ms at 1080p on a Renoir iGPU, whatever the scale, so a scale of 0.9 saved
+0.4 ms instead of 2.9. The order moved with it (tone map, then the bilinear and the CAS,
+where it was bilinear, tone map, CAS), which changes the edge pixels of a scaled frame and
+nothing at a scale of 1 or above.
+
 Dynamic resolution is a PI controller on the log of the rendered area (`scale²`): a
 frame's GPU time is roughly a fixed part plus a part proportional to the pixels, so a
 ratio of times maps onto a ratio of areas. Every 8 frames it averages the measurements,

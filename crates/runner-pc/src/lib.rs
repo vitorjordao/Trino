@@ -196,7 +196,11 @@ pub fn boot_precompile(renderer: &mut PcRenderer, default: PrecompileAtBoot) {
 pub enum PrecompileAtBoot {
     #[default]
     Background,
-    /// Before the first frame (a longer start, never a hitch).
+    /// Before the first frame (a longer start, no hitch later for what was
+    /// there to see). The parallax march's pipelines are built only once a
+    /// surface with one is seen (ADR 0122 §6): for none later either, call
+    /// `Renderer::surface` with the level's parallax surfaces at load, then
+    /// `precompile` with a blocking request.
     Blocking,
     /// Only what the game asks for (`Renderer::precompile`).
     Off,

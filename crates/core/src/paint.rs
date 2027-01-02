@@ -142,6 +142,13 @@ impl<'a> MaskBlob<'a> {
     }
 }
 
+/// The id of the `TPNM` section that holds a palette model's own surfaces,
+/// beside the painted ones under `model`. A console profile draws the model's
+/// twin, which has no `SURF` and holds those in its colors already.
+pub const fn own_section(model: ModelId) -> ModelId {
+    ModelId(model.0 ^ 0x5355_5246)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

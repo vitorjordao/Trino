@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use trino_core::paint::{painted_color, wetted_color};
+use trino_core::paint::{own_section, painted_color, wetted_color};
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
 use trino_scene::{DrawItem, LodDraw, LodItem, Target};
@@ -31,11 +31,11 @@ use super::{
 };
 use crate::ao::Bvh;
 use crate::model::{MeshData, ModelOptions, folded_model, surfaces_mesh};
-use crate::palette::{PaletteBake, PaletteMemo};
 use crate::paint::{
     Channel, PLAIN, Paint, PaintMesh, add_mask, ground_amount, look, mask_blob, moss_amount,
     occlusion_amount, paint_over, push_mask, recolored, transfer, wet_amount,
 };
+use crate::palette::{PaletteBake, PaletteMemo};
 
 type Triangle = [[f32; 3]; 3];
 
@@ -466,6 +466,8 @@ struct Level {
     mesh: MeshData,
     palette: Option<Rc<Palette>>,
     surf: Vec<[u8; 4]>,
+    /// The mesh's own.
+    own: Vec<[u8; 4]>,
     /// Its surfaces are not its own: the instance draws it painted.
     painted: bool,
 }
@@ -499,6 +501,7 @@ fn levels(
             id: *id,
             name: name.clone(),
             painted: surf != own.base,
+            own: own.base.clone(),
             mesh,
             palette,
             surf,
@@ -754,8 +757,14 @@ fn one(
         // (Its model is drawn as it was: a mask changes no triangle.)
         report.tris_out += tris;
         let mut bytes = mask_blob(ModelId(model.0), &surf);
+        if palette.is_some() {
+            push_mask(&mut bytes, own_section(ModelId(model.0)), &own.base);
+        }
         for l in levels.iter().filter(|l| l.painted) {
             push_mask(&mut bytes, l.id, &l.surf);
+            if l.palette.is_some() {
+                push_mask(&mut bytes, own_section(l.id), &l.own);
+            }
         }
         let made = named(input, name, &bytes, &groups);
         let blob = match out.blobs.iter().position(|b| b.name == made) {

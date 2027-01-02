@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use trino_core::paint::{MaskBlob, PLAIN_SURF, added_color, wetted_color};
+use trino_core::paint::{MaskBlob, PLAIN_SURF, added_color, own_section, wetted_color};
 use trino_core::{Mesh, ModelId};
 
 use super::PcRenderer;
@@ -112,9 +112,12 @@ impl PcRenderer {
         let Some(id) = self.masks.current else {
             return Ok(None);
         };
-        let Some(mask) = (self.masks.by_id.get_mut(&id))
-            .and_then(|meshes| meshes.iter_mut().find(|m| m.model == model))
-        else {
+        let Some(meshes) = self.masks.by_id.get_mut(&id) else {
+            return Ok(None);
+        };
+        let held = own_section(model);
+        let held = (meshes.iter().find(|m| m.model == held)).map(|m| m.surf.clone());
+        let Some(mask) = meshes.iter_mut().find(|m| m.model == model) else {
             return Ok(None);
         };
         let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
@@ -133,7 +136,13 @@ impl PcRenderer {
         if base.colors().len() != mask.surf.len() {
             return Ok(None);
         }
-        let own = |i| base.surf(i).unwrap_or(PLAIN_SURF);
+        // (A console profile's twin of a palette model has no `SURF`: its
+        // colors hold the model's own, which the blob brings.)
+        let held = held.filter(|h| h.len() == mask.surf.len());
+        let own = |i: usize| {
+            let held = || held.as_ref().map_or(PLAIN_SURF, |h| h[i]);
+            base.surf(i).unwrap_or_else(held)
+        };
         // (A mask that recolors nothing leaves the draw where it was.)
         let recolored = |color: &dyn Fn(usize, [u8; 4], [u8; 4]) -> [u8; 4]| {
             let colors: Bytes = (base.colors().iter())

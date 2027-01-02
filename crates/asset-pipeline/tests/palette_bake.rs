@@ -19,7 +19,7 @@ use trino_asset_pipeline::texture::ktx2;
 use trino_asset_pipeline::{
     LoadedAssets, Manifest, ModelOptions, Platform, bake_all, bake_model, bake_recorded, load_dir,
 };
-use trino_core::paint::MaskBlob;
+use trino_core::paint::{MaskBlob, own_section};
 use trino_core::palette::{PaletteId, SurfacePalette};
 use trino_core::{Color, Mesh, asset_id};
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
@@ -888,6 +888,11 @@ fn a_pc_mask_over_a_palette_model_starts_from_its_surfaces() {
         }
         assert_eq!(got, want, "vertex {source}");
     }
+    // The blob holds the model's own surfaces too, for a console profile.
+    let (at, held) = mask.meshes().nth(1).expect("a second section");
+    assert_eq!(at, own_section(mask.model));
+    let own: Vec<[u8; 4]> = vertices(wall).iter().filter_map(|v| v.1).collect();
+    assert_eq!(held, own);
     // Paint that says what the model already does is no mask.
     assert_eq!(edit(&resolved, &out, "same"), None);
 
@@ -937,7 +942,10 @@ fn a_console_copy_takes_the_painted_entrys_colors() {
         dir.path(),
         "entry",
         wall,
-        &[(Channel::Entry, 1, "x < 1.5"), (Channel::Dirt, 255, "x > 1.5")],
+        &[
+            (Channel::Entry, 1, "x < 1.5"),
+            (Channel::Dirt, 255, "x > 1.5"),
+        ],
     );
     let entities = placed("entry", "wall", true) + &placed("bare", "wall", false);
     let (resolved, out) = made(&root, dir.path(), &entities, &n64, Target::N64);
@@ -972,5 +980,8 @@ fn a_copy_of_a_pc_palette_mesh_keeps_its_surfaces() {
     let again = copy.encode().unwrap();
     assert_eq!(vertices(&again), vertices(wall));
     let mesh = Mesh::from_tmdl(&again).unwrap();
-    assert_eq!(mesh.surf_palette(), Some(PaletteId::from_name("surfaces/town")));
+    assert_eq!(
+        mesh.surf_palette(),
+        Some(PaletteId::from_name("surfaces/town"))
+    );
 }

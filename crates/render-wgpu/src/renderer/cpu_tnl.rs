@@ -402,7 +402,9 @@ fn run_job(
     // (A mesh past the corner limit keeps its vertex colors.)
     let mut tint_set = None;
     let mesh = match job.palette {
-        Some(set) if super::palette::corners(&mesh, job.surfaces.as_deref(), &mut scratch.corners) => {
+        Some(set)
+            if super::palette::corners(&mesh, job.surfaces.as_deref(), &mut scratch.corners) =>
+        {
             tint_set = Some(set);
             Mesh::from_tmdl(&scratch.corners.blob).expect("just written")
         }

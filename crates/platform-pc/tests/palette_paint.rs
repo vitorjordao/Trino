@@ -7,8 +7,8 @@ mod common;
 mod surface_ref;
 
 use common::{headless, model, px};
-use trino_asset_pipeline::paint::mask_blob;
-use trino_core::paint::wet_scale;
+use trino_asset_pipeline::paint::{mask_blob, push_mask};
+use trino_core::paint::{own_section, wet_scale};
 use trino_core::palette::{
     ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
 };
@@ -228,7 +228,10 @@ fn a_painted_instance_changes_what_the_palette_draws_on_both_paths() {
     };
     let cases: [(&str, [[u8; 4]; 3]); 4] = [
         ("another entry", [[2, 0, 255, 0]; 3]),
-        ("an entry a corner", [[2, 0, 255, 0], [1, 0, 255, 0], [0, 0, 255, 0]]),
+        (
+            "an entry a corner",
+            [[2, 0, 255, 0], [1, 0, 255, 0], [0, 0, 255, 0]],
+        ),
         ("dirt", [[0, 255, 255, 0]; 3]),
         ("wet", [[0, 0, 255, 255]; 3]),
     ];
@@ -274,12 +277,43 @@ fn what_paint_cannot_change_keeps_its_frame() {
         r.set_hw_tnl(hw);
         let bare = frame(&mut r, walled, None);
         assert!(frame(&mut r, walled, Some(MASK)) == bare, "hardware {hw}");
-        assert!(frame(&mut r, walled, Some(MASK + 1)) == bare, "hardware {hw}");
+        assert!(
+            frame(&mut r, walled, Some(MASK + 1)) == bare,
+            "hardware {hw}"
+        );
         assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw);
         // An entry changes no color of a model without a palette, and it
         // stays on its path.
         let bare = frame(&mut r, plain, None);
-        assert!(frame(&mut r, plain, Some(MASK + 1)) == bare, "hardware {hw}");
+        assert!(
+            frame(&mut r, plain, Some(MASK + 1)) == bare,
+            "hardware {hw}"
+        );
         assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw);
     }
+}
+
+#[test]
+fn a_console_profile_adds_only_what_the_paint_adds() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::N64) else {
+        return;
+    };
+    // The twin: no `SURF`, the model's own dirt in its colors already.
+    let twin = model("models/walled");
+    r.upload_mesh(twin, mesh(false));
+    let own = [[0, 200, 255, 0]; 3];
+    let bare = frame(&mut r, twin, None);
+    let blob = |painted: [[u8; 4]; 3]| {
+        let mut blob = mask_blob(twin, &painted);
+        push_mask(&mut blob, own_section(twin), &own);
+        blob
+    };
+    assert!(r.upload_mask(MASK, &blob([[2, 200, 255, 0]; 3])));
+    assert!(
+        frame(&mut r, twin, Some(MASK)) == bare,
+        "the dirt went on twice"
+    );
+    assert!(r.upload_mask(MASK, &blob([[0, 255, 255, 0]; 3])));
+    assert!(frame(&mut r, twin, Some(MASK)) != bare, "the painted dirt");
 }

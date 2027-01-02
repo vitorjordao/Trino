@@ -17,8 +17,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{
-    Channel, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path,
-    mask_blob, named_paths, own_surfaces, paint_over, texts_without, transfer,
+    Channel, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path, mask_blob,
+    named_paths, own_surfaces, paint_over, texts_without, transfer,
 };
 use trino_asset_pipeline::products::masks::auto_surfaces;
 use trino_asset_pipeline::products::{MapMeshes, World};

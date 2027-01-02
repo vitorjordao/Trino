@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use trino_core::paint::wet_scale;
 use trino_core::Color;
 use trino_core::dynamic_mesh::{DynVertex, DynamicMesh};
+use trino_core::paint::wet_scale;
 use trino_core::palette::{MAX_PALETTE_TRIS, MAX_TINTS, PaletteId, SurfacePalette};
 use trino_core::render3d::Mesh;
 

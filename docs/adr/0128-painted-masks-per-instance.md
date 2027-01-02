@@ -106,7 +106,9 @@ instances without a mask stay in their instanced calls. How it is drawn depends 
   (`PcGpuReject::Painted`; the mesh pipelines use all sixteen vertex attributes).
 
 The PC's console profiles recolor the mesh in their own T&L, and a stereo frame records the
-mask. `cargo xtask scene budget` counts the draws off the PC GPU path as `painted`.
+mask. Over a palette model's console twin they add only what the mask adds to the model's own
+surfaces, which the blob holds in a section of its own (`paint::own_section`): the twin's
+colors have them already. A painted entry shows there as no change, unlike a console's copy. `cargo xtask scene budget` counts the draws off the PC GPU path as `painted`.
 
 A painted instance keeps its paint at every level of detail: the bake takes each level's
 mesh through the same automatic masks and the paint by place, and the `TPNM` blob holds one

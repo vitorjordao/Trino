@@ -329,7 +329,6 @@ impl trino_core::Audio for Mute {
 pub fn make_game(name: &str, screen: trino_core::Vec2) -> Option<Box<dyn Game>> {
     Some(match name {
         "castle64" => Box::new(castle64::Castle64Game::new(screen)),
-        "showcase" => Box::new(showcase::ShowcaseGame::with_screen(screen)),
         "solid-eleven" => Box::new(solid_eleven::SolidElevenGame::new(screen)),
         "old-street" => Box::new(old_street::OldStreetGame::new(screen)),
         _ => return None,
@@ -803,6 +802,10 @@ fn run_on(
     let _env = run_env(project, platform, &name);
     match platform {
         "pc" if window || shot.is_some() => run_window(project, file, &name, until, shot, !window),
+        // Not linked here (its scene exports would be): the PC app, headless.
+        "pc" if project.is_engine && name == "showcase" => {
+            run_window(project, file, &name, until, None, true)
+        }
         "pc" => run_headless(&bytes, &name, until),
         "n64" | "3ds" => {
             if project.is_engine && !["castle64", "old-street"].contains(&name.as_str()) {

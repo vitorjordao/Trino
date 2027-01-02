@@ -5,15 +5,20 @@ use trino_core::physics::{
     Aabb, CharacterController, ControllerConfig, MeshCollider, MeshInstance, MeshQuery, Solid,
     Surface, V3, raycast_solids,
 };
+use trino_core::scene::BakedScene;
 use trino_core::vis::Cells;
 use trino_core::{Button, Door, InputState, Mat34, StateHasher, Vec3};
 
-use crate::walk_gen;
 use crate::{HINGE, LEAF_WIDTH, leaf_yaw};
 
 /// The ground of the walkable stretch, cut from the drawn cobbles
 /// (`tests/ground.rs` rebuilds it and holds it equal).
 static GROUND: &[u8] = include_bytes!("ground.tcol");
+
+/// The walk's colliders, baked from `scenes/walk-street.scene.ron`
+/// (`tests/codegen.rs` rewrites them). Data, not an export: a field added to a
+/// scene node leaves them readable.
+static WALLS: &[u8] = include_bytes!("walk.tscn");
 
 /// The most solids the walk has: the scene's and the door's leaf.
 pub const MAX_SOLIDS: usize = 32;
@@ -42,7 +47,11 @@ pub fn ground() -> MeshInstance<'static> {
 
 /// The scene's colliders but the ground: `(solid, blocks the camera)`.
 fn scene_solids() -> impl Iterator<Item = (Solid, bool)> {
-    walk_gen::NODES.iter().filter_map(|n| {
+    // The bytes are the crate's own: a bad one is a build error found by the
+    // tests, never a player's.
+    let scene = BakedScene::parse(WALLS).expect("walk.tscn");
+    (0..scene.node_count()).filter_map(move |i| {
+        let n = scene.node(i);
         let solid = n.collider?.world_solid(&n.matrix)?;
         // The invisible edges of the street stop the character, not the eye.
         Some((solid, !n.has_tag("bounds")))

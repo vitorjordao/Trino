@@ -11,7 +11,11 @@ repository.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-default = []
+default = ["draw"]
+# The street drawn: its scene compiled in (`scene export`). `xtask` links the
+# walk without it, for headless replays, so that a stale export never keeps the
+# command that writes it again from building.
+draw = []
 # Hot-reload exports (`trino_game_api::export_game!`). Off by default: apps/pc
 # links several games statically, and two games exporting the same
 # `#[no_mangle]` symbols cannot share one binary.

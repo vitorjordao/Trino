@@ -1,5 +1,5 @@
 //! The scenes the game compiles in stay in sync with their sources:
-//! `walk_gen.rs` (the collision every target walks on), `street_pc.rs` and
+//! `walk.tscn` (the collision every target walks on), `street_pc.rs` and
 //! `street_n64.rs` (what is drawn).
 
 use std::path::PathBuf;
@@ -28,11 +28,20 @@ fn check(scene: &str, target: Target, file: &str, platform: &str) {
 
 #[test]
 fn the_walk_collision_matches_its_scene() {
-    check(
-        "scenes/walk-street.scene.ron",
-        Target::Pc,
-        "examples/old-street/src/walk_gen.rs",
-        "",
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = dir.join("../..");
+    let loaded = Scene::load(&root.join("scenes/walk-street.scene.ron")).unwrap();
+    let mut lib = Library::load(&root);
+    trino_asset_pipeline::platform_model_facts(&root.join("assets"), Platform::Pc).fill(&mut lib);
+    assert!(lib.errors.is_empty(), "{:?}", lib.errors);
+    let (bytes, _) = trino_scene::bake::to_tscn(&loaded, &lib);
+    let file = dir.join("src/walk.tscn");
+    if std::env::var_os("TRINO_BLESS").is_some() {
+        std::fs::write(&file, &bytes).unwrap();
+    }
+    assert!(
+        std::fs::read(&file).unwrap() == bytes,
+        "src/walk.tscn is stale: TRINO_BLESS=1 cargo test -p old-street --test codegen"
     );
 }
 

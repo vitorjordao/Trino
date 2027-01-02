@@ -183,11 +183,11 @@ ignored):
 | four slots, one from three sides (`triplanar`) | 3.66 |
 | four slots, half under a waterline | 3.25 |
 
-So a slot from three sides added 0.43 ms over four slots on the UVs, and one from
-above 0.06 ms; the waterline's 0.02 ms is within the rounds' spread. The fourth
-slot and the waterline take the draw to another pipeline than three slots alone,
-which drew this wall 0.23 ms slower; why was not looked into. The consoles and
-WebGL2 were not measured here.
+So a slot from three sides added 0.43 ms over four slots on the UVs. One from above
+(+0.06 ms) and the waterline (+0.02 ms) are within the rounds' spread. A fourth slot,
+a projected slot or a waterline puts the draw in the ground's own pipeline; three
+slots on the UVs, in the other one, drew this wall 0.23 ms slower than four, and why
+was not looked into. The consoles and WebGL2 were not measured here.
 
 Ten houses with ten tints, against ten materials:
 

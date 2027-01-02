@@ -150,11 +150,49 @@ impl Plant {
 }
 
 /// Side of the band of ranks over which a plant shrinks away, out of 256.
-const RANK_BAND: f32 = 16.0;
+pub const RANK_BAND: f32 = 16.0;
 /// Most a thinned plant widens.
 pub const MAX_WIDEN: f32 = 2.0;
 /// Plants sent in one instanced draw.
 const BATCH: usize = 64;
+
+/// Runs of one species handed to a renderer that keeps plants, in one call.
+const RUNS: usize = 32;
+
+/// The plants waiting for one instanced draw.
+struct Waiting<'a, 'b> {
+    foliage: &'a Foliage<'b>,
+    batch: [Instance; BATCH],
+    len: usize,
+    species: u16,
+}
+
+impl Waiting<'_, '_> {
+    fn push<R: Renderer + ?Sized>(&mut self, renderer: &mut R, species: u16, instance: Instance) {
+        if self.species != species || self.len == BATCH {
+            self.flush(renderer);
+            self.species = species;
+        }
+        self.batch[self.len] = instance;
+        self.len += 1;
+    }
+
+    fn flush<R: Renderer + ?Sized>(&mut self, renderer: &mut R) {
+        let batch = &self.batch[..core::mem::take(&mut self.len)];
+        let Some(s) = self.foliage.species(self.species.into()) else {
+            return;
+        };
+        if !batch.is_empty() {
+            renderer.set_sway(f32::from(s.wind) / 255.0);
+            let params = if s.shadow {
+                &CASTING_PARAMS
+            } else {
+                &PLANT_PARAMS
+            };
+            renderer.draw_model_instances(s.model, batch, params);
+        }
+    }
+}
 
 /// How many of a blob's plants one view draws.
 ///
@@ -228,6 +266,8 @@ impl FoliageView {
     }
 
     /// The least rank no plant at least `d` metres away is drawn with.
+    /// (A renderer that keeps plants thins them as [`plant`](Self::plant)
+    /// does: [`RANK_BAND`] and [`MAX_WIDEN`] are its constants too.)
     fn rank_limit(&self, d: f32) -> f32 {
         (self.density * self.falloff(d)).clamp(0.0, 1.0) * (256.0 + RANK_BAND)
     }
@@ -252,9 +292,21 @@ impl Foliage<'_> {
 
     /// Each instance `view` draws, patch by patch and species by species:
     /// `f(species, instance)`.
-    pub fn visit(&self, view: &FoliageView, mut f: impl FnMut(u16, Instance)) {
+    pub fn visit(&self, view: &FoliageView, f: impl FnMut(u16, Instance)) {
+        self.visit_stepped(view, |_| 0.0, f);
+    }
+
+    /// [`visit`](Self::visit) with each species' sizes moving in the step
+    /// `step` gives it (0: as they are), rounded up: how [`draw`](Self::draw)
+    /// sizes the ones that cast (see [`Renderer::plant_size_step`]).
+    pub fn visit_stepped(
+        &self,
+        view: &FoliageView,
+        step: impl Fn(u16) -> f32,
+        mut f: impl FnMut(u16, Instance),
+    ) {
         for patch in self.patches() {
-            visit_patch(&patch, view, &mut f);
+            visit_patch(&patch, view, &step, &mut f);
         }
     }
 
@@ -292,79 +344,210 @@ impl Foliage<'_> {
         view: &FoliageView,
         world: Option<&Mat34>,
     ) -> u32 {
-        let mut batch = [Instance::new(Mat34::IDENTITY); BATCH];
-        let mut len = 0;
-        let mut current = None;
-        let mut drawn = 0;
-        let flush = |renderer: &mut R, species: Option<u16>, batch: &[Instance]| {
-            let Some(s) = species.and_then(|i| self.species(i.into())) else {
-                return;
-            };
-            if !batch.is_empty() {
-                renderer.set_sway(f32::from(s.wind) / 255.0);
-                let params = if s.shadow {
-                    &CASTING_PARAMS
-                } else {
-                    &PLANT_PARAMS
-                };
-                renderer.draw_model_instances(s.model, batch, params);
-            }
+        let mut waiting = Waiting {
+            foliage: self,
+            batch: [Instance::new(Mat34::IDENTITY); BATCH],
+            len: 0,
+            species: 0,
         };
+        let casts = |i: u16| self.species(i.into()).is_some_and(|s| s.shadow);
+        // The species that cast move in size by steps (never kept ones).
+        let step = renderer.plant_size_step();
+        // Where the renderer may keep plants (they stand where the blob
+        // says), the species that cast nothing go run by run.
+        let keeps = world.is_none();
+        let mut drawn = 0;
+        if keeps {
+            for index in 0..self.species_count() {
+                drawn += self.draw_runs(renderer, view, index, &mut waiting);
+            }
+        }
         for patch in self.patches() {
             let (mut min, mut max) = self.patch_box(&patch);
             if let Some(world) = world {
                 (min, max) = moved_box(world, min, max);
             }
             let seen = renderer.box_in_view(min, max);
-            let casts = |i: u16| self.species(i.into()).is_some_and(|s| s.shadow);
             if !seen && !patch.runs().any(|r| casts(r.species)) {
                 continue;
             }
-            visit_patch(&patch, view, &mut |species, mut instance| {
-                if !seen && !casts(species) {
-                    return;
+            let Some(limit) = patch_limit(&patch, view) else {
+                continue;
+            };
+            for run in patch.runs() {
+                if (keeps && !casts(run.species)) || (!seen && !casts(run.species)) {
+                    continue;
                 }
-                if let Some(world) = world {
-                    instance.matrix = world.mul(&instance.matrix);
-                }
-                if current != Some(species) || len == BATCH {
-                    flush(renderer, current, &batch[..len]);
-                    len = 0;
-                    current = Some(species);
-                }
-                batch[len] = instance;
-                len += 1;
-                drawn += 1;
-            });
+                visit_run(
+                    &run,
+                    run.shown(limit),
+                    view,
+                    if casts(run.species) { step } else { 0.0 },
+                    &mut |species, mut instance| {
+                        if let Some(world) = world {
+                            instance.matrix = world.mul(&instance.matrix);
+                        }
+                        waiting.push(renderer, species, instance);
+                        drawn += 1;
+                    },
+                );
+            }
         }
-        flush(renderer, current, &batch[..len]);
+        waiting.flush(renderer);
         renderer.set_sway(0.0);
+        drawn
+    }
+
+    /// The runs of species `index` in view, [`RUNS`] at a time to
+    /// [`Renderer::draw_plant_runs`]; plant by plant through `waiting` where
+    /// it keeps none. Nothing for a species that casts shadows.
+    fn draw_runs<R: Renderer + ?Sized>(
+        &self,
+        renderer: &mut R,
+        view: &FoliageView,
+        index: usize,
+        waiting: &mut Waiting<'_, '_>,
+    ) -> u32 {
+        let Some(species) = self.species(index).filter(|s| !s.shadow) else {
+            return 0;
+        };
+        let mut drawn = 0;
+        let mut send = |renderer: &mut R, runs: &[PlantRun<'_>]| {
+            // (What waits was drawn under another species' sway.)
+            waiting.flush(renderer);
+            renderer.set_sway(f32::from(species.wind) / 255.0);
+            if renderer.draw_plant_runs(runs) {
+                drawn += runs.iter().map(|r| r.count).sum::<u32>();
+                return;
+            }
+            for r in runs {
+                r.visit(|instance| {
+                    waiting.push(renderer, r.run.species, instance);
+                    drawn += 1;
+                });
+            }
+        };
+        let mut runs: Option<[PlantRun<'_>; RUNS]> = None;
+        let mut len = 0;
+        for patch in self.patches() {
+            // (A blob may hold more than one run of a species in a patch.)
+            let mine = || patch.runs().filter(|r| usize::from(r.species) == index);
+            let (min, max) = self.patch_box(&patch);
+            if mine().next().is_none() || !renderer.box_in_view(min, max) {
+                continue;
+            }
+            let Some(limit) = patch_limit(&patch, view) else {
+                continue;
+            };
+            let grow = Vec3::new(species.reach, species.reach, species.reach);
+            for run in mine() {
+                let count = run.shown(limit);
+                if count == 0 {
+                    continue;
+                }
+                let run = PlantRun {
+                    model: species.model,
+                    run,
+                    count,
+                    min: patch.min - grow,
+                    max: patch.max + grow,
+                    reach: species.reach,
+                    view: *view,
+                };
+                runs.get_or_insert([run; RUNS])[len] = run;
+                len += 1;
+                if len == RUNS {
+                    if let Some(runs) = &runs {
+                        send(renderer, runs);
+                    }
+                    len = 0;
+                }
+            }
+        }
+        if let Some(runs) = runs.as_ref().filter(|_| len > 0) {
+            send(renderer, &runs[..len]);
+        }
         drawn
     }
 }
 
 /// Each plant of `patch` that `view` draws, as an instance.
-fn visit_patch(patch: &Patch<'_>, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
-    let nearest = distance_to_box(view.eye, patch.min, patch.max);
-    if nearest >= view.far {
+fn visit_patch(
+    patch: &Patch<'_>,
+    view: &FoliageView,
+    step: &impl Fn(u16) -> f32,
+    f: &mut impl FnMut(u16, Instance),
+) {
+    let Some(limit) = patch_limit(patch, view) else {
         return;
-    }
-    let limit = view.rank_limit(nearest);
+    };
     for run in patch.runs() {
-        for plant in run.plants() {
-            // (A run is by rank: nothing after this one shows.)
-            if plant.rank as f32 >= limit {
-                break;
-            }
-            let to = plant.pos - view.eye;
-            let d = math3d::sqrt(to.dot(to));
-            if let Some((wide, tall)) = view.plant(d, plant.rank) {
-                let mut instance = Instance::new(plant.matrix_sized(wide, tall));
-                instance.tint = plant.tint;
-                f(run.species, instance);
-            }
+        visit_run(&run, run.shown(limit), view, step(run.species), f);
+    }
+}
+
+/// The least rank none of `patch`'s plants is drawn with; `None` when the
+/// whole patch is past `view`'s end.
+fn patch_limit(patch: &Patch<'_>, view: &FoliageView) -> Option<f32> {
+    let nearest = distance_to_box(view.eye, patch.min, patch.max);
+    (nearest < view.far).then(|| view.rank_limit(nearest))
+}
+
+/// Each of `run`'s first `count` plants ([`Run::shown`]) that `view` draws,
+/// as an instance.
+fn visit_run(
+    run: &Run<'_>,
+    count: u32,
+    view: &FoliageView,
+    step: f32,
+    f: &mut impl FnMut(u16, Instance),
+) {
+    for plant in run.plants().take(count as usize) {
+        let to = plant.pos - view.eye;
+        let d = math3d::sqrt(to.dot(to));
+        if let Some((wide, tall)) = view.plant(d, plant.rank) {
+            let (wide, tall) = (stepped_up(wide, step), stepped_up(tall, step));
+            let mut instance = Instance::new(plant.matrix_sized(wide, tall));
+            instance.tint = plant.tint;
+            f(run.species, instance);
         }
     }
+}
+
+/// One species' plants of one patch, for a renderer that keeps them
+/// ([`Renderer::draw_plant_runs`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PlantRun<'a> {
+    pub model: ModelId,
+    pub run: Run<'a>,
+    /// The first `count` plants are all that `view` may show (each is still
+    /// thinned by its own distance).
+    pub count: u32,
+    /// The patch's box of roots, grown by [`reach`](Self::reach): what
+    /// holds the run's plants (the wind aside).
+    pub min: Vec3,
+    pub max: Vec3,
+    /// [`Species::reach`] of its species.
+    pub reach: f32,
+    pub view: FoliageView,
+}
+
+impl PlantRun<'_> {
+    /// Each instance of the run that `view` draws, as [`Foliage::visit`]
+    /// gives them: for the runs a renderer keeps no copy of after all.
+    pub fn visit(&self, mut f: impl FnMut(Instance)) {
+        // (A kept run's species casts no shadow: no step.)
+        visit_run(&self.run, self.count, &self.view, 0.0, &mut |_, i| f(i));
+    }
+}
+
+/// `v` rounded up to a multiple of `step` (0: `v`).
+fn stepped_up(v: f32, step: f32) -> f32 {
+    if step <= 0.0 {
+        return v;
+    }
+    let n = (v / step) as u32;
+    (n + u32::from((n as f32) * step < v)) as f32 * step
 }
 
 /// The box around `min..max` placed by `world`.
@@ -749,6 +932,18 @@ impl<'a> Run<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.plants.is_empty()
+    }
+
+    /// How many plants, from the first, have a rank below `limit` (a run is
+    /// by rank).
+    pub fn shown(&self, limit: f32) -> u32 {
+        let (records, _) = self.plants.as_chunks::<PLANT_BYTES>();
+        records.partition_point(|b| f32::from(b[PLANT_BYTES - 1]) < limit) as u32
+    }
+
+    /// What the run is made of, for a renderer to key what it keeps of it.
+    pub fn content(&self) -> (&'a [u8], Vec3, Vec3) {
+        (self.plants, self.min, self.max)
     }
 
     pub fn plant(&self, i: usize) -> Option<Plant> {

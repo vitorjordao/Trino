@@ -282,9 +282,11 @@ impl PlatformVariants {
         self.named().any(|(_, v)| v.uses_art())
     }
 
-    /// Does one of them show the entity, or hide it, on its own?
-    pub(crate) fn any_shown_differently(&self) -> bool {
-        self.named().any(|(_, v)| v.visible.is_some() || v.disabled)
+    /// Does one of them show the entity, or hide it, on its own? `disabled`
+    /// is not one: it leaves the entity out of that platform's scene, so its
+    /// bake never sees it.
+    pub(crate) fn any_visible(&self) -> bool {
+        self.named().any(|(_, v)| v.visible.is_some())
     }
 
     /// The other models the variants name (logical paths), in target

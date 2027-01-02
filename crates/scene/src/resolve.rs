@@ -225,13 +225,6 @@ impl DrawItem {
         Some(out)
     }
 
-    /// A doorway's `stand_in` model: the game draws it while the door is
-    /// covered, not with the scene.
-    pub fn stand_in(&self) -> bool {
-        self.vis
-            .is_some_and(|v| !v.is_cell() && v.flags().has(trino_core::VisFlags::STAND_IN))
-    }
-
     /// Whether its material, whole or a submesh's, blends layers by the
     /// mesh's colors (`vertex_weights`): those colors are no look, so a painted
     /// mask recolors nothing there on the PC and the Web.
@@ -240,6 +233,13 @@ impl DrawItem {
             (s.as_ref().and_then(|s| s.layers.as_ref())).is_some_and(|l| l.vertex_weights)
         };
         weighs(&self.surface) || self.sets.iter().any(weighs)
+    }
+
+    /// A doorway's `stand_in` model: the game draws it while the door is
+    /// covered, not with the scene.
+    pub fn stand_in(&self) -> bool {
+        self.vis
+            .is_some_and(|v| !v.is_cell() && v.flags().has(trino_core::VisFlags::STAND_IN))
     }
 
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
@@ -325,6 +325,16 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// Whether `item` is a door's leaf or part of one.
+    pub fn of_a_leaf(&self, item: &DrawItem) -> bool {
+        let leaf = |i: &DrawItem| i.tags.iter().any(|t| t.starts_with("leaf:"));
+        let holds = |i: &DrawItem| {
+            let rest = item.name.strip_prefix(i.name.as_str());
+            rest.is_some_and(|r| r.starts_with('/'))
+        };
+        leaf(item) || self.items.iter().any(|i| leaf(i) && holds(i))
+    }
+
     /// The entity warning `i` is about: its index path, `None` when it is
     /// the scene's own.
     pub fn warned(&self, i: usize) -> Option<&[usize]> {
@@ -657,6 +667,8 @@ impl<'a> Ctx<'a> {
 struct Inherited {
     /// `static`.
     fixed: bool,
+    /// Under a door's leaf, or one.
+    leaf: bool,
     merge: MergeDef,
     /// Item index of the proxy's root above.
     proxy_root: Option<u32>,
@@ -667,9 +679,12 @@ struct Inherited {
 }
 
 impl Inherited {
-    /// With what `e`, drawn with `variant`, says of it.
+    /// With what `e`, drawn with `variant`, says of it. A door's leaf (a
+    /// `leaf:<portal>` tag) moves with its door, and what it holds with it:
+    /// none of it is `static`, whatever it or the house above says.
     fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
-        self.fixed = e.fixed.unwrap_or(self.fixed);
+        self.leaf |= e.tags.iter().any(|t| t.starts_with("leaf:"));
+        self.fixed = !self.leaf && e.fixed.unwrap_or(self.fixed);
         self.merge = variant
             .and_then(|v| v.merge)
             .or(e.merge)
@@ -741,6 +756,10 @@ fn art_of(
         foliage,
         proxy,
         proxy_root: ctx.art.proxy_root,
+        room: match &e.vis {
+            Some(crate::VisComponent::Cell { size, .. }) => ctx.art.proxy_root.map(|_| *size),
+            _ => None,
+        },
         run: ctx.art.run,
         kit: e.kit.clone(),
     };
@@ -856,6 +875,7 @@ pub fn resolve_without_into(
         }
     }
     link_props(&mut ctx);
+    static_referred(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
     {
@@ -867,6 +887,47 @@ pub fn resolve_without_into(
         ctx.out.warn_of(&owner);
     }
     *out = ctx.out;
+}
+
+/// A `static` model a prop refers to is refused (issue #378): what a game
+/// looks up it moves or hides (a door's leaf), and merged geometry stays
+/// where it was baked.
+fn static_referred(ctx: &mut Ctx) {
+    use crate::PropValue;
+    fn walk(fields: &[crate::PropField<u32>], out: &mut Vec<u32>) {
+        for f in fields {
+            match &f.value {
+                PropValue::Entity(n) => out.push(*n),
+                PropValue::Entities(v) => out.extend_from_slice(v),
+                PropValue::Struct(s) => walk(s, out),
+                PropValue::Structs(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+    }
+    let mut nodes = Vec::new();
+    for p in &ctx.out.props {
+        walk(&p.fields, &mut nodes);
+    }
+    nodes.sort_unstable();
+    nodes.dedup();
+    if nodes.is_empty() {
+        return;
+    }
+    let found: Vec<(String, Vec<usize>)> = (ctx.out.items.iter())
+        .filter(|i| i.exported())
+        .enumerate()
+        .filter(|(node, _)| nodes.binary_search(&(*node as u32)).is_ok())
+        .map(|(_, item)| item)
+        .filter(|i| i.model.is_some() && i.art.as_ref().is_some_and(|a| a.fixed))
+        .map(|i| (i.name.clone(), i.owner.clone()))
+        .collect();
+    for (name, owner) in found {
+        ctx.out.warnings.push(format!(
+            "{name}: `static` with a prop that refers to it: what a game looks up it moves or hides, as a door's part"
+        ));
+        ctx.out.warn_of(&owner);
+    }
 }
 
 /// What the scene's environment says, and nothing of its entities: nothing

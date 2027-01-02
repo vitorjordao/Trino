@@ -61,6 +61,10 @@ pub struct ScenePlayer {
     uploads: Vec<(ModelId, Vec<u8>)>,
     /// Painted masks (`TPNM`) the renderer is to register with them.
     masks: Vec<(u32, Vec<u8>)>,
+    /// The masks the scene as it was made last has, and those it no longer
+    /// has, for the renderer to let go.
+    registered: Vec<u32>,
+    gone: Vec<u32>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -306,6 +310,8 @@ impl ScenePlayer {
             products: None,
             uploads: Vec::new(),
             masks: Vec::new(),
+            registered: Vec::new(),
+            gone: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
@@ -326,6 +332,15 @@ impl ScenePlayer {
 
     /// Make what the scene's environment fields ask for, from the PC bake.
     fn make_products(&mut self) {
+        self.masks = Vec::new();
+        self.build_products();
+        let now: Vec<u32> = self.masks.iter().map(|m| m.0).collect();
+        self.gone.append(&mut self.registered);
+        self.gone.retain(|id| !now.contains(id));
+        self.registered = now;
+    }
+
+    fn build_products(&mut self) {
         self.products = None;
         let resolved = resolve_for(&self.scene, &self.lib, 0.0, self.platform);
         if !products::wanted(&resolved) {
@@ -356,6 +371,10 @@ impl ScenePlayer {
             eprintln!("scene: {}", p.message);
         }
         self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        self.masks = (made.blobs.iter())
+            .filter(|b| b.format == "TPNM")
+            .map(|b| (b.id, b.bytes.clone()))
+            .collect();
         // The plants of its foliage are drawn by no item: their meshes too.
         let plants: std::collections::BTreeSet<u32> = made
             .blobs
@@ -373,16 +392,17 @@ impl ScenePlayer {
                 self.uploads.push((ModelId(id), tmdl.into_owned()));
             }
         }
-        self.masks = (made.blobs.iter())
-            .filter(|b| b.format == "TPNM")
-            .map(|b| (b.id, b.bytes.clone()))
-            .collect();
         self.products = made.problems.is_empty().then_some(made);
     }
 
     /// The meshes the renderer is to register before the next frame.
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
+    }
+
+    /// The painted masks no item draws any more.
+    pub fn take_gone_masks(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.gone)
     }
 
     /// The painted masks the renderer is to register before the next frame.
@@ -661,8 +681,8 @@ impl ScenePlayer {
             let access =
                 trino_core::NodeAccess::new(self.access_data.data(), &self.access, Some(&camera));
             let params = item.params_for(&access);
-            // (A painted instance's mask recolors the model it was made for
-            // alone: a level drawn in its place draws as baked.)
+            // (The mask has a part for each mesh the item draws, its levels of
+            // detail too.)
             r.set_draw_mask(masks.get(index).copied().flatten());
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             r.set_draw_mask(None);
@@ -932,86 +952,6 @@ mod tests {
         }
     }
 
-    /// The door of issue #377's house: shut, only the street is drawn; A opens
-    /// it and shuts it again; the camera near it opens it by itself. A door
-    /// standing open leaves its two leaves out.
-    #[test]
-    fn a_door_opens_by_a_and_by_the_cameras_nearness() {
-        let repo = repo();
-        let mut p = ScenePlayer::load_in(&repo, repo.join("scenes/door.scene.ron")).unwrap();
-        let mut r = Seen::default();
-        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
-            for _ in 0..frames {
-                let mut input = InputState::default();
-                input.set(Button::A, a);
-                p.update(&input, DT);
-                p.render(&mut r);
-            }
-            r.models
-        };
-        // Ten of the street's, eleven of the room's.
-        let shut = models(&mut p, false, 2);
-        assert_eq!(shut, 10);
-        // Held is one press: the room, and neither leaf.
-        assert_eq!(models(&mut p, true, 30), 19);
-        models(&mut p, false, 1);
-        models(&mut p, true, 30);
-        assert_eq!(models(&mut p, false, 30), shut);
-
-        let (target, dist) = (p.target, p.dist);
-        (p.target, p.dist) = (Vec3::new(1.0, 1.1, -0.2), 1.5);
-        assert!(models(&mut p, false, 30) > shut, "near it opens");
-        (p.target, p.dist) = (target, dist);
-        assert_eq!(models(&mut p, false, 30), shut, "and shuts behind");
-    }
-
-    /// A door waits, shut, for its room's asset groups as the player streams
-    /// them; past its limit it opens all the same, behind its `stand_in`,
-    /// which goes once the room is there.
-    #[test]
-    fn a_door_waits_for_its_rooms_groups() {
-        let root = project("door-waits");
-        write(&root, "assets/manifest.toml", "version = 1\n");
-        write(
-            &root,
-            "scenes/house.scene.ron",
-            r#"(version: 18, name: "house",
-                environment: (camera: (eye: (0.0, 1.0, -9.0), target: (0.0, 1.0, 0.0), fov: 60.0)),
-                entities: [
-                    (name: "street", vis: Some(Cell(size: (40.0, 20.0, 40.0), exterior: true))),
-                    (name: "room", transform: (pos: (0.0, 1.5, 3.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
-                        vis: Some(Cell(size: (4.0, 3.0, 4.0))),
-                        children: [(name: "table", model: Some((path: "models/table")))]),
-                    (name: "door", transform: (pos: (0.0, 1.0, 1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
-                        model: Some((path: "models/card")),
-                        vis: Some(Portal(size: (1.0, 2.0, 0.1), a: "street", b: "room",
-                            open: false, stand_in: true, limit: 0.5))),
-                ])"#,
-        );
-        let mut p = ScenePlayer::load_in(&root, root.join("scenes/house.scene.ron")).unwrap();
-        let mut r = Seen::default();
-        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
-            for _ in 0..frames {
-                let mut input = InputState::default();
-                input.set(Button::A, a);
-                p.update(&input, DT);
-                p.render(&mut r);
-            }
-            r.models
-        };
-        p.groups.loaded = 0;
-        assert_eq!(models(&mut p, false, 2), 0);
-        assert_eq!(models(&mut p, true, 10), 0, "it waits, shut");
-        assert_eq!(models(&mut p, false, 60), 2, "the table and the card");
-        p.groups.loaded = u64::MAX;
-        assert_eq!(models(&mut p, false, 2), 1, "the table");
-        // Shut and asked again with the room there: no wait, no card.
-        models(&mut p, true, 1);
-        assert_eq!(models(&mut p, false, 60), 0);
-        models(&mut p, true, 1);
-        assert_eq!(models(&mut p, false, 5), 1);
-    }
-
     /// A painted instance's mask (issue #372) reaches the renderer from the
     /// player, and the same ones from the scene's bake.
     #[test]
@@ -1108,6 +1048,86 @@ mod tests {
             },
         );
         assert_eq!(count(&seen.masks), played, "as the player draws");
+    }
+
+    /// The door of issue #377's house: shut, only the street is drawn; A opens
+    /// it and shuts it again; the camera near it opens it by itself. A door
+    /// standing open leaves its two leaves out.
+    #[test]
+    fn a_door_opens_by_a_and_by_the_cameras_nearness() {
+        let repo = repo();
+        let mut p = ScenePlayer::load_in(&repo, repo.join("scenes/door.scene.ron")).unwrap();
+        let mut r = Seen::default();
+        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
+            for _ in 0..frames {
+                let mut input = InputState::default();
+                input.set(Button::A, a);
+                p.update(&input, DT);
+                p.render(&mut r);
+            }
+            r.models
+        };
+        // Ten of the street's, eleven of the room's.
+        let shut = models(&mut p, false, 2);
+        assert_eq!(shut, 10);
+        // Held is one press: the room, and neither leaf.
+        assert_eq!(models(&mut p, true, 30), 19);
+        models(&mut p, false, 1);
+        models(&mut p, true, 30);
+        assert_eq!(models(&mut p, false, 30), shut);
+
+        let (target, dist) = (p.target, p.dist);
+        (p.target, p.dist) = (Vec3::new(1.0, 1.1, -0.2), 1.5);
+        assert!(models(&mut p, false, 30) > shut, "near it opens");
+        (p.target, p.dist) = (target, dist);
+        assert_eq!(models(&mut p, false, 30), shut, "and shuts behind");
+    }
+
+    /// A door waits, shut, for its room's asset groups as the player streams
+    /// them; past its limit it opens all the same, behind its `stand_in`,
+    /// which goes once the room is there.
+    #[test]
+    fn a_door_waits_for_its_rooms_groups() {
+        let root = project("door-waits");
+        write(&root, "assets/manifest.toml", "version = 1\n");
+        write(
+            &root,
+            "scenes/house.scene.ron",
+            r#"(version: 18, name: "house",
+                environment: (camera: (eye: (0.0, 1.0, -9.0), target: (0.0, 1.0, 0.0), fov: 60.0)),
+                entities: [
+                    (name: "street", vis: Some(Cell(size: (40.0, 20.0, 40.0), exterior: true))),
+                    (name: "room", transform: (pos: (0.0, 1.5, 3.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        vis: Some(Cell(size: (4.0, 3.0, 4.0))),
+                        children: [(name: "table", model: Some((path: "models/table")))]),
+                    (name: "door", transform: (pos: (0.0, 1.0, 1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        model: Some((path: "models/card")),
+                        vis: Some(Portal(size: (1.0, 2.0, 0.1), a: "street", b: "room",
+                            open: false, stand_in: true, limit: 0.5))),
+                ])"#,
+        );
+        let mut p = ScenePlayer::load_in(&root, root.join("scenes/house.scene.ron")).unwrap();
+        let mut r = Seen::default();
+        let mut models = |p: &mut ScenePlayer, a: bool, frames: usize| {
+            for _ in 0..frames {
+                let mut input = InputState::default();
+                input.set(Button::A, a);
+                p.update(&input, DT);
+                p.render(&mut r);
+            }
+            r.models
+        };
+        p.groups.loaded = 0;
+        assert_eq!(models(&mut p, false, 2), 0);
+        assert_eq!(models(&mut p, true, 10), 0, "it waits, shut");
+        assert_eq!(models(&mut p, false, 60), 2, "the table and the card");
+        p.groups.loaded = u64::MAX;
+        assert_eq!(models(&mut p, false, 2), 1, "the table");
+        // Shut and asked again with the room there: no wait, no card.
+        models(&mut p, true, 1);
+        assert_eq!(models(&mut p, false, 60), 0);
+        models(&mut p, true, 1);
+        assert_eq!(models(&mut p, false, 5), 1);
     }
 
     /// An effect is read again when its file changes, wherever the manifest has

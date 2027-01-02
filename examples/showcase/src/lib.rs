@@ -884,6 +884,11 @@ impl ShowcaseGame {
 
     /// The camera of the current preset ([`panel::Look::camera`]): the
     /// orbit behind the hero, a steep one, or the scene's own camera.
+    /// The seconds played, which water, clips and plants move by.
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
     /// The picture the game lays out for.
     pub fn screen(&self) -> Vec2 {
         self.screen

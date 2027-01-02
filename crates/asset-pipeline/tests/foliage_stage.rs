@@ -219,11 +219,11 @@ fn a_console_merges_patches_under_its_triangle_ceiling() {
     assert_eq!(tris, from * 4);
     assert!((1..=3000).contains(&tris), "{tris}");
     // Each node draws inside its own 8 m patch, on the ground.
-    for (node, model) in made
-        .nodes
-        .iter()
-        .zip(made.nodes.iter().map(|n| &made.models[n.model]))
-    {
+    for (node, model) in made.nodes.iter().zip(
+        made.nodes
+            .iter()
+            .filter_map(|n| Some(&made.models[n.model?])),
+    ) {
         let mesh = Mesh::from_tmdl(&model.tmdl).expect("TMDL");
         let centre = node.matrix.transform_point(Vec3::ZERO);
         for i in 0..mesh.vertex_count {
@@ -810,7 +810,7 @@ fn a_game_draws_a_baked_scenes_plants_with_the_exteriors_cell() {
     let baked = trino_core::BakedScene::parse(Box::leak(tscn.into_boxed_slice())).expect("TSCN");
     let exterior = resolved.exterior_cell().expect("the outdoors");
     let blob = &made.blobs[0];
-    let mut draw = |visible: u64| {
+    let draw = |visible: u64| {
         let mut sent = Sent {
             caps: trino_core::Caps::PC,
             plants: 0,

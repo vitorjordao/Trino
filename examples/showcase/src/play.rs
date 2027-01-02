@@ -22,11 +22,14 @@ pub(crate) struct Follow {
     own: bool,
     bytes: Option<&'static [u8]>,
     /// The scene shown, and its blobs of plants (issue #374).
-    pub(crate) plants: Option<(BakedScene, [Option<(BlobId, &'static [u8])>; PLANTS])>,
+    pub(crate) plants: Option<(BakedScene, PlantBlobs)>,
 }
 
 /// The areas of plants a played scene draws.
 const PLANTS: usize = 8;
+
+/// The blobs of those areas, once the platform has them.
+type PlantBlobs = [Option<(BlobId, &'static [u8])>; PLANTS];
 
 impl Follow {
     pub(crate) const NEW: Follow = Follow {

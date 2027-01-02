@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -199,6 +200,8 @@ struct SavedEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graded: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    graded_3ds: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     follows: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     of: Option<String>,
@@ -217,6 +220,7 @@ impl SavedEntry {
             compressed: e.compressed.clone(),
             ktx2: e.ktx2.clone(),
             graded: e.graded.clone(),
+            graded_3ds: e.graded_3ds.clone(),
             follows: e.follows.clone(),
             of: e.of.clone(),
         }
@@ -238,6 +242,7 @@ impl SavedEntry {
             compressed: self.compressed.clone(),
             ktx2: self.ktx2.clone(),
             graded: self.graded.clone(),
+            graded_3ds: self.graded_3ds.clone(),
             changed: false,
             groups: Vec::new(),
             follows: self.follows.clone(),
@@ -403,7 +408,13 @@ pub(crate) struct Session<'a> {
     outputs: Mutex<BTreeMap<String, String>>,
     units: Mutex<BTreeMap<String, Unit>>,
     ran: Mutex<BTreeSet<String>>,
+    /// Raised while the bake runs, it ends before the next unit that would
+    /// bake ([`Session::until`]).
+    stop: Option<&'a AtomicBool>,
 }
+
+/// What a unit answers in a bake that was told to stop.
+pub(crate) const STOPPED: &str = "the bake was stopped";
 
 impl<'a> Session<'a> {
     pub fn off(assets: &'a Path, platform: Platform, out: &'a Path) -> Session<'a> {
@@ -420,6 +431,27 @@ impl<'a> Session<'a> {
             outputs: Mutex::default(),
             units: Mutex::default(),
             ran: Mutex::default(),
+            stop: None,
+        }
+    }
+
+    /// This bake, for as long as `stop` is not raised. What is done by then
+    /// is recorded; the rest is the next bake's.
+    pub fn until(mut self, stop: Option<&'a AtomicBool>) -> Session<'a> {
+        self.stop = stop;
+        self
+    }
+
+    /// [`Session::until`]'s flag, for work that asks it itself.
+    pub(crate) fn stop_flag(&self) -> Option<&'a AtomicBool> {
+        self.stop
+    }
+
+    /// An error ([`STOPPED`]) once the bake was told to stop.
+    pub(crate) fn go_on(&self) -> Result<(), String> {
+        match self.stop {
+            Some(s) if s.load(Ordering::Relaxed) => Err(STOPPED.to_string()),
+            _ => Ok(()),
         }
     }
 
@@ -574,6 +606,7 @@ impl<'a> Session<'a> {
                 extra: Vec::new(),
             });
         }
+        self.go_on()?;
         self.ran.lock().unwrap().insert(key.to_string());
         let inputs = self.fingerprint(inputs);
         let made = bake()?;
@@ -585,6 +618,7 @@ impl<'a> Session<'a> {
                     e.compressed.as_ref(),
                     e.ktx2.as_ref(),
                     e.graded.as_ref(),
+                    e.graded_3ds.as_ref(),
                 ]
                 .into_iter()
                 .flatten()
@@ -639,6 +673,7 @@ impl<'a> Session<'a> {
                 return Ok(Some(bytes));
             }
         }
+        self.go_on()?;
         self.ran.lock().unwrap().insert(key.to_string());
         let inputs = self.fingerprint(inputs);
         let made = bake()?;
@@ -1044,6 +1079,7 @@ mod tests {
                         compressed: None,
                         ktx2: None,
                         graded: None,
+                        graded_3ds: None,
                         changed: true,
                         groups: Vec::new(),
                         follows: None,

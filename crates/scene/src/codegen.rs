@@ -222,7 +222,7 @@ pub fn to_rust_of(
     // `set_shadow_receivers(RECEIVERS)` every frame.
     let shadows = match env.core_shadows() {
         Some(s) => format!(
-            "Some(ShadowSettings {{\n    tier_max: ShadowTier::{:?},\n    map_size: {},\n    distance: {},\n    softness: {},\n    color: {},\n    soft_growth: {},\n    fade_distance: {},\n    normal_bias: {},\n}})",
+            "Some(ShadowSettings {{\n    tier_max: ShadowTier::{:?},\n    map_size: {},\n    distance: {},\n    softness: {},\n    color: {},\n    soft_growth: {},\n    fade_distance: {},\n    normal_bias: {},\n    cascades: {},\n    cascade_split: {},\n}})",
             s.tier_max,
             s.map_size,
             f(s.distance),
@@ -236,6 +236,8 @@ pub fn to_rust_of(
                 f(s.fade_distance)
             },
             f(s.normal_bias),
+            s.cascades,
+            f(s.cascade_split),
         ),
         None => "None".into(),
     };

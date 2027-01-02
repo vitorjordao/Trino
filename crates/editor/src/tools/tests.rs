@@ -80,9 +80,12 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         proxy: None,
         ao: None,
         lods: None,
+        relief: None,
+        relief_triangles: 0,
         grading: None,
         slot_textures: Vec::new(),
         graded: None,
+        graded_3ds: None,
         root_motion: Vec::new(),
         events: Default::default(),
         thumb: None,
@@ -145,6 +148,7 @@ impl World {
     pub fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
         ViewInput {
             scene: &self.scene,
+            kept: &[],
             resolved: &self.resolved,
             products: None,
             project: &self.project,

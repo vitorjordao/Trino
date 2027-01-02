@@ -19,13 +19,14 @@ use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Mesh};
 use trino_core::wind::Wind;
 use trino_core::{
     Color, DynVertex, DynamicMesh, Mat34, Material, ModelId, ModelParams, QualitySettings,
-    Renderer, Vec3,
+    Renderer, ShadowCast, ShadowSettings, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::foliage::{Area, FoliageRules, Hit, ScatterWorld, encode, rules_path, scatter};
 
 const SIDE: f32 = 60.0;
 const GROUND: ModelId = ModelId(900);
+const POST: ModelId = ModelId(901);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -74,6 +75,32 @@ fn ground() -> Vec<u8> {
     out
 }
 
+/// A 2 m wide, 4 m tall post 10 m along the middle view's way.
+fn post() -> Vec<u8> {
+    let c = Color::rgb(160, 150, 140);
+    let corner = |k: u32| {
+        let pick = |bit: u32, a: f32, b: f32| if k & bit == 0 { a } else { b };
+        Vec3::new(pick(1, -1.0, 1.0), pick(2, 0.0, 4.0), pick(4, 9.0, 11.0))
+    };
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    let faces: [([u32; 4], [f32; 3]); 5] = [
+        ([0, 2, 3, 1], [0.0, 0.0, -1.0]),
+        ([5, 7, 6, 4], [0.0, 0.0, 1.0]),
+        ([4, 6, 2, 0], [-1.0, 0.0, 0.0]),
+        ([1, 3, 7, 5], [1.0, 0.0, 0.0]),
+        ([2, 6, 7, 3], [0.0, 1.0, 0.0]),
+    ];
+    for (quad, [x, y, z]) in faces {
+        let first = v.len() as u16;
+        v.extend(quad.map(|k| DynVertex::new(corner(k), Vec3::new(x, y, z), c)));
+        i.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+    }
+    let mesh = DynamicMesh::new(&v, &i);
+    let mut out = vec![0; mesh.tmdl_len().unwrap()];
+    assert_eq!(mesh.write_tmdl(&mut out), Ok(out.len()));
+    out
+}
+
 #[test]
 #[ignore = "a measurement: run it with --release --ignored"]
 fn a_garden_of_sixty_metres_at_high_in_1080p() {
@@ -85,6 +112,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         .unwrap_or_else(|e| panic!("no adapter: {e}"));
     r.set_internal_size(1920, 1080);
     r.upload_mesh(GROUND, ground());
+    r.upload_mesh(POST, post());
     let mut radius = Vec::new();
     for species in &rules.species {
         let name = species.model.strip_prefix("models/").unwrap();
@@ -120,20 +148,57 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             Vec3::new(0.0, 0.6, 20.0),
         ),
     ];
-    // High as it ships, then what the frame is made of: half the plants, and
-    // one sample per pixel.
-    let half = QualitySettings {
-        foliage_density: 0.5,
-        ..QualitySettings::HIGH
+    // High as it ships, then what the frame is made of.
+    let high = Setting {
+        name: "High",
+        quality: QualitySettings::HIGH,
+        size: (1920, 1080),
+        shadows: false,
+        far: 60.0,
     };
     let one_sample = QualitySettings {
         msaa: 1,
         ..QualitySettings::HIGH
     };
     let settings = [
-        ("High", QualitySettings::HIGH),
-        ("High, half the plants", half),
-        ("High, no MSAA", one_sample),
+        high,
+        Setting {
+            name: "High, 320 x 180 (the vertex work, hardly a pixel)",
+            size: (320, 180),
+            ..high
+        },
+        Setting {
+            name: "High, no MSAA",
+            quality: one_sample,
+            ..high
+        },
+        Setting {
+            name: "High, sun shadows from one post",
+            shadows: true,
+            ..high
+        },
+        Setting {
+            name: "High, half the plants",
+            quality: QualitySettings {
+                foliage_density: 0.5,
+                ..QualitySettings::HIGH
+            },
+            ..high
+        },
+        Setting {
+            name: "High, plants to 30 m",
+            far: 30.0,
+            ..high
+        },
+        Setting {
+            name: "High, half the plants to 30 m",
+            quality: QualitySettings {
+                foliage_density: 0.5,
+                ..QualitySettings::HIGH
+            },
+            far: 30.0,
+            ..high
+        },
     ];
     // Every cell once a round, every other round backwards (a clock that
     // drifts reaches both sides of each difference).
@@ -143,7 +208,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
     // One frame: CPU (recording and submit), then the wait for the GPU, ms.
     let frame = |r: &mut PcRenderer, (s, v, plants): (usize, usize, bool), t: f32| {
         let (_, eye, target) = views[v];
-        let quality = settings[s].1;
+        let set = settings[s];
         let from = Instant::now();
         r.begin_frame(Color::rgb(150, 185, 220));
         r.set_camera(&Camera3 {
@@ -153,6 +218,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             ..Camera3::DEFAULT
         });
         r.set_light(&DEFAULT_LIGHT);
+        r.set_shadows(set.shadows.then_some(&ShadowSettings::DEFAULT));
         r.set_wind(t, Some(&Wind::BREEZE));
         r.draw_model_matrix(
             GROUND,
@@ -160,9 +226,21 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             Material::VertexLit,
             &ModelParams::DEFAULT,
         );
+        // (With no caster there is no map, and nothing to receive.)
+        if set.shadows {
+            let post = ModelParams {
+                shadow: ShadowCast::Auto { blob_radius: 0.0 },
+                ..ModelParams::DEFAULT
+            };
+            r.draw_model_matrix(POST, &Mat34::IDENTITY, Material::VertexLit, &post);
+        }
         let mut sent = 0;
         if plants {
-            sent = foliage.draw(r, &FoliageView::with_quality(eye, &quality));
+            let view = FoliageView {
+                far: set.far,
+                ..FoliageView::with_quality(eye, &set.quality)
+            };
+            sent = foliage.draw(r, &view);
         }
         r.end_frame();
         let cpu = from.elapsed().as_secs_f64() * 1000.0;
@@ -187,7 +265,9 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             } else {
                 cells.len() - 1 - k
             };
-            r.apply_quality(&settings[cells[k].0].1);
+            let set = settings[cells[k].0];
+            r.apply_quality(&set.quality);
+            r.set_internal_size(set.size.0, set.size.1);
             let mut sent = 0;
             let mut mean = [0.0f64; 2];
             for f in 0..WARM + MEASURED {
@@ -229,7 +309,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         println!(
             "{}, {}: {}\n  frame ms: ground {}, with plants {}\n  plants' cost ms: {}; CPU \
              {}; GPU {}",
-            settings[s].0,
+            settings[s].name,
             views[v].0,
             said[k],
             spread(of(|m| m[0] + m[1], without)),
@@ -241,9 +321,19 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
     }
 }
 
+/// What a bench cell is drawn with.
+#[derive(Clone, Copy)]
+struct Setting {
+    name: &'static str,
+    quality: QualitySettings,
+    size: (u32, u32),
+    shadows: bool,
+    far: f32,
+}
+
 const ROUNDS: usize = 4;
 const WARM: usize = 20;
-const MEASURED: usize = 100;
+const MEASURED: usize = 60;
 
 /// The GPU's clock now, where Linux's amdgpu says it.
 fn gpu_clock() -> String {

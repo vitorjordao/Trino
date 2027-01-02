@@ -204,7 +204,8 @@ impl Prefab {
     }
 
     pub fn from_ron(text: &str) -> Result<Prefab, String> {
-        let mut p: Prefab = ron::from_str(text).map_err(|e| format!("prefab parse error: {e}"))?;
+        let mut p: Prefab = ron::from_str(text)
+            .map_err(|e| format!("prefab parse error: {}", crate::art::at_the_lods_line(e)))?;
         if p.version > PREFAB_VERSION {
             return Err(format!(
                 "prefab version {} is newer than this engine understands ({PREFAB_VERSION}) — \

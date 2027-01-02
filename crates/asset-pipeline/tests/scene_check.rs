@@ -1803,6 +1803,69 @@ fn a_link_to_a_level_is_that_level_only_with_the_same_parts() {
     assert_eq!(tag[0].levels.len(), 2, "{:#?}", tag[0]);
 }
 
+/// Scenes with products share one bake of a model per platform (issue #381):
+/// N scenes cost no N bakes.
+#[test]
+fn a_model_is_baked_once_for_all_the_scenes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.wall]\nfile = \"wall.prim.ron\"\n",
+    );
+    write(
+        root,
+        "assets/shared/wall.prim.ron",
+        "(version: 1, shape: Box(size: (4.0, 3.0, 0.2)))",
+    );
+    write(root, "assets/materials/mark.material.ron", "(version: 1)");
+    let scene = r#"(version: 18, name: "s", entities: [
+        (name: "wall", static: true, model: Some((path: "models/wall"))),
+        (name: "mark", decal: Some((material: "materials/mark", size: (1.0, 1.0, 1.0)))),
+    ])"#;
+    write(root, "scenes/one.scene.ron", scene);
+    let lib = Library::load(root);
+    let mut check = Checker::new(root, &lib);
+    check.scene_file(&root.join("scenes/one.scene.ron"));
+    let one = check.baked_models();
+    // The PC's, the Web's, the N64's and the 3DS's.
+    assert_eq!(one, 4, "{:?}", check.report.problems);
+    write(root, "scenes/two.scene.ron", scene);
+    check.scene_file(&root.join("scenes/two.scene.ron"));
+    assert_eq!(check.baked_models(), one);
+}
+
+/// A project that ships a console is told which surfaces it draws flat
+/// (issue #366); one that ships none is told nothing.
+#[test]
+fn a_parallax_is_said_to_be_flat_on_the_consoles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let material = "(version: 1, maps: (height: \"sprites/stone_h\"), \
+                    parallax: (depth_mm: 30))";
+    write(root, "assets/materials/stone.material.ron", material);
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[sprites.stone_h]\nfile = \"stone_h.png\"\nkind = \"height\"\n",
+    );
+    let said = |platforms: &str| {
+        write(
+            root,
+            "trino.toml",
+            &format!("[project]\nname = \"p\"\nplatforms = {platforms}\n"),
+        );
+        let problems = check(root).problems;
+        let all: Vec<_> = problems.into_iter().map(|p| p.message).collect();
+        let flat = all.iter().filter(|m| m.contains("without the parallax"));
+        (flat.count(), all)
+    };
+    let (flat, all) = said("[\"pc\", \"n64\"]");
+    assert_eq!(flat, 1, "{all:?}");
+    assert_eq!(said("[\"pc\", \"web\"]").0, 0);
+}
+
 /// A portal name that fits two cells is said, with the portal's name, and
 /// refuses nothing (issue #360).
 #[test]

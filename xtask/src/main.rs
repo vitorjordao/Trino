@@ -861,13 +861,13 @@ fn main() -> ExitCode {
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             anim::run(&project.root, &rest)
         }
-        (Some("foliage"), _) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
-            foliage::run(&project.root, &rest)
-        }
         (Some("paint"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             paint::run(&project.root, &rest)
+        }
+        (Some("foliage"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            foliage::run(&project.root, &rest)
         }
         (Some("physics"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

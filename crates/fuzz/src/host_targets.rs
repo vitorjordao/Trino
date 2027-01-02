@@ -221,7 +221,11 @@ pub fn ron_scene(data: &[u8]) {
 pub fn ron(data: &[u8]) {
     use trino_scene as s;
     let Some(t) = text(data) else { return };
-    keep(s::material::MaterialDef::from_ron(t).is_ok());
+    if let Ok(m) = s::material::MaterialDef::from_ron(t) {
+        // What it checks and what the renderer and a baked scene read of it.
+        keep(m.problems().len());
+        keep(m.surface().map(|s| trino_core::Surface::unpack(&s.pack())));
+    }
     if let Ok(screen) = s::ui::ScreenDef::from_ron(t) {
         keep(s::ui::validate(&screen).len());
     }

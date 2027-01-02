@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use trino_core::math3d::Quat;
 use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
@@ -180,6 +181,8 @@ struct Shot {
     shading: Shading,
     instanced: bool,
     shadows: bool,
+    /// Maps of the sun.
+    cascades: u8,
     cast: ShadowCast,
     blade: ModelId,
 }
@@ -190,6 +193,7 @@ const STILL: Shot = Shot {
     shading: Shading::Gouraud,
     instanced: false,
     shadows: false,
+    cascades: 1,
     cast: ShadowCast::None,
     blade: BLADE,
 };
@@ -216,6 +220,7 @@ fn draw(r: &mut PcRenderer, shot: Shot) -> Vec<u8> {
         r.set_shadows(Some(&ShadowSettings {
             distance: 12.0,
             map_size: 1024,
+            cascades: shot.cascades,
             ..ShadowSettings::DEFAULT
         }));
     }
@@ -518,10 +523,19 @@ fn shadows_bend_with_their_casters() {
     let Some(mut r) = headless() else {
         return;
     };
+    // One map, then the sun's in cascades, which are kept between frames
+    // and drawn again only for what changed: the wind has to be seen.
+    for cascades in [1, 3] {
+        bend(&mut r, cascades);
+    }
+}
+
+fn bend(r: &mut PcRenderer, cascades: u8) {
     let shadowed = |wind: Option<Wind>, cast| Shot {
         wind,
         sway: 1.0,
         shadows: true,
+        cascades,
         instanced: true,
         cast,
         ..STILL
@@ -529,9 +543,13 @@ fn shadows_bend_with_their_casters() {
     // The shadow's pixels: with casting and without, the rest the same.
     let mut masks = Vec::new();
     for wind in [None, Some(WIND)] {
-        let with = draw(&mut r, shadowed(wind, ShadowCast::Mesh));
-        assert_eq!(r.frame_times().shadow_maps, 1);
-        let without = draw(&mut r, shadowed(wind, ShadowCast::None));
+        let with = draw(r, shadowed(wind, ShadowCast::Mesh));
+        if cascades == 1 {
+            assert_eq!(r.frame_times().shadow_maps, 1);
+        } else {
+            assert!(r.frame_times().cascades_drawn > 0, "the wind draws maps");
+        }
+        let without = draw(r, shadowed(wind, ShadowCast::None));
         let mask: Vec<bool> = with
             .as_chunks::<4>()
             .0
@@ -549,8 +567,82 @@ fn shadows_bend_with_their_casters() {
         .count();
     assert!(moved > 400, "the shadows moved: {moved}");
     let shot = shadowed(Some(WIND), ShadowCast::Mesh);
-    let diff = tnl_oracle::compare(&mut r, |r| draw(r, shot)).expect("the GPU path");
+    // The wind comes over kept maps, with nothing else drawn between: the
+    // picture is the one of maps drawn anew. (The second frame is for the
+    // far map, which waits its turn.)
+    for _ in 0..2 {
+        draw(r, shadowed(None, ShadowCast::Mesh));
+    }
+    draw(r, shot);
+    let kept = draw(r, shot);
+    draw(r, shadowed(Some(WIND), ShadowCast::None));
+    draw(r, shot);
+    let fresh = draw(r, shot);
+    let stale = kept
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(fresh.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 8))
+        .count();
+    assert!(
+        stale <= 40,
+        "{cascades} maps: {stale} pixels of a still shadow"
+    );
+    let diff = tnl_oracle::compare(r, |r| draw(r, shot)).expect("the GPU path");
     let (dw, dh, side) = diff.side_by_side();
-    save("shadows_gpu_cpu.png", dw, dh, &side);
+    save(&format!("shadows_gpu_cpu_{cascades}.png"), dw, dh, &side);
     diff.assert_within("shadows");
+}
+
+/// A stretched or mirrored plant is placed in the world before the CPU path
+/// bends it; it still sways from its own root, not from the world's origin.
+#[test]
+fn a_stretched_or_mirrored_plant_sways_from_its_own_root() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    const LEAVES: ModelId = ModelId(77);
+    r.upload_mesh(LEAVES, masked(|i| (i * 37 % 255) as u8));
+    for (name, model, [x, y, z]) in [
+        ("sway_stretched", BLADE, [1.0, 1.7, 1.0]),
+        ("sway_mirrored", BLADE, [-1.0, 1.0, 1.0]),
+        ("sway_mirrored_masked", LEAVES, [-1.0, 1.0, 1.0]),
+    ] {
+        // Rooted well above the origin: a root taken there bends them more.
+        let copies: Vec<Instance> = places()
+            .iter()
+            .map(|m| {
+                let at = |t, s| Mat34::from_trs(t, Quat::IDENTITY, s);
+                let up = at(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 1.0, 1.0));
+                let scale = at(Vec3::ZERO, Vec3::new(x, y, z));
+                Instance::new(up.mul(m).mul(&scale))
+            })
+            .collect();
+        let shot = |r: &mut PcRenderer, wind: Option<&Wind>| {
+            r.begin_frame(Color::rgb(30, 40, 60));
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 2.4, -3.8),
+                target: Vec3::new(0.0, 1.0, 0.4),
+                fov_y: 55f32.to_radians(),
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&Light::DEFAULT);
+            r.set_wind(1.5, wind);
+            r.set_sway(1.0);
+            let params = ModelParams {
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            };
+            for i in &copies {
+                r.draw_model_matrix(model, &i.matrix, Material::VertexLit, &params);
+            }
+            r.end_frame();
+            r.read_offscreen()
+        };
+        oracle(&mut r, name, |r| shot(r, Some(&WIND)));
+        let moved = changed(&shot(&mut r, Some(&WIND)), &shot(&mut r, None));
+        assert!(moved > 0.01, "{name}: the wind moved only {moved}");
+    }
 }

@@ -502,12 +502,17 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     run(&mut h, Cmd::FocusTab(Tab::Assets));
     assert!(h.query_by_label_contains("Clear console").is_none());
     nudge(&mut h);
-    run(&mut h, Cmd::Save);
-    h.run_steps(5);
+    h.state_mut().cmds.push(Cmd::Save);
+    // (A toast goes by the clock: on a busy machine it is over in a few steps.)
+    let toast = |t: &&str| t.contains("a command to run after each save");
+    let mut told = false;
+    for _ in 0..9 {
+        h.run_steps(1);
+        told |= h.state().log.toasts().iter().any(toast);
+    }
     assert!(said(h.state(), "./bake.sh {files}"));
     assert!(!said(h.state(), "baking"), "not before the answer");
-    let toast = |t: &&str| t.contains("a command to run after each save");
-    assert!(h.state().log.toasts().iter().any(toast));
+    assert!(told, "a toast says it too");
     crate::layout_audit::assert_clean(&mut h, SIZE, true, "the question in the Console");
     press_allow(&mut h);
     wait_for(&mut h, "the command", |a| said(a, "after the save: done"));
@@ -1253,5 +1258,55 @@ fn play_at_the_selection_starts_at_the_active_one_of_several() {
     assert_eq!(call["TRINO_PLAY_SCENE"], "scenes/showcase");
     assert_eq!(call["TRINO_PLAY_ENTITY"], name);
     stop(&mut h);
+    leave_temp_project(&repo);
+}
+
+/// Play here draws the scene's products (issue #381): the mark cut from the
+/// walls is an entity of the game, and its mesh is uploaded even when the
+/// Game view never showed the scene.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_here_draws_the_decals() {
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(SIZE, |_, _| {}) else {
+        return;
+    };
+    let scene = "scenes/selftest-decals.scene.ron";
+    h.state_mut().cmds.push(Cmd::OpenScene(scene.into()));
+    h.step();
+    run(&mut h, Cmd::PlayHere);
+    h.run_steps(3);
+    let app = h.state();
+    let play = app.game_view.play.as_ref().expect("playing");
+    let entities = play.game.world.iter();
+    let marks = entities.filter(|(_, e)| e.params.flags.decal()).count();
+    assert_eq!(marks, 1);
+    assert_eq!(app.game_view.stats.frame.not_loaded, 0);
+    leave_temp_project(&repo);
+}
+
+/// Play here draws painted instances painted (issue #372): their entities
+/// name their masks, and the masks are on the renderer.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_here_draws_the_painted_masks() {
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(SIZE, |_, _| {}) else {
+        return;
+    };
+    let scene = "scenes/selftest-paint.scene.ron";
+    h.state_mut().cmds.push(Cmd::OpenScene(scene.into()));
+    h.step();
+    // (A console draws a painted copy of the model: no mask.)
+    let app = h.state_mut();
+    let pc = trino_platform_pc::SimProfile::Native;
+    app.game_view
+        .set_profile_tier(pc, trino_core::HwTier::Base, &app.project);
+    run(&mut h, Cmd::PlayHere);
+    h.run_steps(3);
+    let app = h.state();
+    let play = app.game_view.play.as_ref().expect("playing");
+    let entities = play.game.world.iter();
+    let masked = entities.filter(|(_, e)| e.mask.is_some()).count();
+    assert_eq!(masked, 1);
+    assert!(app.game_view.mask_bytes() > 0, "uploaded");
     leave_temp_project(&repo);
 }

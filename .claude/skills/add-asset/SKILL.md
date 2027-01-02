@@ -449,6 +449,14 @@ A metal without `gloss` is only darker.
 - **Clamp** a picture that fills its quad; UVs past 0..1 then smear its edge texel. Not with
   `uv_scroll` (`scene check` says so).
 
+**A decal sheet** (issue #373, ADR 0129) is marks as alpha, in one sprite, laid out in
+strips so that a projector's `rect` picks one and they all share a draw
+(`tools/decal_sheet.py` draws `sprites/decals`). Keep clear rows between strips (2 of 16),
+so a filter or a mip reads no neighbor. Paint white and color it with the material's `tint`.
+A textured 3D draw on the N64 is alpha tested, not blended, and an `I4`/`I8` mask's color
+is its coverage, so its faint texels draw black there. Give a sheet `formats = { n64 = "CI4" }`
+(one-bit alpha, hard edges).
+
 **A stylized liquid** (ADR 0073; slime, lava, cartoon water, a fall): `liquid: Some((mask:
 "sprites/cells", deep: (0, 40, 0), mid: (20, 100, 20), light: (120, 200, 60)))`; every field is
 optional and a misspelt one is an error. The mask tiles and holds data: R thin veins, G a soft
@@ -529,6 +537,30 @@ intensity or less where they cross bright surfaces, and check in ares. Billboard
 - `scene check` refuses a picture that isn't in the manifest or whose `kind` is another, and says
   what to write. Maps do nothing under `Unlit`, `water`, `liquid` or `ramp`: it says that too.
 - Each submesh may have a material with its own maps (`materials:` in the scene).
+
+**Parallax** (ADR 0122; PC and Web at `surface` Low and up, consoles flat) reads the textures
+where the view ray meets the height, so stones hide and shade each other:
+
+```ron
+    maps: (height: "sprites/cobbles_h", normal: "sprites/cobbles_n", orm: "sprites/cobbles_orm"),
+    parallax: (depth_mm: 40, steps: 24, fade: (12.0, 18.0), shadow: true),
+```
+
+- **Where:** walls, floors, paving, rubble, roof tiles. Columns, thin trims, steps and
+  anything whose outline the eye follows are geometry: parallax never moves a silhouette.
+- **`depth_mm` is on the surface** (a brick joint 5 to 10 mm, cobbles 20 to 40, rubble 60 to
+  100). Past a tenth of the picture's repeat, or at a low angle, depth starts to swim: lower it.
+- **The height map matters most.** No cliffs (blur the edges of each stone over a few texels),
+  joints wide enough to be seen (a one-texel joint is skipped between two samples), white on
+  the stones and the whole 0..255 used. Bake the color without painted shadows.
+- **`fade`** is where the depth starts to shrink and where it is gone, in metres from the eye:
+  pick where a stone is a few pixels. Nothing marches past it.
+- **`steps`** is the most a pixel takes (grazing); facing, a quarter. Raise it only if a
+  grazing look shows terraces.
+- **`write_depth: true`** for ground that things stand in (they sit in its hollows); it turns
+  the early depth test off, so not for walls.
+- Layered surfaces march the two layers with the most weight at each pixel, by the alpha of
+  their textures.
 
 Scenes/prefabs reference materials by logical path; games use the equivalent
 `ModelParams` (or export the scene to code — `scene-authoring` skill).

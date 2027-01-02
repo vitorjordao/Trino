@@ -53,6 +53,18 @@ fn a_wind_is_a_v29_blob_and_without_one_nothing_changes() {
 }
 
 #[test]
+fn a_v29_blob_keeps_the_suns_cascades() {
+    let both = baked(&windy("()").replace(
+        "clear: (1, 2, 3)",
+        "clear: (1, 2, 3), shadows: Some((cascades: 3))",
+    ));
+    assert_eq!(version(&both), TSCN_WIND_VERSION);
+    let parsed = BakedScene::parse(both.leak()).expect("TSCN");
+    assert_eq!(parsed.wind(), Some(Wind::BREEZE));
+    assert_eq!(parsed.shadows().expect("shadows").cascades, 3);
+}
+
+#[test]
 fn a_wind_round_trips_and_says_what_is_wrong() {
     let scene = Scene::from_ron(&windy("()")).unwrap();
     assert_eq!(scene.environment.wind, Some(WindDef::default()));

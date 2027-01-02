@@ -6,16 +6,18 @@
 //! of the model with the result in its vertex colors ([`Edit::Model`]).
 //! Instances that end with the same mask share the blob or the copy.
 //!
-//! The merge stage runs after this one and takes a painted static instance
-//! with its colors: on the PC and the Web the blob of its [`Edit::Mask`]
-//! ([`trino_core::paint::MaskBlob`], then `painted_color` over the model's
-//! own colors), on a console the model of its [`Edit::Model`].
+//! The merge stage runs after this one and leaves a painted instance as it
+//! is: joined, it would lose what this stage put on it. A proxy takes the
+//! model's own colors.
+
+use std::collections::BTreeMap;
 
 use trino_core::paint::painted_color;
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
-use trino_scene::{DrawItem, LodDraw, Target};
+use trino_scene::{DrawItem, LodDraw, LodItem, Target};
 
+use super::decals::Burns;
 use super::key::Fnv;
 use super::world::World;
 use super::{Edit, GenBlob, GenModel, Input, Kind, Problem, Products, StageReport, gen_name};
@@ -101,7 +103,11 @@ pub fn auto_surfaces(
         }
         let mut near = Vec::new();
         world.in_box(&region, &mut near);
-        for &other in near.iter().filter(|&&o| o != item && world.solid(o)) {
+        // A door's leaf swings, and a doorway's card is there only while the
+        // door is covered: neither darkens or soils what stands still.
+        let gone = world.doors();
+        let stands = |o: u32| o != item && world.solid(o) && !gone[o as usize];
+        for &other in near.iter().filter(|&&o| stands(o)) {
             let ground = is_ground(&world.resolved().items[other as usize]);
             world.triangles(other, &mut |p, _, _, _| {
                 let t = p.map(|v| [v.x, v.y, v.z]);
@@ -360,6 +366,70 @@ fn named(input: &Input<'_, '_>, model: &str, bytes: &[u8], groups: &[String]) ->
     gen_name(input.req.scene, Kind::Paint, &identity)
 }
 
+/// `lod` drawing a painted copy of each of `levels`.
+fn paint_levels(
+    input: &Input<'_, '_>,
+    levels: &[Level],
+    lod: &mut [LodItem],
+    groups: &[String],
+    out: &mut Products,
+    report: &mut StageReport,
+) -> Result<(), String> {
+    for l in levels {
+        let Some(m) = copy(input, &l.name, &l.mesh, &l.surf, groups, out, report)? else {
+            continue;
+        };
+        let painted = LodDraw::Model(out.models[m].id, out.models[m].name.clone());
+        for level in &mut *lod {
+            if matches!(&level.draw, LodDraw::Model(id, _) if *id == l.id) {
+                level.draw.clone_from(&painted);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Paint `surf` over the copy the edit at `earlier` already draws.
+fn over(
+    input: &Input<'_, '_>,
+    earlier: usize,
+    surf: &[[u8; 4]],
+    levels: &[Level],
+    groups: &[String],
+    out: &mut Products,
+    report: &mut StageReport,
+) -> Result<(), String> {
+    let Edit::Model { model, lod } = &out.edits[earlier].1 else {
+        return Ok(());
+    };
+    let (mut model, mut lod) = (*model, lod.clone());
+    let there = &out.models[model];
+    let mesh = MeshData::from_tmdl(&there.tmdl)?;
+    let colors: Vec<[u8; 4]> = (mesh.colors.iter())
+        .zip(surf)
+        .map(|(&c, &s)| look(c, s))
+        .collect();
+    if colors != mesh.colors {
+        let tmdl = recolored(&there.tmdl, &colors)
+            .ok_or_else(|| format!("`{}`: its mesh and its colors disagree", there.name))?;
+        // One that stands for other items too stays theirs.
+        if there.from > 1 {
+            let name = named(input, &there.name, colors.as_flattened(), groups);
+            let mut own = there.clone();
+            (own.id, own.name, own.from) = (ModelId(asset_id(&name)), name, 1);
+            out.models[model].from -= 1;
+            model = out.models.len();
+            out.models.push(own);
+        }
+        report.bytes += tmdl.len() as u64;
+        out.models[model].hash = hash(&tmdl);
+        out.models[model].tmdl = tmdl;
+    }
+    paint_levels(input, levels, &mut lod, groups, out, report)?;
+    out.edits[earlier].1 = Edit::Model { model, lod };
+    Ok(())
+}
+
 /// One painted item: its edit, and the blob or model copies it names.
 fn one(
     input: &Input<'_, '_>,
@@ -398,6 +468,15 @@ fn one(
              the PC and the Web",
             item.name
         ));
+    }
+    // A copy an earlier stage made for the item (a burned decal's, issue
+    // #373): the paint goes over it on every target, and the item keeps one
+    // edit.
+    let earlier =
+        (out.edits.iter()).position(|(i, e)| *i == index && matches!(e, Edit::Model { .. }));
+    if let Some(earlier) = earlier {
+        report.tris_out += tris;
+        return over(input, earlier, &surf, &levels, &groups, out, report);
     }
     if matches!(req.target, Target::Pc | Target::Web) {
         let recolors = |s: &[u8; 4]| painted_color([255; 4], *s) != [255; 4];
@@ -441,23 +520,71 @@ fn one(
     };
     // The levels it moves away to, painted too.
     let mut lod = item.lod.clone();
-    for l in &levels {
-        let Some(m) = copy(input, &l.name, &l.mesh, &l.surf, &groups, out, report)? else {
-            continue;
-        };
-        let painted = LodDraw::Model(out.models[m].id, out.models[m].name.clone());
-        for level in &mut lod {
-            if matches!(&level.draw, LodDraw::Model(id, _) if *id == l.id) {
-                level.draw.clone_from(&painted);
-            }
-        }
-    }
+    paint_levels(input, &levels, &mut lod, &groups, out, report)?;
     report.tris_out += tris;
     out.edits.push((index, Edit::Model { model: base, lod }));
     Ok(())
 }
 
-pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
+/// A receiver a burned decal colored (issue #373) draws its own copy of its
+/// mesh: the painted masks go over it, into the same copy.
+fn burned(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
+    // (Pieces of a run share a name.)
+    let mut named: BTreeMap<&str, u32> = BTreeMap::new();
+    for (&index, colors) in burns {
+        if input.stopped() {
+            return;
+        }
+        let item = &input.resolved.items[index as usize];
+        let Some(mesh) = input.world.mesh(index) else {
+            continue;
+        };
+        let nth = named.entry(item.name.as_str()).or_default();
+        let identity = match *nth {
+            0 => item.name.clone(),
+            n => format!("{}|{n}", item.name),
+        };
+        *nth += 1;
+        let name = gen_name(input.req.scene, Kind::Paint, &identity);
+        let mut mesh = mesh.clone();
+        mesh.colors.clone_from(colors);
+        let tmdl = match mesh.encode() {
+            Ok(tmdl) => tmdl,
+            Err(message) => {
+                out.problems.push(Problem {
+                    owner: item.owner.clone(),
+                    message: format!("{}: {message}", item.name),
+                });
+                continue;
+            }
+        };
+        out.edits.push((
+            index,
+            Edit::Model {
+                model: out.models.len(),
+                lod: item.lod.clone(),
+            },
+        ));
+        out.models.push(GenModel {
+            id: ModelId(asset_id(&name)),
+            name,
+            kind: Kind::Paint,
+            hash: hash(&tmdl),
+            groups: super::groups_for(
+                input.req.manifest,
+                &format!("scenes/{}", input.req.scene),
+                &input.resolved.cell_groups,
+                Some(item.cell),
+            ),
+            tris: (mesh.indices.len() / 3) as u32,
+            tmdl,
+            from: 1,
+        });
+    }
+}
+
+pub(crate) fn run(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
+    burned(input, burns, out);
     let mut report = StageReport {
         stage: "masks".to_string(),
         ..StageReport::default()
@@ -482,6 +609,10 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             .is_some_and(|a| a.paint.is_some() || !a.auto_masks.is_empty());
         if !painted {
             continue;
+        }
+        // (A rebake told to stop asks no more of a stage.)
+        if input.stopped() {
+            return;
         }
         if let Err(message) = one(input, index as u32, item, out, &mut report) {
             out.problems.push(Problem {
@@ -533,4 +664,92 @@ fn unit(a: [f32; 3]) -> [f32; 3] {
         return [0.0; 3];
     }
     a.map(|x| x / len)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    use trino_scene::{Library, Scene, resolve_for};
+
+    use super::super::{MapMeshes, Request, Stages, finish};
+    use super::*;
+    use crate::Manifest;
+    use crate::model::{ModelOptions, bake_model};
+
+    /// An item a stage before this one already draws its own copy of (a
+    /// burned decal, #373) is painted over that copy: one edit, both colors.
+    #[test]
+    fn paint_goes_over_a_copy_the_item_already_has() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = repo.join("target/test-projects/paint/over");
+        std::fs::create_dir_all(&dir).unwrap();
+        let prim = dir.join("box.prim.ron");
+        let text = "(shape: Box(size: (2.0, 2.0, 2.0)), color: (200, 180, 160, 255))";
+        std::fs::write(&prim, text).unwrap();
+        let tmdl = bake_model(&prim, &ModelOptions::default()).unwrap();
+        let plain = MeshData::from_tmdl(&tmdl).unwrap();
+        let burned: Vec<[u8; 4]> = plain.colors.iter().map(|_| [90, 60, 40, 255]).collect();
+        let copy = recolored(&tmdl, &burned).unwrap();
+        let models = BTreeMap::from([("models/box".to_string(), tmdl)]);
+        let scene = Scene::from_ron(
+            r#"(version: 18, name: "s", entities: [(name: "wall", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), auto_masks: [Wet(below: 5.0)])])"#,
+        )
+        .unwrap();
+        let lib = Library::default();
+        let manifest = Manifest::load(&repo.join("assets/manifest.toml")).unwrap();
+        let meshes = MapMeshes {
+            models: &models,
+            project: &dir,
+        };
+        for target in [Target::Pc, Target::N64] {
+            let resolved = resolve_for(&scene, &lib, 0.0, target);
+            let req = Request {
+                scene: "s",
+                target,
+                lib: &lib,
+                manifest: &manifest,
+                meshes: &meshes,
+                stages: Stages::ALL,
+                cancel: None,
+            };
+            let world = World::new(&resolved, req.meshes);
+            let input = Input {
+                resolved: &resolved,
+                req: &req,
+                world: &world,
+                proxies: Default::default(),
+            };
+            let mut out = Products::default();
+            let name = "scenes/s/gen/paint-burned".to_string();
+            out.models.push(GenModel {
+                id: ModelId(asset_id(&name)),
+                name,
+                kind: Kind::Paint,
+                hash: hash(&copy),
+                tmdl: copy.clone(),
+                groups: Vec::new(),
+                tris: 12,
+                from: 1,
+            });
+            let lod = resolved.items[0].lod.clone();
+            out.edits.push((0, Edit::Model { model: 0, lod }));
+            run(&input, &Burns::new(), &mut out);
+            finish(&mut out, &resolved);
+            assert_eq!(out.problems, [], "{target:?}");
+            let [(0, Edit::Model { model, .. })] = &out.edits[..] else {
+                panic!("{target:?}: {:?}", out.edits);
+            };
+            assert!(out.blobs.is_empty(), "{target:?}: no second overlay");
+            let drawn = MeshData::from_tmdl(&out.models[*model].tmdl).unwrap();
+            assert_ne!(drawn.colors, burned, "{target:?}: painted");
+            for (&got, &was) in drawn.colors.iter().zip(&burned) {
+                assert!(
+                    got[0] <= was[0] && got[0] < 90 + 1,
+                    "{target:?}: over the burn"
+                );
+            }
+        }
+    }
 }

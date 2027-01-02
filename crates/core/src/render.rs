@@ -1285,6 +1285,10 @@ pub trait Renderer {
     /// alone gets those layers' id. Targets where [`Caps::surface_maps`] is
     /// false hand out its layers' id, or [`crate::LayersId::NONE`]: the draw
     /// shows its texture. [`crate::Surface::over`] asks and fills the draw.
+    /// Calling it when a level loads lets a warm-up
+    /// ([`precompile`](Self::precompile)) asked before build what the
+    /// surface alone needs (a parallax that writes depth) ahead of its first
+    /// frame.
     fn surface(&mut self, _surface: &crate::surface_set::Surface) -> crate::layers::LayersId {
         crate::layers::LayersId::NONE
     }
@@ -1545,6 +1549,15 @@ pub trait Renderer {
     /// (`None`: no wind), like the water. Where [`Caps::wind_sway`] is true
     /// (PC native and the Web); elsewhere plants stand still.
     fn set_wind(&mut self, _time: f32, _wind: Option<&crate::wind::Wind>) {}
+
+    /// The step the size of a plant that casts shadows moves in
+    /// ([`Foliage::draw`](crate::foliage::Foliage::draw)): with the sun's map
+    /// in cascades (ADR 0135), a size that changed at every step of the camera
+    /// would redraw the maps. 0 (no steps) elsewhere. Read after
+    /// [`set_shadows`](Self::set_shadows).
+    fn plant_size_step(&self) -> f32 {
+        0.0
+    }
 
     /// How much the following 3D draws move with the wind of
     /// [`set_wind`](Self::set_wind): 0 (the default) not at all, 1 fully, in
@@ -1968,6 +1981,15 @@ pub trait Renderer {
     fn box_in_view(&self, min: Vec3, max: Vec3) -> bool {
         let _ = (min, max);
         true
+    }
+
+    /// Draw patches' plants of one species (`runs` share a model) from
+    /// instances this renderer keeps, thinning them there
+    /// ([`crate::foliage`], the sway set as for any draw). `false`, as
+    /// here: nothing was drawn, and the caller sends them one by one.
+    fn draw_plant_runs(&mut self, runs: &[crate::foliage::PlantRun<'_>]) -> bool {
+        let _ = runs;
+        false
     }
 
     /// Build ahead the pipelines this renderer would otherwise compile the

@@ -85,6 +85,8 @@ struct Job {
     chosen: Vec<usize>,
     /// The scene's own `paint:` lines.
     lines: Vec<(Vec<usize>, String)>,
+    /// The strokes no paint file holds yet.
+    kept: Vec<PaintedFile>,
     models: BTreeMap<String, Arc<Vec<u8>>>,
     /// The tmdl of each chosen item's model.
     own: HashMap<u32, Arc<Vec<u8>>>,
@@ -151,6 +153,8 @@ struct Instance {
     /// Its automatic masks, [`PLAIN`] until they are worked out.
     base: Vec<[u8; 4]>,
     auto: Vec<AutoMask>,
+    /// It starts from a stroke no file holds yet.
+    held: bool,
     changed: bool,
     /// The preview is behind the paint.
     stale: bool,
@@ -184,6 +188,9 @@ pub struct PaintedFile {
     /// The entity's index path in the scene, and the item's name path.
     pub owner: Vec<usize>,
     pub item: String,
+    /// The entity's draw name: what it is found by once the list moved. The
+    /// editor fills it in when the stroke arrives.
+    pub owner_name: String,
     /// The `paint:` path, without the extension.
     pub path: String,
     /// The scene names it already.
@@ -191,6 +198,28 @@ pub struct PaintedFile {
     pub was: Option<Vec<u8>>,
     pub now: Vec<u8>,
     pub kind: PaintKind,
+}
+
+impl PaintedFile {
+    /// Whether it is the item `item` of the entity at `owner`.
+    fn is_of(&self, owner: &[usize], item: &str) -> bool {
+        self.owner == owner && self.item == item
+    }
+
+    /// Whether `other` painted the same instance.
+    pub fn same_instance(&self, other: &PaintedFile) -> bool {
+        self.item == other.item && self.path == other.path
+    }
+
+    /// Where the entity is in `scene`: at its index path, or, once entities
+    /// were added or deleted before it, wherever its name is now. `None`:
+    /// deleted or renamed.
+    pub fn owner_in(&self, scene: &trino_scene::Scene) -> Option<Vec<usize>> {
+        match scene.draw_name(&self.owner) {
+            Some(name) if name == self.owner_name => Some(self.owner.clone()),
+            _ => scene.find_draw_name(&self.owner_name),
+        }
+    }
 }
 
 /// The mask an instance shows while it is painted, and until the products
@@ -324,19 +353,18 @@ impl Brush {
             .collect()
     }
 
-    /// Whether the ray under `at` meets the box of any of the `chosen` items:
-    /// what says whose the press is, before their meshes are read.
-    fn on_boxes(input: &ViewInput<'_>, chosen: &[usize], proj: &Proj, at: Pos2) -> bool {
+    /// How far the ray under `at` goes to the nearest box of the `chosen`
+    /// items: what says whose a press is, before their meshes are read.
+    fn nearest_box(input: &ViewInput<'_>, chosen: &[usize], proj: &Proj, at: Pos2) -> Option<f32> {
         let (from, dir) = proj.ray(at);
-        chosen.iter().any(|&i| {
+        let enters = chosen.iter().filter_map(|&i| {
             let item = &input.resolved.items[i];
             let model = item.model.as_ref().map(|(id, _)| *id);
-            let asset = model.and_then(|id| input.project.model_by_id(id));
-            asset.is_some_and(|a| {
-                let (lo, hi) = box_of(corners(&item.matrix, a.min, a.max));
-                ray_box(from, dir, lo, hi).is_some()
-            })
-        })
+            let asset = model.and_then(|id| input.project.model_by_id(id))?;
+            let (lo, hi) = box_of(corners(&item.matrix, asset.min, asset.max));
+            ray_box(from, dir, lo, hi)
+        });
+        enters.min_by(f32::total_cmp)
     }
 
     /// Load the `chosen` instances and their automatic masks away from the
@@ -354,6 +382,14 @@ impl Brush {
             chosen,
             lines: (input.scene.paint_lines().into_iter())
                 .map(|(owner, path)| (owner, path.to_string()))
+                .collect(),
+            // (Each where its entity is now; one with no entity matches no
+            // item, and still keeps its file's name to itself.)
+            kept: (input.kept.iter())
+                .map(|k| PaintedFile {
+                    owner: k.owner_in(input.scene).unwrap_or_default(),
+                    ..k.clone()
+                })
                 .collect(),
             models: (input.project.models.values())
                 .map(|m| (m.logical.clone(), m.tmdl.clone()))
@@ -556,7 +592,7 @@ impl Brush {
             i.paint.trim();
         }
         // Nothing painted on an instance that had no file.
-        changed.retain(|i| i.was.is_some() || i.shared.is_some() || !i.paint.is_empty());
+        changed.retain(|i| i.held || i.was.is_some() || i.shared.is_some() || !i.paint.is_empty());
         for i in &changed {
             if let Some(shared) = &i.shared {
                 self.said.push(format!(
@@ -566,10 +602,11 @@ impl Brush {
             }
         }
         let files: Vec<PaintedFile> = (changed.iter().zip(written(&changed)))
-            .filter(|(i, now)| i.was.as_deref() != Some(&now[..]))
+            .filter(|(i, now)| i.held || i.was.as_deref() != Some(&now[..]))
             .map(|(i, now)| PaintedFile {
                 owner: i.owner.clone(),
                 item: i.name.clone(),
+                owner_name: String::new(),
                 path: i.path.clone(),
                 named: i.named,
                 was: i.was.clone(),
@@ -679,7 +716,7 @@ impl Brush {
         if !self.painting() && pressed && !alt {
             let Some(start) = pos else { return false };
             let chosen = Self::chosen(input);
-            if !Self::on_boxes(input, &chosen, proj, start) {
+            if Self::nearest_box(input, &chosen, proj, start).is_none() {
                 if input.selected.is_none() {
                     self.said
                         .push("select the instance to paint, then drag on it".to_string());
@@ -708,16 +745,18 @@ impl Brush {
             ui.ctx().request_repaint();
             return true;
         }
-        self.at = response
-            .hover_pos()
-            .or(pos.filter(|_| self.painting()))
-            .and_then(|at| {
-                if self.painting() {
-                    Self::hit(&self.stroke, proj, at)
-                } else {
-                    None
-                }
-            });
+        let over = response.hover_pos();
+        self.at = if self.painting() {
+            (over.or(pos)).and_then(|at| Self::hit(&self.stroke, proj, at))
+        } else {
+            // Before a press: the ring's size where it would land, by the box
+            // of the instance under the pointer.
+            over.and_then(|at| {
+                let enters = Self::nearest_box(input, &Self::chosen(input), proj, at)?;
+                let (from, dir) = proj.ray(at);
+                Some(from + dir * enters)
+            })
+        };
         if self.painting() {
             if let Some(at) = pos {
                 self.stroke_to(proj, at, pressure);
@@ -926,13 +965,28 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
                 || (named_by.get(p)).is_some_and(|of| of.iter().any(|&j| j != index))
                 || (job.lines.iter()).any(|(owner, q)| q == p && *owner != item.owner)
                 || others.contains(p)
+                || (job.kept.iter()).any(|k| {
+                    k.kind == PaintKind::Mask && k.path == p && !k.is_of(&item.owner, &item.name)
+                })
         };
         let file = |p: &str| job.root.join(format!("{p}.tpnt"));
-        let path = instance_path(named, &wanted, taken, |p| file(p).exists());
+        // A stroke that no file holds yet is painted over, not lost.
+        let held = (job.kept.iter())
+            .find(|k| k.kind == PaintKind::Mask && k.is_of(&item.owner, &item.name));
+        let path = match held {
+            Some(k) => k.path.clone(),
+            None => instance_path(named, &wanted, taken, |p| file(p).exists()),
+        };
         let kept = named == Some(path.as_str());
         // What it shows now; its file, if that stays its file.
-        let shown = named.and_then(|p| std::fs::read(file(p)).ok());
-        let was = shown.clone().filter(|_| kept);
+        let shown = match held {
+            Some(k) => Some(k.now.clone()),
+            None => named.and_then(|p| std::fs::read(file(p)).ok()),
+        };
+        let was = match held {
+            Some(k) => k.was.clone(),
+            None => shown.clone().filter(|_| kept),
+        };
         let paint = match shown.as_deref().map(Paint::parse) {
             None => Paint::new(own),
             Some(Ok(paint)) if paint.matches(own) => paint,
@@ -951,7 +1005,9 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
                 continue;
             }
         };
-        let shared = named.filter(|_| !kept).map(str::to_string);
+        let shared = named
+            .filter(|_| !kept && held.is_none())
+            .map(str::to_string);
         let world = own.placed(&item.matrix);
         let (lo, hi) = box_of(world.positions.iter().copied().map(vec));
         claimed.insert(path.clone());
@@ -967,8 +1023,9 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
             auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
             world,
             path,
-            named: kept,
+            named: held.map_or(kept, |k| k.named),
             shared,
+            held: held.is_some(),
             was,
             paint,
             changed: false,

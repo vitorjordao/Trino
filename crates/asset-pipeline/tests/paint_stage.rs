@@ -10,11 +10,13 @@ use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::{ModelOptions, bake_model};
 use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
-use trino_core::asset_id;
 use trino_core::paint::MaskBlob;
 use trino_core::render3d::Mesh;
+use trino_core::render3d::{Camera3, PcGpuReject};
 use trino_core::scene::{BakedScene, TSCN_PAINT_VERSION, mask_of};
+use trino_core::{DEFAULT_LIGHT, ModelId, Vec2, Vec3, asset_id};
 use trino_scene::bake::to_tscn_of;
+use trino_scene::budget::{FrameBudget, Painted, estimate_painted};
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
 fn repo() -> PathBuf {
@@ -416,6 +418,38 @@ fn a_painted_instance_keeps_its_paint_at_a_level_of_detail() {
         assert!(high.iter().all(|&d| d == 0), "{model}: {high:?}");
     }
 
+    // The budget: near or far, the painted house is drawn on the CPU.
+    let mut drawn = resolved.clone();
+    let ids = products::apply_with_masks(&mut drawn, &made);
+    let blob = |id: u32| {
+        let mask = made.blobs.iter().find(|b| b.id == id);
+        mask.map(|b| b.bytes.as_slice())
+    };
+    let painted = Painted {
+        ids: &ids,
+        blob: &blob,
+    };
+    let meshes = |id: ModelId| {
+        let named = made.models.iter().find(|m| m.id == id);
+        let baked = models.iter().find(|(name, _)| asset_id(name) == id.0);
+        (named.map(|m| &m.tmdl[..])).or_else(|| baked.map(|(_, b)| &b[..]))
+    };
+    for z in [-6.0, -40.0] {
+        let camera = Camera3 {
+            eye: Vec3::new(0.0, 1.0, z),
+            target: Vec3::new(0.0, 1.0, 0.0),
+            ..Camera3::DEFAULT
+        };
+        let screen = Vec2::new(640.0, 480.0);
+        let budget = |masks: Painted| {
+            let light = DEFAULT_LIGHT;
+            estimate_painted(&drawn, masks, &meshes, &camera, &light, screen, Target::Pc)
+        };
+        let of = |b: &FrameBudget| b.off_pc_gpu.iter().any(|r| r.0 == PcGpuReject::Painted);
+        assert!(of(&budget(painted)), "at {z}");
+        assert!(!of(&budget(Painted::NONE)), "at {z}");
+    }
+
     // A console: a painted copy of the level too.
     let (mut resolved, made) = make(&dir, &scene, &models, Target::N64);
     assert_eq!(made.problems, []);
@@ -429,4 +463,66 @@ fn a_painted_instance_keeps_its_paint_at_a_level_of_detail() {
     let copy = made.models.iter().find(|m| m.id == *id).unwrap();
     assert!(copy.tmdl != models["models/box_far"]);
     assert_eq!(item.lod[0].distance, 10.0);
+}
+
+/// A doorway's card and a door's leaf are gone when the door is open: an
+/// automatic mask beside them is the one of a wall alone (issue #377).
+#[test]
+fn auto_masks_take_no_door_for_a_wall() {
+    let dir = project("doors");
+    let models = models(&dir);
+    let auto = "auto_masks: [Occlusion(distance: 1.0)]";
+    let at = |name: &str, x: f32, extra: &str| {
+        format!(
+            r#"(name: "{name}", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), {extra}),"#
+        )
+    };
+    let wall = house("house", 0.0, auto);
+    let mask_beside = |beside: &str| {
+        let s = scene(0.0, &format!("{wall}{beside}"));
+        let (resolved, made) = make(&dir, &s, &models, Target::Pc);
+        assert!(made.problems.is_empty(), "{:?}", made.problems);
+        (masks(&resolved, &made).remove("house"), made.key)
+    };
+    let model = "model: Some((path: \"models/box\"))";
+    let cells = [
+        at(
+            "street",
+            0.0,
+            "vis: Some(Cell(size: (40.0, 20.0, 40.0), exterior: true))",
+        ),
+        at("room", 30.0, "vis: Some(Cell(size: (4.0, 3.0, 4.0)))"),
+    ]
+    .concat();
+    let doorway = |x: f32, stand_in: bool| {
+        let portal = format!(
+            "{model}, vis: Some(Portal(size: (2.0, 2.0, 0.1), a: \"street\", b: \"room\", open: false, stand_in: {stand_in}))"
+        );
+        at("door", x, &portal)
+    };
+    let alone = mask_beside(&cells).0;
+    // (A box there does darken the wall.)
+    let boxed = mask_beside(&format!("{cells}{}", at("crate", 2.05, model))).0;
+    assert_ne!(boxed, alone);
+
+    let card = mask_beside(&format!("{cells}{}", doorway(2.05, true))).0;
+    assert_eq!(card, alone, "a stand-in card");
+    // The leaf and what is on it, its door far off.
+    let leaf = format!(
+        "{model}, tags: [\"leaf:door\"], children: [{}]",
+        at("handle", 0.0, model)
+    );
+    let leaf = mask_beside(&format!(
+        "{cells}{}{}",
+        doorway(20.0, true),
+        at("leaf", 2.05, &leaf)
+    ))
+    .0;
+    assert_eq!(leaf, alone, "a leaf");
+
+    // The key follows: what was a wall until it became a stand-in.
+    let open = mask_beside(&format!("{cells}{}", doorway(2.05, false)));
+    let covered = mask_beside(&format!("{cells}{}", doorway(2.05, true)));
+    assert_ne!(open.0, covered.0);
+    assert_ne!(open.1, covered.1, "the products' key");
 }

@@ -262,6 +262,7 @@ impl App {
             &baked_dir(),
         )
         .unwrap_or_else(|e| panic!("{e}"));
+        trino_runner_pc::art_density(&assets_root(), &mut renderer);
         upload_assets(&mut renderer, &mut audio, &mut platform, None)
             .expect("failed to load baked assets");
         let mut groups = trino_runner_pc::GroupLoader::new(&baked_dir(), &renderer, &mut platform);
@@ -546,6 +547,9 @@ impl ApplicationHandler for App {
                     player.update(&input, dt);
                     for (id, tmdl) in player.take_uploads() {
                         ctx.renderer.upload_mesh(id, tmdl);
+                    }
+                    for id in player.take_gone_masks() {
+                        ctx.renderer.remove_mask(id);
                     }
                     for (id, mask) in player.take_masks() {
                         ctx.renderer.upload_mask(id, &mask);

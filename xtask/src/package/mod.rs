@@ -1643,7 +1643,8 @@ fn audit_pc_dir(
                         .into(),
                 );
             }
-            if !opts.console_grading && text.contains("graded =") {
+            let graded = text.contains("graded =") || text.contains("graded_3ds =");
+            if !opts.console_grading && graded {
                 return Err(
                     "PC package assets: index.toml lists `graded` (re-bake with \
                      `BakeOptions::for_pc_package` or set `[pc] profile = \"n64\"|\"3ds\"`)"
@@ -1682,7 +1683,15 @@ fn audit_pc_dir(
                         .get("logical")
                         .and_then(toml::Value::as_str)
                         .unwrap_or("?");
-                    for field in ["file", "compressed", "preview_3ds", "graded", "ktx2"] {
+                    let files = [
+                        "file",
+                        "compressed",
+                        "preview_3ds",
+                        "graded",
+                        "graded_3ds",
+                        "ktx2",
+                    ];
+                    for field in files {
                         if let Some(f) = item.get(field).and_then(toml::Value::as_str)
                             && root.join(f).exists()
                         {
@@ -1706,7 +1715,9 @@ fn audit_pc_dir(
             }
             continue;
         }
-        if name.ends_with(".graded.model") || name.ends_with(".graded.sprite") {
+        // (A model's 3DS twin, where that console's relief strip differs.)
+        let twins = [".graded.model", ".3ds.model", ".graded.sprite"];
+        if twins.iter().any(|t| name.ends_with(t)) {
             if !opts.console_grading {
                 return Err(format!(
                     "PC package assets: console-graded `{rel}` is not read by a native PC \
@@ -1837,12 +1848,19 @@ mod tests {
         std::fs::write(root.join("index.toml"), cited).unwrap();
         let e = audit_pc_assets(root, "native").unwrap_err();
         assert!(e.contains("index.toml lists `preview_3ds`"), "{e}");
-        std::fs::write(root.join("index.toml"), index).unwrap();
+        std::fs::write(root.join("index.toml"), &index).unwrap();
+
+        let cited = format!("{index}graded_3ds = \"00000001.3ds.model\"\n");
+        std::fs::write(root.join("index.toml"), cited).unwrap();
+        let e = audit_pc_assets(root, "native").unwrap_err();
+        assert!(e.contains("index.toml lists `graded`"), "{e}");
+        std::fs::write(root.join("index.toml"), &index).unwrap();
 
         // Console files are rejected for a native PC package.
         for bad in [
             "00000001.3ds.sprite",
             "00000002.graded.model",
+            "00000002.3ds.model",
             "00000001.graded.sprite",
             "00000001.t3x",
             "00000003.wav64",

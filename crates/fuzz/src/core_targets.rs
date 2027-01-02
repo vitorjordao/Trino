@@ -571,6 +571,15 @@ pub fn tscn(data: &[u8]) {
                 scene.light(),
                 scene.shadows(),
             ));
+            // v28's cascades (issue #379), through the splits a frame makes.
+            if let Some(s) = scene.shadows() {
+                keep(trino_core::shadow_cascades::Splits::new(
+                    0.1,
+                    s.distance,
+                    s.cascade_count(0),
+                    s.cascade_split,
+                ));
+            }
             // v29's wind, as a frame reads it.
             keep(scene.wind().map(|w| w.at_time(1.0)));
             for r in scene.receivers() {
@@ -633,7 +642,7 @@ pub fn tscn(data: &[u8]) {
             for cell in 0..64 {
                 keep(scene.cell_env(cell));
             }
-            for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
+            for tag in [*b"DOOR", *b"CENV", *b"CASC", *b"AAA1"] {
                 keep(scene.chunk(tag));
             }
             // v26's plants (issue #374).

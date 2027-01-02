@@ -206,7 +206,10 @@ level_enum!(
     /// (issue #365, ADR 0121): `Off` draws the texture and its layers alone,
     /// with the draw's own gloss and metal. `Low`, `Medium` and `High` all
     /// draw the normal, the packed map and the height; they differ in the
-    /// parallax (issue #366). Consoles load no map and ignore it.
+    /// parallax of the surfaces that have one (issue #366, ADR 0122): `Low`
+    /// shifts the textures once (offset limiting), `Medium` marches the
+    /// height, `High` also shades it from the sun. Consoles load no map and
+    /// ignore it.
     SurfaceSetting
 );
 
@@ -290,6 +293,10 @@ pub struct QualitySettings {
     pub ao: AoSetting,
     /// Caps the shadows' tier and sizes the map (ADR 0025).
     pub shadows: ShadowSetting,
+    /// Most cascades the sun's map is drawn in (1..=4, ADR 0135): a game
+    /// that asks for more gets this many
+    /// ([`crate::ShadowSettings::cascade_count`]). 1 is one map.
+    pub shadow_cascades: u8,
     /// #64 (not consumed yet).
     pub post: PostSetting,
     /// The maps of the surfaces that have some (ADR 0121).
@@ -324,6 +331,7 @@ impl QualitySettings {
         msaa: 1,
         ao: AoSetting::Off,
         shadows: ShadowSetting::Off,
+        shadow_cascades: 1,
         post: PostSetting::Low,
         surface: SurfaceSetting::Off,
         lod_bias: 0.6,
@@ -344,6 +352,7 @@ impl QualitySettings {
         msaa: 1,
         ao: AoSetting::Low,
         shadows: ShadowSetting::Low,
+        shadow_cascades: 2,
         post: PostSetting::Medium,
         surface: SurfaceSetting::Low,
         lod_bias: 0.8,
@@ -362,6 +371,7 @@ impl QualitySettings {
         msaa: 4,
         ao: AoSetting::High,
         shadows: ShadowSetting::Medium,
+        shadow_cascades: 3,
         post: PostSetting::High,
         surface: SurfaceSetting::Medium,
         lod_bias: 1.0,
@@ -380,6 +390,7 @@ impl QualitySettings {
         msaa: 4,
         ao: AoSetting::High,
         shadows: ShadowSetting::High,
+        shadow_cascades: 4,
         post: PostSetting::High,
         surface: SurfaceSetting::High,
         lod_bias: 1.5,
@@ -415,6 +426,7 @@ impl QualitySettings {
             msaa: 1,
             ao: AoSetting::Off,
             shadows: ShadowSetting::Off,
+            shadow_cascades: 1,
             post: PostSetting::Off,
             surface: SurfaceSetting::Off,
             lod_bias: 1.0,
@@ -476,6 +488,9 @@ impl QualitySettings {
                 _ => 16,
             },
             sharpen: fix(self.sharpen, 0.0, 1.0, h.sharpen),
+            shadow_cascades: self
+                .shadow_cascades
+                .clamp(1, crate::shadow_cascades::MAX_CASCADES as u8),
             ..self
         }
     }
@@ -518,6 +533,7 @@ impl QualitySettings {
         writeln!(out, "msaa={}", self.msaa)?;
         writeln!(out, "ao={}", self.ao.key())?;
         writeln!(out, "shadows={}", self.shadows.key())?;
+        writeln!(out, "shadow_cascades={}", self.shadow_cascades)?;
         writeln!(out, "post={}", self.post.key())?;
         writeln!(out, "surface={}", self.surface.key())?;
         writeln!(out, "lod_bias={:.2}", self.lod_bias)?;
@@ -571,6 +587,7 @@ impl QualitySettings {
             "msaa" => v.parse().map(|n| self.msaa = n).is_ok(),
             "ao" => AoSetting::parse(v).map(|l| self.ao = l).is_some(),
             "shadows" => ShadowSetting::parse(v).map(|l| self.shadows = l).is_some(),
+            "shadow_cascades" => v.parse().map(|n| self.shadow_cascades = n).is_ok(),
             "post" => PostSetting::parse(v).map(|l| self.post = l).is_some(),
             "surface" => SurfaceSetting::parse(v).map(|l| self.surface = l).is_some(),
             "lod_bias" => num(v).map(|x| self.lod_bias = x).is_some(),
@@ -901,6 +918,7 @@ mod tests {
             msaa: 4,
             ao: AoSetting::High,
             shadows: ShadowSetting::Low,
+            shadow_cascades: 2,
             post: PostSetting::Off,
             surface: SurfaceSetting::High,
             lod_bias: 1.5,

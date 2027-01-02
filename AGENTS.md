@@ -447,6 +447,15 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `paths` is read from cargo's configuration files too (#250, `record/config.rs`); given only as
   `--config 'paths=..'` it can be missed: `--full` after each edit there, or `[patch]`.
 
+- **Relief edges (2027-01-01, ADR 0124, GitHub #368):** `[models.x] relief_edges = {
+  material, width, divisions, angle, lock }` has the bake cut the sharp edges
+  (`asset-pipeline/src/relief.rs`, longest-edge bisection, welded points, least-squares move
+  inward by `surface_set::below_face`) and push them by the material's height over
+  `Surface::height_span`. Levels of detail are cut without it; the consoles have none unless
+  `divisions` names them; `lock = "borders"` keeps open edges and `snap.*` outlines. A PC
+  development bake writes the console's mesh as a twin (`graded`, `graded_3ds`), which the
+  console profiles draw. Counted by `model inspect` and the editor (Model › Relief edges).
+
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
 measurement on real hardware (ares doesn't time the RDP). Palettes are on the overlay
@@ -2284,6 +2293,28 @@ since #122.
     model's baked texture.
   - Tests: `crates/core/tests/lods.rs`, `crates/platform-pc/tests/{lod_fade,lod_levels}.rs`,
     `crates/asset-pipeline/tests/{generated_lods,console_models}.rs`.
+- **Static merging and proxies (2027-01-01, ADR 0134, GitHub #378):** `static: true` (inherited) lets the
+  bake join pieces; `proxy: Auto | At(d) | Model(..)` replaces a building from afar.
+  - Stages of the scene products (`asset-pipeline/src/products/{merge,proxy}.rs`): no runtime code, a
+    cluster is an ordinary model and node. Per cell, proxy root or ground square, within each target's
+    limits; vertices baked as that target's T&L would draw them (the consoles keep a mirrored piece's
+    winding and normals).
+  - The consoles merge while the meshes fit `[products] merge_kb` of `trino.toml` (proxies first, and the
+    lone parts a merged item brings counted). The PC and the Web merge only where the scene's calls drop
+    (`merge.rs::costing_calls`: copies of a mesh are one call as long as one stays), pieces to 2 m of
+    meshes with at most eight copies. Long edges (N64) and local lights (N64, 3DS) keep pieces apart.
+    `merge: Always | Never` skips the test. The same rules hold under a proxy, and no cluster spans two
+    cells.
+  - A proxy culls only what its mesh holds (static pieces, glass as opaque; no cutout, nothing culled by
+    hand): the rest stays drawn. `At(d)` that can't fit the vertex limit keeps the pieces.
+  - The products' key holds what a bake reads: a new input of a stage goes in `products/key.rs`.
+  - A proxy starts at one distance; what is measured from its own origin leaves later by its offset
+    (`merge.rs::farther`: an automatic level in its reach, one placed by hand in its distance). A console
+    caster under a proxy is baked alone about the proxy's origin.
+  - A piece with no collider, sound or other component leaves the export: what a game finds by name must
+    not be `static`, or needs a tag. `scene budget` prints every decision; the editor draws the clusters'
+    boxes (View › Merged clusters).
+  - Tests: `crates/asset-pipeline/tests/merge.rs`, `xtask/tests/merge.rs`.
 - **Surface maps (2027-01-01, ADR 0121, issue #365, `add-asset` › Data maps):** normal, occlusion /
   roughness / metalness and height textures, PC native and Web (`Caps::surface_maps`); the consoles and
   their profiles draw the base texture.
@@ -2306,6 +2337,23 @@ since #122.
   - Tests: `crates/platform-pc/tests/surface_maps.rs` (a whole frame against the reference,
     `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
     `crates/asset-pipeline/tests/data_textures.rs`.
+
+- **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
+  `parallax: (depth_mm, steps, fade, shadow, write_depth)` on a material with `maps.height` or
+  `layers`: the textures are read where the view ray meets the height. PC native and Web; the
+  consoles draw it flat (`scene check` says so where a project ships one).
+  - **Reference:** `trino_core::surface_set::{march, self_shadow, fade_of, steps_for}`
+    (not on the consoles), `crates/platform-pc/tests/common/surface_ref.rs`.
+  - **Shader:** `renderer/surface.wgsl` (`surf_parallax`, `surf_march`, `surf_height_at`,
+    the height sampler the layers share); `write_depth` draws with `_depth` fragment entries
+    built by `renderer/surface.rs::with_depth`, only for sets that ask; while a warm-up is
+    still building one, the draw goes without the written depth (`surface_coming`).
+  - **Quality:** `surface` Low = one shift, Medium = the march, High = with its own shadow.
+  - **Views and shadows:** the `steps` debug view counts the march; every view reads the
+    point the parallax shows (`debug_view_maps.wgsl`). A caster is asked about where the
+    light's ray through that point crosses its face (`surf_lit_at`), or it shadows itself.
+  - Tests: `crates/platform-pc/tests/parallax.rs`, `crates/core/tests/parallax.rs`, the
+    `parallax` self-test step (PC and the browsers; goldens `parallax_*`).
 
 - **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
   Blender by scripts, checked by code, approved by a person.
@@ -2380,6 +2428,34 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **The sun's map in cascades (2027-01, ADR 0135, GitHub #379):** up to four maps in one
+  atlas on the PC and the Web, so shadows are sharp near and reach far.
+  `ShadowSettings::{cascades, cascade_split}` (1 by default: the old path, byte for byte; 0
+  the preset's), capped by `QualitySettings::shadow_cascades` (Low 1 to Ultra 4); scene v18
+  `environment.shadows`. The core's `shadow_cascades` holds the splits and the CPU reference
+  (`CascadeLookup`); `renderer/cascades.rs` the atlas, the kept maps (every map, the first
+  too, 20 % wider than its slice: standing still none is drawn; a changed caster near the
+  first or second slice draws its map at once, at most one stale map a frame, any turn of
+  the sun is stale) and the casters per map. A baked scene carries the count (TSCN v28,
+  a `CASC` chunk, only for a scene that sets it; the consoles leave it). Zones `cascade 0..3`, `PcFrameTimes::cascades_drawn`/
+  `cascades_kept`. A warm-up builds them when asked (`PrecompileRequest::with_cascades`, the runner's
+  `RunConfig::warm_cascades`) or once a frame asked for cascades. The `cascades` self-test
+  step runs on the PC and in the browsers (not in the consoles' images).
+  Inspector › Shadows shows the texel size; the shadow debug view paints the cascades.
+  Tests: `crates/platform-pc/tests/cascades.rs` (golden `cascades_street`), `cascades_off.rs`.
+- **Projected decals (2027-01, ADR 0129, GitHub #373):** `decal: Some((material: .., size:
+  ..))` on an entity cuts the static triangles in its box into one mesh per (order,
+  material, cell), a scene product (`products/decals.rs`, `cut_one` public), on every
+  target; `platforms.*.decal: Burn` paints the receivers' vertex colors instead. The mesh
+  takes its receiver's cell; baked scenes keep its blend and order (TSCN node flag bits 20
+  to 25). Materials with `decal: true` dropped on a wall in the editor make a projector and
+  the wall `static` (Shift: the material goes on the model). Six starter marks, a trim of one
+  strip each (`assets/trims/decals.trim.ron`, `tools/decal_marks.py`, materials
+  `decal-{leak,damp,soot,crack,moss,wear}`, group `decal_marks`; a dropped one takes its
+  strip), with small console copies in the same arrangement; self-test step `decals`
+  (`sprites/decals`). The Inspector's platform budgets cut the decals. Not done: run-time decals, characters,
+  receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
+  Web, through `GenNode::surface`).
 - **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
   (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
   `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
@@ -2469,6 +2545,7 @@ since #122.
   - **Flutter masks:** a model's `_FLUTTER` attribute → TMDL `FLUT`, in the second-skin
     bytes of the GPU vertex (no new stream location).
   - **Exported code:** `scene export` writes `PLANTS`, drawn by `foliage::draw_plants`.
+  - **Play here** draws the plants in the scene's wind, as the Game view's preset thins them.
   - **Not yet:** impostors far away (measured, ADR 0130 §13).
 - **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
   panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
@@ -2825,6 +2902,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A proxy is a node with no model until its level** (ADR 0134): a loop over `DrawItem`s or
+  nodes that skips `model.is_none()` also skips the building seen from afar. Skip only when
+  `lod` is empty too.
+- **Merged geometry copies each target's own T&L**, mirrors included: the consoles turn normals
+  by the matrix and keep the winding, so baking them "right" would change the picture.
 - **A file the editor writes at a gesture, beside a document saved later, needs its undo at
   discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
   (`App::unsaved_paint`), and a file written since the gesture started is never written over.
@@ -3076,6 +3158,12 @@ cargo test --workspace
   Unity 6 API (`Rigidbody.linearDamping`), and the first draft said `2022.3`. A package
   added by path also writes its `dependencies` into the project's `packages-lock.json`:
   run Unity once after changing them and commit the fixture's lock.
+- **A model bake that reads more than the model needs it in three places** (#368): the
+  unit's `inputs` (`bake.rs`, or an incremental bake keeps the old bytes), the start
+  stamp (`stamp.rs` walks `materials/` only with scenes or `relief_edges`) and the watcher
+  (`watch.rs` skips a materials change with no scene).
+- **`ModelSources` shares one mesh between a model and its levels:** anything `full_mesh`
+  does only for one of them goes in its cache key (`relief` is left out of the levels).
 - **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
   ("could not determine which binary to run"): a game's desktop crate often holds its
   tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,
@@ -3112,6 +3200,11 @@ cargo test --workspace
   undo step from before it, or a save inside the half second between two polls) and
   over a file left unparsable. `GraphEdit::write_def` compares the disk with what it
   last read or wrote and refuses; an outside reload clears the undo history.
+- **`notify-debouncer-full` drops a file made and removed within its window**, and an
+  atomic save (a rename into place) counts as made: the editor never heard of a level
+  deleted right after its save (#373). The text files go through `text_watch` instead,
+  which pairs no events. The Game view also glows the selected entity when it first
+  shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and
@@ -3150,6 +3243,14 @@ cargo test --workspace
   clicks, and the dialogs' Name field took the keyboard back from every other field
   (2026-12-14, found with a real keyboard; no test had typed a rename). Ask for the
   focus once, and check `lost_focus()` before asking.
+- **What a program starts for a project ends with the project.** The asset watcher's rebake
+  went on after the editor closed the project, and when the folder was removed under it (a
+  test whose last step saves an asset) it found the baked files gone and baked every one of
+  them again, on every core, beside the next tests: the editor's UI suite took 92 minutes on
+  CI and waits of 30 s ran out (#381). Dropping `watch::Watch` stops the rebake at the next
+  asset. What a view measures again after every edit is remembered by content
+  (`texture::auto::measured`, the editor's `audio::sizes`), or each opened project pays
+  for every texture and sound of every platform.
 - **A bake measures every texture format, so it is slow, and it ran on every start.**
   A project with 263 assets (29 sizes of one font) opened in 77 s each time, most of
   it font atlases measured one by one. Fonts bake on the workers now, and the editor
@@ -3750,6 +3851,11 @@ cargo test --workspace
   `rdpq_triangle` writes 26 words per triangle into it. Shaving the conversion math
   before it doesn't help (it overlaps the drain); only fewer triangles or fewer words
   do.
+- **A kept plant has no model-view matrix and no emissive** (ADR 0130): `GpuTnl::push_plants`
+  writes zeros in `mv0..2` and the rank in `misc.y`, and `mesh_vertex` rebuilds the view
+  position from the context (`origin.w > 0.5`). Anything in that shader that reads `inst.mv*`
+  or `misc.y` (skinning did) needs the plant's branch, or `draw_plant_runs` refuses the draw.
+  Per-copy state that is not in the buffer's key (`run_key`) is read stale.
 - **A new surface or light feature must reach the RSP path.** Most N64 draws run on
   `rsp_trino.S`, which silently ignores what it doesn't implement. Exclude the feature
   in `rsp_eligible`, or implement it in the overlay behind the oracle and parity
@@ -3851,6 +3957,19 @@ cargo test --workspace
 - **`platforms = [...]` keeps big PC-only models out of console RAM.** A console loads
   every model at boot: animated rigs once made the N64 fail `display_init` (allocation
   failed).
+- **A kept shadow map is only as fresh as its casters' state.** A draw the sun's map does not
+  see through `SunCasters` (`add` or `see`) leaves a cascade with its old shadow. And a
+  frame planned but not encoded (no 3D drawn) must call `Atlas::forget`, or the plan thinks
+  the maps hold what was never drawn (ADR 0135).
+- **A moving caster changes its state every frame.** Any rule over "how many casters
+  changed" must look for the successor (same model, nearby), or a crowd reads as another
+  level and every kept map is drawn every frame (ADR 0135 §5).
+- **A bake takes any `to_tscn` warning for a refusal** (`write_tscn`, `bake_scene_for`,
+  Play here). A note about what a baked scene leaves out goes in `scene check`
+  (`scene_check.rs`), not in the bake's warnings.
+- **A pipeline-side variant of the sun's map is a new dimension, not a branch** (ADR 0135):
+  one map's shaders stay the same source (`linear::Maps`, `cascades_on`); the rewrite asserts
+  each line it replaces, so a change to `sun_visible` or `SunMap` fails loudly there.
 - **A layered pose's `AnimRef` slot lives one frame** (`Renderer::push_pose`, #112): push
   after `begin_frame`, never keep the `AnimRef` across frames, and build every mesh a draw
   path poses with `Mesh::with_poses(&self.poses)`, or that path silently draws the folded
@@ -4114,6 +4233,14 @@ cargo test --workspace
   - The editor measures memory plans on a worker keyed on the manifest's text and the
     bake generation (`groups::Groups::plans`); a UI test waits on `measured()` after the
     Memory tab drew once.
+- **A group the self-test loads inside one call goes in `STEP_GROUPS`**
+  (`castle64::selftest`): a browser answers no request in the middle of one, and the step
+  fails with "a group never got ready" there alone (#373). After the asset-group soak
+  (`keep_bundles(false)`) a bundle is asked for again, so a later step, such as a golden's
+  frame, loads its group in a stage before and waits for it over frames (`StoryWarm`).
+- **A TSCN node keeps the `DrawFlags` the encoder names and no other** (bits 10, 11 and
+  20 to 25): a mark added there without its bit works in the editor and from exported code
+  and is lost in every baked game (#373).
 - **On the N64, `FrameStats::tris` leaves out RSP triangles** (the 3DS and PC count their
   hardware paths; GitHub #129). A self-test that proves "something was drawn" sums
   `tris + tnl.rsp_tris`; a CPU-vs-RSP pixel check also asserts `tnl.rsp_draws > 0`, or a
@@ -4467,3 +4594,22 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A shader pays for all it links, taken or not, and a uniform branch does not help** (ADR 0122,
+  #381): the parallax march behind one took every mapped surface from 1330 to 4474 instructions and
+  cost a wave per SIMD (4 to 3): 2 ms of an iGPU's frame. What a surface doesn't use goes in
+  another variant (`surface::Relief`, `//#march`); compare `RADV_DEBUG=shaderstats` of a scene that
+  doesn't use a feature.
+- **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
+  can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
+  parallax depth variants). Draw without the feature while the job is still to come, if what it
+  falls back to is built, and test it with the ask made late, under `hold_precompile`.
+- **A march in a fragment shader reads at a level, not with gradients** (ADR 0122 §3):
+  `textureSampleGrad` (anisotropic) inside the parallax loop cost 0.4 to 1 ms more at 1080p
+  on a Renoir iGPU than `textureSampleLevel` with the level worked out from the same
+  derivatives, and the pictures were all but the same. A level read is wrong in silence:
+  test it minified, against levels that each hold another value (`surf_lod` was once untested:
+  every test texture had one level).
+- **Bench a texture-heavy shader with textures as the bake makes them** (block compressed,
+  with mip chains): uploading 512² RGBA8 without mips made the march cost three times as much
+  and hid where the time went (#366). Alternate the two binaries run by run, and drop runs
+  taken while the clock was climbing (`pp_dpm_sclk`).

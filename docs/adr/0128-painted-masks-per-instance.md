@@ -51,6 +51,11 @@ nothing. The report says how many vertices matched exactly, moved, and lost thei
 - A console or Web mesh that differs from the PC's takes the paint by place and records a
   decision in the bake's report.
 
+`paint` and `auto_masks` belong to the entity that draws the model: a group or a prefab
+instance hands neither down (a prefab's parts say their own `auto_masks`, an instance's
+paint is an override per part), and the pieces of a kit run take neither, by the brush, the
+CLI or the bake. `scene check` says so.
+
 ### 4. Automatic masks are rays over the placed scene
 
 `auto_masks` runs before the paint, in the order written:
@@ -60,7 +65,9 @@ nothing. The report says how many vertices matched exactly, moved, and lost thei
   follows the ground when the ground moves. Any other flat solid (a foundation, the storey
   below) gives no dirt; a scene that asks for `Ground` and has none is told.
 - `Occlusion(strength, distance)`: how many of eight fixed directions of the hemisphere
-  around the normal are stopped by a neighbour.
+  around the normal are stopped by a neighbour. A doorway's `stand_in` card and a door's
+  leaf (`leaf:<portal>`, with what is on it) are no neighbours: they are not there while
+  the door is open.
 - `Wet(below)`: world height below a line.
 - `Moss(up, north)`: faces that look up and north (`-Z`), into the wet channel.
 
@@ -105,8 +112,8 @@ removed (the editor's view, an unloaded group).
 ### 6. Consoles: a copy of the model per distinct mask
 
 The masks are applied to the vertex colors of a copy, `paint-<hash>`, and the scene's node
-names the copy. Nothing runs on the console for it. Identical masks share a copy. The far
-LOD levels stay unpainted. `cargo xtask scene check` plans each console tier's memory with
+names the copy. Nothing runs on the console for it. Identical masks share a copy. The levels
+of detail get painted copies too. `cargo xtask scene check` plans each console tier's memory with
 the copies and fails past the budget.
 
 The merge stage (#378) runs after this one and takes a painted static instance with its
@@ -119,6 +126,12 @@ pointer's way is kept and painted over when they arrive. A stroke paints in memo
 view draws it through a mask of the brush's own; a dab tests only the instances whose box it
 reaches. When the button goes up the editor writes the files and, where the entity had none,
 the `paint:` lines, as one step (`doc::Beside::Paint`).
+
+A stroke whose file can't be written stays in the document (`Doc::unwritten`): the Console
+says so once, the document is unsaved, the scene names no missing file, a later stroke on
+the instance is painted over it, and every save tries it again. It finds its entity by name once the list has
+moved; with the entity renamed or deleted it stays kept, and the save says so. A save writes the scene file
+either way.
 
 A file written since the press (by `paint fill`, an agent) is never written over, and a scene
 that changes under the brush drops the stroke. The files are written at each stroke while

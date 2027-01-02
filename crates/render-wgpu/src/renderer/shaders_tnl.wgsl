@@ -65,6 +65,11 @@ struct MeshCtx {
     gusts: vec4<f32>,
     // x: the flutter's clock, turns.
     wind_clock: vec4<f32>,
+    // xyz: the view's image of the world's origin; w: 1 for kept plants,
+    // whose instances hold no model-view matrix (their misc.y is the rank).
+    origin: vec4<f32>,
+    // Kept plants' thinning (`FoliageView`): near, far, thin, density.
+    thin: vec4<f32>,
 };
 
 @group(2) @binding(0) var<uniform> ctx: MeshCtx;
@@ -310,6 +315,38 @@ struct MeshVert {
     normal_len2: f32,
 };
 
+// `FoliageView::plant` for kept plants, `d` metres from the eye: how much
+// wider, and the size (0 hides it). `trino_core::foliage`'s constants.
+const RANK_BAND: f32 = 16.0;
+const MAX_WIDEN: f32 = 2.0;
+
+fn plant_size(d: f32, rank: f32) -> vec2<f32> {
+    let near = ctx.thin.x;
+    let far = ctx.thin.y;
+    if d >= far {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let t = clamp((d - near) / max(far - near, 1e-3), 0.0, 1.0);
+    let falloff = 1.0 + (ctx.thin.z - 1.0) * t;
+    let keep = clamp(ctx.thin.w * falloff, 0.0, 1.0);
+    let presence = (keep * (256.0 + RANK_BAND) - rank) / RANK_BAND;
+    let end = (far - d) / max(far / 6.0, 1e-3);
+    let size = max(min(presence, 1.0) * min(end, 1.0), 0.0);
+    var widen = 1.0;
+    if falloff < 1.0 / (MAX_WIDEN * MAX_WIDEN) {
+        widen = MAX_WIDEN;
+    } else if falloff < 1.0 {
+        widen = inverseSqrt(falloff);
+    }
+    return vec2<f32>(widen, size);
+}
+
+// The copy's emissive: RGB and its strength in 1/16. (A kept plant glows
+// not: its misc.y is its rank.)
+fn glow_of(inst: InstIn) -> vec4<u32> {
+    return select(unpack(inst.misc.y), vec4<u32>(0u, 0u, 0u, STRENGTH_ONE), ctx.origin.w > 0.5);
+}
+
 @vertex
 fn vs_mesh(v: MeshIn, inst: InstIn) -> MeshOut {
     return mesh_vertex(v, inst).out;
@@ -321,6 +358,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     var p: vec3<f32>;
     var world: vec3<f32>;
     var n: vec3<f32>;
+    var hidden = false;
     if (flags & FLAG_SKINNED) != 0u {
         let a = posed(v.skin.x, inst, v.pos, v.normal);
         let b = posed(v.skin.y, inst, v.pos, v.normal);
@@ -345,12 +383,30 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
             n = a.normal + (b.normal - a.normal) * w;
         }
     } else {
-        p = xform_point(inst.mv0, inst.mv1, inst.mv2, v.pos);
-        world = xform_point(inst.m0, inst.m1, inst.m2, v.pos);
-        if (inst.misc.w & FLAG_SKEWED) != 0u {
-            n = xform_normal(inst.m0, inst.m1, inst.m2, v.normal);
+        var pos = v.pos;
+        var normal = v.normal;
+        let plant = ctx.origin.w > 0.5;
+        if plant {
+            // Thinned and widened by its own distance (`FoliageView::plant`).
+            let root = vec3<f32>(inst.m0.w, inst.m1.w, inst.m2.w);
+            let eye = vec3<f32>(ctx.view_x.w, ctx.view_up.w, ctx.view_z.w);
+            let s = plant_size(length(root - eye), f32(inst.misc.y));
+            hidden = s.y <= 0.0;
+            let size = vec3<f32>(s.x * s.y, s.y, s.x * s.y);
+            pos = pos * size;
+            normal = normal / max(size, vec3<f32>(1e-6));
+        }
+        world = xform_point(inst.m0, inst.m1, inst.m2, pos);
+        if plant {
+            p = world.x * ctx.view_x.xyz + world.y * ctx.view_up.xyz
+                + world.z * ctx.view_z.xyz + ctx.origin.xyz;
         } else {
-            n = xform_dir(inst.m0, inst.m1, inst.m2, v.normal);
+            p = xform_point(inst.mv0, inst.mv1, inst.mv2, pos);
+        }
+        if (inst.misc.w & FLAG_SKEWED) != 0u {
+            n = xform_normal(inst.m0, inst.m1, inst.m2, normal);
+        } else {
+            n = xform_dir(inst.m0, inst.m1, inst.m2, normal);
         }
         if (flags & FLAG_SWELL) != 0u {
             // A liquid's swell, up in the world.
@@ -436,7 +492,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     }
     let tint = vec4<f32>(unpack(inst.misc.x)) / 255.0;
     let lit = min(floor(vec3<f32>(c.rgb) * tint.rgb * k), vec3<f32>(255.0));
-    let glow = unpack(inst.misc.y);
+    let glow = glow_of(inst);
     var rgb = min(lit + vec3<f32>(glow.rgb), vec3<f32>(255.0));
     if glow.a != STRENGTH_ONE {
         // `surface::glow`: past white, for the texture and then the target
@@ -483,6 +539,9 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
             );
         }
         out.clip.z = max(out.clip.z - (4.0 * DEPTH_STEP + slope) * p.z, 0.0);
+    }
+    if hidden {
+        out.clip = vec4<f32>(0.0);
     }
     out.color = color;
     out.color_w = color * p.z;

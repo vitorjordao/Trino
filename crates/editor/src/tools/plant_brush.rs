@@ -246,6 +246,8 @@ struct Job {
     scenes: Vec<PathBuf>,
     /// The paint of the scene's lawns, with their owners.
     lawns: Vec<(Vec<usize>, String)>,
+    /// This lawn's stroke that no file could take yet.
+    held: Option<PaintedFile>,
     /// The meshes under the lawn: where each stands and its TMDL.
     ground: Vec<(Mat34, Arc<Vec<u8>>)>,
     /// The scene's `TFOL` blobs: where plants stand now.
@@ -295,10 +297,18 @@ fn read(job: Job) -> Loaded {
         .collect();
     let taken = |p: &str| lawns.contains(p) || others.contains(p);
     let file = |p: &str| job.root.join(format!("{p}{PLANTS_SUFFIX}"));
-    let path = instance_path(named.as_deref(), &wanted, taken, |p| file(p).exists());
-    let kept = named.as_deref() == Some(path.as_str());
+    // A stroke that no file holds yet is painted over, not lost.
+    let held = job.held;
+    let path = match &held {
+        Some(k) => k.path.clone(),
+        None => instance_path(named.as_deref(), &wanted, taken, |p| file(p).exists()),
+    };
+    let kept = (held.as_ref()).map_or(named.as_deref() == Some(path.as_str()), |k| k.named);
     let shows = named.as_deref().unwrap_or(&path);
-    let shown = std::fs::read(file(shows)).ok();
+    let shown = match &held {
+        Some(k) => Some(k.now.clone()),
+        None => std::fs::read(file(shows)).ok(),
+    };
     let mut paint = PlantPaint::default();
     let mut refused = None;
     if let Some(bytes) = &shown {
@@ -310,7 +320,10 @@ fn read(job: Job) -> Loaded {
             Err(e) => refused = Some(format!("{shows}{PLANTS_SUFFIX}: {e}: not painting over it")),
         }
     }
-    let was = shown.filter(|_| kept);
+    let was = match held {
+        Some(k) => k.was,
+        None => shown.filter(|_| kept),
+    };
     let local = Local::new(&job.lawn.matrix);
     let mut loaded = Loaded {
         lawn: job.lawn,
@@ -478,6 +491,13 @@ impl PlantBrush {
             scene_path: input.scene_path.to_path_buf(),
             scenes: crate::scenes::list_cached(&input.project.root).to_vec(),
             lawns: lawn_paints(input),
+            held: (input.kept.iter())
+                .find(|k| {
+                    k.kind == PaintKind::Plants
+                        && k.item == lawn.name
+                        && k.owner_in(input.scene).as_ref() == Some(&lawn.owner)
+                })
+                .cloned(),
             ground,
             plants: input.products.map_or_else(Vec::new, |o| o.foliage.clone()),
         };
@@ -653,6 +673,7 @@ impl PlantBrush {
         Some(ViewAction::Paint(vec![PaintedFile {
             owner: loaded.lawn.owner.clone(),
             item: loaded.lawn.name.clone(),
+            owner_name: String::new(),
             path: loaded.path.clone(),
             named,
             was,

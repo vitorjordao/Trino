@@ -448,6 +448,30 @@ pub struct MeshData {
     pub lod_priority: Vec<f32>,
 }
 
+/// The first section of a TMDL that is not one of `kept`, or `None` when all
+/// are, or the header is short. [`MeshData::from_tmdl`] drops what it does not
+/// read, so whoever writes a mesh again from it says here what it may drop.
+pub fn lost_section(tmdl: &[u8], kept: &[&[u8]]) -> Option<[u8; 4]> {
+    let word = |at: usize| {
+        let b = tmdl.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(u32::from_le_bytes(b) as usize)
+    };
+    // Positions, normals and colors, then the indices.
+    let (v, i) = (word(4)?, word(8)?);
+    let mut at = v
+        .checked_mul(28)?
+        .checked_add(i.checked_mul(2)?)?
+        .checked_add(12)?;
+    while let (Some(tag), Some(len)) = (tmdl.get(at..at.checked_add(4)?), word(at + 4)) {
+        let tag: [u8; 4] = tag.try_into().ok()?;
+        if !kept.contains(&tag.as_slice()) {
+            return Some(tag);
+        }
+        at = at.checked_add(8)?.checked_add(len)?;
+    }
+    None
+}
+
 /// One submesh of a [`MeshData`]: the triangles of one material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubmeshData {
@@ -1538,6 +1562,9 @@ pub struct ModelOptions {
     /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
     /// without it bakes byte for byte as before.
     pub joint_bounds: bool,
+    /// The strip along the sharp edges (`relief_edges`, issue #368). A level
+    /// of detail (`simplify`) is cut without it.
+    pub relief: Option<crate::relief::ReliefBake>,
     /// Write the PC/Web `TOON` section when `_RAMP`/`_LINE` attributes or
     /// `outline_normals` are present. `false` for console bakes (N64, 3DS).
     pub write_toon: bool,
@@ -1588,6 +1615,7 @@ impl Default for ModelOptions {
             textures: Default::default(),
             keep_uvs: false,
             joint_bounds: false,
+            relief: None,
             write_toon: true,
             outline_normals: false,
             outline_hull: None,
@@ -1732,13 +1760,21 @@ pub fn bake_model_measured(
     path: &Path,
     opts: &ModelOptions,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
-    finish_model(path, full_mesh(path, opts)?, opts)
+    finish_model(path, &full_mesh(path, opts)?, opts)
+}
+
+/// What the first half of a model's bake gives the second.
+struct FullMesh {
+    data: MeshData,
+    /// For a level's bake: the furthest the model's relief strip, which the
+    /// level is without, moves a point.
+    relief_reach: f32,
 }
 
 /// The first half of a model's bake: its master read, its occlusion traced.
 /// Every level of detail is cut from this same mesh, so a model with `lods`
 /// makes it once ([`ModelSources`]).
-fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
+fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<FullMesh, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let name = path
         .file_name()
@@ -1758,6 +1794,20 @@ fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         data
     };
     apply_clip_meta(&mut data, opts).map_err(|e| err(&e))?;
+    // Before the occlusion, which sees the stones the strip stands out as.
+    // A level is cut without it, and is this far from the model with it.
+    let mut relief_reach = 0.0;
+    if let Some(relief) = &opts.relief {
+        if opts.simplify.is_none() {
+            crate::relief::apply(&mut data, relief).map_err(|e| err(&e))?;
+            data.optimize_vertex_order();
+        } else {
+            let mut cut = data.clone();
+            relief_reach = crate::relief::apply(&mut cut, relief)
+                .map_err(|e| err(&e))?
+                .largest;
+        }
+    }
     if let Some(ao) = &opts.ao {
         crate::ao::bake_vertex_ao(&mut data, ao);
     }
@@ -1772,24 +1822,25 @@ fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     if data.texture.is_none() && !ranged && !opts.keep_uvs {
         data.uvs.clear();
     }
-    Ok(data)
+    Ok(FullMesh { data, relief_reach })
 }
 
 /// The second half: a level cut from it when `opts` asks for one, what the
 /// vertices that are left need, and the bytes.
 fn finish_model(
     path: &Path,
-    mut data: MeshData,
+    full: &FullMesh,
     opts: &ModelOptions,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let mut data = full.data.clone();
     // A level is cut from the full mesh with its occlusion, and before what
     // is made of the vertices that are left (a graded color, an outline).
     let mut error = None;
     if let Some(level) = &opts.simplify {
         let made = crate::simplify::simplify(&data, level);
         data = made.mesh;
-        error = Some(made.error);
+        error = Some(made.error + full.relief_reach);
     }
     if let Some(blob) = &opts.grading {
         let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
@@ -1822,7 +1873,9 @@ pub struct ModelSources {
 struct Source {
     /// Its bakes still to come: the mesh goes with the last.
     left: AtomicUsize,
-    mesh: Mutex<Option<(String, Arc<MeshData>)>>,
+    /// By the options that made each: a master's own, and another's of a
+    /// platform's override.
+    mesh: Mutex<Vec<(String, Arc<FullMesh>)>>,
 }
 
 impl ModelSources {
@@ -1839,7 +1892,7 @@ impl ModelSources {
         let of = count.into_iter().filter(|(_, n)| *n > 1);
         let source = |n| Source {
             left: AtomicUsize::new(n),
-            mesh: Mutex::new(None),
+            mesh: Mutex::new(Vec::new()),
         };
         ModelSources {
             of: of.map(|(name, n)| (name, source(n))).collect(),
@@ -1880,20 +1933,22 @@ impl ModelSources {
             },
             ..opts.clone()
         };
-        let key = format!("{} {first:?}", path.display());
+        // The strip is in the model's mesh and not in its levels'.
+        let strip = opts.relief.is_some() && opts.simplify.is_none();
+        let key = format!("{} {strip} {first:?}", path.display());
         let mesh = {
             let mut slot = source.mesh.lock().unwrap_or_else(|p| p.into_inner());
-            match &*slot {
-                Some((k, mesh)) if *k == key => mesh.clone(),
-                _ => {
+            match slot.iter().find(|(k, _)| *k == key) {
+                Some((_, mesh)) => mesh.clone(),
+                None => {
                     self.read.fetch_add(1, Ordering::Relaxed);
                     let mesh = Arc::new(full_mesh(path, opts)?);
-                    *slot = Some((key, mesh.clone()));
+                    slot.push((key, mesh.clone()));
                     mesh
                 }
             }
         };
-        finish_model(path, (*mesh).clone(), opts)
+        finish_model(path, &mesh, opts)
     }
 
     /// The model `name` needs its mesh no more, baked or kept.
@@ -1901,7 +1956,11 @@ impl ModelSources {
         if let Some(source) = self.of.get(Self::whole(manifest, name))
             && source.left.fetch_sub(1, Ordering::AcqRel) == 1
         {
-            *source.mesh.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            source
+                .mesh
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
         }
     }
 }

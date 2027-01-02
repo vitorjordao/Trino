@@ -6,7 +6,8 @@ use std::path::Path;
 
 use eframe::egui::{Key, Modifiers};
 use trino_asset_pipeline::plant_paint::PlantPaint;
-use trino_core::Vec3;
+use trino_core::{HwTier, QualityPreset, Vec3};
+use trino_platform_pc::SimProfile;
 use trino_scene::art::{FoliageArea, FoliageDef};
 use trino_scene::{Entity, Scene};
 
@@ -168,8 +169,9 @@ fn a_stroke_begun_while_the_lawn_is_read_again_is_kept() {
     let p = proj(&h);
     let ground = |x: f32, z: f32| p.project(Vec3::new(x, TOP, z)).expect("on screen");
     let bare = |x: f32, z: f32| painted(tmp.path()).is_some_and(|p| p.share(x, z) < 0.05);
-    // Press, move half way, let the held read in, move on, release.
-    let stroke = |h: &mut Harness, z: f32| {
+    // Press, move half way, let the held read in, move on, release; `hold_next`
+    // holds the read the release sets off.
+    let stroke = |h: &mut Harness, z: f32, hold_next: bool| {
         let [a, b, c] = [-1.2, 0.0, 1.2].map(|x| ground(x, z));
         h.hover_at(a);
         h.run_steps(2);
@@ -181,6 +183,7 @@ fn a_stroke_begun_while_the_lawn_is_read_again_is_kept() {
         h.run_steps(4);
         h.hover_at(c);
         h.run_steps(2);
+        h.state_mut().scene_view.brush.lawn.hold = hold_next;
         h.drop_at(c);
         h.run_steps(3);
     };
@@ -189,22 +192,61 @@ fn a_stroke_begun_while_the_lawn_is_read_again_is_kept() {
     drag(&mut h, &[ground(-1.2, -1.5), ground(1.2, -1.5)]);
     wait_up_to(&mut h, 60, "the file", |_| bare(0.0, -1.5));
     h.state_mut().scene_view.brush.lawn.hold = true;
-    stroke(&mut h, 0.0);
+    stroke(&mut h, 0.0, true);
     wait_up_to(&mut h, 60, "the second stroke", |_| bare(1.2, 0.0));
     assert!(
         bare(-1.2, 0.0) && bare(0.0, -1.5),
         "the start of it, and the first"
     );
 
-    // The bake of the second stroke reads the lawn again: hold that one.
-    h.state_mut().scene_view.brush.lawn.hold = true;
+    // The bake of the second stroke reads the lawn again: that one is held.
     wait_up_to(&mut h, 120, "a read on its way", |app| {
         app.scene_view.brush.lawn.reading()
     });
-    stroke(&mut h, 1.5);
+    stroke(&mut h, 1.5, false);
     wait_up_to(&mut h, 60, "the third stroke", |_| bare(1.2, 1.5));
     assert!(bare(-1.2, 1.5), "the start of the third");
     assert!(bare(0.0, 0.0) && bare(0.0, -1.5), "and the two before");
+    leave_temp_project(&repo);
+}
+
+/// A stroke no file could take is kept: the next one paints over it, and Save
+/// writes both and names the file.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_lawns_unwritten_stroke_is_painted_over_and_saved() {
+    let Some((mut h, tmp, repo)) = editor(yard(), WIDE) else {
+        return;
+    };
+    lawn_brush(&mut h, "Lawn");
+    let p = proj(&h);
+    let ground = |x: f32, z: f32| p.project(Vec3::new(x, TOP, z)).expect("on screen");
+    let block = tmp.path().join("paint");
+    std::fs::write(&block, "in the way").unwrap();
+    let kept_bare = |app: &crate::app::App, x: f32, z: f32| {
+        app.doc.unwritten.first().is_some_and(|f| {
+            let text = String::from_utf8_lossy(&f.now);
+            PlantPaint::parse(&text).is_ok_and(|p| p.share(x, z) < 0.05)
+        })
+    };
+    drag(&mut h, &[ground(-1.2, -1.5), ground(1.2, -1.5)]);
+    wait_up_to(&mut h, 60, "the kept stroke", |app| {
+        kept_bare(app, 0.0, -1.5)
+    });
+    h.run_steps(5);
+    drag(&mut h, &[ground(-1.2, 0.0), ground(1.2, 0.0)]);
+    wait_up_to(&mut h, 60, "the next one", |app| kept_bare(app, 0.0, 0.0));
+    assert!(kept_bare(h.state(), 0.0, -1.5), "over the first");
+    std::fs::remove_file(&block).unwrap();
+    h.state_mut().cmds.push(Cmd::Save);
+    wait_up_to(&mut h, 60, "the file", |_| painted(tmp.path()).is_some());
+    let paint = painted(tmp.path()).unwrap();
+    assert!(paint.share(0.0, -1.5) < 0.05 && paint.share(0.0, 0.0) < 0.05);
+    assert!(h.state().doc.unwritten.is_empty());
+    let scene = &h.state().doc.scene;
+    let lawn = scene.get(&find(scene, "Lawn")).unwrap();
+    let named = lawn.foliage.as_ref().unwrap().paint.as_deref();
+    assert_eq!(named, Some("paint/showcase/Lawn"));
     leave_temp_project(&repo);
 }
 
@@ -278,4 +320,46 @@ fn lawn_brush(h: &mut Harness, name: &str) {
         let lawn = &app.scene_view.brush.lawn;
         lawn.ready() && !lawn.near(0.0, 0.0, 10.0).is_empty()
     });
+}
+
+/// Play here draws the plants as the Game view's preset has them, in the
+/// scene's wind.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_here_has_the_plants_in_the_wind() {
+    let Some((mut h, _tmp, repo)) = editor(yard(), WIDE) else {
+        return;
+    };
+    let environment = h.state_mut().doc.scene.environment_mut();
+    environment.wind = Some(Default::default());
+    (environment.camera.eye, environment.camera.target) = ([0.0, 3.0, -6.0], [0.0, 0.0, 0.0]);
+    let app = h.state_mut();
+    app.game_view
+        .set_profile_tier(SimProfile::Native, HwTier::Base, &app.project);
+    // The plants a paused Play here draws on a preset.
+    let mut play = |quality: QualityPreset| {
+        h.state_mut().game_view.quality = quality;
+        h.state_mut().cmds.push(Cmd::PlayHere);
+        h.run_steps(3);
+        h.state_mut().cmds.push(Cmd::PausePlay);
+        h.run_steps(3);
+        let session = h.state().game_view.play.as_ref().expect("playing");
+        let drawn = session.plants_drawn;
+        let blown = h.state().game_view.pixels();
+        h.run_steps(2);
+        assert!(h.state().game_view.pixels() == blown, "a still picture");
+        h.state_mut().game_view.play.as_mut().unwrap().wind = None;
+        h.run_steps(2);
+        assert!(
+            h.state().game_view.pixels() != blown,
+            "the wind moved nothing"
+        );
+        h.state_mut().cmds.push(Cmd::StopPlayHere);
+        h.run_steps(3);
+        drawn
+    };
+    let high = play(QualityPreset::High);
+    let low = play(QualityPreset::Low);
+    assert!(high > 100 && low > 0 && low < high, "{low} and {high}");
+    leave_temp_project(&repo);
 }

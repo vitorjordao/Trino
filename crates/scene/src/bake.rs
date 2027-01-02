@@ -5,15 +5,15 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CELL_ENV_TAG,
-    TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_DOORS_TAG, TSCN_ENV_BYTES,
-    TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES,
-    TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_ENV_WIND_AT, TSCN_FOLIAGE_VERSION,
-    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC,
-    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
-    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TSCN_WIND_VERSION, has_material,
-    node_cutoff, node_liquid, node_surface, node_surfaces, node_surfaces_with_cutoff,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CASCADES_TAG,
+    TSCN_CASCADES_VERSION, TSCN_CELL_ENV_TAG, TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION,
+    TSCN_DOORS_TAG, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES,
+    TSCN_ENV_WIND_AT, TSCN_FOLIAGE_VERSION, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION,
+    TSCN_LODS_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION,
+    TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
+    TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TSCN_WIND_VERSION,
+    has_material, node_cutoff, node_liquid, node_surface, node_surfaces, node_surfaces_with_cutoff,
     node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
@@ -189,6 +189,15 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         f32s(&mut envs, &[e.exposure]);
     }
     chunks.insert(TSCN_CELL_ENV_TAG, envs);
+    // The sun's cascades (v28, issue #379, ADR 0135), only for a scene that
+    // asks for them.
+    let shadows = scene.environment.core_shadows();
+    let cascades = shadows.filter(|s| s.cascades != 1);
+    if let Some(s) = &cascades {
+        let mut casc = vec![s.cascades, 0, 0, 0];
+        f32s(&mut casc, &[s.cascade_split]);
+        chunks.insert(TSCN_CASCADES_TAG, casc);
+    }
     // A chunk, or a volume with flags, makes the blob a v22 one.
     let flagged = items
         .iter()
@@ -247,7 +256,6 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     rgba(&mut out, light.ambient_color);
     rgba(&mut out, light.fog.color);
     f32s(&mut out, &[light.fog.near, light.fog.far]);
-    let shadows = env.core_shadows();
     let s = shadows.unwrap_or(trino_core::ShadowSettings::DEFAULT);
     out.extend_from_slice(&[shadows.is_some() as u8, s.tier_max as u8]);
     out.extend_from_slice(&s.map_size.to_le_bytes());
@@ -274,7 +282,7 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     // Plants (v26) sit on v23's layout too.
     let plants = chunks.get(trino_core::foliage::FOLI_TAG).is_some();
     let wind = env.core_wind();
-    let v23 = sets.is_some() || painted || lods || plants || wind.is_some();
+    let v23 = sets.is_some() || painted || lods || plants || cascades.is_some() || wind.is_some();
     let v22 = chunked || v23;
     let v19 = tables || cutoff || toon || v22;
     if lights.is_some() || blocks || types || v19 {
@@ -381,6 +389,10 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         }
         // The texture's marks and scroll (issue #186): water has neither.
         flags |= (p.flags.0 as u32 & 3) << 10;
+        // The marks past those two (issue #373): a projected decal's blend
+        // and order, and an entity's `unshadowed` (bit 20). 0 in a node
+        // with none.
+        flags |= (p.flags.0 as u32 >> 2) << 20;
         let scroll = scroll_of(p);
         if scroll.is_some() {
             flags |= 1 << 19;
@@ -646,6 +658,10 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     if lods {
         version = TSCN_LODS_VERSION;
     }
+    if cascades.is_some() {
+        version = TSCN_CASCADES_VERSION;
+    }
+    // The last: a v29 blob may hold everything before it (a `CASC` chunk too).
     if wind.is_some() {
         version = TSCN_WIND_VERSION;
     }

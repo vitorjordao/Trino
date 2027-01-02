@@ -317,6 +317,37 @@ fn the_linear_sky_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `cascades` step (ADR 0135): the native profile shows a shadow near
+/// and one far on both T&L paths, under the linear tier too; the console
+/// profiles have one map or none.
+#[test]
+fn the_cascades_step_probes_the_native_profile_only() {
+    use castle64::selftest::{DynamicProbe, cascades, cascades_frame, check_cascades};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let want = if profile == SimProfile::Native {
+            DynamicProbe::Probed
+        } else {
+            DynamicProbe::NoneHere
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(cascades(&mut renderer), Ok(want), "GPU path {gpu}");
+            if profile == SimProfile::Native {
+                for step in castle64::selftest::CASCADES_STEPS {
+                    cascades_frame(&mut renderer, true, step);
+                }
+                let size = renderer.internal_size();
+                let read = |x, y| trino_core::Renderer::read_pixel(&mut renderer, x, y);
+                assert_eq!(check_cascades(size, read), Ok(true), "linear, GPU {gpu}");
+            }
+        }
+    }
+}
+
 /// The `surface maps` step (issue #365, ADR 0121): each cell of its cards
 /// shows what the core works out, on both T&L paths and both tiers, and the
 /// picture is the golden; the console profiles draw no maps.
@@ -347,6 +378,41 @@ fn the_surface_maps_step_probes_the_native_profile_only() {
                 let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
                 trino_golden::Goldens::new(root, "pc")
                     .check("surface_maps", &(w, h, img))
+                    .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+            }
+        }
+    }
+}
+
+/// The `parallax` step (issue #366, ADR 0122): each probe of its cards shows
+/// the cell the core's march says, on both T&L paths, and the picture is the
+/// golden; the console profiles draw no parallax.
+#[test]
+fn the_parallax_step_probes_the_native_profile_only() {
+    use castle64::parallax::{check_parallax, parallax, parallax_frame};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let native = profile == SimProfile::Native;
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(parallax(&mut renderer), Ok(native), "GPU path {gpu}");
+            if native {
+                renderer.set_internal_size(640, 480);
+                parallax_frame(&mut renderer).unwrap();
+                let (w, h) = renderer.internal_size();
+                let img = renderer.read_offscreen();
+                let caps = *trino_core::Renderer::caps(&renderer);
+                let moved = check_parallax(&caps, (w, h), |x, y| {
+                    let i = ((y * w + x) * 4) as usize;
+                    Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                });
+                println!("GPU path {gpu}: {moved:?} probes moved");
+                let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+                trino_golden::Goldens::new(root, "pc")
+                    .check("parallax", &(w, h, img))
                     .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
             }
         }

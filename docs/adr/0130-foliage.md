@@ -134,6 +134,21 @@ goes, and it shrinks to nothing rather than popping. The quality preset's `folia
 (Low 0.4, Medium 0.7, High and Ultra 1) and `lod_bias` scale it. The editor's Scene view
 draws every plant; the Game view thins as the preset does.
 
+The PC and the Web keep each patch's run of a species in an instance buffer of its own
+(`Renderer::draw_plant_runs`), written once and dropped after 240 frames unused. A run's
+plants are in the order they thin away, so a distance is a prefix: one instanced draw of
+`0..n`, and presence, widening and the view matrix are the vertex shader's
+(`shaders_tnl.wgsl`), measured from `FoliageView::eye`. A buffer is keyed by the run's plants
+and by what the draw writes into every instance (light set, shadow receiving, palette): one
+drawn into a render target and on the screen has two, each written once. Where a game gives
+draws lights of their own (`set_light` per character, linear light), draw the garden before
+them: each light state numbered ahead of it makes one more copy. The buffers count in the
+video memory and in the mesh upload budget, of which they take at most half (a mesh has no
+other way to be drawn), and they are written again after the GPU refused an allocation
+(`forget_gpu_meshes`). Sent plant by plant: casting species, a species with a skeleton or
+submeshes, the runs a per-pixel lamp reaches (the others stay kept), stereo, a debug view, a
+painted mask set, a blob drawn under a matrix, and what the upload budget holds back.
+
 **Shadows** are a species option, `shadow: true`, off by default:
 
 | Tier | A casting species |
@@ -175,9 +190,10 @@ entry (`blob = false` for a game that ships the code). The editor's export write
 `environment.wind: Some((direction: (1, 0), strength: 0.25, gust: 0.6))`: where it blows on
 the XZ plane, how far plants lean (0 to 4) and how much it gusts (0 to 1). The size and speed
 of the gusts and the shake of the leaves are `Wind::BREEZE`'s: three numbers say what a level
-designer sees, and twelve bytes hold them. The scene player, the editor's views, `scene shot`
-and exported code (`WIND`) set it with `Renderer::set_wind`; a baked scene is a v29 blob whose
-environment ends with the wind (`BakedScene::wind`). Without `wind` nothing changes by a byte:
+designer sees, and twelve bytes hold them. The scene player, the editor's views and Play here,
+`scene shot` and exported code (`WIND`) set it with `Renderer::set_wind`; a baked scene is a v29
+blob whose environment is v23's with the wind after it (`BakedScene::wind`), and it holds all
+that an earlier version may (the sun's `CASC` chunk of v28 too). Without `wind` nothing changes by a byte:
 no field, no version, no exported constant, no call that draws otherwise. The consoles draw
 their plants still. Which draws move is still the draw's own (`set_sway`; plants say theirs).
 
@@ -255,11 +271,42 @@ alone did not see it (worst step 0.114 without the fade).
   bare corners.
 - Only a surface 2 cm to 1 m above a mesh area counts as cover: a lawn grows through a rug or
   a road laid 1 cm over it unless that is tagged.
-- A casting species (`shadow: true`) out of view is drawn plant by plant up to `far`.
+- A casting species (`shadow: true`) is sent plant by plant, out of view too, up to `far`.
 - A patch is culled whole: a patch partly in view sends all its plants.
 - The paint is a column over x and z: a lawn on a wall is painted by the metre across, not
   up, and a mesh area with two floors shares one map.
 - The PC and Web rows of `scene budget` do not count the plants' triangles.
+
+## The 3 ms budget is not met
+
+**Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms, and it is not met:** 6.98
+and 5.72 ms measured, more than half of it MSAA. On a Renoir iGPU (RADV,
+low-power adapter) the engine's lawn (23 318 plants) costs 6.98 ms seen from an edge (16 885
+drawn) and 5.72 ms from the middle (12 362 drawn), the frame with plants less the frame without:
+
+| Part | Edge ms | Middle ms |
+|---|---|---|
+| CPU: one draw call a patch and species | 0.91 | 0.61 |
+| Vertex work (453 366 / 332 334 triangles) | 1.21 | 0.92 |
+| Raster and shading at one sample | 0.96 | 0.86 |
+| 4x MSAA on top | 3.91 | 3.34 |
+
+Overdraw is low (1.54 and 2.07 shaded fragments per covered pixel with the plants) and the
+plants have no alpha test. `xtask --test foliage_bench` measures it.
+
+What would meet it, or come near, is a choice for the project's owner, as each changes the
+look. High's preset is left as it is.
+
+| Choice | Edge / middle ms |
+|---|---|
+| High without MSAA | 3.04 / 2.33 |
+| Half the plants, to 30 m, with MSAA | 3.31 / 2.85 |
+
+The lever to pull first is the second row: fewer plants, and none past 30 m, which keeps the
+edges smooth. It comes within 0.31 ms from the edge and meets 3 ms from the middle. Plants to
+30 m alone give 5.26 / 5.04 and half the plants alone 4.40 / 3.34, so it takes both. MSAA is
+the largest single part (3.91 of the 6.98 ms) but is a quality preset's choice for the whole
+picture, not the foliage's.
 
 ## Rejected
 

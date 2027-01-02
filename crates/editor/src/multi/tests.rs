@@ -68,6 +68,8 @@ const FULL: [&str; 2] = [
         anim_graph: Some((graph: "anim/a", state: "s", params: {"p": 1.0}, root_motion: false)),
         props: Some((kind: "k", enabled: false, fields: [(key: "n", value: I32(1)),
             (key: "l", value: F32s([1.0, 2.0]))])),
+        decal: Some((material: "materials/a", size: (2.0, 2.0, 2.0), angle: 30.0, fade: 0.1,
+            order: 1, on: ["x"], rect: (0.0, 0.0, 0.5, 0.5))),
         foliage: Some((rules: "foliage/a", area: Box((1.0, 2.0, 3.0)), density: 0.5, seed: Some(4))),
         platforms: (n64: Some((scale: Some((0.5, 0.5, 0.5))))))"#,
     r#"(name: "b", transform: (pos: (0.0, 1.0, 1.0), rot: (1.0, 1.0, 1.0), scale: (2.0, 2.0, 2.0)),
@@ -92,6 +94,8 @@ const FULL: [&str; 2] = [
         anim_graph: Some((graph: "anim/b", params: {"p": 2.0}, root_motion: true)),
         props: Some((kind: "k", enabled: true, fields: [(key: "n", value: I32(2)),
             (key: "l", value: F32s([3.0, 4.0]))])),
+        decal: Some((material: "materials/b", size: (3.0, 3.0, 3.0), angle: 40.0, fade: 0.2,
+            order: 2, on: ["y"], rect: (0.5, 0.5, 1.0, 1.0))),
         foliage: Some((rules: "foliage/b", area: Box((4.0, 5.0, 6.0)), density: 0.7, seed: Some(9))),
         platforms: (n64: Some((scale: Some((0.6, 0.6, 0.6))))))"#,
 ];

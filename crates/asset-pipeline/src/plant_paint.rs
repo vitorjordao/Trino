@@ -154,7 +154,7 @@ impl PlantPaint {
                     "further than {MAX_CELL_AT} cells from the entity"
                 )));
             }
-            for (k, pair) in digits.chunks_exact(2).enumerate() {
+            for (k, pair) in digits.as_chunks::<2>().0.iter().enumerate() {
                 let hex = |c: u8| (c as char).to_digit(16);
                 let (Some(hi), Some(lo)) = (hex(pair[0]), hex(pair[1])) else {
                     return Err(at("`v` holds something that is not a hex digit"));

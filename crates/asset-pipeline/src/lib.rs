@@ -58,6 +58,7 @@ pub mod products;
 pub mod profile;
 pub mod quality;
 pub mod record;
+pub mod relief;
 pub mod resolve;
 pub mod rig;
 pub mod saves;

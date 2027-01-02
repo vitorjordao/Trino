@@ -416,11 +416,7 @@ fn named_scene(project: &Project, item: &DrawItem, path: &str) -> Result<String,
 /// Where the lawn's plants stand now (world), as the PC draws them.
 fn plants(project: &Project, item: &DrawItem) -> Result<Vec<trino_core::Vec3>, String> {
     let assets = project.root.join("assets");
-    let meshes = SourceMeshes::new(
-        &assets,
-        trino_asset_pipeline::Platform::Pc,
-        &project.manifest,
-    );
+    let meshes = SourceMeshes::new(&assets, Target::Pc, project.manifest.clone());
     let relative = project
         .file
         .strip_prefix(&project.root)

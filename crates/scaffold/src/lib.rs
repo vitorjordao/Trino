@@ -539,7 +539,8 @@ const STREET_DIRS: [&str; 6] = [
     "prefabs/old-street",
 ];
 
-/// A manifest's text without the old street's group, models and sprites.
+/// A manifest's text without the old street's group, models, sprites and
+/// `[art]` (the street's pixels per meter, held to its group alone).
 fn without_street(manifest: &str) -> String {
     let mut inside = false;
     manifest
@@ -548,9 +549,14 @@ fn without_street(manifest: &str) -> String {
             if line.starts_with("# ---- ") {
                 inside = line.starts_with("# ---- the old street");
             } else if line.starts_with('[') {
-                inside = ["[groups.old_street]", "[models.street_", "[sprites.street_"]
-                    .iter()
-                    .any(|own| line.starts_with(own));
+                inside = [
+                    "[art]",
+                    "[groups.old_street]",
+                    "[models.street_",
+                    "[sprites.street_",
+                ]
+                .iter()
+                .any(|own| line.starts_with(own));
             }
             !inside
         })

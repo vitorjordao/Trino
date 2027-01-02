@@ -146,6 +146,11 @@ An impostor is drawn under the textures baked into its model, its submeshes' too
 cut out. The hash in its table covers those textures, so an edit of one makes it stale. An impostor
 of a model without any keeps its bytes.
 
+Its settings may also name `material` and `materials` (`--material` on `impostor new`), as a scene's
+entity does: each submesh is drawn with the material's texture, tint, shading, glow and sides, and
+the hash covers what they say. Settings without them keep their hash. Surface maps and layers are
+not baked into an impostor.
+
 ## What was left out
 
 - **A target of triangles** in the manifest: `SimplifyOptions::target_tris` exists for tools. A
@@ -157,7 +162,6 @@ of a model without any keeps its bytes.
   output. Elsewhere the change shares its pipelines with every texture that has holes, and those would
   write a mask in every frame for the sake of a quarter of a second; pipelines of its own would be
   compiled at the first change of level, which is a hitch.
-- **A material's own texture on an impostor**: the texture baked into the model is the one drawn.
 
 ## Measured
 

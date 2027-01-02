@@ -3,7 +3,7 @@
 # (`old_street_mesh.py`), so it is the same town; the plan is its own.
 #
 #   blender -b --factory-startup --python-exit-code 1 -P tools/blender/candle_house.py -- [--blockout] [--write]
-#                                                                  [--drawing front.png side.png out.png]
+#                                                  [--drawing front.png side.png out.png] [--review out.png]
 # Models go to `assets/shared/models/candle_house/`. `--write` writes the prefab, the block of
 # `scenes/old-street.scene.ron` and the manifest's entries (between markers, so the rest of both
 # files stays as it was). `--blockout` builds the grey massing under the same names (stage 4).
@@ -498,6 +498,9 @@ def door():
         p = (w - 0.16 + 0.055 * math.cos(a * math.pi / 3), -0.02, 1.02 + 0.055 * math.sin(a * math.pi / 3))
         q = (w - 0.16 + 0.055 * math.cos((a + 1) * math.pi / 3), -0.02, 1.02 + 0.055 * math.sin((a + 1) * math.pi / 3))
         m.beam(p, q, 0.014, 0.014, up=(0, -1, 0), mat="iron", col=IRON, seg=1, seed=712 + a, rough=0, bevel=0.002)
+    # The ironwork takes the boards' texture, darkened: the door is one draw.
+    m.faces = [(p, "planks", [(q[0] / 2, q[2] / 2) for q in p], [mul(c, 0.7) for c in cols], sm) if mat == "iron" else (p, mat, uv, cols, sm)
+               for p, mat, uv, cols, sm in m.faces]
     return m
 
 
@@ -561,17 +564,19 @@ def room():
     for a in range(3):
         cx, cy = vx + 0.27 * math.cos(a * 2.09 + 0.4), vy + 0.27 * math.sin(a * 2.09 + 0.4)
         m.beam((cx, cy, 0.18), (cx * 0.5 + vx * 0.5, cy * 0.5 + vy * 0.5, 0.50), 0.05, 0.05, up=(1, 0, 0), mat="iron", col=IRON, seg=1, seed=840 + a)
-    # ---- the dipping rack: two posts, three rods of candles drying
-    rx = -0.25
-    for y in (4.05, 5.75):
-        timber(m, (rx, y, 0.0), (rx, y, 1.80), 0.09, 0.09, up=(0, -1, 0), seed=850)
-        box(m, rx - 0.35, rx + 0.35, y - 0.05, y + 0.05, 0.0, 0.08, "timber", OAK, seed=851)
-    for k, dx in enumerate((-0.22, 0.0, 0.22)):
-        timber(m, (rx + dx, 4.0, 1.70), (rx + dx, 5.80, 1.70), 0.035, 0.035, up=(0, 0, 1), seed=852 + k)
-        for i in range(11):
-            candle(m, rx + dx, 4.15 + i * 0.15, 1.69, 0.34 + 0.04 * k + spread(-0.02, 0.02, i, k), 0.022)
-    timber(m, (rx - 0.3, 4.05, 1.72), (rx + 0.3, 4.05, 1.72), 0.05, 0.05, up=(0, 0, 1), seed=856)
-    timber(m, (rx - 0.3, 5.75, 1.72), (rx + 0.3, 5.75, 1.72), 0.05, 0.05, up=(0, 0, 1), seed=857)
+    # ---- the dipping rack: two posts, three rods across the room (face on from the door), candles in pairs
+    ry = 4.9
+    for x in (-1.05, 0.55):
+        timber(m, (x, ry, 0.0), (x, ry, 1.80), 0.09, 0.09, up=(0, -1, 0), seed=850)
+        box(m, x - 0.05, x + 0.05, ry - 0.35, ry + 0.35, 0.0, 0.08, "timber", OAK, seed=851)
+        timber(m, (x, ry - 0.3, 1.72), (x, ry + 0.3, 1.72), 0.05, 0.05, up=(0, 0, 1), seed=856)
+    for k, dy in enumerate((-0.22, 0.0, 0.22)):
+        timber(m, (-1.12, ry + dy, 1.70), (0.62, ry + dy, 1.70), 0.035, 0.035, up=(0, 0, 1), seed=852 + k)
+        for i in range(6):
+            x = -0.90 + i * 0.26 + k * 0.07 + spread(-0.02, 0.02, i, k, 857)
+            long = (0.26, 0.38, 0.31)[k] + spread(-0.04, 0.04, i, k, 858)
+            for side in (-0.027, 0.027):
+                candle(m, x + side, ry + dy, 1.69, long * spread(0.93, 1.0, i, k, side > 0), 0.019, mul(TALLOW, spread(0.9, 1.04, i, k, 859)))
     # ---- shelves of finished candles on the back wall, bunches under the ceiling
     for j, z in enumerate((0.95, 1.38, 1.81)):
         box(m, -2.55, 0.9, IY1 - 0.28, IY1, z - 0.04, z, "planks", (0.66, 0.54, 0.42), seed=860 + j)
@@ -597,6 +602,9 @@ def room():
             box(m, x - 0.04, x + 0.04, y - 0.04, y + 0.04, 0.0, 0.84, "timber", OAK, seed=871)
     for i, (x, y, h) in enumerate(((0.55, 1.4, 0.22), (0.66, 1.52, 0.31), (0.58, 1.63, 0.17), (1.85, 1.5, 0.26), (1.98, 1.42, 0.19))):
         candle(m, x, y, 0.92 + h, h, 0.030, WAX if i % 2 else TALLOW, wick=False)
+    # One wood in the room: beams and rack take the boards' texture, darker, for one draw less.
+    m.faces = [(p, "planks", [(u * 0.5, v * 0.5) for u, v in uv], [mul(c, 0.62) for c in cols], sm) if mat == "timber" else (p, mat, uv, cols, sm)
+               for p, mat, uv, cols, sm in m.faces]
     return m
 
 
@@ -705,7 +713,7 @@ def low():
     for x0_, x1_, y0_, y1_, z0_, z1_, c in ((x0, x1, y0, y1, base, top - 0.21, STONE), (1.62, 2.58, y0 - 0.1, y1 + 0.1, top - 0.21, top, mul(STONE, 0.75))):
         box(m, x0_, x1_, y0_, y1_, z0_, z1_, "stone", c, skip="-z", bevel=0.001, jitter=0.0, seed=900)
     # the door's leaf, swung in against the left, and the step
-    m.face([(-2.06, 0.35, 0.01), (-1.81, 1.36, 0.01), (-1.81, 1.36, 2.03), (-2.06, 0.35, 2.03)], "iron", None, DOORCOL, out=(1, -0.2, 0))
+    m.face([(-2.06, 0.35, 0.01), (-1.68, 1.31, 0.01), (-1.68, 1.31, 2.03), (-2.06, 0.35, 2.03)], "iron", None, mul(DOORCOL, 0.62), out=(1, -0.2, 0))
     box(m, -2.28, -0.82, -0.55, 0.0, -0.9, -0.17, "stone", mul(STONE, 0.85), skip="+y-z", bevel=0.02, jitter=0.0, seed=901)
     # the sign
     on_side(-0.86, -0.32, 1.56, 2.08, -0.40, 1, (0.40, 0.56, 0.48))
@@ -841,16 +849,48 @@ def aged(m):
 
 # ---- write ----
 
+def merged(name, parts):
+    """One model of several: a draw a material for the whole shell (the street's 300 draws)."""
+    m = Mesh(name)
+    for part in parts:
+        for p, mat, uv, cols, sm in part.faces:
+            if mat == "planks":   # the eaves' boards take the timber: one draw less
+                mat, uv = "timber", [(u * 2, v * 2) for u, v in uv]
+            m.faces.append((p, mat, uv, cols, sm))
+    return m
+
+
+def review_views(out):
+    """The review's two Blender pictures of the shell, a full turn each: its black shape
+    (`out`) and its faces' sides (`orient_` + `out`: red seen from outside is a hole)."""
+    town.clear()
+    obj, _ = town.build(merged("candle_shell", [aged(ground()), aged(upper()), aged(roof())]))
+    obj.rotation_euler = (0.0, 0.0, math.pi)
+    ns = {"SCRATCH": os.path.dirname(os.path.abspath(out))}
+    with open(os.path.join(REPO, "tools/blender/qa_render.py"), encoding="utf-8") as f:
+        exec(f.read(), ns)
+    bpy.context.view_layer.update()
+    at = (0.1, 3.4, 3.6)
+    ns["view_mode"]("silhouette")
+    ns["turntable"](os.path.basename(out), at, 13.0, els=(8,))
+    ns["view_mode"](None)
+    ns["orient_mode"](True, obj.name)
+    ns["turntable"]("orient_" + os.path.basename(out), at, 13.0, els=(10, 60, -25))
+
+
 def main():
+    if "--review" in ARGS:
+        review_views(ARGS[ARGS.index("--review") + 1])
+        return
     if "--drawing" in ARGS:
         i = ARGS.index("--drawing")
         over_drawing(ARGS[i + 1], ARGS[i + 2], ARGS[i + 3])
         return
     os.makedirs(OUT, exist_ok=True)
     if "--blockout" in ARGS:
-        meshes = [grey("candle_ground", "ground"), grey("candle_upper", "upper"), grey("candle_roof", "roof")]
+        meshes = [merged("candle_shell", [grey("candle_ground", "ground"), grey("candle_upper", "upper"), grey("candle_roof", "roof")])]
     else:
-        meshes = [aged(ground()), aged(upper()), aged(roof()), door(), aged(room()), aged(low()), aged(room_low())]
+        meshes = [merged("candle_shell", [aged(ground()), aged(upper()), aged(roof())]), door(), aged(room()), aged(low()), aged(room_low())]
     for m in meshes:
         tris, mats = town.export(m, os.path.join(OUT, m.name + ".glb"))
         print(f"CANDLE {m.name} tris={tris} materials={mats}")

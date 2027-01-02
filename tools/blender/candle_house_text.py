@@ -68,6 +68,12 @@ def model(path, lod=False, materials=None):
     return f'model: Some((path: "models/{path}"{extra}))'
 
 
+def far(path, at, other=None):
+    """A thing of the room: past `at` metres (the street) another model, or nothing."""
+    then = f'Some("{other}")' if other else "None"
+    return f'model: Some((path: "models/{path}", lod: [(distance: {at}, path: {then})]))'
+
+
 def box(name, x0, x1, y0, y1, z0, z1):
     return (f'(name: "{name}", collider: Some((shape: Box(size: {v3((x1 - x0, y1 - y0, z1 - z0))}), '
             f'offset: {v3(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))})))')
@@ -78,24 +84,21 @@ def prefab(materials, blockout):
         have = materials.get(name, [])
         return [by.get(m, "") for m in have] if any(m in by for m in have) else None
 
-    shell = [
-        ent("ground", tr(), model("candle_ground", lod=not blockout, materials=swap("candle_ground", stone="materials/old-street/stone-deep")), CAST, STILL),
-        ent("upper", tr(), model("candle_upper", lod=not blockout, materials=swap("candle_upper", plaster="materials/old-street/plaster-cream")), CAST, STILL),
-        ent("roof", tr(), model("candle_roof"), CAST, STILL),
-    ]
-    kids = [ent("shell", tr(), "" if blockout else PC_ONLY, children=shell)]
+    shell = model("candle_shell", lod=not blockout,
+                  materials=swap("candle_shell", stone="materials/old-street/stone-deep", plaster="materials/old-street/plaster-cream"))
+    kids = [ent("shell", tr(), shell, CAST, STILL, "" if blockout else PC_ONLY)]
     if not blockout:
         # The door stands open, swung in against the wall beside it: a shop at work.
-        kids.append(ent("door", tr((-2.07, 0.0, 0.30), (0.0, -76.0, 0.0)), model("candle_door"), CAST, PC_ONLY))
+        kids.append(ent("door", tr((-2.07, 0.0, 0.30), (0.0, -68.0, 0.0)), model("candle_door"), CAST, PC_ONLY))
         kids.append(ent("light", tr(), model("candle_low"), CONSOLE_ONLY, "static: true"))
         kids.append(ent("tallow-barrel", tr((2.75, -0.70, -0.42), (0.0, 35.0, 0.0), 0.86), model("street_barrel", lod=True), CAST, PC_ONLY))
         cx, cy, cz = 0.05, 1.2, 3.6
         inside = [
-            ent("shop", tr(), model("candle_room")),
-            ent("stool", tr((0.55, 0.0, 2.25), (0.0, 25.0, 0.0)), model("street_stool")),
+            ent("shop", tr(), far("candle_room", 8.5, "models/candle_room_low")),
+            ent("stool", tr((0.55, 0.0, 2.25), (0.0, 25.0, 0.0)), far("street_stool", 9.0)),
             ent("barrel-1", tr((-2.25, 0.0, 6.2), (0.0, -40.0, 0.0)), model("street_barrel", lod=True), CAST),
             ent("barrel-2", tr((1.75, 0.0, 6.3), (0.0, 20.0, 0.0), 0.8), model("street_barrel", lod=True), CAST),
-            ent("embers", tr((2.28, 0.13, 4.52)), 'model: Some((path: "models/street_embers", material: Some("materials/old-street/glow")))'),
+            ent("embers", tr((2.28, 0.13, 4.52)), 'model: Some((path: "models/street_embers", material: Some("materials/old-street/glow"), lod: [(distance: 9.0, path: None)]))'),
             '(name: "fire", transform: (pos: (1.85, 0.65, 4.2), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), '
             'light: Some((color: (255, 150, 78), intensity: 1.5, radius: 4.6)))',
             '(name: "candles", transform: (pos: (0.6, 1.55, 1.9), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), '
@@ -107,7 +110,7 @@ def prefab(materials, blockout):
             ent("light-room", tr(back), CONSOLE_ONLY, children=[ent("room-light", tr(), model("candle_room_low"), CONSOLE_ONLY)]),
         ]
         kids.append(ent("room", tr((cx, cy, cz)),
-                        'vis: Some(Cell(size: (6.3, 2.42, 7.25), groups: ["old_street_room"], environment: Some((exposure: 0.25))))',
+                        'vis: Some(Cell(size: (6.3, 2.42, 7.32), groups: ["old_street_room"], environment: Some((exposure: 0.25))))',
                         children=room))
         kids.append(ent("doorway", tr((-1.55, 1.02, 0.17)), 'vis: Some(Portal(size: (1.06, 2.05, 0.45), a: "room", b: "street", open: true))'))
     if not blockout:
@@ -144,9 +147,9 @@ def look(eye, target, fov):
 
 
 CAMERAS = {
-    "candle-door": ((-2.0, 1.85, 1.3), (3.1, 2.35, -0.7), 62.0),
+    "candle-door": ((-2.0, 1.85, -0.4), (3.1, 2.35, -0.7), 62.0),
     "candle-corner": ((2.35, 1.55, AT_Z - 4.15), (3.6, 1.35, AT_Z - 2.6), 62.0),
-    "candle-inside": ((4.0, 2.15, 0.85), (6.9, 1.25, -2.6), 72.0),
+    "candle-inside": ((3.8, 2.15, -0.05), (6.9, 1.2, -2.4), 74.0),
     "candle-plan": ((5.0, 45.0, 0.0), (5.01, 0.0, 0.0), 30.0),
 }
 
@@ -154,7 +157,10 @@ CAMERAS = {
 def block(blockout):
     kids = [ent("house", tr((FRONT_X, FLOOR, AT_Z), (0.0, 90.0, 0.0)), 'prefab: Some((path: "prefabs/old-street/candle-house"))')]
     end = AT_Z - 3.13
-    kids.append(ent("wall-end", f"transform: (pos: {v3((3.1, -0.27, (-6.04 + end) / 2))}, rot: (0.0, 90.0, 0.0), scale: {v3(((end + 6.04) / 3.0, 1.0, 1.0))})",
+    # The piece bends in by half the wall's thickness, to meet the house flush with its front.
+    run, bend = end + 6.04, 0.28
+    yaw = round(90.0 + math.degrees(math.atan2(bend, run)), 2)
+    kids.append(ent("wall-end", f"transform: (pos: {v3((3.1 + bend / 2, -0.27, (-6.04 + end) / 2))}, rot: (0.0, {yaw}, 0.0), scale: {v3((round(math.hypot(run, bend) / 3.0, 4), 1.0, 1.0))})",
                     model("street_garden_wall", lod=True), CAST, STILL, PC_ONLY))
     # The grass that grows where a wall meets the street.
     for i, (x, z, turn, s) in enumerate(((2.96, -4.05, 40.0, 0.62), (2.99, -3.25, 130.0, 0.44), (3.0, 1.25, 75.0, 0.5), (2.98, 1.95, 15.0, 0.6))):
@@ -220,6 +226,7 @@ def manifest(materials, blockout=False):
     out = [BEGIN]
     for name, mats in materials.items():
         console = name in ("candle_low", "candle_room_low")
+        every = name == "candle_room_low"     # the room from the street is the consoles' room
         textured = [m for m in mats if m != "plain"]
         out.append(f"\n[models.{name}]")
         out.append(f'file = "models/candle_house/{name}.glb"')
@@ -229,9 +236,9 @@ def manifest(materials, blockout=False):
             out.append("textures = { " + ", ".join(f'{m} = "sprites/street_{m}"' for m in textured) + " }")
             if not console:
                 out.append("maps = { " + ", ".join(f"{m} = {maps[m]}" for m in textured) + " }")
-        if name in ("candle_ground", "candle_upper"):
+        if name == "candle_shell":
             out.append("lods = { error = [0.012] }")
-        if not blockout:     # the grey massing is drawn by every target
+        if not blockout and not every:     # the grey massing is drawn by every target
             out.append(f'platforms = {["n64", "3ds"] if console else ["pc", "web"]}'.replace("'", '"'))
         out.append(f'groups = ["{"old_street_room" if "room" in name else "old_street"}"]')
         out.append('topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }')
@@ -279,7 +286,7 @@ def read_materials(root):
     import struct
     out = {}
     folder = os.path.join(root, "assets/shared/models/candle_house")
-    order = ["candle_ground", "candle_upper", "candle_roof", "candle_door", "candle_room", "candle_low", "candle_room_low"]
+    order = ["candle_shell", "candle_door", "candle_room", "candle_low", "candle_room_low"]
     for name in order:
         path = os.path.join(folder, name + ".glb")
         if not os.path.exists(path):

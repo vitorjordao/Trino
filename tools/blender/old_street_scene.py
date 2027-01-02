@@ -161,6 +161,9 @@ PLASTER_MAPS = 'maps: (normal: "sprites/street_plaster_n", orm: "sprites/street_
 def house(h):
     """A house from its table: the kit's parts for the PC and the Web, a light copy for the consoles."""
     swap = {} if h["plaster"] == "lime" else {"plaster": f"materials/old-street/plaster-{h['plaster']}"}
+    # House A's stone has depth (issue #366): it is the wall a walker comes close to.
+    if h["name"] == "house-a":
+        swap["stone"] = "materials/old-street/stone-deep"
     name, kit = numbered(), []
     for kind, x, y, z, deg in plan.parts_of(h):
         kit.append(part(name(kind), kind, x, y, z, deg, swap=swap))
@@ -375,8 +378,8 @@ def scene():
     az, el = (math.radians(v) for v in plan.SUN)
     ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
     worlds = []
-    for m, fields in (("street_ground", ""), ("street_cobbles", ""), ("street_far", "")):
-        worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"))', NO_CONSOLE))
+    for m, fields in (("street_ground", ""), ("street_cobbles", ', material: Some("materials/old-street/cobbles")'), ("street_far", "")):
+        worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"{fields}))', NO_CONSOLE))
     # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
     worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))

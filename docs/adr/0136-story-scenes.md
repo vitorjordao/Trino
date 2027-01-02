@@ -132,14 +132,27 @@ the loaders before and after alternated in one `trun --bench` call, two runs of 
 | first frame that draws the street, after the recap | 83–109 ms | 105–117 ms |
 | a steady frame of the street | 52–58 ms | 52–58 ms |
 
-The load itself is covered. What is left is the renderer's own first frame of the scene
-(the meshes and textures are up by then: the load does that). A host hides it by drawing
-the level once under the last panel, which the measurement now does; timed in a later call
-on the same machine, that frame is 74–86 ms and the cut to the street 18–21 ms against a
-steady 20–32 ms. Either way one frame is long; drawn under the recap it is a still panel
-that waits. What that first frame spends its time on was not broken down. Without a recap
-the longest frame while loading went from 126–155 ms to 96–105 ms. No asset alone took
-more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
+The load itself is covered. The table's first frame of the street built pipelines: the boot's
+plain `EVERYTHING` warm-up leaves the linear tier and the post stack's 32 bits to it. With the
+level's own request at the load's start (`ScenePlayer::precompile_request`, the recap held
+until it is done), that frame builds none (`pipes=0`; 24 without the request, which the test's
+assert catches). Measured in a later `trun --bench` call, two runs:
+
+| under the recap | first 3D frame of the street | a steady frame |
+|---|---|---|
+| CPU | 20–24 ms | 6–8 ms |
+| of it `end_frame`'s uploads and submits | 14–18 ms | 1.3–1.9 ms |
+| wait for the GPU | 17–21 ms | 13–19 ms |
+| static shadow casters sent | 13 MB | none |
+| frame time | 37–46 ms | about 20–27 ms |
+
+Every frame under the recap stays at 12–16 ms. The one long frame left is the cut to the
+street, and it is over 16.6 ms: the scene's steady frame already is on this integrated GPU,
+and the first one also sends 13 MB of static shadow casters and makes the driver's first
+submit of the level. Drawing the level once under the last panel moves that cost (54–64 ms)
+under a still picture, and the cut to the street is 36–38 ms. Without a recap the longest frame
+while loading went from 126–155 ms to 96–105 ms (the loader's measurement). No asset alone
+took more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
 pump is 8.5 ms (`group_stream.rs`).
 
 **The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded

@@ -142,8 +142,9 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **Story scene follow-ups (#380, ADR 0136)** (S–M each).
-  - The first frame that draws the old street (#361) is about 55 ms longer than the ones
-    after it on the PC, load or no load; find what the renderer builds on first use there
+  - The first 3D frame of the old street (#361) is still 37–46 ms on the PC (about 20–27
+    after it): 13 MB of static shadow casters are sent then, and the level's first submit is
+    14–18 ms of CPU. Send the casters during the load, then split what is left
     (`scene_player.rs::the_recap_covers_the_old_street_load`).
   - The Web without block compression uploads one of the street's textures in a 53 ms
     pump; the consoles' recap is measured with a stand-in level group only.

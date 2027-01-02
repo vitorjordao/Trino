@@ -1451,14 +1451,43 @@ mod tests {
         /// (or nothing) let the scene show.
         ready: usize,
         drawn: usize,
-        /// The first 3D frame of the run: its CPU side, the wait for the GPU,
-        /// and what the renderer says of it.
-        first_cpu: std::time::Duration,
-        first_gpu: std::time::Duration,
-        first: trino_platform_pc::renderer::PcFrameTimes,
+        /// The run's first 3D frame, and its last: a steady one.
+        first: Option<Cost>,
+        last: Cost,
     }
 
-    /// One frame of the level, and what the run's first one cost.
+    /// A 3D frame: its CPU side, the wait for the GPU, and what the renderer
+    /// says of it.
+    #[derive(Clone, Copy, Default)]
+    struct Cost {
+        cpu: std::time::Duration,
+        gpu: std::time::Duration,
+        times: trino_platform_pc::renderer::PcFrameTimes,
+    }
+
+    impl std::fmt::Display for Cost {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let t = self.times;
+            write!(
+                f,
+                "CPU {:.1} ms, GPU wait {:.1} ms; pipes={} tnl={} batch={} submit={} us, \
+                 mesh uploads {} ({} KB, {} us), shadow maps {}, casters {} KB",
+                self.cpu.as_secs_f64() * 1e3,
+                self.gpu.as_secs_f64() * 1e3,
+                t.pipelines,
+                t.tnl_us,
+                t.batch_us,
+                t.submit_us,
+                t.mesh_uploads,
+                t.mesh_upload_bytes / 1024,
+                t.mesh_upload_us,
+                t.shadow_maps,
+                t.caster_bytes / 1024,
+            )
+        }
+    }
+
+    /// One frame of the level, and what it cost.
     fn level_frame(p: &mut ScenePlayer, r: &mut PcRenderer, out: &mut Street) {
         let from = std::time::Instant::now();
         p.update(&InputState::default(), DT);
@@ -1466,13 +1495,15 @@ mod tests {
             r.upload_mesh(id, tmdl);
         }
         p.render(r);
-        if out.first_cpu.is_zero() {
-            out.first_cpu = from.elapsed();
-            let from = std::time::Instant::now();
-            r.wait_gpu();
-            out.first_gpu = from.elapsed();
-            out.first = r.frame_times();
-        }
+        let cpu = from.elapsed();
+        let from = std::time::Instant::now();
+        r.wait_gpu();
+        out.last = Cost {
+            cpu,
+            gpu: from.elapsed(),
+            times: r.frame_times(),
+        };
+        out.first.get_or_insert(out.last);
     }
 
     /// `drawn_under`: the level is drawn once under the recap's last panel.
@@ -1519,9 +1550,8 @@ mod tests {
             frames: Vec::new(),
             ready: 0,
             drawn: 0,
-            first_cpu: std::time::Duration::ZERO,
-            first_gpu: std::time::Duration::ZERO,
-            first: Default::default(),
+            first: None,
+            last: Cost::default(),
         };
         let mut after = 0;
         let mut warmed = !drawn_under;
@@ -1585,29 +1615,16 @@ mod tests {
         let runs = [(false, false), (true, false), (true, true)];
         for (recap, drawn_under) in runs.into_iter().chain(runs) {
             let s = old_street(recap, drawn_under, &baked).expect("a GPU");
+            let first = s.first.expect("a 3D frame");
             if recap {
                 // The request covers the level: nothing is left to its frame.
                 assert_eq!(
-                    s.first.pipelines, 0,
+                    first.times.pipelines, 0,
                     "pipelines built in the first 3D frame"
                 );
             }
-            let t = s.first;
-            println!(
-                "first 3D frame: CPU {:.1} ms, GPU wait {:.1} ms; pipes={} tnl={} batch={} \
-                 submit={} us, mesh uploads {} ({} KB, {} us), shadow maps {}, casters {} KB",
-                s.first_cpu.as_secs_f64() * 1e3,
-                s.first_gpu.as_secs_f64() * 1e3,
-                t.pipelines,
-                t.tnl_us,
-                t.batch_us,
-                t.submit_us,
-                t.mesh_uploads,
-                t.mesh_upload_bytes / 1024,
-                t.mesh_upload_us,
-                t.shadow_maps,
-                t.caster_bytes / 1024,
-            );
+            println!("first 3D frame: {first}");
+            println!("a steady frame: {}", s.last);
             println!(
                 "old_street {}: ready after {} frames, longest of them {:.1} ms; longest \
                  from there to the scene {:.1} ms; first frame drawing it {:.1} ms (frame {}), \

@@ -1184,6 +1184,13 @@ impl N64Renderer {
         true
     }
 
+    /// How many draws the memo has answered by moving a remembered command
+    /// (a pan, or the draw itself moved), since boot: what the self-test
+    /// checks a pan does.
+    pub fn memo_moves(&self) -> u32 {
+        MEMO_MOVES.load(Ordering::Relaxed)
+    }
+
     /// See [`N64Renderer::set_rsp_stream`].
     pub fn rsp_stream(&self) -> bool {
         self.rsp_stream
@@ -1596,6 +1603,19 @@ pub fn take_drain_us() -> u32 {
     d
 }
 
+/// Remembered commands moved to where their draw now is, since boot
+/// ([`N64Renderer::memo_moves`]). A static for the reason [`DRAIN_US`] is one.
+static MEMO_MOVES: AtomicU32 = AtomicU32::new(0);
+
+#[inline]
+fn count_memo_move() {
+    // Load and store: one thread, and no read-modify-write on the VR4300.
+    MEMO_MOVES.store(
+        MEMO_MOVES.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
+}
+
 /// Gouraud triangle (vertex colors only).
 /// A memoized draw whose sphere left the band: are its vertices still
 /// inside ([`rsp_hull_inside`])? Out of line: it's off the hot path.
@@ -1631,10 +1651,11 @@ fn hull_inside(
     ctx: &TnlContext,
     meshes: &BTreeMap<u32, (Vec<u8>, MeshLayout)>,
     model: ModelId,
+    submesh: u8,
     matrix: &Mat34,
 ) -> bool {
     meshes.get(&model.0).is_some_and(|(tmdl, layout)| {
-        let mesh = Mesh::from_layout(tmdl, layout);
+        let mesh = Mesh::from_layout(tmdl, layout).with_submesh(submesh);
         rsp_hull_inside(ctx, &mesh, &ctx.projection().0.mul(matrix))
     })
 }
@@ -2325,16 +2346,26 @@ impl Renderer for N64Renderer {
                 // Moved (a pan, or the draw itself): still inside the band
                 // where it is now (its sphere, or else its vertices: a
                 // ground tile whose sphere crosses the band)? Else the draw
-                // takes the full path (maybe the CPU's). A colored command
-                // (fog, a colored light) is reused only unmoved: its fog
-                // row follows the view, and a move may take it into the fog
-                // band where its edges need splits.
-                let colored = w[0] & (rsp::COLORED | rsp::TEXTURED) != 0;
+                // takes the full path (maybe the CPU's). An untextured
+                // colored command (fog, a colored light) is reused only
+                // unmoved: under fog a move may take it into the fog band,
+                // where its edges need splits. A textured one passed the
+                // short-edge test (`RspReject::Textured`), which a move
+                // under the same rotation cannot change, so no fog splits
+                // it either; its color and texture words don't follow the
+                // translation.
+                let colored = w[0] & rsp::COLORED != 0;
                 if !lit
                     && (still
                         || (!colored
                             && (rsp_band(&self.tnl_ctx, pan.center(mt), pan.r2)
-                                || hull_inside(&self.tnl_ctx, &self.meshes, model, matrix))))
+                                || hull_inside(
+                                    &self.tnl_ctx,
+                                    &self.meshes,
+                                    model,
+                                    params.submesh,
+                                    matrix,
+                                ))))
                 {
                     let t0 = if self.profile.is_some() { now_us() } else { 0 };
                     if !still {
@@ -2344,6 +2375,7 @@ impl Renderer for N64Renderer {
                         w[..rsp::DRAW_WORDS].copy_from_slice(&c);
                         w[rsp::DRAW_WORDS..rsp::DRAW_WORDS + 3].copy_from_slice(&sb);
                         w[MEMO_T..MEMO_T + 3].copy_from_slice(&t);
+                        count_memo_move();
                         prof::bump(prof::Counter::MemoMoved);
                     }
                     // Straight from the memo into the queue (no copies on

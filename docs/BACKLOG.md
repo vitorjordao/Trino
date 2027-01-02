@@ -284,18 +284,26 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
-- **The old street on the N64, the last 4 ms** (M, #361). The walk takes 53.7 ms a frame in ares (65.1
-  at p95) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
+- **The old street on the N64, the last 3 ms** (M, #361). The walk takes 53.0 ms a frame in ares (66.6
+  at p95, mean over 4 code layouts) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
   - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
     (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
-  - The 23 RSP draws a frame are rebuilt every frame of a moving camera: the memo reuses a textured
-    command only unmoved. Moving it as it moves a plain one needs the fog row and the W scale redone;
-    the edge-depth test does not change under a move. Estimated 3 to 4 ms, not measured.
-  - The simulation: 4.5 ms mean, the update's p95 11 (the controller against the street's mesh).
+  - A turned camera rebuilds every RSP draw (493 of the walk's 835 measured frames): the memo's
+    generation changes with the view's rotation. A textured draw that only moved is moved from the
+    memo since 2027-01-02 (ADR 0018 §7). Patching a turned one needs its matrix made again and the
+    short-edge test run again; the ceiling is the ~4.4 ms a frame of textured rebuilds left, less
+    the patch's own cost, not measured.
+  - The simulation: 4.5 ms mean (the whole update 5.6, p95 11.8). In a sampled build, two thirds of
+    the update are the controller's queries on the ground's collision mesh
+    (`MeshInstance::support`/`blocks`), and 28% of the whole update only decodes the `TCOL` blob
+    (`rd_u32` byte by byte, `MeshCollider::node`, `vertex`), with `memcpy` another 8%. Engine work
+    (`trino_core::physics::mesh`): read a word from a 4-byte slice (`lwl`/`lwr` on MIPS) and keep
+    it inlined in the `optimize(size)` readers, or keep the triangles near the body decoded.
   - The walk works out its camera twice a frame (streaming, then drawing): 0.35 ms.
   - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
 - **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
-  (`GpuReject::TexturedMesh`): 27.5 ms mean, 33.9 p95 in Azahar, against a 33.3 ms frame.
+  (`GpuReject::TexturedMesh`): 17.8 ms of CPU mean, 22.8 p95 in Azahar since the N64 work's content
+  changes (27.2 ms presented, 33.5 p95, 16 of 835 frames past two screen refreshes).
 - **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
   356 at p95, against 300, and 17.3 ms at p95 against 16.6 at Medium. Merging static pieces (#378) is
   the lever.

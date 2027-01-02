@@ -210,10 +210,10 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met |
 | WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
-| 3DS frame | 33 ms | not measured | open: no host, no emulator here | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
+| 3DS frame | 33 ms | not measured | open: no host, no emulator here | the walk in Azahar: frames 27.2 ms mean, 33.5 p95 (CPU 17.8 and 22.8): met but for the p95 presented frame (below) |
 | 3DS draws | 60 | 47 | met | 45, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | the walk in ares: 53.7 ms mean, 65.1 p95: **missed** by 3.7 ms (below) |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | the walk in ares: 53.0 ms mean, 66.6 p95: **missed** by 3.0 ms (below) |
 | N64 draws | 60 | 47 | met | 45, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged |
 
@@ -227,17 +227,16 @@ on a 1920×1080 canvas.
 
 | Target | Budget | Frame, mean | p95 | |
 |---|---|---|---|---|
-| N64 with the Pak (ares), frames 61 on | 50 ms | 53.7 ms | 65.1 ms | **missed** by 3.7 ms |
-| N64 without | — | 53.9 ms | 65.3 ms | |
-| 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 27.5 ms | 33.9 ms | **missed** at p95 |
-| 3DS, the presented frame | 33 ms | 34.7 ms | 50.1 ms | **missed** |
+| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.0 ms | 66.6 ms | **missed** by 3.0 ms |
+| 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 17.8 ms | 22.8 ms | met |
+| 3DS, the presented frame | 33 ms | 27.2 ms | 33.5 ms | mean met; p95 is two screen refreshes (33.4 ms) |
 | WebGL2, Medium | 16.6 ms | 12.8 ms | 17.3 ms | mean met, **p95 missed** by 0.7 ms |
 | WebGL2, High | 16.6 ms | 12.8 ms | 16.5 ms | |
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
-- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.7, the same recording and hash
-  (frames 61 on, with the Pak; the Pak makes no difference):
+- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.0, the same recording and hash
+  (frames 61 on, with the Pak; on the earlier tree the Pak made no difference, 53.7 against 53.9):
 
   | Step | Mean | p95 |
   |---|---|---|
@@ -248,6 +247,8 @@ on a 1920×1080 canvas.
   | the far land a flat band on the N64, the house sides no camera sees left out, one ground column less | 54.2 | 65.8 |
   | the RSP's draws ordered by texture (engine): 21.6 to 10.7 uploads a frame | 53.2 | 65.0 |
   | as committed (another code layout: under 1 ms is not a difference) | 53.7 | 65.1 |
+  | the same walk and pictures on the merged tree of 2027-01-02, mean over 4 code layouts (54.6 to 56.6) | 55.4 | 67.6 |
+  | textured draws moved from the memo (engine, ADR 0018 §7), mean over the same 4 layouts (52.1 to 54.1) | 53.0 | 66.6 |
 
   What the CPU drew at 1/4, before and after the content changes (means a frame from frame 61, an
   instrumented build, so the times run high):
@@ -265,25 +266,30 @@ on a 1920×1080 canvas.
   the submitting. Now the most expensive are house A's four materials across the clip band (2.3 draws, 3.9 ms) and the street's
   stretches near the camera (`street_low_1` and `_2`, about 5.5 ms).
 
-  Where the 53.7 ms go (a timed build, 57 ms a frame): the simulation 4.5 (p95 of the whole update 11), the
+  Where the frame went before the memo change (a timed build of 53.7 ms, 57 ms a frame): the simulation 4.5 (p95 of the whole update 11), the
   streaming and the camera 0.9, the wait for a buffer and the far band 3.5, the street's 49 nodes 36.5, the
   body 1.4, the flush and present 11 (sorting 0.8, submitting 7, the frame's end 1.4). The RSP draws 23
-  commands a frame and rebuilds nearly all: a textured command is reused from the memo only if it did not
-  move.
+  commands a frame and rebuilt nearly all of them. A textured command whose draw only moved is now moved
+  from the memo (5.7 of 15.9 textured rebuilds a frame, the pictures byte-identical); the camera turns on
+  59% of the frames, and then every command is built again.
+
+  The simulation is the controller against the street's collision mesh: two thirds of the update's samples
+  are its queries, and decoding the mesh blob is 28% of the update (BACKLOG).
 
   ![the walk on the N64, frames 120, 300, 500, 700 and 880: before the content changes (top) and after](media/old-street/n64_walk.jpg)
 
   The top row is the walk at 1/4 before the content changes, the bottom one after them (ares frames; at
   most 1.9% of the pixels differ past 16/255). Cutting the meshes in tiles does not help: 3 m edges in 9 m
-  tiles made 196 draws and 188 ms at 1/4. A camera snapped to a grid left the memo as it was. Not done:
+  tiles made 196 draws and 188 ms at 1/4. A camera snapped to a grid left the memo as it was (textured commands were then not moved). Not done:
   BACKLOG. There is no N64 golden frame of the walk; CI replays its hashes.
 - **The base N64** draws the walk as fast. At its peak 1.0 MB of the 2.72 MB heap is free (boot assets 475 KB,
   the stack 44 KB of 64). The content, the band and the two engine changes add about 1 KB of image.
 - **3DS.** All 47 draws a frame (at most 49) go through the CPU T&L (`textured mesh`, and the skinned
-  robot), 3,100 triangles a frame; the GPU takes 1.4 ms. The frame waits for the screen, so a CPU frame past
-  33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes. The 3DS
-  figures were taken before the N64 work's content changes, which its light models share (the far land's 32
-  triangles, the white material, the house sides left out, one ground column less).
+  robot), 1,750 triangles a frame; the GPU takes 1.0 ms. The frame waits for the screen, so a CPU frame
+  past 33 ms shows 50 ms later: 16 of the 835 measured frames. The N64 work's content changes, which its
+  light models share (the far land's 32 triangles, the white material, the house sides left out, one
+  ground column less), took it from 3,100 CPU triangles, 27.5 ms of CPU mean (33.9 p95) and a presented
+  frame of 34.7 (50.1). The next lever is the PICA200 path for textured meshes.
 - **Web.** The frame callback takes 12.2 ms of the 12.8 on WebGL2, part of it waiting on the GPU (8.7 ms
   when each frame starts with an idle GPU). Waiting for the GPU after every frame (CPU, then GPU, with no
   overlap) a WebGL2 Medium frame is 25.8 ms mean, 34.4 p95: the worst case, not what a player sees.

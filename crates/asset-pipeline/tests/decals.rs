@@ -8,7 +8,7 @@ use std::sync::Arc;
 use trino_asset_pipeline::model::{MeshData, ModelOptions, bake_model};
 use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::products::{
-    self, Edit, GenModel, Kind, Products, Request, SourceMeshes, Stages, World,
+    self, Edit, GenModel, Kind, MeshSource, Products, Request, SourceMeshes, Stages, World,
 };
 use trino_asset_pipeline::scene_check::Checker;
 use trino_asset_pipeline::{Manifest, Platform};
@@ -1391,4 +1391,62 @@ fn the_mark_generator_pins_its_pillow() {
     let script = include_str!("../../../tools/decal_marks.py");
     assert!(script.contains("\nPILLOW = \"12.3.0\"\n"));
     assert!(script.contains("if PIL.__version__ != PILLOW:"));
+}
+
+/// A burn's copy, and a paint over it, keep the march's share of a receiver
+/// with `relief_edges` (`RLFW`, issue #368): without it the copy marches
+/// whole over its strip.
+#[test]
+fn a_burned_copy_of_a_relieved_wall_keeps_its_march_shares() {
+    let dir = project();
+    let root = dir.path();
+    write(
+        root,
+        "assets/materials/stone.material.ron",
+        "(version: 1, maps: (height: \"sprites/stone_h\", relief_mm: 40))",
+    );
+    let file = std::fs::File::create(root.join("assets/shared/stone_h.png")).unwrap();
+    let mut png = png::Encoder::new(file, 4, 4);
+    png.set_color(png::ColorType::Grayscale);
+    png.set_depth(png::BitDepth::Eight);
+    let mut png = png.write_header().unwrap();
+    png.write_image_data(&[0; 16]).unwrap();
+    png.finish().unwrap();
+    let manifest = root.join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace(
+        "file = \"wall.prim.ron\"\n",
+        "file = \"wall.prim.ron\"\n\
+         relief_edges = { material = \"materials/stone\", width = 0.2, divisions = 2 }\n",
+    );
+    let text = format!("{text}[sprites.stone_h]\nfile = \"stone_h.png\"\nkind = \"height\"\n");
+    std::fs::write(&manifest, text).unwrap();
+    // Over the foot of the wall, where its strip has vertices.
+    let mark = "(name: \"mark\", static: true, transform: (pos: (2.0, 0.1, 0.0), rot: (0.0, 0.0, 0.0), \
+                scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/red\", \
+                size: (2.0, 0.5, 0.4))), platforms: (web: Some((decal: Some(Burn))))),";
+    let m = made_for(root, &format!("{ROOM}{mark}"), Target::Web);
+    assert_eq!(said(&m), [""; 0]);
+    let shares = |tmdl: &[u8], what: &str| {
+        let mesh = trino_core::Mesh::from_tmdl(tmdl).unwrap();
+        assert!(mesh.has_march_weights(), "{what} has no march shares");
+        (0..mesh.vertex_count)
+            .map(|i| mesh.march_weight(i))
+            .collect::<Vec<_>>()
+    };
+    let source = shares(&m.meshes.tmdl("models/wall").unwrap(), "the source");
+    assert!(source.iter().any(|&w| w < 255));
+    let copies: Vec<_> = m
+        .out
+        .models
+        .iter()
+        .filter(|m| m.kind == Kind::Paint)
+        .collect();
+    let [copy] = copies.as_slice() else {
+        panic!("{} burned copies", copies.len());
+    };
+    assert_eq!(shares(&copy.tmdl, "the burned copy"), source);
+    // The painted masks write colors into such a copy.
+    let colors = MeshData::from_tmdl(&copy.tmdl).unwrap().colors;
+    let painted = trino_asset_pipeline::paint::recolored(&copy.tmdl, &colors).unwrap();
+    assert_eq!(shares(&painted, "the painted copy"), source);
 }

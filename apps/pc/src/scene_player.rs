@@ -1798,4 +1798,147 @@ mod tests {
             );
         }
     }
+
+    /// Issue #380 over a group a running level loads: the street stands, then
+    /// what only house A's room draws (`old_street_room`) is loaded, under the
+    /// recap or not, and the camera cuts inside.
+    fn old_street_room(recap: bool, baked: &Path) -> Option<()> {
+        use trino_core::Platform as _;
+        use trino_core::story::{StoryBlob, StoryButtons, StoryEnv, StoryPlayer};
+        use trino_core::{AccessSettings, GroupId, LangId, LoadState};
+        use trino_platform_pc::{PcAudio, PcPlatform};
+
+        struct NoText;
+        impl trino_core::ui::UiStrings for NoText {
+            fn get(&self, _: &str) -> Option<&str> {
+                None
+            }
+        }
+
+        let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).ok()?;
+        let mut audio = PcAudio::new_offline(48_000);
+        let mut platform = PcPlatform::new(&Caps::PC);
+        trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
+        r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+        let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
+        let mut p =
+            ScenePlayer::load_in(&repo(), repo().join("scenes/old-street.scene.ron")).unwrap();
+        p.platform = Target::Pc;
+        r.precompile(&p.precompile_request().blocking());
+        let mut blob = StoryBlob::new("lamplighter");
+        let mut player = StoryPlayer::new();
+        let street = GroupId::from_name("old_street");
+        let room = GroupId::from_name("old_street_room");
+        let mut out = Street {
+            frames: Vec::new(),
+            ready: 0,
+            drawn: 0,
+            first: None,
+            last: Cost::default(),
+        };
+        // The street, from its camera, until it stands and is steady.
+        p.through = Some(0);
+        let mut after = 0;
+        for n in 0.. {
+            assert!(n < 3600, "the street never loaded");
+            p.stream_groups(&mut platform);
+            groups.pump(&mut r, &mut audio, &mut platform);
+            level_frame(&mut p, &mut r, &mut out);
+            if platform.group_state(street) == LoadState::Ready {
+                after += 1;
+                if after == 60 {
+                    break;
+                }
+            }
+        }
+        let street_steady = out.last;
+        assert_ne!(
+            platform.group_state(room),
+            LoadState::Ready,
+            "the room is loaded before it is asked"
+        );
+        platform.load_group(room);
+        if recap {
+            player.start(Some(room));
+        }
+        let (mut frames, mut ready, mut cut, mut first) = (Vec::new(), 0, None, None);
+        let mut after = 0;
+        while after < 60 {
+            let from = std::time::Instant::now();
+            p.stream_groups(&mut platform);
+            groups.pump(&mut r, &mut audio, &mut platform);
+            let loaded = platform.group_state(room) == LoadState::Ready;
+            if recap && !player.is_done() {
+                let story = blob.get(&platform).expect("the demo story");
+                let env = StoryEnv::new(&NoText, LangId::new("en-US"), AccessSettings::default());
+                player.update(
+                    story,
+                    &mut platform,
+                    &mut audio,
+                    StoryButtons::default(),
+                    &env,
+                    DT,
+                );
+                r.begin_frame(Color::BLACK);
+                player.draw(&mut r, story, &env);
+                r.end_frame();
+                r.wait_gpu();
+            } else {
+                // Inside, once the room is there.
+                p.through = Some(if loaded { 4 } else { 0 });
+                level_frame(&mut p, &mut r, &mut out);
+                if loaded {
+                    if after == 0 {
+                        cut = Some(frames.len());
+                        first = Some(out.last);
+                    }
+                    after += 1;
+                }
+            }
+            frames.push(from.elapsed());
+            if ready == 0 && loaded {
+                ready = frames.len();
+            }
+            assert!(frames.len() < 3600, "the room never showed");
+        }
+        let (cut, first) = (cut?, first?);
+        let ms = |d: &std::time::Duration| d.as_secs_f64() * 1e3;
+        let over: Vec<String> = frames[..=cut]
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| ms(d) > 16.7)
+            .map(|(i, d)| format!("{i}:{:.0}", ms(d)))
+            .collect();
+        println!("street steady: {street_steady}");
+        println!("first frame inside: {first}");
+        println!("inside steady: {}", out.last);
+        println!(
+            "old_street_room {}: ready after {ready} frames; cut at frame {cut}, {:.1} ms; \
+             {} frames over 16.7 ms up to the cut (frame:ms): {}",
+            if recap { "under the recap" } else { "alone" },
+            ms(&frames[cut]),
+            over.len(),
+            over.join(" "),
+        );
+        Some(())
+    }
+
+    /// `cargo test --release -p trino-app-pc recap -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "bakes the engine's whole asset set, and times frames"]
+    fn the_recap_covers_the_old_street_room_load() {
+        // (The same bake as the test above.)
+        let baked = repo().join("target/test-projects/recap-old-street");
+        if std::env::var_os("TRINO_RECAP_BAKED").is_none() {
+            trino_asset_pipeline::bake_if_stale(
+                &repo().join("assets"),
+                trino_asset_pipeline::Platform::Pc,
+                &baked,
+            )
+            .unwrap();
+        }
+        for recap in [false, true, true, false] {
+            old_street_room(recap, &baked).expect("a GPU");
+        }
+    }
 }

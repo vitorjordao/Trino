@@ -540,7 +540,7 @@ impl SurfUniform {
                 Some(_) => marchable(layers),
                 None => there(m.height),
             };
-            p.depth_mm > 0 && level != SurfaceSetting::Off && heights
+            p.depth_mm > 0 && level != SurfaceSetting::Off && heights && !bench_flat()
         });
         // One relief at a time: the layers' blended height stands for the
         // whole surface, and a normal map holds its height's slopes already.
@@ -577,7 +577,7 @@ impl SurfUniform {
     /// group): the march alone, over the palette's heights. All zero without
     /// one.
     pub(super) fn of_palette(parallax: Option<Parallax>, level: SurfaceSetting) -> SurfUniform {
-        let march = parallax.filter(|p| p.depth_mm > 0 && level != SurfaceSetting::Off);
+        let march = parallax.filter(|p| p.depth_mm > 0 && level != SurfaceSetting::Off && !bench_flat());
         let (relief, terms) = parallax_terms(march, level);
         SurfUniform {
             head: [0.0, 0.0, 0.0, parallax_bits(march, level) as f32],
@@ -1379,4 +1379,9 @@ mod tests {
         let u = of(&bump, Some(&L), &all);
         assert_eq!((u.head[3] as u32, u.relief[0]), (0, 0.005), "the layers'");
     }
+}
+
+/// MEASUREMENT ONLY (package 7).
+fn bench_flat() -> bool {
+    crate::BENCH.load(core::sync::atomic::Ordering::Relaxed) & 1 != 0
 }

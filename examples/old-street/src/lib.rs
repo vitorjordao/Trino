@@ -191,6 +191,16 @@ pub struct Shown {
     pub indoors: bool,
 }
 
+/// MEASUREMENT ONLY (package 7, not committed): 1 draws every cell, 2 leaves
+/// the decals out, 4 draws every levelled node as a change of level does.
+pub static BENCH_OFF: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// 1..=4: a still camera of the scene (street, wall, threshold, inside).
+pub static BENCH_CAM: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn bench_off(bit: u32) -> bool {
+    BENCH_OFF.load(core::sync::atomic::Ordering::Relaxed) & bit != 0
+}
+
 /// The game: the simulation, and what this machine shows of it.
 pub struct OldStreetGame {
     pub sim: Sim,
@@ -254,6 +264,29 @@ impl OldStreetGame {
 
     /// The camera behind the character, no further than the first wall.
     pub fn camera(&self) -> Camera3 {
+        let cam = BENCH_CAM.load(core::sync::atomic::Ordering::Relaxed);
+        if cam != 0 {
+            let (pos, rot, fov): ([f32; 3], [f32; 3], f32) = match cam {
+                1 => ([-0.9, 1.006, -9.0], [-11.261, 3.312, 0.0], 52.0),
+                2 => ([1.9, 3.414, 3.45], [5.416, 31.43, 0.0], 50.0),
+                3 => ([0.1, 3.214, 7.1], [2.321, 90.774, 0.0], 50.0),
+                _ => ([7.3, 3.464, 3.65], [5.278, -43.128, 0.0], 62.0),
+            };
+            let m = Mat34::from_rotation_scale_translation(
+                Vec3::new(rot[0].to_radians(), rot[1].to_radians(), rot[2].to_radians()),
+                Vec3::new(1.0, 1.0, 1.0),
+                Vec3::new(pos[0], pos[1], pos[2]),
+            );
+            let eye = Vec3::new(pos[0], pos[1], pos[2]);
+            let forward = m.transform_dir(Vec3::new(0.0, 0.0, 1.0));
+            return Camera3 {
+                eye,
+                target: eye + forward * 10.0,
+                fov_y: fov.to_radians(),
+                up: m.transform_dir(Vec3::new(0.0, 1.0, 0.0)),
+                ..Camera3::DEFAULT
+            };
+        }
         let mut solids = [Solid::new(Aabb::EMPTY, 0); sim::MAX_SOLIDS];
         let n = self.sim.camera_solids(&self.walls, &mut solids);
         let (eye, target) = self.sim.camera(&self.mesh, &solids[..n]);
@@ -310,7 +343,10 @@ impl OldStreetGame {
             if let Some(portal) = v.portal {
                 v.cells.set_open(portal, amount);
             }
-            let visible = v.cells.visible(&camera, self.screen);
+            let visible = match bench_off(1) {
+                true => !0,
+                false => v.cells.visible(&camera, self.screen),
+            };
             v.groups.stream_at(platform, &v.cells, visible, camera.eye);
             let room = v.room.map_or(0, |cell| 1 << cell);
             self.room_ready = v.groups.ready_cells(platform, room) == room;
@@ -365,7 +401,10 @@ impl OldStreetGame {
         }
         r.set_shadows(code::SHADOWS.map(|s| scale.shadows(s)).as_ref());
         scale.set_receivers(r, code::RECEIVERS);
-        let visible = v.cells.visible(camera, self.screen);
+        let visible = match bench_off(1) {
+            true => !0,
+            false => v.cells.visible(camera, self.screen),
+        };
         let root = scale.root();
         // The scene's lamps of the cells in view: the fire, the candle and
         // the lantern of the room.
@@ -402,6 +441,22 @@ impl OldStreetGame {
                     continue;
                 }
                 node.matrix = node.matrix.mul(&swing(node.model, amount));
+            }
+            if bench_off(2) && node.name.contains("/decal-") {
+                continue;
+            }
+            if bench_off(4) && matches!(node.lod, trino_core::Lods::Auto(_)) {
+                for out in [true, false] {
+                    r.set_lod_fade(Some(trino_core::LodFade { amount: 128, out }));
+                    trino_core::scene::draw_nodes_surfaced(
+                        r,
+                        core::slice::from_ref(&node),
+                        &node_view,
+                        sets,
+                    );
+                }
+                r.set_lod_fade(None);
+                continue;
             }
             trino_core::scene::draw_nodes_surfaced(
                 r,

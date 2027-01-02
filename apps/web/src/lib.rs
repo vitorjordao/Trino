@@ -26,6 +26,8 @@
 mod net;
 #[cfg(target_arch = "wasm32")]
 mod selftest;
+#[cfg(target_arch = "wasm32")]
+mod bench;
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -161,6 +163,7 @@ mod web {
         let smoke = query.get("frames").and_then(|f| f.parse::<u64>().ok());
         let mut frames = 0u64;
         let game = std::rc::Rc::new(std::cell::RefCell::new(game));
+        let mut bench = crate::bench::Bench::new(query.get("quality"));
         if smoke.is_none() && !session.is_replay() {
             let game = game.clone();
             host.on_closing(move |host| game.borrow_mut().closing(&mut host.platform));
@@ -180,6 +183,10 @@ mod web {
                 groups.clear();
             }
             let live = host.poll_players();
+            if bench.frame(host) {
+                host.end_frame();
+                return Flow::Continue;
+            }
             if let Some(n) = &mut net {
                 host.pump_groups();
                 let screen = host.screen();

@@ -11463,6 +11463,11 @@ impl PcRenderer {
     }
 
     /// How much of the maps the quality draws.
+    /// MEASUREMENT ONLY (package 7): the surfaces' bind groups anew.
+    pub fn bench_flush(&mut self) {
+        self.tex3d.retain(|k, _| !k.has_maps());
+    }
+
     fn surface_level(&self) -> trino_core::SurfaceSetting {
         self.quality.surface.unwrap_or_default()
     }
@@ -12618,6 +12623,9 @@ impl Renderer for PcRenderer {
     }
 
     fn lod_bias(&self) -> f32 {
+        if crate::BENCH.load(core::sync::atomic::Ordering::Relaxed) & 2 != 0 {
+            return 1.0e6;
+        }
         self.quality.lod_bias
     }
 

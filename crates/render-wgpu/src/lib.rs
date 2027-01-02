@@ -12,6 +12,8 @@
 //! presenting it).
 
 pub mod dynres;
+/// MEASUREMENT ONLY (package 7, not committed): 1 no parallax, 2 no levels.
+pub static BENCH: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub mod frame_report;
 pub mod pacing;
 pub mod quality;

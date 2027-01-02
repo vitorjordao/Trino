@@ -2,7 +2,7 @@
 //! or a display, deterministic, its picture and mixed audio captured.
 //!
 //! ```text
-//! cargo xtask headless run [--game castle64|showcase|solid-eleven] [--replay x.trec]
+//! cargo xtask headless run [--game castle64|showcase|solid-eleven|old-street] [--replay x.trec]
 //!     [--frames N] [--sim n64|3ds|native|web|n64x|3dsnew] [--fps N]
 //!     [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot out.png] [--json]
 //! ```
@@ -23,7 +23,7 @@ use serde_json::json;
 use crate::project::Project;
 use crate::replay::{Verdict, parse_verdict};
 
-const USAGE: &str = "xtask: usage:\n  cargo xtask headless run [--game castle64|showcase|solid-eleven] \
+const USAGE: &str = "xtask: usage:\n  cargo xtask headless run [--game castle64|showcase|solid-eleven|old-street] \
      [--replay x.trec] [--frames N] [--sim n64|3ds|native|web|n64x|3dsnew] [--fps N] \
      [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot out.png] [--json]";
 
@@ -173,9 +173,10 @@ pub fn child_env(
     };
     set("TRINO_HEADLESS", "1".into());
     if is_engine {
-        if !["castle64", "showcase", "solid-eleven"].contains(&game) {
+        if !["castle64", "showcase", "solid-eleven", "old-street"].contains(&game) {
             return Err(format!(
-                "--game {game}: the engine's PC app runs castle64, showcase or solid-eleven"
+                "--game {game}: the engine's PC app runs castle64, showcase, solid-eleven or \
+                 old-street"
             ));
         }
         // castle64 is the app's default: no TRINO_GAME (removed above).

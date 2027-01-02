@@ -1008,6 +1008,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.outline = None;
     }
 
+    // Decal (issue #373).
+    let mut remove_decal = false;
+    if let Some(d) = &mut e.decal {
+        let thumb = |n: &str| {
+            wanted.want(Picture::Material(n.to_string()));
+            material_thumbs.get(n).map(|(_, t)| t.id())
+        };
+        theme::component(ui, "c-decal", icon::STICKER, c::MATERIAL, "Decal", |ui| {
+            remove_decal = decal_component(ui, d, &material_names, &thumb, &marks)
+        });
+    }
+    if remove_decal {
+        e.decal = None;
+    }
+
     // Glow (issue #64).
     let mut remove_glow = false;
     if let Some(g) = &mut e.glow {
@@ -1396,6 +1411,26 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             ..Default::default()
                         }
                     });
+                }
+                if !fixed
+                    && e.decal.is_none()
+                    && e.model.is_none()
+                    && ui
+                        .add_enabled(
+                            !material_names.is_empty(),
+                            egui::Button::new(format!("{}  Decal", icon::STICKER)),
+                        )
+                        .on_hover_text("A material projected on what is behind this entity")
+                        .clicked()
+                {
+                    let first = lib.materials.iter().find(|(_, m)| m.decal);
+                    let first = first.map_or(material_names[0].clone(), |(n, _)| n.clone());
+                    let up = trino_core::Vec3::new(0.0, 1.0, 0.0);
+                    e.decal = crate::dress::projector(&first, Default::default(), up).decal;
+                    if let Some(decal) = &mut e.decal {
+                        crate::dress::take_strip(decal, lib, &trims);
+                    }
+                    e.fixed = Some(true);
                 }
                 if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()
                 {
@@ -2740,6 +2775,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     ];
     let mut proxy = m.proxy.clone();
     let baked_ao = m.ao.clone();
+    let (relief, relief_triangles) = (m.relief.clone(), m.relief_triangles);
     let level = m.lod.clone();
     let grading = m.grading.clone();
 
@@ -2820,6 +2856,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     crate::panels::impostor::section(app, ui, logical, tris, verts);
     crate::panels::levels::section(app, ui, &name);
     baked_ao_section(app, ui, &name, baked_ao.as_ref());
+    relief_section(app, ui, &name, relief.as_ref(), relief_triangles);
 
     if let Some(p) = &mut proxy {
         theme::component(
@@ -2942,6 +2979,176 @@ fn baked_ao_section(
             if let Some(b) = baked {
                 ui.label(
                     RichText::new(format!("Baked: ao = {}", b.to_toml()))
+                        .monospace()
+                        .size(11.0)
+                        .color(c::TEXT_WEAK),
+                );
+            }
+            ui.data_mut(|d| d.insert_temp(id, draft));
+        },
+    );
+}
+
+/// Model › Relief edges: the manifest's `relief_edges` for this model. The
+/// bake cuts a strip along its sharp edges and pushes it in by a material's
+/// height, so the outline breaks where the light looks.
+fn relief_section(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    name: &str,
+    set: Option<&trino_asset_pipeline::relief::ReliefEdgesDecl>,
+    triangles: usize,
+) {
+    use trino_asset_pipeline::Platform;
+    use trino_asset_pipeline::manifest::PerPlatform;
+    use trino_asset_pipeline::relief::{DIVISIONS_MAX, ReliefEdgesDecl, ReliefLock, WIDTH_MAX};
+    // The materials with a height of their own.
+    let stones: Vec<String> = app
+        .lib
+        .materials
+        .iter()
+        .filter(|(_, m)| m.maps.as_ref().is_some_and(|m| !m.height.is_empty()))
+        .map(|(n, _)| n.clone())
+        .collect();
+    if app.inspect_focus.as_deref() == Some("relief") {
+        let top = ui.cursor().min;
+        ui.scroll_to_rect(
+            egui::Rect::from_min_size(top, Vec2::new(1.0, 1.0)),
+            Some(egui::Align::TOP),
+        );
+    }
+    theme::component(
+        ui,
+        "c-relief",
+        icon::MOUNTAINS,
+        c::TEXT,
+        "Relief edges",
+        |ui| {
+            ui.label(
+                RichText::new(
+                    "Cuts the sharp edges and pushes them in by a material's height: mesh \
+                     data, so shadows and AO see it. Rewrites the manifest and rebakes.",
+                )
+                .size(11.5)
+                .color(c::TEXT_FAINT),
+            );
+            if set.is_none() && stones.is_empty() {
+                ui.label(
+                    RichText::new("No material has a height map yet (Materials › Maps).")
+                        .color(c::TEXT_WEAK),
+                );
+                return;
+            }
+            let id = ui.id().with(("relief", name));
+            let mut draft = ui.data_mut(|d| {
+                d.get_temp::<ReliefEdgesDecl>(id).unwrap_or_else(|| {
+                    set.cloned().unwrap_or_else(|| ReliefEdgesDecl {
+                        material: stones.first().cloned().unwrap_or_default(),
+                        width: 0.2,
+                        divisions: PerPlatform::All(4),
+                        angle: 40.0,
+                        lock: ReliefLock::Borders,
+                    })
+                })
+            });
+            theme::prop(ui, "Material", |ui| {
+                theme::fixed_width(ui, ui.available_width(), |ui| {
+                    egui::ComboBox::from_id_salt("relief-material")
+                        .truncate()
+                        .width(ui.available_width())
+                        .selected_text(draft.material.trim_start_matches("materials/"))
+                        .show_ui(ui, |ui| {
+                            for m in &stones {
+                                let short = m.trim_start_matches("materials/");
+                                ui.selectable_value(&mut draft.material, m.clone(), short);
+                            }
+                        });
+                });
+            });
+            theme::prop(ui, "Width", |ui| {
+                ui.add(
+                    theme::drag(&mut draft.width)
+                        .range(0.01..=WIDTH_MAX)
+                        .speed(0.005)
+                        .suffix(" m"),
+                );
+            });
+            let mut pc = draft.divisions_on(Platform::Pc);
+            let mut n64 = draft.divisions_on(Platform::N64);
+            let mut n3ds = draft.divisions_on(Platform::N3ds);
+            let was = (pc, n64, n3ds);
+            theme::prop(ui, "Divisions", |ui| {
+                ui.add(theme::slider(&mut pc, 0..=DIVISIONS_MAX));
+            });
+            theme::prop(ui, "On the N64", |ui| {
+                ui.add(theme::slider(&mut n64, 0..=DIVISIONS_MAX))
+                    .on_hover_text("0 keeps the edges straight on the console");
+            });
+            theme::prop(ui, "On the 3DS", |ui| {
+                ui.add(theme::slider(&mut n3ds, 0..=DIVISIONS_MAX))
+                    .on_hover_text("0 keeps the edges straight on the console");
+            });
+            if (pc, n64, n3ds) != was {
+                let mut each = match &draft.divisions {
+                    PerPlatform::Each(map) => map.clone(),
+                    PerPlatform::All(_) => Default::default(),
+                };
+                each.insert("pc".into(), pc);
+                for (key, cuts) in [("n64", n64), ("3ds", n3ds)] {
+                    match cuts {
+                        0 => each.remove(key),
+                        n => each.insert(key.into(), n),
+                    };
+                }
+                draft.divisions = match each.len() {
+                    1 => PerPlatform::All(pc),
+                    _ => PerPlatform::Each(each),
+                };
+            }
+            theme::prop(ui, "Angle", |ui| {
+                ui.add(
+                    theme::drag(&mut draft.angle)
+                        .range(1.0..=179.0)
+                        .speed(1.0)
+                        .suffix("°"),
+                )
+                .on_hover_text("Edges whose faces turn more than this are cut");
+            });
+            theme::prop(ui, "Open edges", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut draft.lock, ReliefLock::Borders, "stay")
+                        .on_hover_text("A kit's joints: open edges and sockets do not move");
+                    ui.selectable_value(&mut draft.lock, ReliefLock::Sockets, "move")
+                        .on_hover_text("Only what lies in a snap.* socket's plane stays");
+                });
+            });
+            ui.horizontal(|ui| {
+                let label = if set.is_some() {
+                    "Re-cut the edges"
+                } else {
+                    "Cut relief edges"
+                };
+                let ready = !draft.material.is_empty();
+                ui.add_enabled_ui(ready, |ui| {
+                    if theme::primary_button(ui, format!("{}  {label}", icon::MOUNTAINS)).clicked()
+                    {
+                        app.cmds.push(Cmd::SetModelRelief(
+                            name.to_string(),
+                            Some(Box::new(draft.clone())),
+                        ));
+                    }
+                });
+                if set.is_some() && ui.button(format!("{}  Remove", icon::TRASH)).clicked() {
+                    app.cmds.push(Cmd::SetModelRelief(name.to_string(), None));
+                }
+            });
+            if let Some(d) = set {
+                ui.label(
+                    RichText::new(format!("The strip adds {triangles} triangles on the PC."))
+                        .color(c::TEXT_WEAK),
+                );
+                ui.label(
+                    RichText::new(format!("relief_edges = {}", d.to_toml()))
                         .monospace()
                         .size(11.0)
                         .color(c::TEXT_WEAK),
@@ -3390,7 +3597,7 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         icon::SUN_HORIZON,
         c::TEXT_WEAK,
         "Shadows",
-        |ui| scene_shadows(ui, &mut env.shadows, budgets),
+        |ui| scene_shadows(ui, &mut env.shadows, env.camera.fov, budgets),
     );
     if app.inspect_focus.as_deref() == Some("shadows") {
         ui.scroll_to_rect(
@@ -4261,6 +4468,46 @@ pub(crate) fn ambient_occlusion(
     }
 }
 
+/// The size of a map texel on the ground, cm, at the near and far end of
+/// what the map tier covers: per cascade, from the scene camera's view at
+/// 16:9 (the preset's count taken as High's 3, its map as 2048²).
+fn texel_line(s: &trino_scene::ShadowsDef, fov_degrees: f32) -> String {
+    use trino_core::shadow_cascades::Splits;
+    let size = if s.map_size == 0 { 2048 } else { s.map_size };
+    let count = match s.cascades {
+        0 => trino_core::quality::QualitySettings::HIGH.shadow_cascades,
+        n => n,
+    };
+    let near = trino_core::Camera3::DEFAULT.near_plane();
+    let fov = fov_degrees.to_radians();
+    let splits = Splits::new(
+        near,
+        s.distance,
+        count as u32,
+        s.cascade_split.clamp(0.0, 1.0),
+    );
+    let texels = splits.texels(fov, 16.0 / 9.0, size);
+    let cm = |t: f32| {
+        if t < 0.1 {
+            format!("{:.1}", t * 100.0)
+        } else {
+            format!("{:.0}", t * 100.0)
+        }
+    };
+    let (first, last) = (texels[0], texels[splits.count.max(1) - 1]);
+    if splits.count <= 1 {
+        format!("Texel {} cm out to {:.0} m", cm(first), s.distance)
+    } else {
+        format!(
+            "Texel {} cm near (to {:.0} m), {} cm far (to {:.0} m)",
+            cm(first),
+            splits.end[0],
+            cm(last),
+            s.distance
+        )
+    }
+}
+
 /// Scene settings › Shadows (ADR 0025): one setting for every platform,
 /// each drawing it at its tier (the N64 blobs, the 3DS projects shapes,
 /// the PC and the Web a shadow map). The lines under it are what each
@@ -4268,6 +4515,7 @@ pub(crate) fn ambient_occlusion(
 pub(crate) fn scene_shadows(
     ui: &mut egui::Ui,
     shadows: &mut Option<trino_scene::ShadowsDef>,
+    fov_degrees: f32,
     budgets: Option<&crate::budget::Budgets>,
 ) {
     use trino_scene::ShadowTierDef;
@@ -4369,6 +4617,40 @@ pub(crate) fn scene_shadows(
                 }
             });
     });
+    // The sun's map in cascades (ADR 0135; map tier).
+    theme::prop(ui, "Cascades", |ui| {
+        let name = |n: u8| match n {
+            0 => "Quality preset's".to_string(),
+            1 => "1 (one map)".to_string(),
+            n => n.to_string(),
+        };
+        egui::ComboBox::from_id_salt("shadow-cascades")
+            .selected_text(name(s.cascades))
+            .show_ui(ui, |ui| {
+                for n in 0..=trino_core::shadow_cascades::MAX_CASCADES as u8 {
+                    ui.selectable_value(&mut s.cascades, n, name(n));
+                }
+            })
+            .response
+            .on_hover_text(
+                "Maps nested from near to far (PC and Web), so shadows are sharp near the \
+                 camera and reach far. The quality preset may draw fewer.",
+            );
+    });
+    if s.cascades != 1 {
+        theme::prop(ui, "Split", |ui| {
+            ui.add(theme::slider(&mut s.cascade_split, 0.0..=1.0))
+                .on_hover_text("0: cascades of even length; 1: logarithmic (finer near)");
+        });
+    }
+    ui.add(
+        egui::Label::new(
+            RichText::new(texel_line(s, fov_degrees))
+                .size(12.0)
+                .color(c::TEXT_WEAK),
+        )
+        .wrap(),
+    );
     if ui.small_button("Reset to defaults").clicked() {
         *s = trino_scene::ShadowsDef::default();
     }
@@ -4987,6 +5269,73 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent, marks: 
             );
     });
     marks.row("glow").foot(ui, "Remove")
+}
+
+/// An entity's Decal component (issue #373). Returns true to remove it.
+fn decal_component(
+    ui: &mut egui::Ui,
+    d: &mut trino_scene::art::DecalDef,
+    materials: &[String],
+    thumb: &dyn Fn(&str) -> Option<egui::TextureId>,
+    marks: &Marks,
+) -> bool {
+    marks.row("decal").who_has(ui);
+    marks.row("decal.material").prop(ui, "Material", |ui| {
+        let of = ("Decal material", "None");
+        if let Some(name) = material_picker(ui, of, &d.material, materials, thumb, marks)
+            && !name.is_empty()
+        {
+            d.material = name;
+        }
+    });
+    marks.row("decal.size").prop(ui, "Size", |ui| {
+        ui.horizontal(|ui| {
+            for v in &mut d.size {
+                ui.add(theme::drag(v).speed(0.01).range(0.01..=100.0));
+            }
+        })
+        .response
+        .on_hover_text("Width, height and depth of the box; it projects along its -Z");
+    });
+    marks.row("decal.angle").prop(ui, "Angle", |ui| {
+        ui.add(
+            theme::drag(&mut d.angle)
+                .speed(0.5)
+                .range(1.0..=90.0)
+                .suffix("°"),
+        )
+        .on_hover_text("A face turned further from the projector is left alone");
+    });
+    marks.row("decal.fade").prop(ui, "Fade", |ui| {
+        ui.add(theme::drag(&mut d.fade).speed(0.01).range(0.0..=1.0))
+            .on_hover_text("The part of the depth at either end over which it fades out");
+    });
+    marks.row("decal.order").prop(ui, "Order", |ui| {
+        ui.add(theme::drag(&mut d.order).speed(0.1))
+            .on_hover_text("Which lies on which: the higher on top");
+    });
+    marks.row("decal.rect").prop(ui, "Region", |ui| {
+        let mut rect = d.rect.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        ui.horizontal(|ui| {
+            for v in &mut rect {
+                ui.add(theme::drag(v).speed(0.005).range(0.0..=1.0));
+            }
+        })
+        .response
+        .on_hover_text("(u0, v0, u1, v1): the part of the texture it shows");
+        d.rect = (rect != [0.0, 0.0, 1.0, 1.0]).then_some(rect);
+    });
+    marks.row("decal.on").prop(ui, "Only on", |ui| {
+        let mut text = d.on.join(", ");
+        let r = ui
+            .text_edit_singleline(&mut text)
+            .on_hover_text("Tags or collision layers, with commas; empty is everything");
+        if r.changed() {
+            let words = text.split(',').map(str::trim);
+            d.on = words.filter(|w| !w.is_empty()).map(String::from).collect();
+        }
+    });
+    marks.row("decal").foot(ui, "Remove")
 }
 
 /// An entity's foliage (issue #374): the rules file, the area the plants grow

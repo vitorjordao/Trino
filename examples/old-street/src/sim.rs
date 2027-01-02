@@ -5,21 +5,28 @@ use trino_core::physics::{
     Aabb, CharacterController, ControllerConfig, MeshCollider, MeshInstance, MeshQuery, Solid,
     Surface, V3, raycast_solids,
 };
+use trino_core::scene::BakedScene;
 use trino_core::vis::Cells;
 use trino_core::{Button, Door, InputState, Mat34, StateHasher, Vec3};
 
-use crate::walk_gen;
 use crate::{HINGE, LEAF_WIDTH, leaf_yaw};
 
 /// The ground of the walkable stretch, cut from the drawn cobbles
 /// (`tests/ground.rs` rebuilds it and holds it equal).
 static GROUND: &[u8] = include_bytes!("ground.tcol");
 
+/// The walk's colliders, baked from `scenes/walk-street.scene.ron`
+/// (`tests/codegen.rs` rewrites them). Data, not an export: a field added to a
+/// scene node leaves them readable.
+static WALLS: &[u8] = include_bytes!("walk.tscn");
+
 /// The most solids the walk has: the scene's and the door's leaf.
 pub const MAX_SOLIDS: usize = 32;
 
 /// Seconds an asked door waits before it moves: the rooms load while it does.
 pub const DOOR_DELAY: f32 = 0.25;
+/// Nearer than this to what it looks at, the camera rises.
+const CLOSE: f32 = 1.0;
 
 /// Where a walk starts: on the cobbles, below house A.
 const SPAWN: Vec3 = Vec3::new(0.0, 1.0, -4.0);
@@ -38,13 +45,46 @@ pub fn ground() -> MeshInstance<'static> {
     MeshInstance::new(mesh, Mat34::IDENTITY)
 }
 
-/// The scene's colliders but the ground: `(solid, blocks the camera)`.
-fn scene_solids() -> impl Iterator<Item = (Solid, bool)> {
-    walk_gen::NODES.iter().filter_map(|n| {
-        let solid = n.collider?.world_solid(&n.matrix)?;
-        // The invisible edges of the street stop the character, not the eye.
-        Some((solid, !n.has_tag("bounds")))
-    })
+/// The scene's colliders but the ground, decoded once when the walk is made:
+/// they never move, so they are no part of [`Sim`] nor of its hash.
+#[derive(Clone, Copy)]
+pub struct Walls {
+    /// `(solid, blocks the camera)`, the first `n`.
+    solids: [(Solid, bool); MAX_SOLIDS],
+    n: usize,
+}
+
+impl Default for Walls {
+    fn default() -> Self {
+        Walls::load()
+    }
+}
+
+impl Walls {
+    pub fn load() -> Walls {
+        // The bytes are the crate's own: a bad one is a build error found by
+        // the tests, never a player's.
+        let scene = BakedScene::parse(WALLS).expect("walk.tscn");
+        let mut walls = Walls {
+            solids: [(Solid::new(Aabb::EMPTY, 0), false); MAX_SOLIDS],
+            n: 0,
+        };
+        for i in 0..scene.node_count() {
+            let node = scene.node(i);
+            let Some(solid) = node.collider.and_then(|c| c.world_solid(&node.matrix)) else {
+                continue;
+            };
+            // The invisible edges of the street stop the character, not the
+            // eye.
+            walls.solids[walls.n] = (solid, !node.has_tag("bounds"));
+            walls.n += 1;
+        }
+        walls
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (Solid, bool)> + '_ {
+        self.solids[..self.n].iter().copied()
+    }
 }
 
 /// The door leaf's collider: the box around it where it is.
@@ -114,6 +154,15 @@ impl Sim {
         d.x * d.x + d.z * d.z < REACH * REACH && d.y.abs() < 1.0
     }
 
+    /// The leaf, `amount` open, would be in the body.
+    fn touches(&self, amount: f32) -> bool {
+        let pos = Vec3::from(self.body.pos);
+        let half = Vec3::from(self.body.cfg.half);
+        leaf_solid(amount)
+            .aabb
+            .overlaps(&Aabb::new(pos - half, pos + half))
+    }
+
     /// The body is where the leaf swings: a shut would catch it.
     fn in_swing(&self) -> bool {
         let p = Vec3::from(self.body.pos);
@@ -124,7 +173,13 @@ impl Sim {
     }
 
     /// Advance by one frame on the walk's colliders and `ground`.
-    pub fn update(&mut self, input: &InputState, dt: f32, ground: &dyn MeshQuery<f32>) {
+    pub fn update(
+        &mut self,
+        input: &InputState,
+        dt: f32,
+        ground: &dyn MeshQuery<f32>,
+        walls: &Walls,
+    ) {
         // The camera turns by the right stick or the shoulders.
         let turn = input.right_stick.x + f32::from(input.is_down(Button::R))
             - f32::from(input.is_down(Button::L));
@@ -162,12 +217,18 @@ impl Sim {
         }
         self.a_held = a;
         // The simulation's door owns no portal: a host sets the drawn one.
-        self.door.step(dt, DOOR_DELAY, &mut Cells::<1>::default());
+        // The leaf is solid, so it waits while the body is where it would go:
+        // moved into it, the body would be put on top of it.
+        let mut door = self.door;
+        door.step(dt, DOOR_DELAY, &mut Cells::<1>::default());
+        if door.amount() == self.door.amount() || !self.touches(door.amount()) {
+            self.door = door;
+        }
 
         self.body.vel.x = dir.x * SPEED;
         self.body.vel.z = dir.z * SPEED;
         let mut solids = [Solid::new(Aabb::EMPTY, 0); MAX_SOLIDS];
-        let n = self.walls(&mut solids);
+        let n = self.walls(walls, &mut solids);
         let mut surfaces = [Surface::from(&Solid::new(Aabb::EMPTY, 0)); MAX_SOLIDS];
         for (to, from) in surfaces.iter_mut().zip(&solids[..n]) {
             *to = Surface::from(from);
@@ -178,9 +239,9 @@ impl Sim {
 
     /// Every solid the body walks against, the door's leaf where it is;
     /// returns how many.
-    pub fn walls(&self, out: &mut [Solid]) -> usize {
+    pub fn walls(&self, walls: &Walls, out: &mut [Solid]) -> usize {
         let leaf = leaf_solid(self.door.amount());
-        let all = scene_solids().map(|s| s.0).chain(Some(leaf));
+        let all = walls.iter().map(|s| s.0).chain(Some(leaf));
         let mut n = 0;
         for (slot, solid) in out.iter_mut().zip(all) {
             *slot = solid;
@@ -190,9 +251,9 @@ impl Sim {
     }
 
     /// The solids the eye stops at; returns how many.
-    pub fn camera_solids(&self, out: &mut [Solid]) -> usize {
+    pub fn camera_solids(&self, walls: &Walls, out: &mut [Solid]) -> usize {
         let leaf = leaf_solid(self.door.amount());
-        let walls = scene_solids().filter(|s| s.1).map(|s| s.0);
+        let walls = walls.iter().filter(|s| s.1).map(|s| s.0);
         let mut n = 0;
         for (slot, solid) in out.iter_mut().zip(walls.chain(Some(leaf))) {
             *slot = solid;
@@ -217,15 +278,19 @@ impl Sim {
         if let Some(h) = ground.raycast(target, dir, reach) {
             reach = h.t;
         }
-        let reach = if reach < full {
-            (reach - 0.15).max(0.4)
-        } else {
-            reach
-        };
-        (target + dir * reach, target)
+        if reach < full {
+            // Never past what stopped it, however close that is: the eye
+            // would leave the room's cell through the wall.
+            reach = (reach - 0.15).max(0.05);
+        }
+        let mut eye = target + dir * reach;
+        // That close, it looks over the character's head, not from inside it.
+        eye.y += (CLOSE - reach).max(0.0) * 0.8;
+        (eye, target)
     }
 
-    /// Everything that decides later frames.
+    /// What decides later frames. The controller's slide state is private and
+    /// left out: no slope here is steep enough to set it.
     pub fn write_hash(&self, h: &mut StateHasher) {
         h.vec3(self.body.pos.into())
             .vec3(self.body.vel.into())

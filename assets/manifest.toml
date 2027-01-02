@@ -736,6 +736,10 @@ groups = ["selftest_physics"]
 [scenes.selftest-tier]
 file = "scenes/selftest-tier.scene.ron"
 
+# Painted masks (issue #372): two cards, one painted (selftest::painted_masks).
+[scenes.selftest-paint]
+file = "scenes/selftest-paint.scene.ron"
+
 # 32x32 grayscale tiles for textured 3D (tinted by vertex color/material).
 [sprites.tex_planks]
 file = "sprites/textures/tex_planks.png"
@@ -1161,6 +1165,61 @@ file = "sprites/lamplighter/mouth_o.png"
 formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]
 
+# ---- decals (issue #373) ----
+# The starter sheet: four marks, a strip each (tools/decal_sheet.py); and the
+# wall and scene the `decals` self-test step draws.
+[groups.decals]
+
+[sprites.decals]
+file = "sprites/decals.png"
+# One-bit alpha on the N64: a textured draw there is alpha tested, and an
+# `I8` mask's color is its coverage, so its faint texels would draw black.
+formats = { n64 = "CI4" }
+groups = ["decals"]
+
+[sprites.decals.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/decal_sheet.py"
+license = "CC0-1.0"
+
+# The six starter marks (issue #373), a trim of one strip each
+# (assets/trims/decals.trim.ron). Drawn by tools/decal_marks.py; the consoles'
+# small copies are in assets/{n64,3ds}/sprites.
+[groups.decal_marks]
+
+[sprites.decal_marks]
+file = "sprites/decal_marks.png"
+# Soft alpha where a target blends it; one bit on the N64, which alpha tests.
+formats = { pc = "BC7", n64 = "CI4", 3ds = "RGBA4", web = "KTX2-UASTC" }
+mipmaps = true
+groups = ["decal_marks"]
+
+[sprites.decal_marks.origin]
+kind = "downloaded"
+author = "ambientCG (Lennart Demes); Trino contributors"
+source = "ambientCG Leaking003, Leaking007, Moss002 and Plaster001, https://ambientcg.com (recolored and cut), the rest drawn by tools/decal_marks.py"
+license = "CC0-1.0"
+
+[sprites.decal_marks_n]
+file = "sprites/decal_marks_n.png"
+kind = "normal"
+groups = ["decal_marks"]
+
+[sprites.decal_marks_n.origin]
+kind = "downloaded"
+author = "ambientCG (Lennart Demes); Trino contributors"
+source = "ambientCG Moss002, https://ambientcg.com, and tools/decal_marks.py"
+license = "CC0-1.0"
+
+[models.selftest_decal_wall]
+file = "models/proxies/decal-wall.prim.ron"
+groups = ["decals"]
+
+[scenes.selftest_decals]
+file = "scenes/selftest-decals.scene.ron"
+groups = ["decals"]
+
 # ---- the demo story (issue #380, ADR 0136): the lamplighter at dusk ----
 # Original art and a synthetic narrator painted and recorded by
 # tools/story/lamplighter_story.py, CC0-1.0. One group per panel: the player
@@ -1475,6 +1534,18 @@ author = "Rob Tuytel"
 source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (occlusion and roughness resized and packed)"
 license = "CC0-1.0"
 
+[sprites.street_stone_h]
+file = "old_street/stone_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+groups = ["old_street"]
+
+[sprites.street_stone_h.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (displacement map resized, levels stretched)"
+license = "CC0-1.0"
+
 [sprites.street_plaster]
 file = "old_street/plaster_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
@@ -1581,6 +1652,18 @@ groups = ["old_street"]
 kind = "downloaded"
 author = "Rob Tuytel"
 source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
+[sprites.street_cobbles_h]
+file = "old_street/cobbles_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+groups = ["old_street"]
+
+[sprites.street_cobbles_h.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (displacement map resized, levels stretched)"
 license = "CC0-1.0"
 
 [sprites.street_tiles]

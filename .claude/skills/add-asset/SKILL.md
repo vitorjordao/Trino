@@ -251,8 +251,9 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   repeats on it is 1024.
 - **Read it:** `cargo xtask model inspect models/x` (per submesh and platform: median,
   5th to 95th percentile, U/V stretch), `scene check` (warnings) and `scene budget`
-  (every entity off target, worst first by area on screen, with what size or tiling
-  would fix it), `texture report` (mip chains, `max_texture`, textures no scene camera
+  (a line per model's submesh and texture off target, worst first by area on screen,
+  with what size or tiling would fix it and how many surfaces it stands for; `scene
+  budget --json` lists every surface), `texture report` (mip chains, `max_texture`, textures no scene camera
   can use, and boot, each group and each scene against the budget; it fails over
   budget), and the editor's Inspector on a selected model.
 - **Tile instead of enlarging.** A tileable surface under its target usually repeats
@@ -448,6 +449,14 @@ A metal without `gloss` is only darker.
   keep to 8 in view at 60 fps, 16 at 30; marks that share a texture go in one mesh (ADR 0066 §3).
 - **Clamp** a picture that fills its quad; UVs past 0..1 then smear its edge texel. Not with
   `uv_scroll` (`scene check` says so).
+
+**A decal sheet** (issue #373, ADR 0129) is marks as alpha, in one sprite, laid out in
+strips so that a projector's `rect` picks one and they all share a draw
+(`tools/decal_sheet.py` draws `sprites/decals`). Keep clear rows between strips (2 of 16),
+so a filter or a mip reads no neighbor. Paint white and color it with the material's `tint`.
+A textured 3D draw on the N64 is alpha tested, not blended, and an `I4`/`I8` mask's color
+is its coverage, so its faint texels draw black there. Give a sheet `formats = { n64 = "CI4" }`
+(one-bit alpha, hard edges).
 
 **A stylized liquid** (ADR 0073; slime, lava, cartoon water, a fall): `liquid: Some((mask:
 "sprites/cells", deep: (0, 40, 0), mid: (20, 100, 20), light: (120, 200, 60)))`; every field is

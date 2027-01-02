@@ -219,17 +219,22 @@ def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None
     return m
 
 
+# The drawn cobbles' columns, which the walkable ground shares.
+COBBLE_DS = steps(-ROAD - 0.2, ROAD + 0.2, 14)
+
+
 def walk_ground(name="street_walk", s0=-14.0, s1=43.0):
-    """What a walker stands on (issue #370): the cobbles and the ground beside them, about 2 m
-    a step, the collision of `street_walk`."""
+    """What a walker stands on (issues #370, #375), the collision of `street_walk`: the drawn
+    cobbles' own points, a row a metre (every other drawn one), within 1.5 cm of what is drawn,
+    and the ground beside them."""
     m = Mesh(name)
-    ss = sorted(set(steps(s0, s1, round((s1 - s0) / 2.0))
+    ss = sorted(set(steps(s0, s1, round(s1 - s0))
                     + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
-    ds = [-8.4, -5.6, -3.22, -3.20, -2.25, 0.0, 2.25, 5.4, 8.4]
+    ds = [-8.4, -5.6, -3.22, -3.20] + COBBLE_DS + [5.4, 8.4]
 
     def point(s, d):
         x, y = at(s, d)
-        if abs(d) <= ROAD:
+        if abs(d) <= ROAD + 0.21:
             return (x, y, road(s, d))
         z = ground(s, d)
         floor_ = inside_house(x, y)
@@ -241,7 +246,7 @@ def walk_ground(name="street_walk", s0=-14.0, s1=43.0):
 def cobbles(name="street_cobbles", s0=-30.0, s1=58.0, coarse=False, mesh=None):
     m = mesh or Mesh(name)
     ss = steps(s0, s1, max(1, round((s1 - s0) / (3.0 if coarse else 0.5))))
-    ds = steps(-ROAD - 0.2, ROAD + 0.2, 2 if coarse else 14)
+    ds = steps(-ROAD - 0.2, ROAD + 0.2, 2) if coarse else COBBLE_DS
 
     def tone(s, d):
         k = 0.90 + 0.12 * fbm(s * 0.35, d * 0.5, 920) - 0.18 * smooth(1.3, 2.1, abs(d)) + 0.05 * math.exp(-((abs(d) - 0.75) / 0.3) ** 2)

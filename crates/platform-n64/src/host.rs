@@ -434,6 +434,9 @@ impl N64Host {
                             if N64Assets::exists("/replay_shot") {
                                 self.dump_framebuffer();
                             }
+                            // The deepest the 64 KB stack went.
+                            let stack = self.stack_used();
+                            runtime::log(&format!("TRINO_REPLAY_STACK:{stack} bytes\n"));
                             runtime::log("TRINO_REPLAY_DONE\n");
                             loop {
                                 game.render(&mut self.renderer);

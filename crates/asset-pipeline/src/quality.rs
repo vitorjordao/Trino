@@ -65,6 +65,9 @@ pub struct PresetDecl {
     pub ao: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadows: Option<String>,
+    /// Most cascades of the sun's map, 1 to 4 (ADR 0135).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_cascades: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post: Option<String>,
     /// The maps of surfaces (issue #365).
@@ -121,6 +124,7 @@ impl PresetDecl {
             msaa: Some(q.msaa),
             ao: Some(q.ao.key().into()),
             shadows: Some(q.shadows.key().into()),
+            shadow_cascades: Some(q.shadow_cascades),
             post: Some(q.post.key().into()),
             surface: Some(q.surface.key().into()),
             lod_bias: Some(q.lod_bias),
@@ -147,6 +151,7 @@ impl PresetDecl {
             msaa: keep(&full.msaa, &b.msaa),
             ao: keep(&full.ao, &b.ao),
             shadows: keep(&full.shadows, &b.shadows),
+            shadow_cascades: keep(&full.shadow_cascades, &b.shadow_cascades),
             post: keep(&full.post, &b.post),
             surface: keep(&full.surface, &b.surface),
             lod_bias: keep(&full.lod_bias, &b.lod_bias),
@@ -211,6 +216,12 @@ impl PresetDecl {
         }
         if let Some(v) = &self.shadows {
             q.shadows = ShadowSetting::ALL[level("shadows", v)?];
+        }
+        if let Some(v) = self.shadow_cascades {
+            if !(1..=4).contains(&v) {
+                return Err(format!("shadow_cascades {v} (1 to 4)"));
+            }
+            q.shadow_cascades = v;
         }
         if let Some(v) = &self.post {
             q.post = PostSetting::ALL[level("post", v)?];

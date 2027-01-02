@@ -198,8 +198,9 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
     code
 }
 
-/// How many surfaces off their texel density target `scene check` lists per
-/// scene and platform (`scene budget --json` lists all).
+/// How many models off their texel density target `scene check` lists per
+/// scene and platform, a line each (`scene budget --json` lists every
+/// surface).
 const TEXEL_LISTED: usize = 10;
 
 /// The surfaces of the checked scenes outside `[art] texel_density` (issue
@@ -226,15 +227,15 @@ fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> V
                 continue;
             };
             let surfaces = art.scene(&scene, lib, &manifest);
-            let lines = surfaces.report_lines(TEXEL_LISTED, &|t| {
+            let lines = surfaces.model_lines(TEXEL_LISTED, &|t| {
                 periods.borrow_mut().get(&assets, &manifest, t, platform)
             });
-            let off = surfaces.off_target().len();
+            let off = surfaces.off_target_by_model().len();
             let at = format!("{}: [{}] texel density:", path.display(), platform.key());
             out.extend(lines.iter().map(|l| format!("{at} {l}")));
             if off > TEXEL_LISTED {
                 out.push(format!(
-                    "{at} ... and {} more (scene budget lists all)",
+                    "{at} ... and {} more models (scene budget lists all)",
                     off - TEXEL_LISTED
                 ));
             }
@@ -354,7 +355,17 @@ fn export_code(
         return Err(format!("{}: {}", input.display(), p.message));
     }
     products::apply(&mut resolved, &made);
+    let painted = (made.edits.iter())
+        .filter(|(_, e)| matches!(e, products::Edit::Mask { .. }))
+        .count();
     let (code, mut warnings) = codegen::to_rust_of(&scene, lib, &resolved, target);
+    if painted > 0 {
+        warnings.push(format!(
+            "{painted} painted instance(s) draw unpainted from exported code on {}: only a \
+             baked scene ([scenes.*], TSCN) carries the masks there (ADR 0128)",
+            target.key()
+        ));
+    }
     // (The PC's and the Web's plants are blobs, which code does not hold.)
     let areas = made.blobs.iter().filter(|b| b.format == "TFOL").count();
     if areas > 0 {
@@ -510,9 +521,12 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             .collect();
         let mut resolved = resolve_for(&scene, lib, 0.0, target);
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
-        let row = |resolved: &Resolved, meshes: &std::collections::HashMap<u32, Vec<u8>>| {
-            let mut b = trino_scene::budget::estimate(
+        let row = |resolved: &Resolved,
+                   masks: trino_scene::budget::Painted<'_>,
+                   meshes: &std::collections::HashMap<u32, Vec<u8>>| {
+            let mut b = trino_scene::budget::estimate_painted(
                 resolved,
+                masks,
                 &|id| meshes.get(&id.0).map(Vec::as_slice),
                 &camera,
                 &light,
@@ -527,7 +541,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             }
             b
         };
-        rows.push(row(&resolved, &meshes));
+        rows.push(row(&resolved, trino_scene::budget::Painted::NONE, &meshes));
         let goal = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
         let density = goal.and_then(|t| t.get(platform)).map(|_| {
             let textures = Textures::load(&assets, &manifest, platform);
@@ -542,10 +556,18 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 eprintln!("error: {}", p.message);
                 return ExitCode::FAILURE;
             }
-            products::apply(&mut resolved, &made);
+            let masks = products::apply_with_masks(&mut resolved, &made);
             let generated = made.models.into_iter().map(|m| (m.id.0, m.tmdl));
             meshes.extend(generated);
-            after.push(row(&resolved, &meshes));
+            let blob = |id: u32| {
+                let mask = made.blobs.iter().find(|b| b.format == "TPNM" && b.id == id);
+                mask.map(|b| b.bytes.as_slice())
+            };
+            let painted = trino_scene::budget::Painted {
+                ids: &masks,
+                blob: &blob,
+            };
+            after.push(row(&resolved, painted, &meshes));
             reports.push((target, made.report));
         }
     }
@@ -852,12 +874,12 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         // The scene as authored: its products have no row of their own.
         if let Some((_, Some(t))) = texel.get(n) {
             let platform = trino_asset_pipeline::Platform::of(b.target);
-            let lines = t.report_lines(usize::MAX, &|l| {
+            let lines = t.model_lines(usize::MAX, &|l| {
                 periods.borrow_mut().get(&assets, &manifest, l, platform)
             });
             println!(
                 "       texel density: {} of {} textured surfaces off target",
-                lines.len(),
+                t.off_target().len(),
                 t.surfaces.iter().filter(|s| s.verdict.is_some()).count()
             );
             for line in lines {

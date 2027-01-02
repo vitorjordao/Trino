@@ -41,7 +41,8 @@
 //!    browser; so are the `liquid` frame, against the core, the `any
 //!    scale`, `draw order`, `draw modes`, `level fade` and `runtime textures` frames' and
 //!    the `linear blend` frame's, without a post stack and under one, and the
-//!    three `lamp shadow` frames, against the core. The `linear sky` frame is
+//!    three `lamp shadow` frames, against the core, and the `cascades` frame (a
+//!    shadow near and one far, drawn over kept maps). The `linear sky` frame is
 //!    both: probed against the core and a golden. The `density view` frame
 //!    (ADR 0119) is a debug view drawn in the browser, probed against
 //!    `trino_core::texel_density`.
@@ -100,6 +101,11 @@ const DENSITY_VIEW: &str = "density view";
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
     ["lamp shadow", "lamp shadow kept", "lamp shadow drawn again"];
+/// The sun's cascades over far maps kept in the atlas (ADR 0135).
+const CASCADES: &str = "cascades";
+/// The same under the linear tier (the main page: its pipelines are built by
+/// the frame itself).
+const CASCADES_LINEAR: &str = "cascades linear";
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -553,7 +559,20 @@ const SMOOTH_GAP_US: u64 = 50_000;
 /// A fetch in flight: its bytes (or error) once the browser has them.
 type PackSlot = std::rc::Rc<std::cell::RefCell<Option<Result<Vec<u8>, String>>>>;
 
+/// `?part=`: the WebGPU run takes two pages at once (`tools/web-test`), as
+/// the linear light's pipelines compile in software there for minutes.
+/// `main`: every step but the warm-up and the frames it must cover;
+/// `linear`: only those (`BlendWarm`, then the linear blend's and the lamps'
+/// frames). No `part`: all of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    All,
+    Main,
+    Linear,
+}
+
 struct Run {
+    part: Part,
     stage: Stage,
     failed: Option<String>,
     frame_no: u32,
@@ -561,18 +580,40 @@ struct Run {
     pack: Option<PackSlot>,
 }
 
-pub fn start(host: WebHost) {
+pub fn start(host: WebHost, part: &str) -> Result<(), String> {
+    let part = match part {
+        "" => Part::All,
+        "main" => Part::Main,
+        "linear" => Part::Linear,
+        other => return Err(format!("unknown self-test part `{other}` (main, linear)")),
+    };
     js::log("TRINO_STEP:web selftest start");
     let mut state = Run {
-        stage: Stage::Engine,
+        part,
+        stage: if part == Part::Linear {
+            Stage::BlendWarm(0)
+        } else {
+            Stage::Engine
+        },
         failed: None,
         frame_no: 0,
         pack: None,
     };
     run(host, move |host, _dt| state.step(host));
+    Ok(())
 }
 
 impl Run {
+    /// The story golden's bundles, downloaded again before the goldens.
+    fn story_warm(&mut self, host: &mut WebHost) {
+        for g in &story_groups()[..3] {
+            host.platform.load_group(*g);
+        }
+        // (And the decals' corner: a frame of it is kept below.)
+        host.platform.load_group(castle64::selftest::DECALS_GROUP);
+        self.stage = Stage::StoryWarm(0);
+    }
+
     fn fail(&mut self, why: String) {
         js::log(&format!("TRINO_TEST_FAIL:{why}"));
         self.failed = Some(why);
@@ -858,6 +899,7 @@ impl Run {
                         solid_eleven::selftest::hash(g)
                     ));
                     match solid_eleven::selftest::check(g) {
+                        Ok(()) if self.part == Part::Main => self.story_warm(host),
                         Ok(()) => self.stage = Stage::BlendWarm(0),
                         Err(e) => self.fail(format!("solid eleven: {e}")),
                     }
@@ -881,29 +923,34 @@ impl Run {
                     let request = PrecompileRequest::EVERYTHING
                         .with_linear(LinearPasses::default().with_lamp_shadows())
                         .with_linear_blend(LinearBlend::ALL)
-                        .with_precision(precision);
+                        .with_precision(precision)
+                        // (The linear page draws cascades before any step of
+                        // the self-test has built their pipelines.)
+                        .with_cascades();
                     let jobs = host.renderer.precompile(&request).total;
                     js::log(&format!(
                         "TRINO_STEP:linear blend precompile {precision:?} jobs={jobs}"
                     ));
                     *asked += 1;
+                } else if self.part == Part::Linear {
+                    self.stage = Stage::Golden(Vec::new());
                 } else {
-                    for g in &story_groups()[..3] {
-                        host.platform.load_group(*g);
-                    }
-                    self.stage = Stage::StoryWarm(0);
+                    self.story_warm(host);
                 }
             }
             Stage::StoryWarm(frames) => {
                 *frames += 1;
                 host.pump_groups();
                 let states = story_groups().map(|g| host.platform.group_state(g));
+                let corner = host.platform.group_state(castle64::selftest::DECALS_GROUP);
                 let panels = &states[..3];
                 if panels.contains(&trino_core::LoadState::Failed) || *frames > GROUP_WAIT_FRAMES {
                     self.fail(format!(
                         "story golden: its bundles did not come ({panels:?})"
                     ));
-                } else if panels.iter().all(|s| *s == trino_core::LoadState::Ready) {
+                } else if panels.iter().all(|s| *s == trino_core::LoadState::Ready)
+                    && corner == trino_core::LoadState::Ready
+                {
                     self.stage = Stage::Golden(Vec::new());
                 }
             }
@@ -916,135 +963,176 @@ impl Run {
                     host.renderer.set_msaa(false);
                     host.renderer.set_internal_size(GOLDEN.0, GOLDEN.1);
                     let screen = Vec2::new(GOLDEN.0 as f32, GOLDEN.1 as f32);
-                    // The showcase river under its scene camera, the hero
-                    // wading in (the 3DS's fourth golden, at the Web's size).
-                    let mut g = Box::new(showcase::ShowcaseGame::blank());
-                    showcase::perf::river_scene(&mut g, screen, &mut host.audio);
-                    for _ in 0..3 {
-                        g.render(&mut host.renderer);
-                    }
-                    reads.push(("showcase", Some(host.renderer.start_read_offscreen())));
-                    // The castle64 hub (the first perf scene, a fresh game).
-                    let hub = &castle64::perf::SCENES[0];
-                    let mut g = Box::new(castle64::perf::scene_game(hub, screen, &mut host.audio));
-                    for _ in 0..3 {
-                        g.render(&mut host.renderer);
-                    }
-                    reads.push(("castle64_hub", Some(host.renderer.start_read_offscreen())));
-                    // One card per texture format, as sprites and textured
-                    // 3D: what the `texture formats` probes check where a
-                    // backend reads pixels back (the 3DS's fifth golden).
-                    castle64::selftest::draw_texture_formats(&mut host.renderer, true);
-                    reads.push((
-                        "texture_formats",
-                        Some(host.renderer.start_read_offscreen()),
-                    ));
-                    // Twenty lamps of a scene, the eight picked and the
-                    // spot's shadow, from exported code (issue #176).
-                    showcase::lanterns::frame(&mut host.renderer);
-                    reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
-                    // The demo story's second panel (issue #380), its
-                    // groups loaded from the bundles already downloaded.
-                    match castle64::story_check::golden(&mut GroupHost(host)) {
-                        Ok(()) => {
-                            reads.push(("story", Some(host.renderer.start_read_offscreen())));
-                            castle64::story_check::release(&mut host.platform);
+                    // Every frame but those the warm-up answers for.
+                    if self.part != Part::Linear {
+                        // The showcase river under its scene camera, the hero
+                        // wading in (the 3DS's fourth golden, at the Web's size).
+                        let mut g = Box::new(showcase::ShowcaseGame::blank());
+                        showcase::perf::river_scene(&mut g, screen, &mut host.audio);
+                        for _ in 0..3 {
+                            g.render(&mut host.renderer);
                         }
-                        Err(e) => self.failed = Some(e.into()),
-                    }
-                    // The `draw 2d` probes, on a frame read back over the
-                    // next frames: in place, a browser gives no pixel.
-                    if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {
-                        self.failed = Some(e.into());
-                    }
-                    reads.push((DRAW_2D, Some(host.renderer.start_read_offscreen())));
-                    // The same for the `liquid` probes.
-                    if let Err(e) = castle64::selftest::liquid_frame(&mut host.renderer) {
-                        self.failed = Some(e.into());
-                    }
-                    reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
-                    // And stylized toon shading (base + linear light, ADR 0115).
-                    for (name, linear) in TOON.into_iter().zip(castle64::selftest::TOON_FRAMES) {
-                        if let Err(e) = castle64::selftest::toon_frame(&mut host.renderer, linear) {
-                            self.failed = Some(e.into());
+                        reads.push(("showcase", Some(host.renderer.start_read_offscreen())));
+                        // The castle64 hub (the first perf scene, a fresh game).
+                        let hub = &castle64::perf::SCENES[0];
+                        let mut g =
+                            Box::new(castle64::perf::scene_game(hub, screen, &mut host.audio));
+                        for _ in 0..3 {
+                            g.render(&mut host.renderer);
                         }
-                        reads.push((name, Some(host.renderer.start_read_offscreen())));
-                    }
-                    castle64::selftest::any_scale_frame(&mut host.renderer);
-                    reads.push((ANY_SCALE, Some(host.renderer.start_read_offscreen())));
-                    castle64::selftest::draw_order_frame(&mut host.renderer);
-                    reads.push((DRAW_ORDER, Some(host.renderer.start_read_offscreen())));
-                    castle64::selftest::draw_modes_frame(&mut host.renderer);
-                    reads.push((DRAW_MODES, Some(host.renderer.start_read_offscreen())));
-                    if !castle64::selftest::level_fade_frame(&mut host.renderer) {
-                        self.failed = Some("level fade: a change of level is at once".into());
-                    }
-                    reads.push((LEVEL_FADE, Some(host.renderer.start_read_offscreen())));
-                    for (version, name) in (0..).zip(RUNTIME_TEXTURES) {
-                        let frame = castle64::selftest::runtime_textures_frame;
-                        if let Err(e) = frame(&mut host.renderer, version) {
-                            self.failed = Some(e.into());
-                        }
-                        reads.push((name, Some(host.renderer.start_read_offscreen())));
-                    }
-                    for (moment, name) in (0..).zip(KEPT_MESHES) {
-                        castle64::selftest::kept_meshes_frame(&mut host.renderer, moment);
-                        reads.push((name, Some(host.renderer.start_read_offscreen())));
-                    }
-                    let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
-                    for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
-                        castle64::selftest::linear_blend_frame(&mut host.renderer, post);
-                        built_ahead(&host.renderer, name, &mut self.failed);
-                        reads.push((name, Some(host.renderer.start_read_offscreen())));
-                    }
-                    castle64::selftest::planar_once_frame(&mut host.renderer);
-                    reads.push((PLANAR_ONCE, Some(host.renderer.start_read_offscreen())));
-                    let (packed, scene) = (
-                        host.renderer.post_packed(),
-                        host.renderer.scene_memory().scene,
-                    );
-                    js::log(&format!(
-                        "TRINO_SCENE_BITS: 32-bit float targets {packed}, {scene} bytes a scene \
-                         of {}x{}",
-                        GOLDEN.0, GOLDEN.1,
-                    ));
-                    // WebGL2's one extension brings both float formats, so a
-                    // browser with the wide one has the small one too
-                    // (WebGPU's is a feature of its own: it may be missing).
-                    let gl = host.renderer.adapter_info().contains("(Gl)");
-                    let bytes = if packed { 4 } else { 8 };
-                    if (gl && packed != host.renderer.post_hdr())
-                        || (packed && scene != u64::from(GOLDEN.0 * GOLDEN.1) * bytes)
-                    {
-                        self.failed = Some(format!(
-                            "scene bits: a 32-bit scene took {scene} bytes (packed {packed})"
+                        reads.push(("castle64_hub", Some(host.renderer.start_read_offscreen())));
+                        // One card per texture format, as sprites and textured
+                        // 3D: what the `texture formats` probes check where a
+                        // backend reads pixels back (the 3DS's fifth golden).
+                        castle64::selftest::draw_texture_formats(&mut host.renderer, true);
+                        reads.push((
+                            "texture_formats",
+                            Some(host.renderer.start_read_offscreen()),
                         ));
-                    }
-                    for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
-                        castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
-                        built_ahead(&host.renderer, name, &mut self.failed);
-                        reads.push((name, Some(host.renderer.start_read_offscreen())));
-                    }
-                    castle64::linear_sky::linear_sky_frame(&mut host.renderer);
-                    reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
-                    if let Err(e) = castle64::surface_maps::surface_maps_frame(&mut host.renderer) {
-                        self.failed = Some(e.into());
-                    }
-                    reads.push((SURFACE_MAPS, Some(host.renderer.start_read_offscreen())));
-                    if let Err(e) = castle64::parallax::parallax_frame(&mut host.renderer) {
-                        self.failed = Some(e.into());
-                    }
-                    reads.push((PARALLAX, Some(host.renderer.start_read_offscreen())));
-                    let began = host.platform.now_micros();
-                    match density_view_frame(&mut host.renderer) {
-                        Ok(true) => {
-                            reads.push((DENSITY_VIEW, Some(host.renderer.start_read_offscreen())))
+                        // Twenty lamps of a scene, the eight picked and the
+                        // spot's shadow, from exported code (issue #176).
+                        showcase::lanterns::frame(&mut host.renderer);
+                        reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
+                        // The demo story's second panel (issue #380), its
+                        // groups loaded from the bundles already downloaded.
+                        match castle64::story_check::golden(&mut GroupHost(host)) {
+                            Ok(()) => {
+                                reads.push(("story", Some(host.renderer.start_read_offscreen())));
+                                castle64::story_check::release(&mut host.platform);
+                            }
+                            Err(e) => self.failed = Some(e.into()),
                         }
-                        Ok(false) => js::log("TRINO_STEP:density view skipped: no views"),
-                        Err(e) => self.failed = Some(e),
+                        // A decal around a corner and over a sill (issue #373).
+                        match castle64::selftest::decals_picture(&mut GroupHost(host)) {
+                            Ok(()) => {
+                                reads.push((
+                                    "decals_corner",
+                                    Some(host.renderer.start_read_offscreen()),
+                                ));
+                                let group = castle64::selftest::DECALS_GROUP;
+                                trino_core::Platform::unload_group(&mut host.platform, group);
+                            }
+                            Err(e) => self.failed = Some(e.into()),
+                        }
+                        // The `draw 2d` probes, on a frame read back over the
+                        // next frames: in place, a browser gives no pixel.
+                        if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((DRAW_2D, Some(host.renderer.start_read_offscreen())));
+                        // The same for the `liquid` probes.
+                        if let Err(e) = castle64::selftest::liquid_frame(&mut host.renderer) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
+                        // And stylized toon shading (base + linear light, ADR 0115).
+                        for (name, linear) in TOON.into_iter().zip(castle64::selftest::TOON_FRAMES)
+                        {
+                            if let Err(e) =
+                                castle64::selftest::toon_frame(&mut host.renderer, linear)
+                            {
+                                self.failed = Some(e.into());
+                            }
+                            reads.push((name, Some(host.renderer.start_read_offscreen())));
+                        }
+                        castle64::selftest::any_scale_frame(&mut host.renderer);
+                        reads.push((ANY_SCALE, Some(host.renderer.start_read_offscreen())));
+                        castle64::selftest::draw_order_frame(&mut host.renderer);
+                        reads.push((DRAW_ORDER, Some(host.renderer.start_read_offscreen())));
+                        castle64::selftest::draw_modes_frame(&mut host.renderer);
+                        reads.push((DRAW_MODES, Some(host.renderer.start_read_offscreen())));
+                        if !castle64::selftest::level_fade_frame(&mut host.renderer) {
+                            self.failed = Some("level fade: a change of level is at once".into());
+                        }
+                        reads.push((LEVEL_FADE, Some(host.renderer.start_read_offscreen())));
+                        for (version, name) in (0..).zip(RUNTIME_TEXTURES) {
+                            let frame = castle64::selftest::runtime_textures_frame;
+                            if let Err(e) = frame(&mut host.renderer, version) {
+                                self.failed = Some(e.into());
+                            }
+                            reads.push((name, Some(host.renderer.start_read_offscreen())));
+                        }
+                        for (moment, name) in (0..).zip(KEPT_MESHES) {
+                            castle64::selftest::kept_meshes_frame(&mut host.renderer, moment);
+                            reads.push((name, Some(host.renderer.start_read_offscreen())));
+                        }
                     }
-                    let ms = (host.platform.now_micros() - began) / 1000;
-                    js::log(&format!("TRINO_DENSITY_VIEW_MS: {ms}"));
+                    // The linear light's: built ahead (`BlendWarm`), probed.
+                    if self.part != Part::Main {
+                        let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
+                        for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
+                            castle64::selftest::linear_blend_frame(&mut host.renderer, post);
+                            built_ahead(&host.renderer, name, &mut self.failed);
+                            reads.push((name, Some(host.renderer.start_read_offscreen())));
+                        }
+                        castle64::selftest::planar_once_frame(&mut host.renderer);
+                        reads.push((PLANAR_ONCE, Some(host.renderer.start_read_offscreen())));
+                        let (packed, scene) = (
+                            host.renderer.post_packed(),
+                            host.renderer.scene_memory().scene,
+                        );
+                        js::log(&format!(
+                            "TRINO_SCENE_BITS: 32-bit float targets {packed}, {scene} bytes a scene \
+                             of {}x{}",
+                            GOLDEN.0, GOLDEN.1,
+                        ));
+                        // WebGL2's one extension brings both float formats, so a
+                        // browser with the wide one has the small one too
+                        // (WebGPU's is a feature of its own: it may be missing).
+                        let gl = host.renderer.adapter_info().contains("(Gl)");
+                        let bytes = if packed { 4 } else { 8 };
+                        if (gl && packed != host.renderer.post_hdr())
+                            || (packed && scene != u64::from(GOLDEN.0 * GOLDEN.1) * bytes)
+                        {
+                            self.failed = Some(format!(
+                                "scene bits: a 32-bit scene took {scene} bytes (packed {packed})"
+                            ));
+                        }
+                        for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
+                            castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
+                            built_ahead(&host.renderer, name, &mut self.failed);
+                            reads.push((name, Some(host.renderer.start_read_offscreen())));
+                        }
+                        for (i, step) in castle64::selftest::CASCADES_STEPS.into_iter().enumerate()
+                        {
+                            castle64::selftest::cascades_frame(&mut host.renderer, false, step);
+                            built_ahead(&host.renderer, CASCADES, &mut self.failed);
+                            // The third frame is like the two before it.
+                            let drawn = host.renderer.frame_times().cascades_drawn;
+                            if i == 2 && drawn >= 3 {
+                                self.failed = Some(format!(
+                                    "cascades: {drawn} maps drawn in a frame like the last"
+                                ));
+                            }
+                        }
+                        reads.push((CASCADES, Some(host.renderer.start_read_offscreen())));
+                    }
+                    // (Linear light too, built as they are drawn.)
+                    if self.part != Part::Linear {
+                        castle64::linear_sky::linear_sky_frame(&mut host.renderer);
+                        reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
+                        if let Err(e) =
+                            castle64::surface_maps::surface_maps_frame(&mut host.renderer)
+                        {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((SURFACE_MAPS, Some(host.renderer.start_read_offscreen())));
+                        castle64::selftest::cascades_frame(&mut host.renderer, true, 3);
+                        reads.push((CASCADES_LINEAR, Some(host.renderer.start_read_offscreen())));
+                        if let Err(e) = castle64::parallax::parallax_frame(&mut host.renderer) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((PARALLAX, Some(host.renderer.start_read_offscreen())));
+                        let began = host.platform.now_micros();
+                        match density_view_frame(&mut host.renderer) {
+                            Ok(true) => reads
+                                .push((DENSITY_VIEW, Some(host.renderer.start_read_offscreen()))),
+                            Ok(false) => js::log("TRINO_STEP:density view skipped: no views"),
+                            Err(e) => self.failed = Some(e),
+                        }
+                        let ms = (host.platform.now_micros() - began) / 1000;
+                        js::log(&format!("TRINO_DENSITY_VIEW_MS: {ms}"));
+                    }
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -1074,6 +1162,14 @@ impl Run {
                                 }
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
+                            }
+                        } else if *name == CASCADES || *name == CASCADES_LINEAR {
+                            match castle64::selftest::check_cascades((w, h), pixel) {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
+                                Err(e) => self.failed = Some(e.into()),
                             }
                         } else if let Some(i) = LAMP_SHADOWS.iter().position(|n| n == name) {
                             match castle64::selftest::check_lamp_shadow(i, (w, h), pixel) {

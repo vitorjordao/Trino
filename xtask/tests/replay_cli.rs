@@ -215,3 +215,29 @@ fn a_cut_recording_replays_from_its_snapshot() {
         text(&o.stdout)
     );
 }
+
+/// The walk's snapshot fills exactly what `state_size` says (issue #361): a
+/// cut from the middle of the walk, the door open, ends on the same hash.
+#[test]
+fn the_walk_is_cut_and_replays_from_its_snapshot() {
+    const WALK: &str = "examples/old-street/walk.trec";
+    let dir = root().join("target/test-projects/replay-cut");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cut = dir.join("walk_from400.trec");
+    let cut_s = cut.to_str().unwrap();
+    let o = xtask(&["replay", "cut", WALK, "--from", "400", "--out", cut_s]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let run = |file| {
+        json(&xtask(&[
+            "replay",
+            "run",
+            file,
+            "--platform",
+            "pc",
+            "--json",
+        ]))
+    };
+    let (whole, part) = (run(WALK), run(cut_s));
+    assert_eq!(part["ok"], true, "{part}");
+    assert_eq!(part["hash"], whole["hash"], "{part} vs {whole}");
+}

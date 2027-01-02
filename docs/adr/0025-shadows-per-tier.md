@@ -420,6 +420,11 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
 - **Tests:** `crates/platform-pc/tests/sun_casters.rs` counts bytes, changes each part of the state alone and holds every frame to a
   renderer that keeps nothing; the store's own accounts are unit tests.
 
+### 14. Cascades (issue #379)
+
+The map tier can split the view into up to four maps in one atlas. One cascade, the
+default, is everything above, unchanged. See ADR 0135.
+
 ## Consequences
 
 - Every caster gets grounded on every target with one component and one setting per

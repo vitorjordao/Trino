@@ -624,7 +624,21 @@ fn optional_steps(p: &Project) -> Vec<String> {
         .collect()
 }
 
+/// A game of the engine's console images (`TRINO_N64_GAME`, `TRINO_3DS_GAME`):
+/// a misspelled one would silently build castle64.
+pub fn check_console_game(var: &str) -> Result<(), String> {
+    match std::env::var(var) {
+        Ok(v) if !["", "castle64", "old-street"].contains(&v.as_str()) => Err(format!(
+            "{var}={v}: the engine's image plays castle64 or old-street"
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn cargo_build(p: &Project) -> Result<(), String> {
+    if p.is_engine {
+        check_console_game("TRINO_N64_GAME")?;
+    }
     println!("[n64] building Rust ({}, build-std)...", p.nightly);
     let target = p.engine.join(TARGET_JSON);
     let status = Command::new("cargo")
@@ -1604,9 +1618,15 @@ fn engine_gates(
     // (fogged: the CPU T&L path), castle64's hub (the RSP T&L path), the
     // showcase's river (water, ADR 0015: the `showcase-river` perf scene),
     // blobs on a large floor (shadows, ADR 0025: no z-fighting out to
-    // 100 m) and, with `TRINO_N64_STORY=1`, the demo story's second panel
-    // (ADR 0136).
-    let mut names = vec!["showcase", "castle64_hub", "showcase_river", "shadows_far"];
+    // 100 m), a decal around a corner and over a sill (ADR 0129) and, with
+    // `TRINO_N64_STORY=1`, the demo story's second panel (ADR 0136).
+    let mut names = vec![
+        "showcase",
+        "castle64_hub",
+        "showcase_river",
+        "shadows_far",
+        "decals_corner",
+    ];
     if env_on("TRINO_N64_STORY") {
         names.push("story");
     }

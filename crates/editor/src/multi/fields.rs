@@ -199,12 +199,75 @@ fields! {
     LodDef { distance, path, impostor, platforms }
     LodPlatforms { pc, n64, n3ds, web, n64_expanded, n3ds_new }
     Variant { model, material, scale, visible, disabled, decal, masks, merge, proxy, foliage }
-    DecalDef { material, size, angle, fade, order, on }
     RunDef { kit, name, points, seed, ground }
     LoosenDef { seed, turn, offset, scale }
     FoliageDef { rules, area, density, seed }
     CurveProp { pre, post, keys }
     KeyDef { time, value, in_tangent, out }
+}
+
+/// A decal by its fields, all of them as in [`fields!`]: its region not
+/// written is the whole texture, a value like any other, not a part that
+/// comes and goes.
+impl Fields for DecalDef {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        if said.contains(&at) {
+            return to.clone_from(now);
+        }
+        let DecalDef {
+            material,
+            size,
+            angle,
+            fade,
+            order,
+            on,
+            rect,
+        } = now;
+        macro_rules! each {
+            ($($name:ident)*) => {
+                $(Fields::write(&was.$name, $name, &mut to.$name, at.field(stringify!($name)), said);)*
+            };
+        }
+        each! { material size angle fade order on }
+        let mut region = region(to.rect);
+        Fields::write(
+            &self::region(was.rect),
+            &self::region(*rect),
+            &mut region,
+            at.field("rect"),
+            said,
+        );
+        to.rect = (region != WHOLE).then_some(region);
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        let DecalDef {
+            material,
+            size,
+            angle,
+            fade,
+            order,
+            on,
+            rect,
+        } = a;
+        let mut any = false;
+        macro_rules! each {
+            ($($name:ident)*) => {
+                $(any |= Fields::differ($name, &b.$name, at.field(stringify!($name)), out);)*
+            };
+        }
+        each! { material size angle fade order on }
+        any |= Fields::differ(&region(*rect), &region(b.rect), at.field("rect"), out);
+        if any {
+            out(at);
+        }
+        any
+    }
+}
+
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+fn region(rect: Option<[f32; 4]>) -> [f32; 4] {
+    rect.unwrap_or(WHOLE)
 }
 
 impl<const N: usize> Fields for [f32; N] {
@@ -254,6 +317,7 @@ impl Part for RunDef {}
 impl Part for LoosenDef {}
 impl Part for FoliageDef {}
 impl Part for [f32; 3] {}
+impl Part for [f32; 4] {}
 
 impl<T: Part> Fields for Option<T> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {

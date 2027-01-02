@@ -533,9 +533,12 @@ fn scene_node_and_entity_have_the_sizes_the_adrs_list() {
         // entity, which holds one `ModelParams`, 352.
         // Issue #186 (ADR 0066): `uv_scroll` and `flags`, four bytes more
         // (one of them was padding).
+        // Issue #372 (ADR 0128): a painted instance's mask id, on the host
+        // and the Web alone (a console's node has no such field), so a
+        // node is 408 and an entity 360.
         assert_eq!(size_of::<trino_core::ModelParams>(), 144);
-        assert_eq!(size_of::<trino_core::SceneNode>(), 400);
-        assert_eq!(size_of::<trino_core::Entity>(), 352);
+        assert_eq!(size_of::<trino_core::SceneNode>(), 408);
+        assert_eq!(size_of::<trino_core::Entity>(), 360);
     }
 }
 

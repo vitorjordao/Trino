@@ -59,6 +59,8 @@ pub const SHADOWS: Option<ShadowSettings> = Some(ShadowSettings {
     soft_growth: 0.0,
     fade_distance: 0.0,
     normal_bias: 0.0,
+    cascades: 1,
+    cascade_split: 0.75,
 });
 
 pub const STEREO: Option<StereoSettings> = None;
@@ -136,6 +138,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground",
@@ -176,6 +180,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "cobbles",
@@ -216,6 +222,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(1, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "far",
@@ -256,6 +264,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "walk-ground",
@@ -287,8 +297,8 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: Some(Collider {
-            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.8269997, 27.6838) },
-            offset: Vec3::new(-8.3229, 3.8742998, 13.6838),
+            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.85135, 27.6838) },
+            offset: Vec3::new(-8.3229, 3.8499498, 13.6838),
             trigger: false,
             layer: 1,
             one_way: false,
@@ -302,6 +312,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "sky",
@@ -342,6 +354,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a",
@@ -382,6 +396,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a",
@@ -422,6 +438,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit",
@@ -462,6 +480,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-1",
@@ -502,6 +522,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_door-1",
@@ -542,6 +564,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-2",
@@ -582,6 +606,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_b-1",
@@ -622,6 +648,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-3",
@@ -662,6 +690,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_a-1",
@@ -702,6 +732,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-4",
@@ -742,6 +774,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_window-1",
@@ -782,6 +816,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-5",
@@ -822,6 +858,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_b-2",
@@ -862,6 +900,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-6",
@@ -902,6 +942,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_a-2",
@@ -942,6 +984,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-7",
@@ -982,6 +1026,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_b-3",
@@ -1022,6 +1068,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-8",
@@ -1062,6 +1110,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_b-4",
@@ -1102,6 +1152,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-9",
@@ -1142,6 +1194,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_window-2",
@@ -1182,6 +1236,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation-10",
@@ -1222,6 +1278,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_stone_a-3",
@@ -1262,6 +1320,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation_corner-1",
@@ -1302,6 +1362,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_stone-1",
@@ -1342,6 +1404,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation_corner-2",
@@ -1382,6 +1446,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_stone-2",
@@ -1422,6 +1488,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation_corner-3",
@@ -1462,6 +1530,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_stone-3",
@@ -1502,6 +1572,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/foundation_corner-4",
@@ -1542,6 +1614,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_stone-4",
@@ -1582,6 +1656,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/beams-1",
@@ -1622,6 +1698,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_a-1",
@@ -1662,6 +1740,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/beams-2",
@@ -1702,6 +1782,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_window-1",
@@ -1742,6 +1824,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-1",
@@ -1782,6 +1866,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_window-2",
@@ -1822,6 +1908,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-2",
@@ -1862,6 +1950,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_b-1",
@@ -1902,6 +1992,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 7, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-3",
@@ -1942,6 +2034,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_a-2",
@@ -1982,6 +2076,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-4",
@@ -2022,6 +2118,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_a-3",
@@ -2062,6 +2160,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-5",
@@ -2102,6 +2202,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_c-1",
@@ -2142,6 +2244,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-6",
@@ -2182,6 +2286,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_a-4",
@@ -2222,6 +2328,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-7",
@@ -2262,6 +2370,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_window-3",
@@ -2302,6 +2412,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/band-8",
@@ -2342,6 +2454,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/wall_c-2",
@@ -2382,6 +2496,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_timber-1",
@@ -2422,6 +2538,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_timber-2",
@@ -2462,6 +2580,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_timber-3",
@@ -2502,6 +2622,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/corner_timber-4",
@@ -2542,6 +2664,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_a-1",
@@ -2582,6 +2706,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_edge-1",
@@ -2622,6 +2748,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_verge_b-1",
@@ -2662,6 +2790,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_b-1",
@@ -2702,6 +2832,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_edge-2",
@@ -2742,6 +2874,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_a-2",
@@ -2782,6 +2916,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_edge-3",
@@ -2822,6 +2958,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_verge_a-1",
@@ -2862,6 +3000,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_b-2",
@@ -2902,6 +3042,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_edge-4",
@@ -2942,6 +3084,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_verge_b-2",
@@ -2982,6 +3126,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_a-3",
@@ -3022,6 +3168,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_edge-5",
@@ -3062,6 +3210,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_b-3",
@@ -3102,6 +3252,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_edge-6",
@@ -3142,6 +3294,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_verge_a-2",
@@ -3182,6 +3336,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/gable-1",
@@ -3222,6 +3378,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/gable-2",
@@ -3262,6 +3420,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_ridge-1",
@@ -3302,6 +3462,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_ridge-2",
@@ -3342,6 +3504,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/roof_ridge-3",
@@ -3382,6 +3546,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/ridge_end_b-1",
@@ -3422,6 +3588,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/ridge_end_a-1",
@@ -3462,6 +3630,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/chimney-1",
@@ -3502,6 +3672,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 7, 8])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/kit/door",
@@ -3542,6 +3714,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room",
@@ -3582,6 +3756,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/floor-solid",
@@ -3628,6 +3804,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside",
@@ -3668,6 +3846,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-1",
@@ -3708,6 +3888,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-2",
@@ -3748,6 +3930,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-3",
@@ -3788,6 +3972,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-4",
@@ -3828,6 +4014,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-5",
@@ -3868,6 +4056,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-6",
@@ -3908,6 +4098,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-7",
@@ -3948,6 +4140,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/floor-8",
@@ -3988,6 +4182,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/inner-wall-1",
@@ -4028,6 +4224,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/inner-wall-2",
@@ -4068,6 +4266,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/hearth",
@@ -4108,6 +4308,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 4, 7, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/embers",
@@ -4148,6 +4350,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/embers/fire",
@@ -4188,6 +4392,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 1,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/table",
@@ -4228,6 +4434,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/stool-1",
@@ -4268,6 +4476,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/stool-2",
@@ -4308,6 +4518,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/barrel-1",
@@ -4348,6 +4560,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/barrel-2",
@@ -4388,6 +4602,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/barrel-3",
@@ -4428,6 +4644,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/barrel-4",
@@ -4468,6 +4686,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/barrel-5",
@@ -4508,6 +4728,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/shelf",
@@ -4548,6 +4770,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/shelf-high",
@@ -4588,6 +4812,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-1",
@@ -4628,6 +4854,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-2",
@@ -4668,6 +4896,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-3",
@@ -4708,6 +4938,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-4",
@@ -4748,6 +4980,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-5",
@@ -4788,6 +5022,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-6",
@@ -4828,6 +5064,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/keg-7",
@@ -4868,6 +5106,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/lean-1",
@@ -4908,6 +5148,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/lean-2",
@@ -4948,6 +5190,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/wall-lantern",
@@ -4988,6 +5232,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/wall-lantern/glass",
@@ -5028,6 +5274,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/wall-lantern/light",
@@ -5068,6 +5316,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 2,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/candle",
@@ -5108,6 +5358,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 3,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/walls",
@@ -5148,6 +5400,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/inside/leaf-in",
@@ -5188,6 +5442,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/doorway",
@@ -5228,6 +5484,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/lantern",
@@ -5268,6 +5526,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/lantern/glass",
@@ -5308,6 +5568,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/lantern/light",
@@ -5348,6 +5610,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 4,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/steps",
@@ -5386,8 +5650,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b",
@@ -5428,6 +5694,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b",
@@ -5468,6 +5736,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit",
@@ -5508,6 +5778,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-1",
@@ -5546,8 +5818,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_window-1",
@@ -5586,8 +5860,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-2",
@@ -5626,8 +5902,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_door-1",
@@ -5666,8 +5944,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-3",
@@ -5706,8 +5986,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_a-1",
@@ -5746,8 +6028,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-4",
@@ -5786,8 +6070,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_b-1",
@@ -5826,8 +6112,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-5",
@@ -5866,8 +6154,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_a-2",
@@ -5906,8 +6196,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-6",
@@ -5946,8 +6238,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_a-3",
@@ -5986,8 +6280,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-7",
@@ -6026,8 +6322,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_b-2",
@@ -6066,8 +6364,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-8",
@@ -6106,8 +6406,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_a-4",
@@ -6146,8 +6448,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-9",
@@ -6186,8 +6490,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_a-5",
@@ -6226,8 +6532,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation-10",
@@ -6266,8 +6574,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_stone_b-3",
@@ -6306,8 +6616,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation_corner-1",
@@ -6348,6 +6660,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_stone-1",
@@ -6388,6 +6702,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation_corner-2",
@@ -6428,6 +6744,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_stone-2",
@@ -6468,6 +6786,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation_corner-3",
@@ -6508,6 +6828,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_stone-3",
@@ -6548,6 +6870,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/foundation_corner-4",
@@ -6588,6 +6912,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_stone-4",
@@ -6628,6 +6954,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-1",
@@ -6668,6 +6996,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_c-1",
@@ -6708,6 +7038,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-2",
@@ -6748,6 +7080,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_window-1",
@@ -6788,6 +7122,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-3",
@@ -6828,6 +7164,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_c-2",
@@ -6868,6 +7206,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-4",
@@ -6908,6 +7248,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_c-3",
@@ -6948,6 +7290,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-5",
@@ -6988,6 +7332,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_window-2",
@@ -7028,6 +7374,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-6",
@@ -7068,6 +7416,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_a-1",
@@ -7108,6 +7458,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-7",
@@ -7148,6 +7500,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_c-4",
@@ -7188,6 +7542,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-8",
@@ -7228,6 +7584,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_a-2",
@@ -7268,6 +7626,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-9",
@@ -7308,6 +7668,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_c-5",
@@ -7348,6 +7710,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/band-10",
@@ -7388,6 +7752,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/wall_a-3",
@@ -7428,6 +7794,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_timber-1",
@@ -7468,6 +7836,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_timber-2",
@@ -7508,6 +7878,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_timber-3",
@@ -7548,6 +7920,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/corner_timber-4",
@@ -7588,6 +7962,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_a-1",
@@ -7628,6 +8004,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_edge-1",
@@ -7668,6 +8046,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_verge_b-1",
@@ -7708,6 +8088,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_b-1",
@@ -7748,6 +8130,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_edge-2",
@@ -7788,6 +8172,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_a-2",
@@ -7828,6 +8214,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_edge-3",
@@ -7868,6 +8256,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_verge_a-1",
@@ -7908,6 +8298,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_b-2",
@@ -7948,6 +8340,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_edge-4",
@@ -7988,6 +8382,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_verge_b-2",
@@ -8028,6 +8424,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_a-3",
@@ -8068,6 +8466,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_edge-5",
@@ -8108,6 +8508,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_b-3",
@@ -8148,6 +8550,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_edge-6",
@@ -8188,6 +8592,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_verge_a-2",
@@ -8228,6 +8634,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/gable-1",
@@ -8268,6 +8676,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/gable-2",
@@ -8308,6 +8718,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(250, 212, 153, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_ridge-1",
@@ -8348,6 +8760,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_ridge-2",
@@ -8388,6 +8802,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/roof_ridge-3",
@@ -8428,6 +8844,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/ridge_end_b-1",
@@ -8468,6 +8886,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/ridge_end_a-1",
@@ -8508,6 +8928,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/chimney-1",
@@ -8548,6 +8970,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 7, 8])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/kit/door",
@@ -8588,6 +9012,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c",
@@ -8628,6 +9054,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c",
@@ -8668,6 +9096,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit",
@@ -8708,6 +9138,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-1",
@@ -8746,8 +9178,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_window-1",
@@ -8786,8 +9220,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-2",
@@ -8826,8 +9262,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_door-1",
@@ -8866,8 +9304,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-3",
@@ -8906,8 +9346,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_a-1",
@@ -8946,8 +9388,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-4",
@@ -8986,8 +9430,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_b-1",
@@ -9026,8 +9472,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-5",
@@ -9066,8 +9514,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_a-2",
@@ -9106,8 +9556,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-6",
@@ -9146,8 +9598,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_b-2",
@@ -9186,8 +9640,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-7",
@@ -9226,8 +9682,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_b-3",
@@ -9266,8 +9724,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation-8",
@@ -9306,8 +9766,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_stone_a-3",
@@ -9346,8 +9808,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation_corner-1",
@@ -9388,6 +9852,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_stone-1",
@@ -9428,6 +9894,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation_corner-2",
@@ -9468,6 +9936,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_stone-2",
@@ -9508,6 +9978,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation_corner-3",
@@ -9548,6 +10020,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_stone-3",
@@ -9588,6 +10062,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/foundation_corner-4",
@@ -9628,6 +10104,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_stone-4",
@@ -9668,6 +10146,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/beams-1",
@@ -9708,6 +10188,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_window-1",
@@ -9748,6 +10230,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/beams-2",
@@ -9788,6 +10272,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_a-1",
@@ -9828,6 +10314,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-1",
@@ -9868,6 +10356,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_a-2",
@@ -9908,6 +10398,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-2",
@@ -9948,6 +10440,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_window-2",
@@ -9988,6 +10482,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-3",
@@ -10028,6 +10524,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_a-3",
@@ -10068,6 +10566,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-4",
@@ -10108,6 +10608,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_c-1",
@@ -10148,6 +10650,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-5",
@@ -10188,6 +10692,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_c-2",
@@ -10228,6 +10734,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-6",
@@ -10268,6 +10776,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_a-4",
@@ -10308,6 +10818,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-1",
@@ -10348,6 +10860,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-2",
@@ -10388,6 +10902,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-3",
@@ -10428,6 +10944,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-4",
@@ -10468,6 +10986,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/beams-3",
@@ -10508,6 +11028,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_c-3",
@@ -10548,6 +11070,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/beams-4",
@@ -10588,6 +11112,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_window-3",
@@ -10628,6 +11154,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-7",
@@ -10668,6 +11196,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_window-4",
@@ -10708,6 +11238,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-8",
@@ -10748,6 +11280,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_c-4",
@@ -10788,6 +11322,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-9",
@@ -10828,6 +11364,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_a-5",
@@ -10868,6 +11406,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-10",
@@ -10908,6 +11448,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_c-5",
@@ -10948,6 +11490,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-11",
@@ -10988,6 +11532,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_a-6",
@@ -11028,6 +11574,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/band-12",
@@ -11068,6 +11616,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/wall_c-6",
@@ -11108,6 +11658,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-5",
@@ -11148,6 +11700,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-6",
@@ -11188,6 +11742,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-7",
@@ -11228,6 +11784,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/corner_timber-8",
@@ -11268,6 +11826,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_a-1",
@@ -11308,6 +11868,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_edge-1",
@@ -11348,6 +11910,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_verge_b-1",
@@ -11388,6 +11952,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_b-1",
@@ -11428,6 +11994,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_edge-2",
@@ -11468,6 +12036,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_verge_a-1",
@@ -11508,6 +12078,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_a-2",
@@ -11548,6 +12120,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_edge-3",
@@ -11588,6 +12162,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_verge_b-2",
@@ -11628,6 +12204,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_b-2",
@@ -11668,6 +12246,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_edge-4",
@@ -11708,6 +12288,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_verge_a-2",
@@ -11748,6 +12330,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/gable-1",
@@ -11788,6 +12372,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/gable-2",
@@ -11828,6 +12414,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(245, 194, 168, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_ridge-1",
@@ -11868,6 +12456,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/roof_ridge-2",
@@ -11908,6 +12498,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/ridge_end_b-1",
@@ -11948,6 +12540,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/ridge_end_a-1",
@@ -11988,6 +12582,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/chimney-1",
@@ -12028,6 +12624,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 7, 8])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/kit/door",
@@ -12068,6 +12666,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d",
@@ -12108,6 +12708,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d",
@@ -12148,6 +12750,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit",
@@ -12188,6 +12792,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-1",
@@ -12226,8 +12832,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_window-1",
@@ -12266,8 +12874,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-2",
@@ -12306,8 +12916,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_door-1",
@@ -12346,8 +12958,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-3",
@@ -12386,8 +13000,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_window-2",
@@ -12426,8 +13042,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-4",
@@ -12466,8 +13084,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_a-1",
@@ -12506,8 +13126,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-5",
@@ -12546,8 +13168,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_window-3",
@@ -12586,8 +13210,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-6",
@@ -12626,8 +13252,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_a-2",
@@ -12666,8 +13294,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-7",
@@ -12706,8 +13336,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_b-1",
@@ -12746,8 +13378,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-8",
@@ -12786,8 +13420,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_a-3",
@@ -12826,8 +13462,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-9",
@@ -12866,8 +13504,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_b-2",
@@ -12906,8 +13546,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation-10",
@@ -12946,8 +13588,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/wall_stone_a-4",
@@ -12986,8 +13630,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation_corner-1",
@@ -13028,6 +13674,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/corner_stone-1",
@@ -13068,6 +13716,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation_corner-2",
@@ -13108,6 +13758,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/corner_stone-2",
@@ -13148,6 +13800,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation_corner-3",
@@ -13188,6 +13842,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/corner_stone-3",
@@ -13228,6 +13884,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/foundation_corner-4",
@@ -13268,6 +13926,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/corner_stone-4",
@@ -13308,6 +13968,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_a-1",
@@ -13348,6 +14010,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_edge-1",
@@ -13388,6 +14052,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_verge_b-1",
@@ -13428,6 +14094,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_b-1",
@@ -13468,6 +14136,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_edge-2",
@@ -13508,6 +14178,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_a-2",
@@ -13548,6 +14220,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_edge-3",
@@ -13588,6 +14262,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_verge_a-1",
@@ -13628,6 +14304,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_b-2",
@@ -13668,6 +14346,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_edge-4",
@@ -13708,6 +14388,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_verge_b-2",
@@ -13748,6 +14430,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_a-3",
@@ -13788,6 +14472,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_edge-5",
@@ -13828,6 +14514,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_b-3",
@@ -13868,6 +14556,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_edge-6",
@@ -13908,6 +14598,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_verge_a-2",
@@ -13948,6 +14640,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/gable-1",
@@ -13988,6 +14682,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/gable-2",
@@ -14028,6 +14724,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_ridge-1",
@@ -14068,6 +14766,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_ridge-2",
@@ -14108,6 +14808,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/roof_ridge-3",
@@ -14148,6 +14850,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/ridge_end_b-1",
@@ -14188,6 +14892,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/ridge_end_a-1",
@@ -14228,6 +14934,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/chimney-1",
@@ -14268,6 +14976,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 7, 8])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/kit/door",
@@ -14308,6 +15018,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e",
@@ -14348,6 +15060,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e",
@@ -14388,6 +15102,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit",
@@ -14428,6 +15144,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-1",
@@ -14466,8 +15184,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_door-1",
@@ -14506,8 +15226,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-2",
@@ -14546,8 +15268,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_window-1",
@@ -14586,8 +15310,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-3",
@@ -14626,8 +15352,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_b-1",
@@ -14666,8 +15394,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-4",
@@ -14706,8 +15436,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_a-1",
@@ -14746,8 +15478,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-5",
@@ -14786,8 +15520,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_b-2",
@@ -14826,8 +15562,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-6",
@@ -14866,8 +15604,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_a-2",
@@ -14906,8 +15646,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-7",
@@ -14946,8 +15688,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_b-3",
@@ -14986,8 +15730,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-8",
@@ -15026,8 +15772,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_a-3",
@@ -15066,8 +15814,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-9",
@@ -15106,8 +15856,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_b-4",
@@ -15146,8 +15898,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation-10",
@@ -15186,8 +15940,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_stone_window-2",
@@ -15226,8 +15982,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation_corner-1",
@@ -15268,6 +16026,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_stone-1",
@@ -15308,6 +16068,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation_corner-2",
@@ -15348,6 +16110,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_stone-2",
@@ -15388,6 +16152,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation_corner-3",
@@ -15428,6 +16194,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_stone-3",
@@ -15468,6 +16236,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/foundation_corner-4",
@@ -15508,6 +16278,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_stone-4",
@@ -15548,6 +16320,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/beams-1",
@@ -15588,6 +16362,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_window-1",
@@ -15628,6 +16404,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/beams-2",
@@ -15668,6 +16446,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_b-1",
@@ -15708,6 +16488,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 7, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-1",
@@ -15748,6 +16530,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_c-1",
@@ -15788,6 +16572,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-2",
@@ -15828,6 +16614,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_a-1",
@@ -15868,6 +16656,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-3",
@@ -15908,6 +16698,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_c-2",
@@ -15948,6 +16740,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-4",
@@ -15988,6 +16782,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_a-2",
@@ -16028,6 +16824,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-5",
@@ -16068,6 +16866,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_c-3",
@@ -16108,6 +16908,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-6",
@@ -16148,6 +16950,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_a-3",
@@ -16188,6 +16992,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-7",
@@ -16228,6 +17034,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_window-2",
@@ -16268,6 +17076,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/band-8",
@@ -16308,6 +17118,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/wall_b-2",
@@ -16348,6 +17160,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 7, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_timber-1",
@@ -16388,6 +17202,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_timber-2",
@@ -16428,6 +17244,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_timber-3",
@@ -16468,6 +17286,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/corner_timber-4",
@@ -16508,6 +17328,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_a-1",
@@ -16548,6 +17370,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_edge-1",
@@ -16588,6 +17412,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_verge_b-1",
@@ -16628,6 +17454,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_b-1",
@@ -16668,6 +17496,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_edge-2",
@@ -16708,6 +17538,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_a-2",
@@ -16748,6 +17580,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_edge-3",
@@ -16788,6 +17622,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_verge_a-1",
@@ -16828,6 +17664,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_b-2",
@@ -16868,6 +17706,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_edge-4",
@@ -16908,6 +17748,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_verge_b-2",
@@ -16948,6 +17790,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_a-3",
@@ -16988,6 +17832,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_edge-5",
@@ -17028,6 +17874,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_b-3",
@@ -17068,6 +17916,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_edge-6",
@@ -17108,6 +17958,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_verge_a-2",
@@ -17148,6 +18000,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/gable-1",
@@ -17188,6 +18042,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/gable-2",
@@ -17228,6 +18084,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(214, 219, 189, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_ridge-1",
@@ -17268,6 +18126,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_ridge-2",
@@ -17308,6 +18168,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/roof_ridge-3",
@@ -17348,6 +18210,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/ridge_end_b-1",
@@ -17388,6 +18252,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/ridge_end_a-1",
@@ -17428,6 +18294,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/chimney-1",
@@ -17468,6 +18336,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 7, 8])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/kit/door",
@@ -17508,6 +18378,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f",
@@ -17548,6 +18420,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f",
@@ -17588,6 +18462,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit",
@@ -17628,6 +18504,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-1",
@@ -17666,8 +18544,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_a-1",
@@ -17706,8 +18586,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-2",
@@ -17746,8 +18628,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_door-1",
@@ -17786,8 +18670,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-3",
@@ -17826,8 +18712,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_window-1",
@@ -17866,8 +18754,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-4",
@@ -17906,8 +18796,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_b-1",
@@ -17946,8 +18838,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-5",
@@ -17986,8 +18880,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_a-2",
@@ -18026,8 +18922,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-6",
@@ -18066,8 +18964,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_a-3",
@@ -18106,8 +19006,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-7",
@@ -18146,8 +19048,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_b-2",
@@ -18186,8 +19090,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-8",
@@ -18226,8 +19132,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_a-4",
@@ -18266,8 +19174,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-9",
@@ -18306,8 +19216,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_a-5",
@@ -18346,8 +19258,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 4])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 4])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation-10",
@@ -18386,8 +19300,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_stone_window-2",
@@ -18426,8 +19342,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3, 4, 5, 0])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3, 4, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation_corner-1",
@@ -18468,6 +19386,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_stone-1",
@@ -18508,6 +19428,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation_corner-2",
@@ -18548,6 +19470,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_stone-2",
@@ -18588,6 +19512,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation_corner-3",
@@ -18628,6 +19554,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_stone-3",
@@ -18668,6 +19596,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/foundation_corner-4",
@@ -18708,6 +19638,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_stone-4",
@@ -18748,6 +19680,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/beams-1",
@@ -18788,6 +19722,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_window-1",
@@ -18828,6 +19764,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/beams-2",
@@ -18868,6 +19806,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_c-1",
@@ -18908,6 +19848,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/beams-3",
@@ -18948,6 +19890,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_window-2",
@@ -18988,6 +19932,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-1",
@@ -19028,6 +19974,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_a-1",
@@ -19068,6 +20016,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-2",
@@ -19108,6 +20058,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_window-3",
@@ -19148,6 +20100,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-3",
@@ -19188,6 +20142,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_a-2",
@@ -19228,6 +20184,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-4",
@@ -19268,6 +20226,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_c-2",
@@ -19308,6 +20268,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-5",
@@ -19348,6 +20310,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_a-3",
@@ -19388,6 +20352,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-6",
@@ -19428,6 +20394,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_window-4",
@@ -19468,6 +20436,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/band-7",
@@ -19508,6 +20478,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/wall_a-4",
@@ -19548,6 +20520,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_timber-1",
@@ -19588,6 +20562,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_timber-2",
@@ -19628,6 +20604,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_timber-3",
@@ -19668,6 +20646,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/corner_timber-4",
@@ -19708,6 +20688,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(5, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_a-1",
@@ -19748,6 +20730,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_edge-1",
@@ -19788,6 +20772,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_verge_b-1",
@@ -19828,6 +20814,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_b-1",
@@ -19868,6 +20856,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_edge-2",
@@ -19908,6 +20898,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_a-2",
@@ -19948,6 +20940,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_edge-3",
@@ -19988,6 +20982,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_verge_a-1",
@@ -20028,6 +21024,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_b-2",
@@ -20068,6 +21066,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_edge-4",
@@ -20108,6 +21108,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_verge_b-2",
@@ -20148,6 +21150,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_a-3",
@@ -20188,6 +21192,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_edge-5",
@@ -20228,6 +21234,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_b-3",
@@ -20268,6 +21276,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_edge-6",
@@ -20308,6 +21318,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_verge_a-2",
@@ -20348,6 +21360,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[8, 6, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/gable-1",
@@ -20388,6 +21402,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/gable-2",
@@ -20428,6 +21444,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 232, 184, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[4, 6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_ridge-1",
@@ -20468,6 +21486,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_ridge-2",
@@ -20508,6 +21528,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/roof_ridge-3",
@@ -20548,6 +21570,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(8, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/ridge_end_b-1",
@@ -20588,6 +21612,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/ridge_end_a-1",
@@ -20628,6 +21654,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 8, 5])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/chimney-1",
@@ -20668,6 +21696,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[3, 7, 8])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/kit/door",
@@ -20708,6 +21738,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-g",
@@ -20748,6 +21780,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-g/house-g",
@@ -20788,6 +21822,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-g/house-g/light",
@@ -20828,6 +21864,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a-ground",
@@ -20874,6 +21912,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b-ground",
@@ -20920,6 +21960,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c-ground",
@@ -20966,6 +22008,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d-ground",
@@ -21012,6 +22056,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e-ground",
@@ -21058,6 +22104,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f-ground",
@@ -21104,6 +22152,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges",
@@ -21144,6 +22194,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges",
@@ -21184,6 +22236,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-1",
@@ -21224,6 +22278,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-2",
@@ -21264,6 +22320,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-3",
@@ -21304,6 +22362,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-4",
@@ -21344,6 +22404,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-5",
@@ -21384,6 +22446,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-6",
@@ -21424,6 +22488,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-7",
@@ -21464,6 +22530,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-8",
@@ -21504,6 +22572,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-9",
@@ -21544,6 +22614,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-10",
@@ -21584,6 +22656,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-11",
@@ -21624,6 +22698,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-12",
@@ -21664,6 +22740,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-13",
@@ -21704,6 +22782,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-14",
@@ -21744,6 +22824,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-15",
@@ -21784,6 +22866,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-16",
@@ -21824,6 +22908,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-17",
@@ -21864,6 +22950,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-18",
@@ -21904,6 +22992,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-19",
@@ -21944,6 +23034,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-20",
@@ -21984,6 +23076,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-21",
@@ -22024,6 +23118,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-22",
@@ -22064,6 +23160,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-23",
@@ -22104,6 +23202,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-24",
@@ -22144,6 +23244,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-25",
@@ -22184,6 +23286,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-26",
@@ -22224,6 +23328,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-27",
@@ -22264,6 +23370,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-28",
@@ -22304,6 +23412,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-29",
@@ -22344,6 +23454,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-30",
@@ -22384,6 +23496,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-31",
@@ -22424,6 +23538,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-32",
@@ -22464,6 +23580,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-33",
@@ -22504,6 +23622,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-34",
@@ -22544,6 +23664,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-35",
@@ -22584,6 +23706,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-36",
@@ -22624,6 +23748,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-37",
@@ -22664,6 +23790,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-38",
@@ -22704,6 +23832,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-39",
@@ -22744,6 +23874,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-40",
@@ -22784,6 +23916,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-41",
@@ -22824,6 +23958,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-42",
@@ -22864,6 +24000,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-43",
@@ -22904,6 +24042,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-44",
@@ -22944,6 +24084,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-45",
@@ -22984,6 +24126,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-46",
@@ -23024,6 +24168,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-47",
@@ -23064,6 +24210,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-48",
@@ -23104,6 +24252,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-49",
@@ -23144,6 +24294,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-50",
@@ -23184,6 +24336,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-51",
@@ -23224,6 +24378,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-52",
@@ -23264,6 +24420,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-53",
@@ -23304,6 +24462,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-54",
@@ -23344,6 +24504,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-55",
@@ -23384,6 +24546,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-56",
@@ -23424,6 +24588,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-57",
@@ -23464,6 +24630,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-58",
@@ -23504,6 +24672,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-59",
@@ -23544,6 +24714,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-60",
@@ -23584,6 +24756,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-61",
@@ -23624,6 +24798,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-62",
@@ -23664,6 +24840,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-63",
@@ -23704,6 +24882,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-64",
@@ -23744,6 +24924,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-65",
@@ -23784,6 +24966,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-66",
@@ -23824,6 +25008,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-67",
@@ -23864,6 +25050,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-68",
@@ -23904,6 +25092,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-69",
@@ -23944,6 +25134,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-70",
@@ -23984,6 +25176,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-71",
@@ -24024,6 +25218,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-72",
@@ -24064,6 +25260,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-73",
@@ -24104,6 +25302,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-74",
@@ -24144,6 +25344,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-75",
@@ -24184,6 +25386,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "edges/edges/kerb-76",
@@ -24224,6 +25428,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining",
@@ -24264,6 +25470,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining",
@@ -24304,6 +25512,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/end-1",
@@ -24344,6 +25554,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1",
@@ -24384,6 +25596,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-0",
@@ -24424,6 +25638,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-0/retaining_b",
@@ -24464,6 +25680,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-0/retaining_b/piece",
@@ -24502,8 +25720,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-0",
@@ -24544,6 +25764,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-0/retaining_cap",
@@ -24584,6 +25806,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-0/retaining_cap/piece",
@@ -24624,6 +25848,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-1",
@@ -24664,6 +25890,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-1/retaining_a",
@@ -24704,6 +25932,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-1/retaining_a/piece",
@@ -24742,8 +25972,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-1",
@@ -24784,6 +26016,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-1/retaining_cap",
@@ -24824,6 +26058,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-1/retaining_cap/piece",
@@ -24864,6 +26100,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-2",
@@ -24904,6 +26142,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-2/retaining_b",
@@ -24944,6 +26184,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-2/retaining_b/piece",
@@ -24982,8 +26224,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-2",
@@ -25024,6 +26268,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-2/retaining_cap",
@@ -25064,6 +26310,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-2/retaining_cap/piece",
@@ -25104,6 +26352,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-3",
@@ -25144,6 +26394,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-3/retaining_a",
@@ -25184,6 +26436,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-3/retaining_a/piece",
@@ -25222,8 +26476,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-3",
@@ -25264,6 +26520,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-3/retaining_cap",
@@ -25304,6 +26562,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-3/retaining_cap/piece",
@@ -25344,6 +26604,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-4",
@@ -25384,6 +26646,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-4/retaining_b",
@@ -25424,6 +26688,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-4/retaining_b/piece",
@@ -25462,8 +26728,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-4",
@@ -25504,6 +26772,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-4/retaining_cap",
@@ -25544,6 +26814,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-4/retaining_cap/piece",
@@ -25584,6 +26856,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-5",
@@ -25624,6 +26898,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-5/retaining_a",
@@ -25664,6 +26940,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-5/retaining_a/piece",
@@ -25702,8 +26980,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-5",
@@ -25744,6 +27024,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-5/retaining_cap",
@@ -25784,6 +27066,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-5/retaining_cap/piece",
@@ -25824,6 +27108,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-6",
@@ -25864,6 +27150,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-6/retaining_b",
@@ -25904,6 +27192,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/segment-6/retaining_b/piece",
@@ -25942,8 +27232,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-6",
@@ -25984,6 +27276,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-6/retaining_cap",
@@ -26024,6 +27318,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-1/cap-6/retaining_cap/piece",
@@ -26064,6 +27360,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/end-2",
@@ -26104,6 +27402,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2",
@@ -26144,6 +27444,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-0",
@@ -26184,6 +27486,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-0/retaining_b",
@@ -26224,6 +27528,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-0/retaining_b/piece",
@@ -26262,8 +27568,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-0",
@@ -26304,6 +27612,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-0/retaining_cap",
@@ -26344,6 +27654,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-0/retaining_cap/piece",
@@ -26384,6 +27696,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-1",
@@ -26424,6 +27738,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-1/retaining_a",
@@ -26464,6 +27780,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-1/retaining_a/piece",
@@ -26502,8 +27820,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-1",
@@ -26544,6 +27864,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-1/retaining_cap",
@@ -26584,6 +27906,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-1/retaining_cap/piece",
@@ -26624,6 +27948,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-2",
@@ -26664,6 +27990,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-2/retaining_b",
@@ -26704,6 +28032,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-2/retaining_b/piece",
@@ -26742,8 +28072,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-2",
@@ -26784,6 +28116,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-2/retaining_cap",
@@ -26824,6 +28158,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-2/retaining_cap/piece",
@@ -26864,6 +28200,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-3",
@@ -26904,6 +28242,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-3/retaining_a",
@@ -26944,6 +28284,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/segment-3/retaining_a/piece",
@@ -26982,8 +28324,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-3",
@@ -27024,6 +28368,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-3/retaining_cap",
@@ -27064,6 +28410,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-2/cap-3/retaining_cap/piece",
@@ -27104,6 +28452,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/end-3",
@@ -27144,6 +28494,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3",
@@ -27184,6 +28536,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-0",
@@ -27224,6 +28578,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-0/retaining_a",
@@ -27264,6 +28620,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-0/retaining_a/piece",
@@ -27302,8 +28660,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-0",
@@ -27344,6 +28704,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-0/retaining_cap",
@@ -27384,6 +28746,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-0/retaining_cap/piece",
@@ -27424,6 +28788,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-1",
@@ -27464,6 +28830,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-1/retaining_b",
@@ -27504,6 +28872,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-1/retaining_b/piece",
@@ -27542,8 +28912,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-1",
@@ -27584,6 +28956,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-1/retaining_cap",
@@ -27624,6 +28998,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-1/retaining_cap/piece",
@@ -27664,6 +29040,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-2",
@@ -27704,6 +29082,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-2/retaining_a",
@@ -27744,6 +29124,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-2/retaining_a/piece",
@@ -27782,8 +29164,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-2",
@@ -27824,6 +29208,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-2/retaining_cap",
@@ -27864,6 +29250,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-2/retaining_cap/piece",
@@ -27904,6 +29292,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-3",
@@ -27944,6 +29334,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-3/retaining_b",
@@ -27984,6 +29376,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/segment-3/retaining_b/piece",
@@ -28022,8 +29416,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(2, None)),
+        surfaces: Some(&trino_core::scene::node_surface(9, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-3",
@@ -28064,6 +29460,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-3/retaining_cap",
@@ -28104,6 +29502,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/wall-3/cap-3/retaining_cap/piece",
@@ -28144,6 +29544,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/end-4",
@@ -28184,6 +29586,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/end-5",
@@ -28224,6 +29628,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/stair",
@@ -28262,8 +29668,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/garden-1",
@@ -28304,6 +29712,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/garden-1/segment-0",
@@ -28344,6 +29754,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/garden-1/segment-0/garden_wall",
@@ -28384,6 +29796,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "retaining/retaining/garden-1/segment-0/garden_wall/piece",
@@ -28422,8 +29836,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden",
@@ -28464,6 +29880,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden",
@@ -28504,6 +29922,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1",
@@ -28544,6 +29964,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-0",
@@ -28584,6 +30006,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-0/garden_wall",
@@ -28624,6 +30048,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-0/garden_wall/piece",
@@ -28662,8 +30088,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-1",
@@ -28704,6 +30132,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-1/garden_wall",
@@ -28744,6 +30174,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-1/garden_wall/piece",
@@ -28782,8 +30214,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-2",
@@ -28824,6 +30258,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-2/garden_wall",
@@ -28864,6 +30300,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-2/garden_wall/piece",
@@ -28902,8 +30340,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-3",
@@ -28944,6 +30384,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-3/garden_wall",
@@ -28984,6 +30426,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/wall-1/segment-3/garden_wall/piece",
@@ -29022,8 +30466,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/corner-1",
@@ -29064,6 +30510,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(3, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1",
@@ -29104,6 +30552,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-0",
@@ -29144,6 +30594,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-0/garden_wall",
@@ -29184,6 +30636,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-0/garden_wall/piece",
@@ -29222,8 +30676,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-1",
@@ -29264,6 +30720,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-1/garden_wall",
@@ -29304,6 +30762,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-1/garden_wall/piece",
@@ -29342,8 +30802,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-2",
@@ -29384,6 +30846,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-2/garden_wall",
@@ -29424,6 +30888,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "garden/garden/back-1/segment-2/garden_wall/piece",
@@ -29462,8 +30928,10 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[2, 3])),
+        surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[9, 3])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting",
@@ -29504,6 +30972,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting",
@@ -29544,6 +31014,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-1",
@@ -29584,6 +31056,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-2",
@@ -29624,6 +31098,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-3",
@@ -29664,6 +31140,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-4",
@@ -29704,6 +31182,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-5",
@@ -29744,6 +31224,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-6",
@@ -29784,6 +31266,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-7",
@@ -29824,6 +31308,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-8",
@@ -29864,6 +31350,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-9",
@@ -29904,6 +31392,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-10",
@@ -29944,6 +31434,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-11",
@@ -29984,6 +31476,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-12",
@@ -30024,6 +31518,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-13",
@@ -30064,6 +31560,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-14",
@@ -30104,6 +31602,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-15",
@@ -30144,6 +31644,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-16",
@@ -30184,6 +31686,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-17",
@@ -30224,6 +31728,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-18",
@@ -30264,6 +31770,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-19",
@@ -30304,6 +31812,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-20",
@@ -30344,6 +31854,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-21",
@@ -30384,6 +31896,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-22",
@@ -30424,6 +31938,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-23",
@@ -30464,6 +31980,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-24",
@@ -30504,6 +32022,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-25",
@@ -30544,6 +32064,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-26",
@@ -30584,6 +32106,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-27",
@@ -30624,6 +32148,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-28",
@@ -30664,6 +32190,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-29",
@@ -30704,6 +32232,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-30",
@@ -30744,6 +32274,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-31",
@@ -30784,6 +32316,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-32",
@@ -30824,6 +32358,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-33",
@@ -30864,6 +32400,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-34",
@@ -30904,6 +32442,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-35",
@@ -30944,6 +32484,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-36",
@@ -30984,6 +32526,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-37",
@@ -31024,6 +32568,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-38",
@@ -31064,6 +32610,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-39",
@@ -31104,6 +32652,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-40",
@@ -31144,6 +32694,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-41",
@@ -31184,6 +32736,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-42",
@@ -31224,6 +32778,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-43",
@@ -31264,6 +32820,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-44",
@@ -31304,6 +32862,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-45",
@@ -31344,6 +32904,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-46",
@@ -31384,6 +32946,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-47",
@@ -31424,6 +32988,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-48",
@@ -31464,6 +33030,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-49",
@@ -31504,6 +33072,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-50",
@@ -31544,6 +33114,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-51",
@@ -31584,6 +33156,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-52",
@@ -31624,6 +33198,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-53",
@@ -31664,6 +33240,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-54",
@@ -31704,6 +33282,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-55",
@@ -31744,6 +33324,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-56",
@@ -31784,6 +33366,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-57",
@@ -31824,6 +33408,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-58",
@@ -31864,6 +33450,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-59",
@@ -31904,6 +33492,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-60",
@@ -31944,6 +33534,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-61",
@@ -31984,6 +33576,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-62",
@@ -32024,6 +33618,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-63",
@@ -32064,6 +33660,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-64",
@@ -32104,6 +33702,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-65",
@@ -32144,6 +33744,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-66",
@@ -32184,6 +33786,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-67",
@@ -32224,6 +33828,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-68",
@@ -32264,6 +33870,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-69",
@@ -32304,6 +33912,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-70",
@@ -32344,6 +33954,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-71",
@@ -32384,6 +33996,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-72",
@@ -32424,6 +34038,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-73",
@@ -32464,6 +34080,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-74",
@@ -32504,6 +34122,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-75",
@@ -32544,6 +34164,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-76",
@@ -32584,6 +34206,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-77",
@@ -32624,6 +34248,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-78",
@@ -32664,6 +34290,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-79",
@@ -32704,6 +34332,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-80",
@@ -32744,6 +34374,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-81",
@@ -32784,6 +34416,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-82",
@@ -32824,6 +34458,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-83",
@@ -32864,6 +34500,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-84",
@@ -32904,6 +34542,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-85",
@@ -32944,6 +34584,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-86",
@@ -32984,6 +34626,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-87",
@@ -33024,6 +34668,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-88",
@@ -33064,6 +34710,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-89",
@@ -33104,6 +34752,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-90",
@@ -33144,6 +34794,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-91",
@@ -33184,6 +34836,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-92",
@@ -33224,6 +34878,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-93",
@@ -33264,6 +34920,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-94",
@@ -33304,6 +34962,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-95",
@@ -33344,6 +35004,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-96",
@@ -33384,6 +35046,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-97",
@@ -33424,6 +35088,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-98",
@@ -33464,6 +35130,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-99",
@@ -33504,6 +35172,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-100",
@@ -33544,6 +35214,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-101",
@@ -33584,6 +35256,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-102",
@@ -33624,6 +35298,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-103",
@@ -33664,6 +35340,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-104",
@@ -33704,6 +35382,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-105",
@@ -33744,6 +35424,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-106",
@@ -33784,6 +35466,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-107",
@@ -33824,6 +35508,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-108",
@@ -33864,6 +35550,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-109",
@@ -33904,6 +35592,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-110",
@@ -33944,6 +35634,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-111",
@@ -33984,6 +35676,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-112",
@@ -34024,6 +35718,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-113",
@@ -34064,6 +35760,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-114",
@@ -34104,6 +35802,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-115",
@@ -34144,6 +35844,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-116",
@@ -34184,6 +35886,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-117",
@@ -34224,6 +35928,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-118",
@@ -34264,6 +35970,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-119",
@@ -34304,6 +36012,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-120",
@@ -34344,6 +36054,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-121",
@@ -34384,6 +36096,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-122",
@@ -34424,6 +36138,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-123",
@@ -34464,6 +36180,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-124",
@@ -34504,6 +36222,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-125",
@@ -34544,6 +36264,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-126",
@@ -34584,6 +36306,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-127",
@@ -34624,6 +36348,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-128",
@@ -34664,6 +36390,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-129",
@@ -34704,6 +36432,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-130",
@@ -34744,6 +36474,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-131",
@@ -34784,6 +36516,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-132",
@@ -34824,6 +36558,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-133",
@@ -34864,6 +36600,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-134",
@@ -34904,6 +36642,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-135",
@@ -34944,6 +36684,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-136",
@@ -34984,6 +36726,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-137",
@@ -35024,6 +36768,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-138",
@@ -35064,6 +36810,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-139",
@@ -35104,6 +36852,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-140",
@@ -35144,6 +36894,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-141",
@@ -35184,6 +36936,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-142",
@@ -35224,6 +36978,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-143",
@@ -35264,6 +37020,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-144",
@@ -35304,6 +37062,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-145",
@@ -35344,6 +37104,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-146",
@@ -35384,6 +37146,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-147",
@@ -35424,6 +37188,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-148",
@@ -35464,6 +37230,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-149",
@@ -35504,6 +37272,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-150",
@@ -35544,6 +37314,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-151",
@@ -35584,6 +37356,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-152",
@@ -35624,6 +37398,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-153",
@@ -35664,6 +37440,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-154",
@@ -35704,6 +37482,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-155",
@@ -35744,6 +37524,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-156",
@@ -35784,6 +37566,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-157",
@@ -35824,6 +37608,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-158",
@@ -35864,6 +37650,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-159",
@@ -35904,6 +37692,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-160",
@@ -35944,6 +37734,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-161",
@@ -35984,6 +37776,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-162",
@@ -36024,6 +37818,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-163",
@@ -36064,6 +37860,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-164",
@@ -36104,6 +37902,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-165",
@@ -36144,6 +37944,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-166",
@@ -36184,6 +37986,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-167",
@@ -36224,6 +38028,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-168",
@@ -36264,6 +38070,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-169",
@@ -36304,6 +38112,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-170",
@@ -36344,6 +38154,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-171",
@@ -36384,6 +38196,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-172",
@@ -36424,6 +38238,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-173",
@@ -36464,6 +38280,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-174",
@@ -36504,6 +38322,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-175",
@@ -36544,6 +38364,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-176",
@@ -36584,6 +38406,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-177",
@@ -36624,6 +38448,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-178",
@@ -36664,6 +38490,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-179",
@@ -36704,6 +38532,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-180",
@@ -36744,6 +38574,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-181",
@@ -36784,6 +38616,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-182",
@@ -36824,6 +38658,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-183",
@@ -36864,6 +38700,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-184",
@@ -36904,6 +38742,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-185",
@@ -36944,6 +38784,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-186",
@@ -36984,6 +38826,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-187",
@@ -37024,6 +38868,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-188",
@@ -37064,6 +38910,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-189",
@@ -37104,6 +38952,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-190",
@@ -37144,6 +38994,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-191",
@@ -37184,6 +39036,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-192",
@@ -37224,6 +39078,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-193",
@@ -37264,6 +39120,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-194",
@@ -37304,6 +39162,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-195",
@@ -37344,6 +39204,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-196",
@@ -37384,6 +39246,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-197",
@@ -37424,6 +39288,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-198",
@@ -37464,6 +39330,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-199",
@@ -37504,6 +39372,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-200",
@@ -37544,6 +39414,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-201",
@@ -37584,6 +39456,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-202",
@@ -37624,6 +39498,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-203",
@@ -37664,6 +39540,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-204",
@@ -37704,6 +39582,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-205",
@@ -37744,6 +39624,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-206",
@@ -37784,6 +39666,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-207",
@@ -37824,6 +39708,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-208",
@@ -37864,6 +39750,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-209",
@@ -37904,6 +39792,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/grass-210",
@@ -37944,6 +39834,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/ivy-1",
@@ -37984,6 +39876,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/ivy-2",
@@ -38024,6 +39918,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/ivy-3",
@@ -38064,6 +39960,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/ivy-4",
@@ -38104,6 +40002,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/ivy-5",
@@ -38144,6 +40044,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-1",
@@ -38184,6 +40086,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-2",
@@ -38224,6 +40128,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-3",
@@ -38264,6 +40170,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-4",
@@ -38304,6 +40212,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-5",
@@ -38344,6 +40254,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-6",
@@ -38384,6 +40296,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-7",
@@ -38424,6 +40338,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-8",
@@ -38464,6 +40380,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-9",
@@ -38504,6 +40422,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-10",
@@ -38544,6 +40464,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-11",
@@ -38584,6 +40506,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-12",
@@ -38624,6 +40548,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/tree-13",
@@ -38664,6 +40590,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-1",
@@ -38704,6 +40632,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-2",
@@ -38744,6 +40674,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-3",
@@ -38784,6 +40716,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-4",
@@ -38824,6 +40758,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-5",
@@ -38864,6 +40800,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-6",
@@ -38904,6 +40842,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-7",
@@ -38944,6 +40884,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/bush-8",
@@ -38984,6 +40926,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-1",
@@ -39024,6 +40968,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-2",
@@ -39064,6 +41010,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-3",
@@ -39104,6 +41052,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-4",
@@ -39144,6 +41094,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-5",
@@ -39184,6 +41136,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-6",
@@ -39224,6 +41178,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-7",
@@ -39264,6 +41220,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-8",
@@ -39304,6 +41262,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-9",
@@ -39344,6 +41304,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-10",
@@ -39384,6 +41346,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-11",
@@ -39424,6 +41388,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-12",
@@ -39464,6 +41430,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-13",
@@ -39504,6 +41472,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-14",
@@ -39544,6 +41514,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-15",
@@ -39584,6 +41556,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-16",
@@ -39624,6 +41598,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-17",
@@ -39664,6 +41640,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-18",
@@ -39704,6 +41682,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-19",
@@ -39744,6 +41724,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-20",
@@ -39784,6 +41766,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-21",
@@ -39824,6 +41808,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-22",
@@ -39864,6 +41850,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-23",
@@ -39904,6 +41892,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-24",
@@ -39944,6 +41934,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-25",
@@ -39984,6 +41976,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-26",
@@ -40024,6 +42018,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-27",
@@ -40064,6 +42060,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-28",
@@ -40104,6 +42102,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-29",
@@ -40144,6 +42144,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-30",
@@ -40184,6 +42186,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-31",
@@ -40224,6 +42228,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-32",
@@ -40264,6 +42270,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-33",
@@ -40304,6 +42312,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-34",
@@ -40344,6 +42354,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-35",
@@ -40384,6 +42396,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-36",
@@ -40424,6 +42438,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-37",
@@ -40464,6 +42480,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/hedge-38",
@@ -40504,6 +42522,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-1",
@@ -40544,6 +42564,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-2",
@@ -40584,6 +42606,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-3",
@@ -40624,6 +42648,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-4",
@@ -40664,6 +42690,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-5",
@@ -40704,6 +42732,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-6",
@@ -40744,6 +42774,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-7",
@@ -40784,6 +42816,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-8",
@@ -40824,6 +42858,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-9",
@@ -40864,6 +42900,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-10",
@@ -40904,6 +42942,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-11",
@@ -40944,6 +42984,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-12",
@@ -40984,6 +43026,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-13",
@@ -41024,6 +43068,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-14",
@@ -41064,6 +43110,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-15",
@@ -41104,6 +43152,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-16",
@@ -41144,6 +43194,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-17",
@@ -41184,6 +43236,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-18",
@@ -41224,6 +43278,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-19",
@@ -41264,6 +43320,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-20",
@@ -41304,6 +43362,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-21",
@@ -41344,6 +43404,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-22",
@@ -41384,6 +43446,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-23",
@@ -41424,6 +43488,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-24",
@@ -41464,6 +43530,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-25",
@@ -41504,6 +43572,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-26",
@@ -41544,6 +43614,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-27",
@@ -41584,6 +43656,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-28",
@@ -41624,6 +43698,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-29",
@@ -41664,6 +43740,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-30",
@@ -41704,6 +43782,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-31",
@@ -41744,6 +43824,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-32",
@@ -41784,6 +43866,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-33",
@@ -41824,6 +43908,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-34",
@@ -41864,6 +43950,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-35",
@@ -41904,6 +43992,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-36",
@@ -41944,6 +44034,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-37",
@@ -41984,6 +44076,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-38",
@@ -42024,6 +44118,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-39",
@@ -42064,6 +44160,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-40",
@@ -42104,6 +44202,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-41",
@@ -42144,6 +44244,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-42",
@@ -42184,6 +44286,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-43",
@@ -42224,6 +44328,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-44",
@@ -42264,6 +44370,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-45",
@@ -42304,6 +44412,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-46",
@@ -42344,6 +44454,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-47",
@@ -42384,6 +44496,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-48",
@@ -42424,6 +44538,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-49",
@@ -42464,6 +44580,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-50",
@@ -42504,6 +44622,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-51",
@@ -42544,6 +44664,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-52",
@@ -42584,6 +44706,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-53",
@@ -42624,6 +44748,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-54",
@@ -42664,6 +44790,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-55",
@@ -42704,6 +44832,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-56",
@@ -42744,6 +44874,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-57",
@@ -42784,6 +44916,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-58",
@@ -42824,6 +44958,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-59",
@@ -42864,6 +45000,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-60",
@@ -42904,6 +45042,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-61",
@@ -42944,6 +45084,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-62",
@@ -42984,6 +45126,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-63",
@@ -43024,6 +45168,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-64",
@@ -43064,6 +45210,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-65",
@@ -43104,6 +45252,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-66",
@@ -43144,6 +45294,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "planting/planting/wood-67",
@@ -43184,6 +45336,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_cutoff(102)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard",
@@ -43224,6 +45378,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard",
@@ -43264,6 +45420,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/barrel-1",
@@ -43304,6 +45462,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/barrel-2",
@@ -43344,6 +45504,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/barrel-3",
@@ -43384,6 +45546,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/cart",
@@ -43424,6 +45588,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 5, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/plank-1",
@@ -43464,6 +45630,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/plank-2",
@@ -43504,6 +45672,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/plank-3",
@@ -43544,6 +45714,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/plank-4",
@@ -43584,6 +45756,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surface(6, None)),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/barrel-4",
@@ -43624,6 +45798,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "yard/yard/barrel-5",
@@ -43664,6 +45840,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: Some(&trino_core::scene::node_surfaces_with_sets(&[SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }, SubmeshSurface { tint: Color::rgba(255, 255, 255, 255), emissive: Color::rgba(0, 0, 0, 255), shading: Shading::Gouraud, double_sided: false, texture: None, gloss: 0, filter: TexFilter::Default, detail: None, blend: Blend::Alpha, emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0), layers: trino_core::LayersId::NONE }], &[6, 0])),
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "street",
@@ -43704,6 +45882,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "wall",
@@ -43744,6 +45924,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "roof",
@@ -43784,6 +45966,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "threshold",
@@ -43824,6 +46008,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "inside",
@@ -43864,6 +46050,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "birdseye",
@@ -43904,6 +46092,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
 ];
 
@@ -43964,15 +46154,16 @@ pub static PROPS: PropsSection<'static> =
     PropsSection::new(&PROPS_BYTES).for_nodes(1094);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
-pub static SURFACE_SETS: [u8; 832] = [
-    0, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+pub static SURFACE_SETS: [u8; 936] = [
+    2, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 35, 55, 79, 53, 0, 20, 40, 0, 120, 0, 200, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 164, 205, 78, 24, 0, 24, 50, 0, 100, 0, 160, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 91, 204, 205, 214, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 180, 3, 64, 44, 38, 185, 38, 141, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 68, 76, 201, 167, 150, 152, 219, 85, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 166, 116, 195, 228, 52, 235, 33, 221, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 162, 201, 184, 75, 120, 8, 57, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 214, 160, 195, 116, 132, 3, 181, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
     trino_core::SurfaceSets::new(&SURFACE_SETS)

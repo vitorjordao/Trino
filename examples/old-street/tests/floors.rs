@@ -11,14 +11,14 @@ mod common;
 use std::path::PathBuf;
 
 use common::height;
-use old_street::{MAX_SOLIDS, OldStreetGame, ground};
+use old_street::{MAX_SOLIDS, OldStreetGame, Walls, ground};
 use trino_asset_pipeline::collision::load_triangles_with;
 use trino_core::physics::{Aabb, Solid, raycast_solids};
 use trino_core::replay::Replay;
 use trino_core::{Audio, Game, MusicId, SoundId, Vec2, Vec3};
 use trino_scene::{Library, Scene, resolve};
 
-const TOLERANCE: f32 = 0.05;
+const TOLERANCE: f32 = 0.02;
 
 struct Silent;
 
@@ -84,7 +84,7 @@ fn the_walks_floor_agrees_with_the_scenes_colliders_along_the_walk() {
             raycast_solids(from, down, 2.0, u16::MAX, solids).map(|h| from.y - h.t)
         };
         let mut walls = [Solid::new(Aabb::EMPTY, 0); MAX_SOLIDS];
-        let n = game.sim.walls(&mut walls);
+        let n = game.sim.walls(&Walls::load(), &mut walls);
         let walk = under(&walls[..n])
             .into_iter()
             .chain(mesh.raycast(from, down, 2.0).map(|h| from.y - h.t))

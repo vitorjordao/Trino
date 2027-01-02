@@ -3,7 +3,7 @@
 //! [`Door::step`], and the house's rooms streamed by cell.
 //!
 //! [`Sim`] reads only what this crate holds: the walk's colliders
-//! (`scenes/walk-street.scene.ron`, exported to `walk_gen`), the ground mesh cut
+//! (`scenes/walk-street.scene.ron`, baked to `walk.tscn`), the ground mesh cut
 //! from the drawn cobbles (`ground.tcol`) and the door's constants. So a
 //! recording ends on the same hash on every target, with or without assets. The
 //! street's own scene is presentation: what is drawn, its cells and portals, and
@@ -12,25 +12,28 @@
 //! group, and in `boot` it would need models that only that group holds.
 
 #![cfg_attr(any(target_os = "none", target_os = "horizon"), no_std)]
+// Without `draw` the game is its simulation, and what only drawing reads is idle.
+#![cfg_attr(not(feature = "draw"), allow(dead_code, unused_imports))]
 
 pub mod bot;
 mod sim;
+#[cfg(feature = "draw")]
 mod street;
-#[rustfmt::skip]
-// The whole export, of which the walk reads its colliders.
-#[allow(dead_code)]
-mod walk_gen;
 
 use core::fmt::Write as _;
 
 use trino_core::physics::{Aabb, MeshInstance, Solid};
+#[cfg(feature = "draw")]
 use trino_core::vis::{CellEnv, CellGroups, Cells, blend_env};
 use trino_core::{
-    Audio, Camera3, Color, Game, GroupId, InputState, Light, LightPicker, LightView, LoadState,
-    Mat34, Material, ModelId, Platform, Renderer, StateHasher, TextBuf, TextParams, Vec2, Vec3,
+    Audio, Camera3, Color, Game, InputState, Light, Mat34, Material, ModelId, Platform, Renderer,
+    StateHasher, TextBuf, TextParams, Vec2, Vec3,
 };
+#[cfg(feature = "draw")]
+use trino_core::{GroupId, LightPicker, LightView, LoadState};
 
-pub use sim::{DOOR_DELAY, MAX_SOLIDS, Sim, ground, leaf_solid};
+pub use sim::{DOOR_DELAY, MAX_SOLIDS, Sim, Walls, ground, leaf_solid};
+#[cfg(feature = "draw")]
 use street::code;
 
 /// The street scene's assets.
@@ -74,6 +77,7 @@ fn swing(model: Option<ModelId>, amount: f32) -> Mat34 {
 }
 
 /// What the street's scene is here: its cells, portals and streamed groups.
+#[cfg(feature = "draw")]
 struct View {
     cells: Cells<8>,
     groups: CellGroups<8>,
@@ -82,6 +86,7 @@ struct View {
     stand_in: Option<usize>,
 }
 
+#[cfg(feature = "draw")]
 impl View {
     fn new() -> View {
         let mut cells = Cells::<8>::from_nodes(code::NODES.iter().copied());
@@ -149,14 +154,18 @@ pub struct Shown {
     pub loaded: bool,
     /// A stand-in (or the shut leaf) covered the doorway.
     pub covered: bool,
-    /// Draws the street made, its nodes with a model.
-    pub nodes: u32,
+    /// The room's cell was drawn.
+    pub room_drawn: bool,
+    /// The eye is in the room.
+    pub indoors: bool,
 }
 
 /// The game: the simulation, and what this machine shows of it.
 pub struct OldStreetGame {
     pub sim: Sim,
     mesh: MeshInstance<'static>,
+    walls: Walls,
+    #[cfg(feature = "draw")]
     view: Option<View>,
     screen: Vec2,
     shown: Shown,
@@ -178,6 +187,8 @@ impl OldStreetGame {
         OldStreetGame {
             sim: Sim::new(),
             mesh: sim::ground(),
+            walls: Walls::load(),
+            #[cfg(feature = "draw")]
             view: None,
             screen,
             shown: Shown::default(),
@@ -196,13 +207,16 @@ impl OldStreetGame {
 
     /// The street is on this machine and its group is loaded.
     pub fn street_ready(&self) -> bool {
-        self.view.is_some()
+        #[cfg(feature = "draw")]
+        return self.view.is_some();
+        #[cfg(not(feature = "draw"))]
+        false
     }
 
     /// The camera behind the character, no further than the first wall.
     pub fn camera(&self) -> Camera3 {
         let mut solids = [Solid::new(Aabb::EMPTY, 0); sim::MAX_SOLIDS];
-        let n = self.sim.camera_solids(&mut solids);
+        let n = self.sim.camera_solids(&self.walls, &mut solids);
         let (eye, target) = self.sim.camera(&self.mesh, &solids[..n]);
         Camera3 {
             eye,
@@ -237,6 +251,33 @@ impl OldStreetGame {
         );
     }
 
+    /// Stream the street and its rooms for where the camera is, and say
+    /// whether the door is covered. Presentation: nothing here is hashed.
+    #[cfg(feature = "draw")]
+    fn stream(&mut self, platform: &mut dyn Platform) {
+        let ready = platform.load_group(GroupId::from_name(STREET_GROUP)) == LoadState::Ready;
+        if self.view.is_none() && ready {
+            self.view = Some(View::new());
+        }
+        let camera = self.camera();
+        let amount = self.sim.door.amount();
+        if let Some(v) = &mut self.view {
+            if let Some(portal) = v.portal {
+                v.cells.set_open(portal, amount);
+            }
+            let visible = v.cells.visible(&camera, self.screen);
+            v.groups.stream_at(platform, &v.cells, visible, camera.eye);
+            let room = v.room.map_or(0, |cell| 1 << cell);
+            self.room_ready = v.groups.ready_cells(platform, room) == room;
+            // The door the scene knows, following the simulation's.
+            let mut door = self.sim.door;
+            door.portal = v.portal.unwrap_or(0);
+            door.cover(&v.cells, &v.groups, platform);
+            self.covered = door.covered();
+        }
+    }
+
+    #[cfg(feature = "draw")]
     fn draw_street(&mut self, r: &mut dyn Renderer, camera: &Camera3) {
         let Some(v) = &mut self.view else {
             return;
@@ -297,7 +338,6 @@ impl OldStreetGame {
             access: &trino_core::scene::NodeAccess::NONE,
         };
         let sets = code::surface_sets();
-        let mut nodes = 0;
         for node in code::NODES {
             if node.model.is_none() {
                 continue;
@@ -317,7 +357,6 @@ impl OldStreetGame {
                 &node_view,
                 sets,
             );
-            nodes += 1;
         }
         // While the door waits for its room, the stand-in fills the doorway.
         let mut covered = false;
@@ -332,14 +371,15 @@ impl OldStreetGame {
             open: amount > 0.0,
             loaded: self.room_ready,
             covered,
-            nodes,
+            room_drawn: v.room.is_some_and(|c| visible & (1 << c) != 0),
+            indoors: v.indoors(camera.eye),
         };
     }
 }
 
 impl Game for OldStreetGame {
     fn update(&mut self, input: &InputState, _audio: &mut dyn Audio, dt: f32) {
-        self.sim.update(input, dt, &self.mesh);
+        self.sim.update(input, dt, &self.mesh, &self.walls);
         self.near_door = self.sim.near_door();
     }
 
@@ -363,44 +403,35 @@ impl Game for OldStreetGame {
                 platform.log(line.as_str());
             }
         }
-        let ready = platform.load_group(GroupId::from_name(STREET_GROUP)) == LoadState::Ready;
-        if self.view.is_none() && ready {
-            self.view = Some(View::new());
-        }
-        let camera = self.camera();
-        let amount = self.sim.door.amount();
-        if let Some(v) = &mut self.view {
-            if let Some(portal) = v.portal {
-                v.cells.set_open(portal, amount);
-            }
-            let visible = v.cells.visible(&camera, self.screen);
-            v.groups.stream_at(platform, &v.cells, visible, camera.eye);
-            let room = v.room.map_or(0, |cell| 1 << cell);
-            self.room_ready = v.groups.ready_cells(platform, room) == room;
-            // The door the scene knows, following the simulation's.
-            let mut door = self.sim.door;
-            door.portal = v.portal.unwrap_or(0);
-            door.cover(&v.cells, &v.groups, platform);
-            self.covered = door.covered();
-        }
+        #[cfg(feature = "draw")]
+        self.stream(platform);
+        #[cfg(not(feature = "draw"))]
+        let _ = platform;
     }
 
     fn render(&mut self, r: &mut dyn Renderer) {
         let camera = self.camera();
+        #[cfg(feature = "draw")]
         let clear = self.view.as_ref().map_or(SKY, |_| code::CLEAR);
+        #[cfg(not(feature = "draw"))]
+        let clear = SKY;
         r.begin_frame(clear);
         r.set_camera(&camera);
-        match self.view {
-            Some(_) => self.draw_street(r, &camera),
-            None => {
-                r.set_light(&Light::DEFAULT);
-                r.draw_text(
-                    trino_core::FontId::from_path("fonts/trino5x7"),
-                    Vec2::new(8.0, 8.0),
-                    "loading the street",
-                    &TextParams::DEFAULT,
-                );
-            }
+        #[cfg(feature = "draw")]
+        let drawn = self.view.is_some();
+        #[cfg(not(feature = "draw"))]
+        let drawn = false;
+        if drawn {
+            #[cfg(feature = "draw")]
+            self.draw_street(r, &camera);
+        } else {
+            r.set_light(&Light::DEFAULT);
+            r.draw_text(
+                trino_core::FontId::from_path("fonts/trino5x7"),
+                Vec2::new(8.0, 8.0),
+                "loading the street",
+                &TextParams::DEFAULT,
+            );
         }
         self.draw_body(r);
         if self.near_door {
@@ -420,6 +451,10 @@ impl Game for OldStreetGame {
         r.end_frame();
     }
 
+    fn resize(&mut self, screen: Vec2) {
+        self.screen = screen;
+    }
+
     fn state_hash(&self) -> Option<u64> {
         let mut h = StateHasher::new();
         self.sim.write_hash(&mut h);
@@ -427,7 +462,7 @@ impl Game for OldStreetGame {
     }
 
     fn state_size(&self) -> usize {
-        core::mem::size_of::<Sim>()
+        trino_core::snapshot::size_of_copy::<Sim>()
     }
 
     fn save_state(&self, out: &mut [u8]) -> Option<usize> {

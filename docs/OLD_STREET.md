@@ -54,18 +54,16 @@ The left stick (WASD) walks, the right stick or L and R turn the camera, A (Z) o
 A's door from near it. `examples/old-street` is the game; it depends on `trino-core` only.
 
 - **What is simulated** is in the crate, so a recording ends on one hash on every target, with or
-  without assets: the walk's colliders (`scenes/walk-street.scene.ron`, exported to
-  `src/walk_gen.rs`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
+  without assets: the walk's colliders (`scenes/walk-street.scene.ron`, baked to
+  `src/walk.tscn`), the ground mesh cut from the drawn cobbles (`src/ground.tcol`,
   `tests/ground.rs` rewrites it), the door (`Door::step`) and a `CharacterController`.
 - **Two floors.** The scene has colliders of its own (the `walk-ground` mesh and the room's
   `floor-solid`) for physics queries. The walk does not stand on them: it keeps its floor compiled
   in, because a simulation that waits for a group to load starts on another frame on each target and
-  ends on another hash. `tests/floors.rs` holds the two within 5 cm along the recorded walk, except on
-  the house's steps, where the scene has no collider, so an edit of the street that moves one and not
-  the other is caught. The 5 cm is what `walk-ground` costs: at 2 m a step and three samples across
-  the road it runs over the crown and the wheel tracks, 4.7 cm above them at worst on the walk (over
-  the whole walkable road, 6 cm at the 95th percentile and 12 cm at worst). The walk's own floor is
-  within 1.2 cm of what is drawn (`tests/surface.rs`).
+  ends on another hash. `tests/floors.rs` holds the two within 2 cm along the recorded walk (1.0 cm
+  at worst), except on the house's steps, where the scene has no collider, so an edit of the street
+  that moves one and not the other is caught. Both are cut from what is drawn: the walk's floor is
+  within 0.7 cm of it under a walker (`tests/surface.rs`), and `walk-ground` within 1.1 cm.
 - **What is drawn** is the street's own scene, compiled in on every target (`scene export`:
   `src/street_pc.rs`, and the consoles' light copy `src/street_n64.rs`; `tests/codegen.rs` fails
   when either is stale). A baked scene has to be `'static`, so it could not sit in the street's
@@ -74,10 +72,10 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
   are swung 96 degrees by the game, and its stand-in fills the doorway while the room loads.
 - **The room has its own light**, as a game would do it: its cell's `environment` (here the
   exposure) blends in across the doorway, its lamps (the fire, the candle, the lantern) light it,
-  and with the eye inside the sun comes in only as far as the door is open. The sun has one shadow map, which leaks a line at the foot of a thin leaf: with a 5 cm
-  leaf, nothing at a shadow distance of 12 m, 37 pixels at 20 m, 369 at 40 m and 1023 at the
-  street's 60 m ([ADR 0133](adr/0133-house-interiors.md), light at a shut door). Cascades (#379) are
-  what will hold it at 60 m.
+  and with the eye inside the sun comes in only as far as the door is open. One sun map leaks a
+  line at the foot of a thin leaf: with a 5 cm leaf, nothing at a shadow distance of 12 m, 37
+  pixels at 20 m, 369 at 40 m and 1023 at the street's 60 m. Three cascades hold it at 60 m
+  ([ADR 0133](adr/0133-house-interiors.md), light at a shut door).
 - **`walk.trec`** is the waypoint bot's walk (`src/bot.rs`): up the cobbles, up the steps, in through
   the door, back out, the door shut, back to the start. `tests/walk.rs` checks every frame that the
   body is in no wall and under no floor, `xtask/tests/old_street_walk.rs` replays it with no window
@@ -351,6 +349,29 @@ What the table says:
 - The trim sheet, the kit and the doorway cost nothing that can be told from the noise.
 - Roofs have no levels: their triangles are the tiles' edges against the sky, which is what a roof
   shows from the street.
+
+### Parallax on the cobbles and house A's stone (#366)
+
+Measured the same way (High, 1920x1080, `trun --bench`, 5 rounds, before and after alternated), on
+the engine after the parallax, foliage and paint work was merged. The cobbles are 4 cm deep
+(20 steps, faded out from 12 to 20 m), house A's rubble stone 5 cm (24 steps, 10 to 16 m); the
+height maps are the Poly Haven displacement maps with their levels stretched, BC4, 0.4 MiB.
+
+| Camera | draws | GPU ms before | GPU ms with parallax | scene pass before | scene pass with parallax |
+|---|---|---|---|---|---|
+| `street` | 323 to 333 | 21.7 (21.2 to 22.4) | 22.0 (21.9 to 22.4) | 14.6 | 15.0 |
+| `wall` | 222 to 224 | 18.8 (18.2 to 20.5) | 20.0 (19.8 to 20.1) | 11.8 | 13.1 |
+| `threshold` | 152 to 157 | 21.9 (21.5 to 22.4) | 22.7 (22.4 to 23.2) | 15.4 | 16.1 |
+| `inside` | 389 | 19.0 (18.7 to 19.3) | 18.7 (18.6 to 18.8) | 12.2 | 12.0 |
+
+It costs up to 1.3 ms, at `wall`, where house A's stone fills the frame; the mortar there reads
+as sunk and the stones cast their edges, at arm's length. In a still picture the cobbles look
+almost the same from a walker's height: the joints move under the stones as one walks, which no
+picture here shows. The draws grow because house A's stone is a surface of its own now and no
+longer instanced with the other houses'.
+
+The "before" of this table is the street of "now" above, and it measures 2.1 to 2.4 ms more at
+every camera than it did then: something merged since, or the machine. Not yet told apart.
 
 ## The ground's round trip (for #375)
 

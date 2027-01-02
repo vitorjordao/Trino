@@ -12,6 +12,7 @@ use trino_core::{Color, LightList, LightShadow, MAX_LOCAL_LIGHTS, Vec3};
 
 use super::batch::TexKey;
 use super::blend::module;
+use super::cascades::{self, CascadeFrame};
 use super::family::{Family, Filler};
 use super::lights::{GpuLight, SetKey};
 use super::{gpu_tnl, lamp_map, shadow_map, sky};
@@ -88,6 +89,33 @@ pub(crate) fn mesh_wgsl(terms: Terms) -> String {
     .concat()
 }
 
+/// A module of the linear tier that reads the sun's map in cascades (ADR
+/// 0135): `SunMap` grown by each map's rows, `sun_visible` that of
+/// linear_cascades.wgsl.
+pub(crate) fn cascades_on(source: String) -> String {
+    let mut source = source;
+    for (from, to) in [
+        (
+            "    debug: vec4<f32>,\n};",
+            "    debug: vec4<f32>,\n    count: u32,\n    paint: u32,\n    \
+             cascades: array<SunCascade, 4>,\n};",
+        ),
+        ("fn sun_visible(", "fn sun_visible_one("),
+        (
+            "return shown + (sun_map.debug.rgb - shown) * ((1.0 - visible) * sun_map.debug.w);",
+            "return sun_shown(shown, visible);",
+        ),
+    ] {
+        assert_eq!(
+            source.matches(from).count(),
+            1,
+            "linear.wgsl's {from} moved"
+        );
+        source = source.replace(from, to);
+    }
+    source + include_str!("cascade_color.wgsl") + include_str!("linear_cascades.wgsl")
+}
+
 /// A module of the linear tier with the marked lamps' shadows.
 pub(crate) fn lamps_on(source: String) -> String {
     let off = "const LAMPS: bool = false;";
@@ -127,6 +155,8 @@ const _: () = assert!(SETS_BYTES <= 16 * 1024);
 /// From one block to the next: the largest offset alignment WebGPU allows.
 const BLOCK_STRIDE: u64 = SETS_BYTES.next_multiple_of(256);
 const SUN_MAP_BYTES: u64 = 96;
+/// `SunMap` with cascades: its rows, `count` and `paint`, and four maps'.
+const SUN_CASCADE_BYTES: u64 = 112 + 4 * 96;
 
 /// Where block `block` starts, as the bind group's dynamic offset.
 pub(super) fn block_offset(block: u8) -> u32 {
@@ -335,6 +365,29 @@ impl LinearSets {
     }
 }
 
+/// The sun's maps a linear frame draws and reads.
+pub(super) enum SunMaps<'a, 'd> {
+    One(&'a shadow_map::MapUniform, &'a shadow_map::Draws<'d>),
+    Cascades {
+        params: &'a shadow_map::MapUniform,
+        frame: &'a CascadeFrame,
+        atlas: &'a mut cascades::Atlas,
+        casters: &'a [shadow_map::Draws<'d>],
+    },
+}
+
+/// What `SunMap` holds past its one map's rows with cascades: `count`,
+/// `paint`, two words of padding and each map's rows.
+fn cascade_uniform(p: &shadow_map::MapUniform, frame: &CascadeFrame) -> [f32; 4 + 4 * 24] {
+    let mut f = [0.0; 4 + 4 * 24];
+    f[0] = f32::from_bits(frame.count as u32);
+    f[1] = f32::from_bits(frame.paint as u32);
+    for i in 0..frame.count {
+        f[4 + i * 24..4 + (i + 1) * 24].copy_from_slice(&p.cascade_rows(frame, i));
+    }
+    f
+}
+
 /// `SunMap` in the shader; no `look`: no map this frame, the sun reaches
 /// everything. `debug`: the color the shadow's debug view paints.
 fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
@@ -375,22 +428,60 @@ impl LinearPipes {
     }
 }
 
+/// Which shadow maps a module of the tier reads beyond the sun's one: both
+/// are parts of its source ([`lamps_on`], [`cascades_on`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub(crate) struct Maps {
+    /// Marked lamps cast shadows in it.
+    pub lamps: bool,
+    /// The sun's map is in cascades.
+    pub cascades: bool,
+}
+
+impl Maps {
+    pub const ALL: [Maps; 4] = {
+        const fn maps(lamps: bool, cascades: bool) -> Maps {
+            Maps { lamps, cascades }
+        }
+        [
+            maps(false, false),
+            maps(true, false),
+            maps(false, true),
+            maps(true, true),
+        ]
+    };
+
+    pub const fn index(self) -> usize {
+        self.cascades as usize * 2 + self.lamps as usize
+    }
+
+    /// `source` with these.
+    pub fn on(self, source: String) -> String {
+        let source = if self.lamps { lamps_on(source) } else { source };
+        if self.cascades {
+            cascades_on(source)
+        } else {
+            source
+        }
+    }
+}
+
 /// Which pipelines a frame's linear draws take.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Variant {
     pub terms: Terms,
-    /// Marked lamps cast shadows in it ([`lamps_on`]).
-    pub lamps: bool,
+    /// The maps it reads.
+    pub maps: Maps,
     /// Over the post stack's float scene.
     pub hdr: bool,
     pub ms: bool,
 }
 
 impl Variant {
-    pub(super) const COUNT: usize = Terms::COUNT * 8;
+    pub(super) const COUNT: usize = Terms::COUNT * 16;
 
     pub(super) fn slot(self) -> usize {
-        self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
+        self.terms as usize * 16 + self.maps.index() * 4 + self.hdr as usize * 2 + self.ms as usize
     }
 
     /// `float`: the post stack's scene's.
@@ -438,13 +529,17 @@ pub(super) struct LinearGpu {
     skies: (wgpu::Texture, wgpu::TextureView, wgpu::Sampler),
     /// This frame's modules and pipelines are the lamps' ([`lamps_on`]).
     pub shadowed: bool,
+    /// And the cascades' ([`cascades_on`]).
+    pub cascaded: bool,
+    /// The atlas `bg` binds in place of the sun's one map, by serial number.
+    atlas: Option<u64>,
     /// This frame's rung: what its sets ask for, or a richer one that was
     /// ready (`PcRenderer::linear_variant`).
     pub terms: Terms,
     source: LinearSource,
-    /// The modules without and with the lamps' shadows, then by [`Terms`].
-    /// Built with their first pipelines.
-    shaders: [[Option<[wgpu::ShaderModule; 2]>; Terms::COUNT]; 2],
+    /// The modules by [`Maps::index`], then by [`Terms`]. Built with their
+    /// first pipelines.
+    shaders: [[Option<[wgpu::ShaderModule; 2]>; Terms::COUNT]; 4],
     /// By [`Variant::slot`].
     pipes: [Option<LinearPipes>; Variant::COUNT],
 }
@@ -464,11 +559,17 @@ impl LinearGpu {
         if let Some(l) = &mut self.lamps {
             l.release();
         }
-        self.map = shadow_map::map_texture(device, 1);
+        self.map = shadow_map::map_texture(device, (1, 1));
+        self.atlas = None;
         self.lamp_view = lamp_map::array_view(&lamp_map::array(device, 1, 2));
         self.skies.0 = sky::texture(device, false);
         self.skies.1 = self.skies.0.create_view(&Default::default());
         self.rebind(device);
+    }
+
+    /// Whether it is bound over a cascades' atlas.
+    pub fn holds_atlas(&self) -> bool {
+        self.atlas.is_some()
     }
 
     fn rebind(&mut self, device: &wgpu::Device) {
@@ -540,22 +641,17 @@ pub(super) struct LampFrame<'a> {
 
 impl LinearSource {
     /// The CPU path's module and the GPU path's.
-    fn wgsl(&self, terms: Terms, lamps: bool) -> [String; 2] {
-        let sources = [tri_wgsl(self.webgl2, terms), mesh_wgsl(terms)];
-        if lamps {
-            sources.map(lamps_on)
-        } else {
-            sources
-        }
+    fn wgsl(&self, terms: Terms, maps: Maps) -> [String; 2] {
+        [tri_wgsl(self.webgl2, terms), mesh_wgsl(terms)].map(|s| maps.on(s))
     }
 
     pub(super) fn shaders(
         &self,
         device: &wgpu::Device,
         terms: Terms,
-        lamps: bool,
+        maps: Maps,
     ) -> [wgpu::ShaderModule; 2] {
-        let [tri, mesh] = self.wgsl(terms, lamps);
+        let [tri, mesh] = self.wgsl(terms, maps);
         [
             module(device, "linear_tri.wgsl", tri),
             module(device, "linear_mesh.wgsl", mesh),
@@ -570,7 +666,7 @@ impl LinearSource {
         v: Variant,
         float: wgpu::TextureFormat,
     ) -> LinearPipes {
-        let [tri, mesh] = self.wgsl(v.terms, v.lamps);
+        let [tri, mesh] = self.wgsl(v.terms, v.maps);
         let twin = |label, source: String| module(device, label, super::blend::twin(&source));
         let shaders = [
             twin("linear_tri.wgsl (linear blend)", tri),
@@ -641,7 +737,7 @@ impl LinearGpu {
             label: Some("trino-linear-bgl"),
             entries: &[
                 uniform(0, SETS_BYTES, true),
-                uniform(1, SUN_MAP_BYTES, false),
+                uniform(1, SUN_CASCADE_BYTES, false),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -688,10 +784,10 @@ impl LinearGpu {
             ],
         });
         let sets = uniform_buffer(device, "trino-linear-sets", BLOCK_STRIDE);
-        let params = uniform_buffer(device, "trino-linear-sun-map", SUN_MAP_BYTES);
+        let params = uniform_buffer(device, "trino-linear-sun-map", SUN_CASCADE_BYTES);
         let compare = shadow_map::compare_sampler(device);
         // A frame without a map binds one texel it never reads.
-        let empty = shadow_map::map_texture(device, 1);
+        let empty = shadow_map::map_texture(device, (1, 1));
         let lamp_params = uniform_buffer(device, "trino-linear-lamp-maps", lamp_map::PARAMS_BYTES);
         let lamp_view = lamp_map::array_view(&lamp_map::array(device, 1, 2));
         let texture = sky::texture(device, false);
@@ -749,8 +845,10 @@ impl LinearGpu {
             lamp_view,
             skies,
             shadowed: false,
+            cascaded: false,
+            atlas: None,
             terms: Terms::Plain,
-            pipes: Default::default(),
+            pipes: std::array::from_fn(|_| None),
         }
     }
 
@@ -767,8 +865,8 @@ impl LinearGpu {
         if self.pipes(v).is_some() {
             return;
         }
-        let shaders = self.shaders[v.lamps as usize][v.terms as usize]
-            .get_or_insert_with(|| self.source.shaders(device, v.terms, v.lamps));
+        let shaders = self.shaders[v.maps.index()][v.terms as usize]
+            .get_or_insert_with(|| self.source.shaders(device, v.terms, v.maps));
         let built = (self.source).build(device, shaders, v.format(float), v.samples());
         self.pipes[v.slot()] = Some(built);
     }
@@ -805,6 +903,14 @@ impl LinearGpu {
         slot & 2 != 0 && self.pipes.get(slot).is_some_and(Option::is_some)
     }
 
+    /// The maps this frame's modules and pipelines read.
+    pub fn maps(&self) -> Maps {
+        Maps {
+            lamps: self.shadowed,
+            cascades: self.cascaded,
+        }
+    }
+
     pub(super) fn has_lamp_pass(&self) -> bool {
         self.lamps.is_some()
     }
@@ -830,7 +936,7 @@ impl LinearGpu {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         sets: &LinearSets,
-        map: Option<(&shadow_map::MapUniform, &shadow_map::Draws<'_>)>,
+        map: Option<SunMaps<'_, '_>>,
         debug: Option<Color>,
         lamps: Option<LampFrame<'_>>,
         zone: super::gpu_zones::Mark<'_>,
@@ -856,7 +962,11 @@ impl LinearGpu {
         let marks = lamps.as_ref().map_or(&[][..], |l| l.marks);
         let bytes = sets.bytes(marks);
         queue.write_buffer(&self.sets, 0, &bytes);
-        let look = map.map(|(p, _)| ShadowLookup {
+        let params = match &map {
+            Some(SunMaps::One(p, _) | SunMaps::Cascades { params: p, .. }) => Some(*p),
+            None => None,
+        };
+        let look = params.map(|p| ShadowLookup {
             offset: p.offset(),
             across: p.across(),
             ..ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance)
@@ -867,15 +977,43 @@ impl LinearGpu {
             bytemuck::cast_slice(&sun_map(look.as_ref(), debug)),
         );
         uploaded += bytes.len() as u32 + SUN_MAP_BYTES as u32;
-        if let Some((p, casters)) = map {
-            zone(encoder, "sun map");
-            let (n, fresh) =
-                self.light
-                    .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
-            uploaded += n;
-            if fresh {
-                self.map = self.light.view().expect("just drawn").clone();
-                rebind = true;
+        match map {
+            Some(SunMaps::One(p, casters)) => {
+                zone(encoder, "sun map");
+                let (n, fresh) =
+                    self.light
+                        .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
+                uploaded += n;
+                if fresh || self.atlas.take().is_some() {
+                    self.map = self.light.view().expect("just drawn").clone();
+                    rebind = true;
+                }
+            }
+            Some(SunMaps::Cascades {
+                params,
+                frame,
+                atlas,
+                casters,
+            }) => {
+                // (The one map's texture isn't read meanwhile.)
+                self.light.release();
+                let rows = cascade_uniform(params, frame);
+                queue.write_buffer(&self.params, SUN_MAP_BYTES, bytemuck::cast_slice(&rows));
+                uploaded += (rows.len() * 4) as u32;
+                uploaded += atlas.encode(queue, encoder, frame, casters, zone);
+                let (view, serial) = atlas.view().expect("ensured by the plan");
+                if self.atlas != Some(serial) {
+                    self.map = view.clone();
+                    self.atlas = Some(serial);
+                    rebind = true;
+                }
+            }
+            // No sun map: what held the atlas lets it go.
+            None => {
+                if self.atlas.take().is_some() {
+                    self.map = shadow_map::map_texture(device, (1, 1));
+                    rebind = true;
+                }
             }
         }
         let mut faces = 0;
@@ -1083,7 +1221,13 @@ mod tests {
         for lamps in [false, true] {
             for terms in Terms::ALL {
                 for twin in [false, true] {
-                    let source = gpu.source.wgsl(terms, lamps);
+                    let source = gpu.source.wgsl(
+                        terms,
+                        Maps {
+                            lamps,
+                            cascades: false,
+                        },
+                    );
                     let twinned = source.map(|s| {
                         if twin {
                             super::super::blend::twin(&s)

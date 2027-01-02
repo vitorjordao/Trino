@@ -322,17 +322,49 @@ pub fn bake_all(
 /// (`trino_scene::Library::collision`). The PC's, so that a run stands the
 /// same on every target. A model that fails is left out: its bake says why.
 pub fn ground_meshes(assets_root: &Path) -> BTreeMap<u32, Arc<[u8]>> {
-    let Ok(manifest) = Manifest::load(&assets_root.join("manifest.toml")) else {
-        return BTreeMap::new();
-    };
-    manifest
-        .models
-        .iter()
-        .filter_map(|(name, decl)| {
-            let m = bake_model(assets_root, Platform::Pc, name, decl).ok()??;
-            Some((trino_core::asset_id(&m.logical), m.bytes.into()))
-        })
-        .collect()
+    GroundCache::default().meshes(assets_root)
+}
+
+/// [`ground_meshes`] kept between calls: a mesh is built again only when its
+/// model's entry or its master changed. For a host that asks on every asset
+/// change (the editor, on its UI thread: hulls and BVHs are not cheap).
+#[derive(Default)]
+pub struct GroundCache(BTreeMap<String, (String, Arc<[u8]>)>);
+
+impl GroundCache {
+    /// [`ground_meshes`] of the project as it is now.
+    pub fn meshes(&mut self, assets_root: &Path) -> BTreeMap<u32, Arc<[u8]>> {
+        let mut before = std::mem::take(&mut self.0);
+        let Ok(manifest) = Manifest::load(&assets_root.join("manifest.toml")) else {
+            return BTreeMap::new();
+        };
+        let mut out = BTreeMap::new();
+        for (name, decl) in &manifest.models {
+            let Some(key) = &decl.collision else {
+                continue;
+            };
+            let file = match CollisionSource::parse(key) {
+                CollisionSource::File(f) => f,
+                _ => decl.file.clone(),
+            };
+            let master = resolve_source(assets_root, Platform::Pc, &file)
+                .and_then(|p| std::fs::metadata(p).map_err(|e| e.to_string()))
+                .map(|m| (m.len(), m.modified().ok()))
+                .ok();
+            let stamp = format!("{decl:?} {master:?}");
+            let bytes = match before.remove(name) {
+                Some((was, bytes)) if was == stamp => bytes,
+                _ => match bake_model(assets_root, Platform::Pc, name, decl) {
+                    Ok(Some(m)) => m.bytes.into(),
+                    _ => continue,
+                },
+            };
+            let logical = trino_scene::collision_blob_path(&format!("models/{name}"));
+            out.insert(trino_core::asset_id(&logical), bytes.clone());
+            self.0.insert(name.clone(), (stamp, bytes));
+        }
+        out
+    }
 }
 
 /// The collision blobs and the layer matrix for [`crate::ui::bake`].
@@ -486,9 +518,24 @@ mod tests {
              [models.plain]\nfile = \"hill.prim.ron\"\n",
         )
         .unwrap();
-        let meshes = ground_meshes(dir.path());
+        let mut cache = GroundCache::default();
+        let meshes = cache.meshes(dir.path());
         assert_eq!(meshes.len(), 1);
-        let tcol = &meshes[&trino_core::asset_id("collision/hill")];
+        let id = trino_core::asset_id("collision/hill");
+        let tcol = &meshes[&id];
         assert_eq!(MeshCollider::parse(tcol).unwrap().triangle_count(), 12);
+        // Nothing changed: the same bytes, not built again.
+        assert!(Arc::ptr_eq(tcol, &cache.meshes(dir.path())[&id]));
+        // The master changed: built again.
+        std::fs::write(
+            dir.path().join("shared/hill.prim.ron"),
+            "(shape: Cylinder(radius: 1.0, height: 1.0), color: (255, 255, 255, 255))",
+        )
+        .unwrap();
+        let again = cache.meshes(dir.path());
+        assert_ne!(
+            MeshCollider::parse(&again[&id]).unwrap().triangle_count(),
+            12
+        );
     }
 }

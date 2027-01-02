@@ -59,6 +59,8 @@ pub const SHADOWS: Option<ShadowSettings> = Some(ShadowSettings {
     soft_growth: 0.0,
     fade_distance: 0.0,
     normal_bias: 0.0,
+    cascades: 1,
+    cascade_split: 0.75,
 });
 
 pub const STEREO: Option<StereoSettings> = None;
@@ -136,6 +138,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "walk-ground",
@@ -167,8 +171,8 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: Some(Collider {
-            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.8269997, 27.6838) },
-            offset: Vec3::new(-8.3229, 3.8742998, 13.6838),
+            shape: Shape::Mesh { mesh: 0x108d2e31, half: Vec3::new(16.7229, 4.85135, 27.6838) },
+            offset: Vec3::new(-8.3229, 3.8499498, 13.6838),
             trigger: false,
             layer: 1,
             one_way: false,
@@ -182,6 +186,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "stretch-0",
@@ -222,6 +228,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "stretch-1",
@@ -262,6 +270,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "stretch-2",
@@ -302,6 +312,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "stretch-3",
@@ -342,6 +354,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "stretch-4",
@@ -382,6 +396,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "stretch-5",
@@ -422,6 +438,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "far-light",
@@ -462,6 +480,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a",
@@ -502,6 +522,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a",
@@ -542,6 +564,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/light",
@@ -582,6 +606,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room",
@@ -622,6 +648,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/floor-solid",
@@ -668,6 +696,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/light-room",
@@ -708,6 +738,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/light-room/room-light",
@@ -748,6 +780,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/room/light-room/leaf-low-in",
@@ -788,6 +822,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/doorway",
@@ -828,6 +864,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a/house-a/leaf-low",
@@ -868,6 +906,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b",
@@ -908,6 +948,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b",
@@ -948,6 +990,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b/house-b/light",
@@ -988,6 +1032,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c",
@@ -1028,6 +1074,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c",
@@ -1068,6 +1116,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c/house-c/light",
@@ -1108,6 +1158,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d",
@@ -1148,6 +1200,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d",
@@ -1188,6 +1242,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d/house-d/light",
@@ -1228,6 +1284,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e",
@@ -1268,6 +1326,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e",
@@ -1308,6 +1368,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e/house-e/light",
@@ -1348,6 +1410,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f",
@@ -1388,6 +1452,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f",
@@ -1428,6 +1494,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f/house-f/light",
@@ -1468,6 +1536,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-g",
@@ -1508,6 +1578,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-g/house-g",
@@ -1548,6 +1620,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-g/house-g/light",
@@ -1588,6 +1662,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-a-ground",
@@ -1634,6 +1710,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-b-ground",
@@ -1680,6 +1758,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-c-ground",
@@ -1726,6 +1806,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-d-ground",
@@ -1772,6 +1854,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-e-ground",
@@ -1818,6 +1902,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "house-f-ground",
@@ -1864,6 +1950,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "street",
@@ -1904,6 +1992,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "wall",
@@ -1944,6 +2034,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "roof",
@@ -1984,6 +2076,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "threshold",
@@ -2024,6 +2118,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "inside",
@@ -2064,6 +2160,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "birdseye",
@@ -2104,6 +2202,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
 ];
 

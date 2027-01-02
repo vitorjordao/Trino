@@ -93,6 +93,10 @@ fn provided_renderer_methods_are_harmless_defaults() {
     dyn_r.set_alpha_cutoff(None);
     dyn_r.set_back_faces(true);
     dyn_r.set_back_faces(false);
+    // A painted instance's mask (ADR 0128): a target without masks draws the
+    // model as it is.
+    dyn_r.set_draw_mask(Some(1));
+    dyn_r.set_draw_mask(None);
     // The level a draw is, for the `lod` view (ADR 0119).
     dyn_r.set_draw_lod(trino_core::LodTag::impostor(1));
     dyn_r.set_draw_lod(trino_core::LodTag::BASE);

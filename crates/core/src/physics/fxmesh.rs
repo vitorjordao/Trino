@@ -374,6 +374,7 @@ impl MeshQuery<Fx> for FxMesh<'_> {
             let top = Fx(t.v[0].y.max(t.v[1].y).max(t.v[2].y));
             let low = Fx(t.v[0].y.min(t.v[1].y).min(t.v[2].y));
             let y = Scalar::clamp(y, low, top);
+            let y = super::mesh::under_foot(y, t.v.map(|v| v.fx()), foot.min, foot.max);
             if y <= up_to
                 && best.is_none_or(|b| y > b.height || (y == b.height && (ti as u32) < b.tri))
             {

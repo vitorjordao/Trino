@@ -544,6 +544,35 @@ fn a_spread_is_measured_once_per_mesh_and_matrix_and_nothing_unseen_is_covered()
 }
 
 #[test]
+fn one_line_stands_for_every_surface_one_change_would_fix() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let mut many: Vec<String> = (0..12)
+        .map(|i| entity(&format!("c{i}"), "models/cube", i as f32 * 0.1, 1.0, ""))
+        .collect();
+    // The same model and texture on the other side of the target.
+    many.push(entity("big", "models/cube", 0.0, 64.0, ""));
+    let s = surfaces(dir.path(), Platform::N64, &scene_text(&many));
+    let groups = s.off_target_by_model();
+    let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
+    assert_eq!(sizes.iter().sum::<usize>(), s.off_target().len());
+    assert_eq!(groups.len(), 2, "{sizes:?}");
+    let lines = s.model_lines(usize::MAX, &|_| (1, 1));
+    assert_eq!(lines.len(), 2);
+    let many = lines
+        .iter()
+        .find(|l| l.contains(", over,"))
+        .expect("the small cubes are over");
+    assert!(many.ends_with(" (the worst of 12 surfaces)"), "{many}");
+    let one = lines
+        .iter()
+        .find(|l| l.contains(", under,"))
+        .expect("the big cube is under");
+    assert!(!one.contains("the worst of"), "{one}");
+    assert_eq!(s.model_lines(1, &|_| (1, 1)).len(), 1);
+}
+
+#[test]
 fn a_picture_is_read_once_per_texture_and_only_for_what_is_over() {
     let dir = tmp();
     project(dir.path(), ART);

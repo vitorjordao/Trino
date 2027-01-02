@@ -6,7 +6,6 @@
 //! the target grows nothing).
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use trino_core::math3d::Quat;
 use trino_core::physics::Aabb;
@@ -280,13 +279,13 @@ pub(crate) fn unmatched_keep_off(
 }
 
 /// A door's or gate's leaf (issue #377): it swings.
-fn is_leaf(item: &DrawItem) -> bool {
+pub(super) fn is_leaf(item: &DrawItem) -> bool {
     item.tags.iter().any(|t| t.starts_with("leaf:"))
 }
 
 /// Per item: whether `is` holds of it or of an entity it is inside (a child, a
 /// part of a prefab, a piece of a run).
-fn within(items: &[DrawItem], is: impl Fn(&DrawItem) -> bool) -> Vec<bool> {
+pub(super) fn within(items: &[DrawItem], is: impl Fn(&DrawItem) -> bool) -> Vec<bool> {
     let heads: Vec<&DrawItem> = items.iter().filter(|i| is(i)).collect();
     let inside = |item: &DrawItem, head: &DrawItem| {
         let rest = item.name.strip_prefix(head.name.as_str());
@@ -353,7 +352,7 @@ fn density_map(input: &Input<'_, '_>, file: &str) -> Result<DensityMap, String> 
         .meshes
         .side(&path)
         .ok_or_else(|| format!("no density map `{path}`"))?;
-    let (width, height, rgba) = crate::bake::decode_png_bytes(&bytes, Path::new(&path))?;
+    let (width, height, rgba) = crate::bake::decode_png_bytes(&bytes, &path)?;
     Ok(DensityMap {
         width,
         height,
@@ -809,6 +808,7 @@ fn merged(
                     double_sided: true,
                     ..ModelParams::DEFAULT
                 },
+                surface: None,
                 lod: vec![(CONSOLE_FAR, 0.0, None)],
                 blob: None,
             });

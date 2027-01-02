@@ -302,6 +302,8 @@ pub struct Views {
     /// for, and the project's, which holds without one.
     density: Option<(f32, f32)>,
     project_density: (f32, f32),
+    /// `TRINO_VIEW`'s line is still to be said.
+    notice: bool,
     /// This frame's: what was asked when it began.
     now: DebugView,
     lod: LodTag,
@@ -325,6 +327,7 @@ impl Default for Views {
             range: reference::DEFAULT_RANGE,
             density: None,
             project_density: reference::DEFAULT_DENSITY,
+            notice: false,
             now: DebugView::Off,
             lod: LodTag::BASE,
             shows: SHOWS,
@@ -1155,10 +1158,15 @@ impl PcRenderer {
     /// `TRINO_VIEW=<view>[:near,far]` (a page's is `?view=`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn view_from_env(&mut self) {
-        let Ok(text) = std::env::var("TRINO_VIEW") else {
-            return;
-        };
-        let (view, range) = match view_named(&text) {
+        if let Ok(text) = std::env::var("TRINO_VIEW") {
+            self.ask_view(&text);
+        }
+    }
+
+    /// What `TRINO_VIEW=<text>` does: the view it names ([`parse_view`]), and
+    /// a line about it for [`take_view_notice`](Self::take_view_notice).
+    pub fn ask_view(&mut self, text: &str) {
+        let (view, range) = match view_named(text) {
             Ok(asked) => asked,
             Err(why) => return eprintln!("TRINO_VIEW: {why}"),
         };
@@ -1167,10 +1175,18 @@ impl PcRenderer {
         }
         if !self.set_debug_view(view) {
             eprintln!("TRINO_VIEW: this look has no view `{}`", view.key());
-        } else if view.is_active() {
-            let spread = self.debug_view_spread(view);
-            eprintln!("TRINO_VIEW: {}", view_says(view, spread));
+        } else {
+            self.view.notice = view.is_active();
         }
+    }
+
+    /// The line that says which view [`ask_view`](Self::ask_view) turned on
+    /// and what it draws against, once. The first `begin_frame` logs it: by
+    /// then the host has set the project's density target.
+    pub fn take_view_notice(&mut self) -> Option<String> {
+        let view = self.view.asked;
+        let said = std::mem::take(&mut self.view.notice) && view.is_active();
+        said.then(|| view_says(view, self.debug_view_spread(view)))
     }
 
     /// Draw the 3D of `segments` (the frame's vertices and instances are on

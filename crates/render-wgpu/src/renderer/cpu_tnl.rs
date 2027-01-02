@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use super::sway::Sway;
+use super::sway::{self, Sway};
 use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
@@ -362,7 +362,9 @@ fn run_job(
         }
         return stats;
     }
-    // Stretched or mirrored: from here on a still mesh in the world.
+    // Stretched or mirrored: from here on a still mesh in the world. (What
+    // sways keeps the root its own matrix gives it.)
+    let root = sway::root_of(&job.matrix);
     let mut job = *job;
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
@@ -384,7 +386,7 @@ fn run_job(
     // (A liquid never sways, so one buffer does for both.)
     let mesh = match (&job.swell, &job.sway) {
         (Some(waves), _) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
-        (None, Some(sway)) => sway.mesh(mesh, &job.matrix, &mut scratch.lifted),
+        (None, Some(sway)) => sway.mesh(mesh, &job.matrix, root, &mut scratch.lifted),
         (None, None) => mesh,
     };
     // (A mesh past the corner limit keeps its vertex colors.)

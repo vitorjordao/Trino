@@ -226,8 +226,16 @@ fn view_steps(s: ViewSurface) -> vec3<f32> {
     return vec3<f32>(f32(s.steps), 0.0, 0.0);
 }
 
+// `density_value`.
 fn view_density(s: ViewSurface) -> vec3<f32> {
-    return vec3<f32>(s.density, s.textured, 0.0);
+    if s.textured < 0.5 {
+        return vec3<f32>(0.0);
+    }
+    if s.density <= 0.0 {
+        return vec3<f32>(0.0, 2.0, 0.0);
+    }
+    let l = min(log2(s.density), 127.0);
+    return vec3<f32>(floor(l), 1.0, l - floor(l));
 }
 
 fn view_value(s: ViewSurface) -> vec3<f32> {

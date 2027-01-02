@@ -37,7 +37,7 @@ use crate::paint::{
     occlusion_amount, paint_over, push_mask, recolored, transfer, wet_amount,
 };
 use crate::palette::{self, PaletteBake, PaletteMemo};
-use crate::record::model_inputs;
+use crate::record::{chain, model_inputs};
 
 type Triangle = [[f32; 3]; 3];
 
@@ -301,6 +301,31 @@ fn palette_bake(
     (req.manifest.palette_bake(&assets, platform, decl, memo)).map_err(|e| format!("`{name}`: {e}"))
 }
 
+/// A console's palette model as it is folded: its master, its bake's options
+/// and its mesh with the surfaces kept (once per source that keeps them).
+/// `None` for a name the manifest does not declare.
+fn console_source(
+    req: &Request<'_>,
+    name: &str,
+    memo: &PaletteMemo,
+) -> Result<Option<(PathBuf, ModelOptions, Arc<MeshData>)>, String> {
+    let manifest = req.manifest;
+    let key = name.strip_prefix("models/").unwrap_or(name);
+    let (Some(decl), Some(assets)) = (manifest.models.get(key), req.meshes.assets()) else {
+        return Ok(None);
+    };
+    let platform = crate::Platform::of(req.target);
+    let mut opts = manifest.model_options(&assets, platform, key, decl, memo)?;
+    opts.grading = manifest.console_grading(&assets, platform, decl.grading.as_deref())?;
+    let source = crate::resolve_source(&assets, platform, &decl.file)
+        .map_err(|e| format!("`{name}`: {e}"))?;
+    let mesh = match req.meshes.kept() {
+        Some(kept) => kept.surfaces(name, || surfaces_mesh(&source, &opts))?,
+        None => Arc::new(surfaces_mesh(&source, &opts)?),
+    };
+    Ok(Some((source, opts, mesh)))
+}
+
 /// The palette models asked about, by logical path.
 #[derive(Default)]
 struct Palettes {
@@ -321,8 +346,7 @@ impl Palettes {
 
     fn read(&self, input: &Input<'_, '_>, name: &str) -> Result<Option<Palette>, String> {
         // What the meshes' source keeps between runs, else this run's own.
-        let kept = input.req.meshes.kept();
-        let memo = kept.map_or(&self.memo, |k| &k.palettes);
+        let memo = (input.req.meshes.kept()).map_or(&self.memo, |k| &k.palettes);
         let Some(bake) = palette_bake(input.req, name, memo)? else {
             return Ok(None);
         };
@@ -332,20 +356,8 @@ impl Palettes {
                 console: None,
             }));
         }
-        let manifest = input.req.manifest;
-        let key = name.strip_prefix("models/").unwrap_or(name);
-        let (Some(decl), Some(assets)) = (manifest.models.get(key), input.req.meshes.assets())
-        else {
+        let Some((source, opts, mesh)) = console_source(input.req, name, memo)? else {
             return Ok(None);
-        };
-        let platform = crate::Platform::of(input.req.target);
-        let mut opts = manifest.model_options(&assets, platform, key, decl, memo)?;
-        opts.grading = manifest.console_grading(&assets, platform, decl.grading.as_deref())?;
-        let source = crate::resolve_source(&assets, platform, &decl.file)
-            .map_err(|e| format!("`{name}`: {e}"))?;
-        let mesh = match kept {
-            Some(kept) => kept.surfaces(name, || surfaces_mesh(&source, &opts))?,
-            None => Arc::new(surfaces_mesh(&source, &opts)?),
         };
         Ok(Some(Palette {
             bake,
@@ -381,6 +393,7 @@ pub(super) fn hash_palettes(h: &mut Fnv, resolved: &trino_scene::Resolved, req: 
     let platform = crate::Platform::of(req.target);
     let console = !matches!(platform, crate::Platform::Pc | crate::Platform::Web);
     let mut said = String::new();
+    let mut surfs = Vec::new();
     let mut files = BTreeSet::new();
     for name in names {
         let decl = name.strip_prefix("models/");
@@ -391,20 +404,34 @@ pub(super) fn hash_palettes(h: &mut Fnv, resolved: &trino_scene::Resolved, req: 
             continue;
         };
         let _ = write!(said, "{name}{decl:?}");
-        let palette = palette::key_inputs(&assets, req.manifest, platform, logical);
-        let master = match console {
-            true => model_inputs(&assets, platform, &decl.file),
-            false => Some(Vec::new()),
-        };
-        match (palette, master) {
-            (Some((sprites, palette)), Some(master)) => {
+        match palette::key_inputs(&assets, req.manifest, platform, logical) {
+            Some((sprites, palette)) => {
                 said.push_str(&sprites);
-                files.extend(palette.into_iter().chain(master));
+                files.extend(palette);
             }
-            _ => said.push_str("?unreadable"),
+            None => said.push_str("?unreadable"),
+        }
+        if !console {
+            continue;
+        }
+        match model_inputs(&assets, platform, &decl.file) {
+            Some(master) => files.extend(master),
+            // The glTF names a file this can't follow (an escaped name): the
+            // master itself, and the surfaces the fold reads through it.
+            None => {
+                files.extend(chain(&assets, platform, &decl.file).unwrap_or_default());
+                let own = PaletteMemo::default();
+                let memo = req.meshes.kept().map_or(&own, |k| &k.palettes);
+                match console_source(req, name, memo) {
+                    Ok(Some((.., mesh))) => surfs.extend(mesh.surf.as_flattened()),
+                    Ok(None) => {}
+                    Err(e) => said.push_str(&e),
+                }
+            }
         }
     }
     h.str(&said);
+    h.bytes(&surfs);
     for file in files {
         h.str(&file);
         h.bytes(&std::fs::read(assets.join(&file)).unwrap_or_default());

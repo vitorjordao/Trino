@@ -1301,6 +1301,47 @@ fn a_console_products_key_holds_the_painted_models_masters() {
     assert_ne!(key(), before);
 }
 
+/// A glTF that names a file by an escaped name (`%20`) can't be followed:
+/// the key still holds the palette, whose entry may be one only the paint uses.
+#[test]
+fn an_escaped_file_name_keeps_the_palette_in_the_products_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let gltf = root.join("shared/models/wall.gltf");
+    // Plaster everywhere, and a picture by an escaped name.
+    write_wall_entries(&gltf, [0.0; 6]);
+    let text = std::fs::read_to_string(&gltf).unwrap();
+    let named = text.replacen(
+        r#""meshes":"#,
+        r#""images": [{"uri": "old%20wall.png"}], "meshes":"#,
+        1,
+    );
+    assert_ne!(named, text);
+    std::fs::write(&gltf, named).unwrap();
+    write_png(
+        &root.join("shared/models/old wall.png"),
+        SIDE,
+        SIDE,
+        PLASTER,
+    );
+    let n64 = bake(&root, dir.path(), Platform::N64);
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 1, "x < 1.5")]);
+    let entities = placed("entry", "wall", true);
+    let key = || made(&root, dir.path(), &entities, &n64, Target::N64).1.key;
+    let before = key();
+    assert_eq!(key(), before);
+    // The brick's color: no vertex of the model shows it.
+    write_png(
+        &root.join("shared/sprites/brick.png"),
+        SIDE,
+        SIDE,
+        [10, 200, 30, 255],
+    );
+    assert_ne!(key(), before);
+}
+
 /// One set of source meshes reads a palette, and bakes a model with its
 /// surfaces kept, once for all the runs over it.
 #[test]

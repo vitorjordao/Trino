@@ -162,6 +162,10 @@ the files written since the last save back; undoing a revert paints them again.
 
 - A palette draw that can't take the palette (a toon ramp, a liquid, no light set left)
   shows the mean color with the mask's recolor, not the entry's look.
+- The PC's console profiles draw a level's console twin, simplified after the fold: where a
+  generated level of a palette model has another vertex count there than on the PC, its
+  paint does not show on it, and with the same count in another order it would land on
+  other vertices.
 - A model without a palette keeps the CPU T&L for its painted draws.
 - Exported Rust code carries no masks on the PC and the Web; baked scenes do. `scene
   export` warns.

@@ -106,16 +106,25 @@ changes. A mover that reaches past the near side of a kept box, which was fitted
 cast into it then (a bird flying in, a lift), would be clipped off its own map: the map gets
 a new box at once (`a_mover_that_enters_high_up_casts`). A copy is not free either: it
 writes depth from the fragment shader, and with 300 swaying bushes it cost more than drawing
-their few still neighbors again. So a map with more than 32 movers, or whose movers'
-rectangles add up to half the tile, keeps no layer and is drawn as without one
-(`many_movers_are_drawn_whole`); it needs a quarter fewer to keep one again. Rectangles that
-add up to the tile (this frame's and the last's) are copied as the whole tile once. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
+their few still neighbors again. So a map with more than 32 movers that are no fewer than
+its still casters keeps no layer and is drawn as without one (`many_movers_are_drawn_whole`);
+it needs a quarter fewer to keep one again. A first rule also flooded a map whose movers'
+rectangles were half the tile: on a street 33 walkers, or one 4 m mover, brought back whole
+redraws every frame (the fifth review). Big movers keep the layer
+(`big_movers_keep_the_layer_and_copy_the_tile_once`): rectangles that add up to the tile
+(this frame's and the last's) are copied as the whole tile once. The copy is a draw that writes `frag_depth`: WebGPU copies depth only by whole
 subresources, and WebGL2 not at all. A caster that stops is drawn with the still ones after
 30 frames. A caster that sways is always a mover. A layer is made when a mover first casts
 into its map and stays until the atlas goes; it is one more map of memory, counted in
 `video_memory`. Low keeps one map, and a custom preset with Low shadows keeps no layers.
 `movers_over_the_still_casters_show_what_fresh_maps_show` holds the picture to maps drawn
 anew while casters walk, stop, walk again and stop casting.
+
+A plant of a casting species is drawn past `near` at a size that changes with the eye's
+distance, so a walking camera would make every one of them a mover. Under cascades its size
+moves in steps of 1/16, rounded up (`Renderer::plant_size_step`, 0 otherwise;
+`a_stepped_size_holds_while_the_eye_walks`). A plant that sways in the wind is a mover
+whatever its size.
 
 A moving caster therefore updates at once the shadow that falls in the first two slices; a
 shadow it throws far past them may follow a frame or two later. The third review found the
@@ -238,6 +247,30 @@ does (0.01 degrees a frame), the camera standing:
 
 Under the moving sun one map is drawn a frame, the three in turn (1.14, 3.01 and 1.87 ms a
 pass): the sun's shadow is 4.40 ms against one map's 2.27.
+
+**With the still layers** (3 runs of 120 frames in one session; a run whose GPU clock fell
+under 1300 MHz is left out, which leaves two for the first three cases and the moving sun):
+
+| 3 maps over one map, sun's shadow | standing | walking | walking with a character | walkers | moving sun |
+|---|---|---|---|---|---|
+| runs | 0.90, 1.13 | 1.03, 1.52 | 0.75, 1.07 | 1.07 to 1.10 (3) | 1.88, 1.97 |
+
+The denominator is about 2.5 ms of a 25 ms frame, so 0.2 ms of noise is 0.1 of a ratio.
+Walking with a character went from 3.69 to about 1 and walkers from 3.14 to 1.1: #379's 1.5
+is met there.
+
+**What stays above 1.5**, known limits:
+
+- **A moving sun: 1.9** (1.88, 1.97). Every map is stale at every frame, one is drawn a
+  frame and the still layers cannot help.
+- **Swaying casters: 2.0 to 2.4.** 20 still houses and swaying bushes, GPU frame in ms:
+  40 bushes, off 2.24, one map 3.81, three maps 5.41 (2.0 times one map's shadow); 300
+  bushes, 3.26, 5.11, 7.51 (2.3). They are all movers and outnumber the still casters, so
+  the maps are drawn whole: without layers, 5.21 and 7.46; with a layer for the 300, 10.04.
+- **A mover that climbs** (a bird rising over the street) leaves the near side of every map
+  it casts into at once, each fitted with the same 1 m of room: at 10 m/s about 10 times a
+  second the three or four maps are drawn whole in one frame (by the code, not measured; the
+  street's three maps took 1.14, 3.01 and 1.87 ms a pass).
 
 **N64** (`mips64-elf-size`, against the base of the branch): +256 bytes of text and +40 of
 data, from the new settings fields; no cascade code is linked.

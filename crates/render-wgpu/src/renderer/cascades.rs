@@ -1366,7 +1366,7 @@ mod tests {
         let trucks = |k: u64, f: u64| -> Vec<Seen> {
             let mut seen = bushes(500, 0, f);
             seen.extend((0..k).map(|t| Seen {
-                sphere: (Vec3::new(4.0 * t as f32 - 6.0, 0.5, 8.0), 5.0),
+                sphere: (Vec3::new(1.7 * t as f32 - 6.0, 0.5, 8.0), 5.0),
                 model: 2,
                 state: 10_000 * f + 900 + t,
             }));
@@ -1377,7 +1377,7 @@ mod tests {
         assert_eq!((layer, drawn, copies.len()), (1, 1, 2));
         // Rectangles that add up to the tile are the tile, once.
         let (mut cache, mut f) = (Cache::default(), 0);
-        let (layer, _, copies) = settled(&mut cache, &mut f, |f| trucks(4, f));
+        let (layer, _, copies) = settled(&mut cache, &mut f, |f| trucks(8, f));
         assert_eq!((layer, copies), (1, vec![[0, 0, 1024, 1024]]));
     }
 

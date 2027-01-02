@@ -2,7 +2,7 @@
 //! with no window: the game draws the baked street, ends on the recording's
 //! hashes, goes into the house and comes back. The room is not drawn while the
 //! door is shut, and one that loads late is behind the stand-in, on the same
-//! hashes. The walls and the floor are checked frame by frame in the game's own
+//! hashes. The scene's lawns are drawn (`Shown::plants`). The walls and the floor are checked frame by frame in the game's own
 //! `walk` test.
 //! Pictures go to `target/evidence/old-street-walk`. GPU-gated like the goldens
 //! (`TRINO_REQUIRE_GPU=1` turns a missing adapter into a failure).
@@ -201,6 +201,7 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
     let mut wanted = vec!["street", "threshold", "room"];
     let (mut deepest, mut opened) = (0.0f32, false);
     let (mut fewest, mut room_seen, mut street_only) = (u32::MAX, 0, 0);
+    let mut plants = 0;
     replay(&mut h, stride, |h, frames, shown, drawn| {
         let game = h.game();
         let feet = game.sim.feet();
@@ -216,6 +217,7 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
             // The street is drawn, with everything it asks for; only the
             // room's may be coming, behind the stand-in.
             fewest = fewest.min(stats.models);
+            plants = plants.max(shown.plants);
             assert!(
                 (!shown.loaded && shown.room_drawn) || stats.not_loaded == 0,
                 "frame {frames}: {} draws not loaded, {shown:?}",
@@ -244,6 +246,10 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
     });
     assert!(wanted.is_empty(), "never reached {wanted:?}");
     assert!(opened, "the door never opened");
+    assert!(
+        plants > 150,
+        "the lawns: {plants} plants at most in a frame"
+    );
     assert!(deepest > 4.9, "never deep in the room: {deepest}");
     println!("at least {fewest} models a frame, the room in {room_seen}, not in {street_only}");
     assert!(

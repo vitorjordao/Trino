@@ -185,28 +185,52 @@ def near_rows(coarse):
     return ([2.25, 3.05, 8.0, 17.0], [-2.25, -3.20, -3.22, -5.6, -17.0]) if coarse else (right, left)
 
 
+def near_columns(coarse, s0=-30.0, s1=58.0):
+    if coarse:
+        return steps(s0, s1, max(1, round((s1 - s0) / 3.0)))
+    return sorted(set(steps(s0, -14, 11) + steps(-14, 20, 68) + steps(20, 40, 28) + steps(40, s1, 9)
+                      + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
+
+
+def near_point(s, d):
+    x, y = at(s, d)
+    z = ground(s, d)
+    floor_ = inside_house(x, y)
+    if floor_ is not None:
+        z = min(z, floor_ - 0.45)
+    if abs(d) > 17.0:
+        z -= 1.2   # the last strip dives under the hills: no edge to see
+    return (x, y, z)
+
+
+# Where the lawn grows (issue #374), as (rows of the drawn ground, from s, to s): the feet of
+# the walls, between kerb and wall, and the gardens.
+LAWN = [((2.46, 2.78, 3.05), -13.0, 43.0), ((-2.46, -2.78, -3.20), -13.0, 43.0),
+        ((3.55, 4.3, 5.4, 6.8, 8.4), -12.0, 2.0), ((-3.6, -4.1, -4.8, -5.6, -6.8), -12.0, 12.0)]
+
+
+def lawn_ground(name="street_lawn"):
+    """What the lawn is scattered on, drawn nowhere: pieces of the drawn ground, vertex for
+    vertex, so that every plant stands on it. Nothing on the stair."""
+    m = Mesh(name)
+    for rows, s0, s1 in LAWN:
+        ss = [s for s in near_columns(False) if s0 <= s <= s1]
+
+        def keep(s, d):
+            return d > 0 or abs(s - STAIR_S) > 1.0
+        # Faces up: the rows run away from the street's middle, to the right or to the left.
+        m.sheet(ss, list(rows), near_point, "grass", keep=keep, flip=rows[0] > 0)
+    return m
+
+
 def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None):
     """The ground each side of the cobbles, finer by the street. `weights` beside each face's
     color are for the layers of a surface."""
     m = mesh or Mesh(name)
-    if coarse:
-        ss = steps(s0, s1, max(1, round((s1 - s0) / 3.0)))
-    else:
-        ss = sorted(set(steps(s0, -14, 11) + steps(-14, 20, 68) + steps(20, 40, 28) + steps(40, s1, 9)
-                        + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
+    ss = near_columns(coarse, s0, s1)
     right, left = near_rows(coarse)
-
-    def point(s, d):
-        x, y = at(s, d)
-        z = ground(s, d)
-        floor_ = inside_house(x, y)
-        if floor_ is not None:
-            z = min(z, floor_ - 0.45)
-        if abs(d) > 17.0:
-            z -= 1.2   # the last strip dives under the hills: no edge to see
-        return (x, y, z)
     for ds, flip in ((right, False), (left, True)):
-        P = {(s, d): point(s, d) for s in ss for d in ds}
+        P = {(s, d): near_point(s, d) for s in ss for d in ds}
         C = {k: soil(k[0], k[1], p[0], p[1]) for k, p in P.items()}
         for a, b in zip(ss, ss[1:]):
             for d0, d1 in zip(ds, ds[1:]):
@@ -627,6 +651,7 @@ STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0)
 def worlds():
     """Every mesh that is not a part of the kit: name -> how it is made."""
     out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky, "street_walk": walk_ground,
+           "street_lawn": lawn_ground,
            "street_far_low": lambda: far_land("street_far_low", 40.0, 160.0, 16.0)}
     for i, (a, b) in enumerate(STRETCHES):
         out[f"street_low_{i}"] = lambda i=i, a=a, b=b: light_street(i, a, b)

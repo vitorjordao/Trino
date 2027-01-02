@@ -70,6 +70,11 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
   asset group, and in `boot` it would need models that only that group holds. Its cells and
   portals stream the room's group (`CellGroups::stream_at`), its door's leaves (`leaf:doorway`)
   are swung 96 degrees by the game, and its stand-in fills the doorway while the room loads.
+- **The grass** is the scene's lawn (`assets/foliage/street.foliage.ron` over `models/street_lawn`,
+  pieces of the drawn ground). The PC and the Web game copies its blob out of the street's group
+  and draws it in the scene's wind, at the quality preset's density and distances
+  (`draw_street`; `Shown::plants`). The consoles have no grass there: the engine's tuft has no
+  console model, so the export's `PLANTS` names no blob.
 - **The room has its own light**, as a game would do it: its cell's `environment` (here the
   exposure) blends in across the doorway, its lamps (the fire, the candle, the lantern) light it,
   and with the eye inside the sun comes in only as far as the door is open. One sun map leaks a

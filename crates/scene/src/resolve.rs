@@ -614,7 +614,7 @@ struct Ctx<'a> {
     away: Vec<String>,
     /// What runs that follow the ground stand on (issue #370); `None` until
     /// the items that are the ground are known.
-    ground: Option<Vec<trino_core::physics::Solid>>,
+    ground: Option<crate::kit::scene::Ground>,
     /// A run asked for the ground.
     wants_ground: bool,
     /// The props problems so far and whose each is.
@@ -857,7 +857,7 @@ pub fn resolve_without_into(
             walk(&mut all, items, &[]);
             items = std::mem::take(&mut all.out.items);
         }
-        let ground = crate::kit::scene::ground_solids(lib, &items);
+        let ground = crate::kit::scene::ground_of(lib, &items);
         ctx = fresh();
         ctx.ground = Some(ground);
         walk(&mut ctx, items, away);
@@ -2253,7 +2253,8 @@ fn place_run(
         ctx.wants_ground = true;
         return;
     }
-    let ground = ctx.ground.as_deref().unwrap_or_default();
+    let none = crate::kit::scene::Ground::default();
+    let ground = ctx.ground.as_ref().unwrap_or(&none);
     let expanded = match crate::kit::scene::run_pieces(ctx.lib, e, run, world, ground) {
         Ok(x) => x,
         Err(why) => {

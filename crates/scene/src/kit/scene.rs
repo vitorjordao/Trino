@@ -1,8 +1,12 @@
 //! A kit in a scene (issue #370): what the resolve needs to expand a run and
 //! to loosen a part, read from the library alone, without a mesh.
 
+use std::sync::Arc;
+
 use trino_core::path::PathShape;
-use trino_core::physics::{Aabb, BoxTurn, Solid, box_turn, raycast_solids};
+use trino_core::physics::{
+    Aabb, BoxTurn, MeshCollider, MeshInstance, Shape, Solid, box_turn, raycast_solids,
+};
 use trino_core::{Mat34, Vec3};
 
 use crate::art::{LoosenDef, RunDef, RunGround};
@@ -21,15 +25,44 @@ pub fn is_ground(lib: &Library, tags: &[String], layer: Option<u16>) -> bool {
     tags.iter().any(|t| t == GROUND) || (layer.is_some() && layer == lib.physics.bit(GROUND))
 }
 
-/// The solids of the items that are the ground (not a run's own pieces). A
-/// mesh collider is none: nothing here has its triangles.
-pub fn ground_solids(lib: &Library, items: &[DrawItem]) -> Vec<Solid> {
-    items
+/// What stands for a scene's ground: the boxes and ramps of the ground's
+/// colliders, and the triangles of its mesh colliders.
+#[derive(Clone, Debug, Default)]
+pub struct Ground {
+    solids: Vec<Solid>,
+    /// A matrix and the `TCOL` it places.
+    meshes: Vec<(Mat34, Arc<[u8]>)>,
+}
+
+impl Ground {
+    /// Nothing to stand on.
+    pub fn is_empty(&self) -> bool {
+        self.solids.is_empty() && self.meshes.is_empty()
+    }
+}
+
+/// The ground of the items (not a run's own pieces). A mesh collider is part
+/// of it when the library has its triangles ([`Library::collision`]).
+pub fn ground_of(lib: &Library, items: &[DrawItem]) -> Ground {
+    let mut out = Ground::default();
+    let ground = items
         .iter()
         .filter(|i| i.art.as_ref().is_none_or(|a| a.run.is_none()))
-        .filter(|i| is_ground(lib, &i.tags, i.collider.map(|c| c.layer)))
-        .filter_map(|i| i.collider?.world_solid(&i.matrix))
-        .collect()
+        .filter(|i| is_ground(lib, &i.tags, i.collider.map(|c| c.layer)));
+    for item in ground {
+        let Some(c) = item.collider.filter(|c| !c.trigger) else {
+            continue;
+        };
+        match c.shape {
+            Shape::Mesh { mesh, .. } => {
+                if let Some(tcol) = lib.collision.get(&mesh) {
+                    out.meshes.push((item.matrix, tcol.clone()));
+                }
+            }
+            _ => out.solids.extend(c.world_solid(&item.matrix)),
+        }
+    }
+    out
 }
 
 /// The seed and limits `entity`, whose name path is `name`, is loosened with:
@@ -77,11 +110,26 @@ pub fn loosen_cut(lib: &Library, entity: &Entity) -> Option<Limits> {
 }
 
 /// The top of the ground under `p`, if any is there.
-pub fn height(ground: &[Solid], p: Vec3) -> Option<f32> {
-    let top = ground.iter().map(|s| s.aabb.max.y).reduce(f32::max)? + 1.0;
+pub fn height(ground: &Ground, p: Vec3) -> Option<f32> {
+    let meshes: Vec<MeshInstance> = ground
+        .meshes
+        .iter()
+        .filter_map(|(at, tcol)| Some(MeshInstance::new(MeshCollider::parse(tcol).ok()?, *at)))
+        .collect();
+    let tops = ground.solids.iter().map(|s| s.aabb.max.y);
+    let top = tops
+        .chain(meshes.iter().map(|m| m.bounds().max.y))
+        .reduce(f32::max)?
+        + 1.0;
     let from = Vec3::new(p.x, top, p.z);
     let down = Vec3::new(0.0, -1.0, 0.0);
-    raycast_solids(from, down, 1.0e5, u16::MAX, ground).map(|hit| top - hit.t)
+    let solid = raycast_solids(from, down, 1.0e5, u16::MAX, &ground.solids).map(|h| h.t);
+    let mesh = meshes.iter().filter_map(|m| m.raycast(from, down, 1.0e5));
+    solid
+        .into_iter()
+        .chain(mesh.map(|h| h.t))
+        .reduce(f32::min)
+        .map(|t| top - t)
 }
 
 /// The box of the models `entity` draws, in the space `parent` takes it to.
@@ -303,7 +351,7 @@ pub fn run_pieces(
     entity: &Entity,
     run: &RunDef,
     world: &Mat34,
-    ground: &[Solid],
+    ground: &Ground,
 ) -> Result<Expanded, String> {
     let kit = lib
         .kits
@@ -374,7 +422,7 @@ pub fn run_pieces(
         out.problems.push(format!(
             "run `{}`: `ground: {what}` but there is no ground under ({:.1}, {:.1}), so the \
              path's own height is used there: tag what it stands on `{GROUND}` (a mesh \
-             collider is not sampled)",
+             collider needs its model's `collision` key)",
             def.name, p.x, p.z
         ));
     }

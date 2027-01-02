@@ -74,7 +74,9 @@ fn check_manifest(project_root: &Path, label: &str, failures: &mut Vec<String>) 
             ));
         }
         // Every allowed check must actually occur on the model (no stale bulk-allows).
-        for &chk in &cfg.allow {
+        // A level of detail inherits its model's, and may have shed one.
+        let authored = decl.generated.is_none();
+        for &chk in cfg.allow.iter().filter(|_| authored) {
             let used = report
                 .findings
                 .iter()

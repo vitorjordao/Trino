@@ -285,7 +285,9 @@ fn the_old_town_kit_passes_and_its_scene_checks() {
     assert!(o.status.success());
     let o = run(&["kit", "list", "--json"]);
     let list: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let parts = list["kits"][0]["parts"].as_u64().unwrap();
+    let kits = list["kits"].as_array().unwrap();
+    let town = kits.iter().find(|k| k["name"] == "old_town").unwrap();
+    let parts = town["parts"].as_u64().unwrap();
     assert!((12..=20).contains(&parts), "{parts}");
     let o = run(&["scene", "check", "scenes/old_town_kit.scene.ron"]);
     let said = text(&o.stdout) + &text(&o.stderr);

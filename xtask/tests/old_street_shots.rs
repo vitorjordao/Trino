@@ -27,7 +27,8 @@ use std::time::Instant;
 use trino_asset_pipeline::profile::{Profile, select};
 use trino_asset_pipeline::{Manifest, Platform, bake_all};
 use trino_core::{
-    Color, LightPicker, LightView, ModelId, NodeAccess, QualitySettings, Renderer, Vec2,
+    Color, LightPicker, LightView, Mat34, ModelId, NodeAccess, QualitySettings, Renderer, Vec2,
+    Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_runner_pc::golden::Goldens;
@@ -35,7 +36,13 @@ use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";
 const CAMERAS: [&str; 6] = ["street", "wall", "roof", "threshold", "inside", "birdseye"];
-const GROUP: &str = "old_street";
+/// The street's asset groups: its own and house A's room (issue #377).
+const GROUPS: [&str; 2] = ["old_street", "old_street_room"];
+/// The cameras that look through house A's doorway, drawn with its door open.
+const DOOR_OPEN: [&str; 2] = ["threshold", "inside"];
+/// How far an open leaf stands swung into the room, as a game swings it: the
+/// scene player only hides a door's leaves (ADR 0133).
+const SWING: f32 = -96.0;
 
 /// Two tests would bake into one folder: they take turns.
 static BAKE: Mutex<()> = Mutex::new(());
@@ -47,10 +54,10 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-/// The handles of the group's models and sprites.
+/// The handles of the groups' models and sprites.
 fn street_ids(root: &Path) -> Vec<u32> {
     let m = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
-    let mine = |groups: &[String]| groups.iter().any(|g| g == GROUP);
+    let mine = |groups: &[String]| groups.iter().any(|g| GROUPS.contains(&g.as_str()));
     let models = m.models.iter().filter(|(_, d)| mine(&d.groups));
     let sprites = m.sprites.iter().filter(|(_, d)| mine(&d.groups));
     let names = models.map(|(n, _)| format!("models/{n}"));
@@ -171,14 +178,33 @@ impl Street {
         let c = env.clear;
         r.begin_frame(Color::rgb(c[0], c[1], c[2]));
         r.set_camera(&cam);
-        r.set_light(&env.core_light());
+        // The doors, shut but on the cameras that look through them, and the room the
+        // camera is in, as the scene player sets them (issue #377).
+        let open = DOOR_OPEN.contains(&camera);
+        let mut cells = resolved.cells();
+        if open {
+            for door in &resolved.doors {
+                cells.set_open(door.portal, 1.0);
+            }
+        }
+        let room = resolved.env_in(&cells, &env.cell_env(), cam.eye, 1.0);
+        r.set_light(&trino_core::Light {
+            ambient: room.ambient,
+            ambient_color: room.ambient_color,
+            fog: room.fog,
+            ..env.core_light()
+        });
         r.set_ambient_occlusion(env.core_ao().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
-        r.set_post(resolved.post.as_ref());
+        let mut post = resolved.post;
+        if let Some(post) = post.as_mut() {
+            post.exposure *= room.exposure.exp2();
+        }
+        r.set_post(post.as_ref());
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
-        let visible = resolved.visible_cells(&cam, screen);
+        let visible = cells.visible(&cam, screen);
         let mut lamps = LightPicker::new();
         let sources = resolved.light_sources(visible);
         lamps.pick(
@@ -190,14 +216,26 @@ impl Street {
         lamps.apply(r);
         let access = NodeAccess::NONE;
         for item in &resolved.items {
+            // A doorway's stand-in is drawn while its room loads, which never is here.
             if !trino_core::vis::in_view(item.cell, visible)
+                || item.stand_in()
                 || !item.shown_by(from, &view, &self.lib.model_bounds)
             {
                 continue;
             }
-            if let Some(id) = item.lod_from_biased(cam.eye, r.lod_bias()).model() {
-                item.draw_with(r, id, &item.matrix, &item.params, &access);
+            let Some(id) = item.lod_from_biased(cam.eye, r.lod_bias()).model() else {
+                continue;
+            };
+            // An open door stands swung: the street's face of it, about its hinge. The
+            // room's face, which would stand inside it, is not drawn.
+            let mut matrix = item.matrix;
+            if let Some(d) = resolved.leaf_of(item).filter(|_| open) {
+                if item.cell != resolved.items[resolved.doors[d].item as usize].cell {
+                    continue;
+                }
+                matrix = matrix.mul(&swing(id));
             }
+            item.draw_with(r, id, &matrix, &item.params, &access);
         }
         r.end_frame();
     }
@@ -221,6 +259,22 @@ impl Street {
         let (w, h) = self.r.internal_size();
         (w, h, self.r.read_offscreen())
     }
+}
+
+/// The swing of an open leaf in its own frame: the PC's has its origin at the
+/// hinge, the consoles' at the doorway's middle.
+fn swing(model: ModelId) -> Mat34 {
+    let half = if model.0 == trino_core::asset_id("models/street_door_low") {
+        0.6
+    } else {
+        0.0
+    };
+    let hinge = Vec3::new(-half, 0.0, 0.0);
+    let turn = Vec3::new(0.0, SWING.to_radians(), 0.0);
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let about = Mat34::from_rotation_scale_translation(turn, one, Vec3::ZERO);
+    let back = about.transform_point(hinge);
+    Mat34::from_rotation_scale_translation(turn, one, hinge - back)
 }
 
 fn parse_size(s: &str) -> (u32, u32) {
@@ -407,7 +461,7 @@ fn bake_cost() {
     let mut others = Manifest::load(&assets.join("manifest.toml"))
         .unwrap()
         .group_names();
-    others.retain(|g| g != GROUP);
+    others.retain(|g| !GROUPS.contains(&g.as_str()));
     let without = Profile {
         name: "no-street".into(),
         groups: others,
@@ -424,13 +478,18 @@ fn bake_cost() {
             bake_all(&assets, platform, &out).unwrap_or_else(|e| panic!("{e}"));
             let (cpu, wall) = (cpu_seconds() - cpu, wall.elapsed().as_secs_f64());
             select(None);
-            let bundle = std::fs::metadata(out.join(format!("groups/{GROUP}.tbnd")));
+            let bundles: u64 = GROUPS
+                .iter()
+                .map(|g| {
+                    std::fs::metadata(out.join(format!("groups/{g}.tbnd"))).map_or(0, |m| m.len())
+                })
+                .sum();
             writeln!(
                 table,
                 "| {}, {name} | {cpu:.1} | {wall:.1} | {:.1} | {:.1} |",
                 platform.key(),
                 bytes_in(&out) as f64 / 1e6,
-                bundle.map_or(0, |m| m.len()) as f64 / 1e6,
+                bundles as f64 / 1e6,
             )
             .unwrap();
             std::fs::remove_dir_all(&out).unwrap();

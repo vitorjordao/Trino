@@ -93,6 +93,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
   `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
   change.
+- **A model's collision mesh follows its model's asset groups** (consoles,
+  [ADR 0035](docs/adr/0035-physics-2.md)). On the N64 and the 3DS a grouped model's
+  `collision/<name>` is read with `Platform::group_blob` once the group is loaded, and
+  `Platform::blob` finds only a boot model's. It is baked on every platform as before,
+  whatever the model's `platforms` say.
 - **`ShadowSettings` has two more fields, `cascades` and `cascade_split`, `QualitySettings` one,
   `shadow_cascades`, and `PrecompileRequest` one, `cascades`** (ADR 0135). A literal that names every field
   ends in `..` a default now. A scene exported as Rust with `shadows` is written again with

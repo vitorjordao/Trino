@@ -1,0 +1,7 @@
+// A piece of `kits/old_street.kit.ron`.
+(
+    version: 2,
+    root: (name: "retaining_cap", children: [
+        (name: "piece", transform: (pos: (0.0, 2.6, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_retaining_cap", lod: Auto)), shadow: Some((cast: Mesh))),
+    ]),
+)

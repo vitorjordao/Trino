@@ -11,6 +11,7 @@
 import json
 import math
 import os
+import runpy
 import sys
 import time
 
@@ -24,10 +25,14 @@ sys.dont_write_bytecode = True
 import old_street_kit as kit       # noqa: E402
 import old_street_layout as plan   # noqa: E402
 import old_street_scene as text    # noqa: E402
-from old_street_mesh import MATERIALS, PLAIN   # noqa: E402
+from old_street_mesh import MATERIALS, PLAIN, spread   # noqa: E402
 
 OUT = os.path.join(REPO, "assets/shared/models/old_street")
 SHARP = math.radians(38)
+TRIM = runpy.run_path(os.path.join(HERE, "trim_tools.py"))
+LAYOUT = TRIM["load_layout"](os.path.join(REPO, "assets", "trims", "doorway.trim.ron"))
+# The wide framed stone on the layout's `beam` strip, metres along the sheet, inside its margin.
+BLOCK = (0.10, 1.15)
 
 
 def linear(v):
@@ -101,9 +106,39 @@ def build(m):
         bpy.context.scene.collection.objects.link(e)
         e.parent = obj
         e.location = (-p[0], -p[1], p[2])
-        # A socket looks along its +x in the plan: away from its part.
-        e.rotation_euler = (0.0, 0.0, math.radians(deg + 180.0))
+        # What a marker faces is its -y here (the file's and the engine's +z): away from its
+        # part, level at `deg` degrees from +x of the plan, or straight up or down.
+        if deg in ("up", "down"):
+            e.rotation_euler = (math.radians(-90.0 if deg == "up" else 90.0), 0.0, 0.0)
+        else:
+            e.rotation_euler = (0.0, 0.0, math.radians(deg - 90.0))
     return obj, layered
+
+
+def trim_dressed(obj):
+    """Every dressed stone on the doorway's trim sheet (issues #369, #361): its chamfers on the
+    sheet's `bevel` strip, its faces on the middle of one framed stone of the `beam` strip, so a
+    long face shows that stone's carved margin."""
+    mesh = obj.data
+    names = [m.name for m in mesh.materials]
+    if "dressed" not in names:
+        return
+    slot = names.index("dressed")
+    faces = [(p.index, tuple(p.normal), [tuple(mesh.vertices[i].co) for i in p.vertices])
+             for p in mesh.polygons if p.material_index == slot]
+    for index, normal, points in faces:
+        main = max(range(3), key=lambda k: abs(normal[k]))
+        spans = [max(p[k] for p in points) - min(p[k] for p in points) for k in range(3)]
+        along = max((k for k in range(3) if k != main), key=lambda k: spans[k])
+        if abs(normal[main]) < 0.85:
+            strip, offset = "bevel", spread(0.0, 2.0, index, 5)
+        else:
+            # A short face takes any piece of that stone (its pits then don't repeat from block
+            # to block); a long one takes it whole, margins and all.
+            spare = BLOCK[1] - BLOCK[0] - spans[along]
+            strip, offset = "beam", BLOCK[0] + spread(0.0, spare, index, 7) if spare > 0 else sum(BLOCK) / 2 - spans[along] / 2
+        turn = "-" if spread(0.0, 1.0, index, 9) < 0.5 else ""   # and half of them mirrored
+        TRIM["map_faces"](obj, [index], strip, along=turn + "xyz"[along], offset=offset, layout=LAYOUT)
 
 
 def clear():
@@ -115,6 +150,7 @@ def clear():
 def export(m, path):
     clear()
     obj, layered = build(m)
+    trim_dressed(obj)
     for o in bpy.context.scene.objects:
         o.select_set(True)
     bpy.context.view_layer.objects.active = obj

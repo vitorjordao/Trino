@@ -1267,6 +1267,7 @@ impl App {
         log_load_errors(&mut log, &project);
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
+        lib.collision = pipeline::collision::ground_meshes(&project.assets_dir());
         lib.model_submeshes = project.model_submeshes();
         lib.model_lods = project.model_lods();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
@@ -2368,6 +2369,7 @@ impl App {
         self.scene_view.upload(&self.project, &all);
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
+        self.lib.collision = pipeline::collision::ground_meshes(&self.project.assets_dir());
         self.lib.model_submeshes = self.project.model_submeshes();
         self.lib.model_lods = self.project.model_lods();
         if failed {
@@ -2982,6 +2984,8 @@ impl App {
                     // `Auto` colliders follow model edits; impostor LOD
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
+                    self.lib.collision =
+                        pipeline::collision::ground_meshes(&self.project.assets_dir());
                     self.lib.model_submeshes = self.project.model_submeshes();
                     self.lib.model_lods = self.project.model_lods();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());

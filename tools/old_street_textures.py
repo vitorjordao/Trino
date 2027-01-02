@@ -4,11 +4,12 @@
     python3 tools/old_street_textures.py --cache <folder>          # fetch what is missing, write the sets
     python3 tools/old_street_textures.py --cache <folder> --only stone,brick
 
-Each set is five files under assets/shared/old_street/: `<set>_color.png` (1024, or 512 where it
+Each set is four files under assets/shared/old_street/: `<set>_color.png` (1024, or 512 where it
 repeats within a metre or two; 64 colors),
-`<set>_normal.png` (512, OpenGL: green up), `<set>_height.png` (512, gray), `<set>_rough.png`
-and `<set>_ao.png` (256, gray). The manifest declares the colors; the others wait for the
-surface sets of issue #365. The consoles' own small colors go to assets/{n64,3ds}/old_street/, lighter: nothing there
+`<set>_normal.png` (512, OpenGL: green up), `<set>_orm.png` (256: red occlusion, green
+roughness, blue metalness, which is none) and `<set>_height.png` (512, gray). The manifest
+declares the color, the normal and the packed map (issue #365); the height waits for the
+parallax of issue #366. The consoles' own small colors go to assets/{n64,3ds}/old_street/, lighter: nothing there
 lifts a lit wall above its texture. A set no console model wears is 8 x 8 there: the manifest gives a sprite to every platform.
 Needs ImageMagick 7 (`magick`). The downloads (124 MB) stay in the cache folder, each held to its SHA-256.
 """
@@ -35,7 +36,29 @@ COLOR_ONLY = {"grass"}
 # The sets the consoles' light copies wear (`textures` of `[models.street_low_*]` and `street_room_low`).
 ON_CONSOLES = {"stone", "plaster", "cobbles", "planks", "grass"}
 SMALL = {"timber", "grass"}
-MAPS = {"normal": ("nor_gl", 512), "height": ("Displacement", 512), "rough": ("Rough", 256), "ao": ("AO", 256)}
+MAPS = {"normal": ("nor_gl", 512), "height": ("Displacement", 512)}
+# The packed map's side: occlusion and roughness change slowly.
+ORM = 256
+# The height maps' range, `-level`: a scan's relief fills a small part of its picture, and the
+# parallax of issue #366 takes the depth from the whole of it. Stones level out at the top.
+HEIGHT_LEVEL = {"stone": "45%,92%"}
+# The floor of the packed map's channels, `+level`: black becomes this, white stays.
+# The scans' colors still hold some of their own shade, so the deepest occlusion is lifted;
+# the two woods are read as glossy and flare white under the sun, so they are made matte.
+AO_FLOOR = {"stone": 30, "brick": 30, "cobbles": 30}
+ROUGH_FLOOR = {"planks": 70, "timber": 65}
+
+
+def normal_map(source, side, to):
+    """Resized, then each texel made a unit direction again: a mean of two directions is
+    shorter than both, which the bake measures as error."""
+    raw = bytearray(subprocess.run(["magick", str(source), "-alpha", "off", "-resize", f"{side}x{side}", "-depth", "8", "rgb:-"],
+                                   check=True, capture_output=True).stdout)
+    for i in range(0, len(raw), 3):
+        x, y, z = (raw[i] - 128) / 127, (raw[i + 1] - 128) / 127, (raw[i + 2] - 128) / 127
+        k = 127 / ((x * x + y * y + z * z) ** 0.5 or 1.0)
+        raw[i], raw[i + 1], raw[i + 2] = (max(0, min(255, int(v * k + 128.5))) for v in (x, y, z))
+    subprocess.run(["magick", "ppm:-", *PLAIN, f"PNG24:{to}"], input=f"P6 {side} {side} 255\n".encode() + bytes(raw), check=True)
 AGENT = {"User-Agent": "asset-fetch/1.0"}
 # SHA-256 of each download (1k PNG, 2027-01-01): another file under the same name stops the script.
 SHA256 = {
@@ -124,9 +147,19 @@ def main():
         if name in COLOR_ONLY:
             continue
         for ours, (kind, size) in MAPS.items():
-            gray = [] if ours == "normal" else ["-colorspace", "Gray"]
-            magick(source(kind), "-alpha", "off", *gray, "-resize", f"{size}x{size}", "-depth", 8, *PLAIN,
-                   f"{'PNG24' if ours == 'normal' else 'PNG'}:{out / f'{name}_{ours}.png'}")
+            if ours == "normal":
+                normal_map(source(kind), size, out / f"{name}_{ours}.png")
+                continue
+            there = out / f"{name}_{ours}.png"
+            magick(source(kind), "-alpha", "off", "-colorspace", "Gray", "-resize", f"{size}x{size}", "-depth", 8, *PLAIN,
+                   f"PNG:{there}")
+            if name in HEIGHT_LEVEL:
+                magick(there, "-level", HEIGHT_LEVEL[name], "-depth", 8, *PLAIN, f"PNG:{there}")
+        packed = []
+        for kind, floor in (("AO", AO_FLOOR), ("Rough", ROUGH_FLOOR)):
+            packed += ["(", source(kind), "-alpha", "off", "-colorspace", "Gray", "-resize", f"{ORM}x{ORM}",
+                       "+level", f"{floor.get(name, 0)}%,100%", ")"]
+        magick(*packed, "(", "-clone", "0", "-evaluate", "set", 0, ")", "-combine", "-depth", 8, *PLAIN, f"PNG24:{out / f'{name}_orm.png'}")
         print(name, sum(f.stat().st_size for f in out.glob(f"{name}_*.png")) // 1024, "KB")
 
 

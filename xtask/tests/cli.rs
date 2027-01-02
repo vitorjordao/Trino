@@ -429,10 +429,11 @@ fn assets_pc_bakes_the_repo_manifest() {
     // are not the PC's.
     let parsed =
         trino_asset_pipeline::Manifest::load(&root().join("assets/manifest.toml")).unwrap();
+    let pc = trino_asset_pipeline::Platform::Pc;
     let not_pc = parsed
         .models
         .values()
-        .filter(|d| !d.bakes_for(trino_asset_pipeline::Platform::Pc))
+        .filter(|d| d.generated.is_none() && !d.bakes_for(pc))
         .count();
     assert!(not_pc > 0, "the self-test's tier-only model");
     let all = declared(&[
@@ -456,6 +457,13 @@ fn assets_pc_bakes_the_repo_manifest() {
     let atlases = fonts - declared(&["fonts"]);
     assert!(atlases > 0, "the self-test's per-language font");
     let all = all + atlases;
+    // The levels of detail a model asks the bake to make (`lods`, issue #376)
+    // are models of their own (`models/x.lod1`).
+    let levels = parsed
+        .models
+        .values()
+        .filter(|d| d.generated.is_some() && d.bakes_for(pc))
+        .count();
     let mix = root().join("assets/audio.toml").exists() as usize;
     // UI screens (`ui/*.ui.ron`) and string tables (`assets/i18n/*.ron`)
     // bake to blobs with no manifest entry (issue #58).
@@ -472,6 +480,8 @@ fn assets_pc_bakes_the_repo_manifest() {
     let tables = files("assets/i18n", ".ron");
     let ui = files("ui", ".ui.ron") + tables + (tables > 0) as usize;
     assert!(ui > 0, "the self-test's screen");
+    // A `[scenes.*]` with `blob = false` bakes its products and no TSCN.
+    let unbaked = parsed.scenes.values().filter(|d| !d.blob).count();
     // The accessibility data (palettes, captions, icons; issue #60) is one
     // more generated blob, `access/data`.
     let access = root().join("assets/palettes.ron").exists() as usize;
@@ -512,12 +522,17 @@ fn assets_pc_bakes_the_repo_manifest() {
             + collision
             + masks
             + products
-            + stories,
+            + stories
+            + levels
+            - unbaked,
         "every manifest entry is baked"
     );
     assert_eq!(index.matches("[[asset]]").count(), count);
     let kind = |k: &str| index.matches(&format!("kind = \"{k}\"")).count();
-    assert_eq!(kind("model"), declared(&["models"]) - not_pc + products);
+    assert_eq!(
+        kind("model"),
+        declared(&["models"]) - not_pc + levels + products
+    );
     assert_eq!(kind("sound"), declared(&["sounds"]));
     assert_eq!(kind("music"), declared(&["music"]));
     assert_eq!(kind("font"), fonts);
@@ -536,6 +551,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + collision
             + masks
             + stories
+            - unbaked
     );
     assert_eq!(
         index.matches("format = \"TLUT\"").count(),

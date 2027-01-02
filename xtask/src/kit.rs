@@ -204,13 +204,20 @@ fn checked(root: &Path, kit: &Kit, targets: &[Target]) -> Result<Report, String>
 /// on every target (the arch smoke's aged pieces).
 pub fn errors_of(root: &Path, name: &str) -> Result<Vec<String>, String> {
     let (_, kit) = find(root, name)?;
-    let report = checked(root, &kit, &Target::ALL)?;
+    let report = checked(root, &kit, &kit.targets(&Target::ALL))?;
     Ok(report.errors().map(|p| p.message.clone()).collect())
 }
 
 fn check_cmd(root: &Path, a: &Args) -> Result<bool, String> {
     let (name, kit) = a.kit(root)?;
-    let report = checked(root, &kit, &a.targets)?;
+    let targets = kit.targets(&a.targets);
+    if targets.is_empty() {
+        return Err(format!(
+            "kit `{name}` is for {}",
+            kit.platforms.join(" and ")
+        ));
+    }
+    let report = checked(root, &kit, &targets)?;
     let errors = report.errors().count();
     let warnings = report.problems.len() - errors;
     if a.json {

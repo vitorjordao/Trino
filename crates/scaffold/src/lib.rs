@@ -552,6 +552,7 @@ fn without_street(manifest: &str) -> String {
                 inside = [
                     "[art]",
                     "[groups.old_street]",
+                    "[groups.old_street_room]",
                     "[models.street_",
                     "[sprites.street_",
                 ]
